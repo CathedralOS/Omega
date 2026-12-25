@@ -43,9 +43,9 @@ public machine sseg_field(
 }
 
 public machine sseg_fixed(
-    idx: u64
+    index: u64
 ) -> |wto|::StructSeg {
-    |wto|::sseg_fixed(idx)
+    |wto|::sseg_fixed(index)
 }
 
 public machine sseg_runtime(
@@ -62,9 +62,9 @@ public machine sseg_repr_view(
 
 public machine destination_overwrites_resident_slices(
     dest: @[|wto|::StructSeg],
-    res: @[|wto|::StructSeg]
+    outcome: @[|wto|::StructSeg]
 ) -> bool8 {
-    |wto|::destination_overwrites_resident_slices(dest, res)
+    |wto|::destination_overwrites_resident_slices(dest, outcome)
 }
 
 public machine write_target_contains_slices(

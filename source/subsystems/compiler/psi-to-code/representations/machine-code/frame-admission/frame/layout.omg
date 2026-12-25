@@ -134,10 +134,10 @@ public data FrameGeometrySpec [copy] {
 }
 
 public machine is_power_of_two(
-    n: u64
+    count: u64
 ) -> bool8
     reaches none {
-    n > 0u64 && (n & (n - 1u64)) == 0u64
+    count > 0u64 && (count & (count - 1u64)) == 0u64
 }
 
 public machine continuation_admits(
@@ -283,15 +283,15 @@ data CheckedMulU64 [copy] {
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedMulU64
     reaches none {
     let mask32: u64 = 4294967295u64;
-    let a_lo: u64 = a & mask32;
-    let a_hi: u64 = a >> 32u64;
-    let b_lo: u64 = b & mask32;
-    let b_hi: u64 = b >> 32u64;
+    let a_lo: u64 = left & mask32;
+    let a_hi: u64 = left >> 32u64;
+    let b_lo: u64 = right & mask32;
+    let b_hi: u64 = right >> 32u64;
     transition a_hi > 0u64 && b_hi > 0u64 {
         true -> CheckedMulU64 { ok: false, value: 0u64 },
         _ -> {
@@ -388,21 +388,21 @@ public machine unwind_restores_match(
         slots: @[CalleeSaveSlotSpec],
         expected: @[UnwindRestoreSpec],
         base: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= slots.length, base <= expected.length, slots.length <= expected.length - base
+        requires index <= slots.length, base <= expected.length, slots.length <= expected.length - base
         reaches none
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> true,
             true -> {
-                let rev_idx: u64 = (slots.length - 1u64) - idx;
-                let s: CalleeSaveSlotSpec = slots[rev_idx];
-                let e: UnwindRestoreSpec = expected[base + idx];
-                let matches: bool8 = e.view == s.storage_view && e.frame_offset_bytes == s.frame_offset_bytes && e.size_bytes == s.size_bytes;
+                let rev_idx: u64 = (slots.length - 1u64) - index;
+                let slot: CalleeSaveSlotSpec = slots[rev_idx];
+                let entry: UnwindRestoreSpec = expected[base + index];
+                let matches: bool8 = entry.view == slot.storage_view && entry.frame_offset_bytes == slot.frame_offset_bytes && entry.size_bytes == slot.size_bytes;
                 transition matches {
                     false -> false,
-                    true -> check_slots_rev(slots, expected, base, idx + 1u64)
+                    true -> check_slots_rev(slots, expected, base, index + 1u64)
                 }
             }
         }
@@ -416,12 +416,12 @@ data CheckedSum [copy] {
 
 // 1:1 port of `storage_usage` in `frame_layout.rs`.
 public machine compute_storage_work_usage(
-    f: u64,
-    g: u64,
-    u: u64,
-    m: u64,
-    w: u64,
-    s: u64
+    field_value: u64,
+    group: u64,
+    unit_value: u64,
+    mask: u64,
+    width: u64,
+    state: u64
 ) -> StorageWorkUsage
     reaches none {
     let zero: StorageWorkUsage = StorageWorkUsage {
@@ -432,58 +432,58 @@ public machine compute_storage_work_usage(
         commits: 0u64,
         iterations: 0u64
     };
-    let r1: CheckedSum = add3(1u64, f, m);
-    let c1: CheckedSum = add2(g, m);
-    let v1: CheckedSum = add7(1u64, g, u, f, m, w, s);
-    let cm1: CheckedSum = add5(1u64, f, s, m, w);
-    let it1: CheckedSum = add6(1u64, g, u, f, m, w);
-    transition r1.ok && c1.ok && v1.ok && cm1.ok && it1.ok {
+    let second_value: CheckedSum = add3(1u64, field_value, mask);
+    let c1: CheckedSum = add2(group, mask);
+    let right_value: CheckedSum = add7(1u64, group, unit_value, field_value, mask, width, state);
+    let cm1: CheckedSum = add5(1u64, field_value, state, mask, width);
+    let it1: CheckedSum = add6(1u64, group, unit_value, field_value, mask, width);
+    transition second_value.ok && c1.ok && right_value.ok && cm1.ok && it1.ok {
         false -> zero,
         true ->
             StorageWorkUsage {
                 ok: true,
-                rule_evaluations: r1.value,
+                rule_evaluations: second_value.value,
                 candidates: c1.value,
-                validation_steps: v1.value,
+                validation_steps: right_value.value,
                 commits: cm1.value,
                 iterations: it1.value
             }
     }
 
     machine add2(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> CheckedSum
         reaches none {
-        transition b <= U64_MAX - a {
+        transition right <= U64_MAX - left {
             false -> CheckedSum { ok: false, value: 0u64 },
-            true -> CheckedSum { ok: true, value: a + b }
+            true -> CheckedSum { ok: true, value: left + right }
         }
     }
 
     machine add3(
-        a: u64,
-        b: u64,
-        c: u64
+        left: u64,
+        right: u64,
+        count: u64
     ) -> CheckedSum
         reaches none {
-        let ab: CheckedSum = add2(a, b);
+        let ab: CheckedSum = add2(left, right);
         transition ab.ok {
             false -> ab,
-            true -> add2(ab.value, c)
+            true -> add2(ab.value, count)
         }
     }
 
     machine add5(
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64,
-        e: u64
+        left: u64,
+        right: u64,
+        count: u64,
+        depth: u64,
+        entry: u64
     ) -> CheckedSum
         reaches none {
-        let s1: CheckedSum = add3(a, b, c);
-        let s2: CheckedSum = add2(d, e);
+        let s1: CheckedSum = add3(left, right, count);
+        let s2: CheckedSum = add2(depth, entry);
         transition s1.ok && s2.ok {
             false -> CheckedSum { ok: false, value: 0u64 },
             true -> add2(s1.value, s2.value)
@@ -491,16 +491,16 @@ public machine compute_storage_work_usage(
     }
 
     machine add6(
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64,
-        e: u64,
-        k: u64
+        left: u64,
+        right: u64,
+        count: u64,
+        depth: u64,
+        entry: u64,
+        key: u64
     ) -> CheckedSum
         reaches none {
-        let s1: CheckedSum = add3(a, b, c);
-        let s2: CheckedSum = add3(d, e, k);
+        let s1: CheckedSum = add3(left, right, count);
+        let s2: CheckedSum = add3(depth, entry, key);
         transition s1.ok && s2.ok {
             false -> CheckedSum { ok: false, value: 0u64 },
             true -> add2(s1.value, s2.value)
@@ -508,19 +508,19 @@ public machine compute_storage_work_usage(
     }
 
     machine add7(
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64,
-        e: u64,
-        k: u64,
-        l: u64
+        left: u64,
+        right: u64,
+        count: u64,
+        depth: u64,
+        entry: u64,
+        key: u64,
+        length: u64
     ) -> CheckedSum
         reaches none {
-        let s1: CheckedSum = add6(a, b, c, d, e, k);
+        let s1: CheckedSum = add6(left, right, count, depth, entry, key);
         transition s1.ok {
             false -> s1,
-            true -> add2(s1.value, l)
+            true -> add2(s1.value, length)
         }
     }
 }
@@ -533,10 +533,10 @@ machine align_up_checked(
     transition alignment == 0u64 {
         true -> CheckedMulU64 { ok: false, value: 0u64 },
         _ -> {
-            let rem: u64 = value % alignment;
-            let pad: u64 = match rem == 0u64 || rem >= alignment {
+            let remaining: u64 = value % alignment;
+            let pad: u64 = match remaining == 0u64 || remaining >= alignment {
                 true -> 0u64,
-                false -> alignment - rem
+                false -> alignment - remaining
             };
             transition pad <= U64_MAX - value {
                 false -> CheckedMulU64 { ok: false, value: 0u64 },
@@ -728,10 +728,10 @@ machine check_layout_regions(
                     let locals_start_res: CheckedMulU64 = match saves_link {
                         false -> CheckedMulU64 { ok: true, value: area_end },
                         true -> {
-                            let sz: u64 = unwind.return_address_size_bytes as u64;
-                            let al: CheckedMulU64 = align_up_checked(area_end, sz);
-                            match al.ok && sz <= U64_MAX - al.value {
-                                true -> CheckedMulU64 { ok: true, value: al.value + sz },
+                            let size: u64 = unwind.return_address_size_bytes as u64;
+                            let al: CheckedMulU64 = align_up_checked(area_end, size);
+                            match al.ok && size <= U64_MAX - al.value {
+                                true -> CheckedMulU64 { ok: true, value: al.value + size },
                                 false -> CheckedMulU64 { ok: false, value: 0u64 }
                             }
                         }
@@ -903,9 +903,9 @@ machine sift_down_outgoing_by_id(
                     entries[largest_child]
                 ) {
                 true -> {
-                    let tmp: OutgoingArgumentSpan = entries[root_index];
+                    let temporary: OutgoingArgumentSpan = entries[root_index];
                     entries[root_index] = entries[largest_child];
-                    entries[largest_child] = tmp;
+                    entries[largest_child] = temporary;
                     sift_down_outgoing_by_id(entries, heap_len, largest_child)
                 },
                 false -> {}
@@ -1015,9 +1015,9 @@ machine sift_down_outgoing_by_span(
                     entries[largest_child]
                 ) {
                 true -> {
-                    let tmp: OutgoingArgumentSpan = entries[root_index];
+                    let temporary: OutgoingArgumentSpan = entries[root_index];
                     entries[root_index] = entries[largest_child];
-                    entries[largest_child] = tmp;
+                    entries[largest_child] = temporary;
                     sift_down_outgoing_by_span(entries, heap_len, largest_child)
                 },
                 false -> {}

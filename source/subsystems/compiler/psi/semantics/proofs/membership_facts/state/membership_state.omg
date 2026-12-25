@@ -111,16 +111,20 @@ public machine loc_span_contains(
         segments: @[PathSeg],
         p_start: u64,
         c_start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires p_start <= segments.length && len <= segments.length - p_start && c_start <= segments.length && len <= segments.length - c_start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires p_start <= segments.length
+            && byte_length <= segments.length - p_start
+            && c_start <= segments.length
+            && byte_length <= segments.length - c_start
+            && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match seg_eq(segments[p_start + idx], segments[c_start + idx]) {
-                    true -> prefix_eq(segments, p_start, c_start, len, idx + 1u64),
+                match seg_eq(segments[p_start + index], segments[c_start + index]) {
+                    true -> prefix_eq(segments, p_start, c_start, byte_length, index + 1u64),
                     _ -> false
                 }
         }
@@ -130,12 +134,13 @@ public machine loc_span_contains(
 /// Unbounded flat-slice variant of `loc_overlaps` over caller-owned `segments`.
 public machine loc_span_overlaps(
     segments: @[PathSeg],
-    a: LocSpan,
-    b: LocSpan
+    left: LocSpan,
+    right: LocSpan
 ) -> bool8 {
-    match a.root != b.root || a.start > segments.length || a.len > segments.length - a.start || b.start > segments.length || b.len > segments.length - b.start {
+    match left.root != right.root || left.start > segments.length || left.len > segments.length - left.start || right.start > segments.length
+            || right.len > segments.length - right.start {
         true -> false,
-        _ -> check_prefix(segments, a.start, a.len, b.start, b.len, 0u64)
+        _ -> check_prefix(segments, left.start, left.len, right.start, right.len, 0u64)
     }
 
     machine check_prefix(
@@ -144,20 +149,20 @@ public machine loc_span_overlaps(
         a_len: u64,
         b_start: u64,
         b_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires a_start <= segments.length
             && a_len <= segments.length - a_start
             && b_start <= segments.length
             && b_len <= segments.length - b_start
-            && idx <= a_len
-            && idx <= b_len
-        terminates by a_len - idx {
-        transition idx < a_len && idx < b_len {
+            && index <= a_len
+            && index <= b_len
+        terminates by a_len - index {
+        transition index < a_len && index < b_len {
             false -> true,
             true ->
-                match seg_eq(segments[a_start + idx], segments[b_start + idx]) {
-                    true -> check_prefix(segments, a_start, a_len, b_start, b_len, idx + 1u64),
+                match seg_eq(segments[a_start + index], segments[b_start + index]) {
+                    true -> check_prefix(segments, a_start, a_len, b_start, b_len, index + 1u64),
                     _ -> false
                 }
         }
@@ -195,20 +200,24 @@ public machine loc_span_transported_into(
     }
 
     machine copy_segs(
-        src: @[PathSeg],
+        source: @[PathSeg],
         src_start: u64,
-        dst: @mutable [PathSeg],
+        destination: @mutable [PathSeg],
         dst_start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
-        requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires src_start <= source.length
+            && byte_length <= source.length - src_start
+            && dst_start <= destination.length
+            && byte_length <= destination.length - dst_start
+            && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                dst[dst_start + idx] = src[src_start + idx];
-                copy_segs(src, src_start, dst, dst_start, len, idx + 1u64)
+                destination[dst_start + index] = source[src_start + index];
+                copy_segs(source, src_start, destination, dst_start, byte_length, index + 1u64)
             }
         }
     }
@@ -229,18 +238,18 @@ public machine first_referent_crossing_span(
     machine scan(
         segments: @[PathSeg],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> u64
-        requires start <= segments.length && len <= segments.length - start && idx <= len
-        ensures result <= len
-        terminates by len - idx {
-        transition idx < len {
-            false -> len,
+        requires start <= segments.length && byte_length <= segments.length - start && index <= byte_length
+        ensures result <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
+            false -> byte_length,
             true ->
-                match segments[start + idx].kind == SEG_REFERENT {
-                    true -> idx,
-                    _ -> scan(segments, start, len, idx + 1u64)
+                match segments[start + index].kind == SEG_REFERENT {
+                    true -> index,
+                    _ -> scan(segments, start, byte_length, index + 1u64)
                 }
         }
     }
@@ -318,8 +327,8 @@ public machine accept_transfer_survives_slice(
         transition wi < writes.length {
             false -> true,
             true -> {
-                let w: LocSpan = writes[wi];
-                match !loc_span_overlaps(segments, referent, w) || rewrites_only_own_carrier_span(segments, destination, referent, w) {
+                let width: LocSpan = writes[wi];
+                match !loc_span_overlaps(segments, referent, width) || rewrites_only_own_carrier_span(segments, destination, referent, width) {
                     true -> referent_safe_against_writes(segments, destination, referent, writes, wi + 1u64),
                     _ -> false
                 }
@@ -333,23 +342,23 @@ public machine accept_transfer_survives_slice(
         dep_indices: @[u64],
         dep_pool: @[DepSpan],
         writes: @[LocSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= dep_indices.length
-        terminates by dep_indices.length - idx {
-        transition idx < dep_indices.length {
+        requires index <= dep_indices.length
+        terminates by dep_indices.length - index {
+        transition index < dep_indices.length {
             false -> true,
             true -> {
-                let di: u64 = dep_indices[idx];
+                let di: u64 = dep_indices[index];
                 match di < dep_pool.length {
                     false -> false,
                     true -> {
-                        let d: DepSpan = dep_pool[di];
-                        match d.kind == DEP_VALUE_IMAGE {
-                            true -> check_deps(segments, destination, dep_indices, dep_pool, writes, idx + 1u64),
+                        let depth: DepSpan = dep_pool[di];
+                        match depth.kind == DEP_VALUE_IMAGE {
+                            true -> check_deps(segments, destination, dep_indices, dep_pool, writes, index + 1u64),
                             _ ->
-                                match referent_safe_against_writes(segments, destination, d.loc, writes, 0u64) {
-                                    true -> check_deps(segments, destination, dep_indices, dep_pool, writes, idx + 1u64),
+                                match referent_safe_against_writes(segments, destination, depth.loc, writes, 0u64) {
+                                    true -> check_deps(segments, destination, dep_indices, dep_pool, writes, index + 1u64),
                                     _ -> false
                                 }
                         }
@@ -409,24 +418,24 @@ public machine fact_survives_invalidation_slice(
         dep_pool: @[DepSpan],
         unknown_writes: bool8,
         writes: @[LocSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= dep_indices.length
-        terminates by dep_indices.length - idx {
-        transition idx < dep_indices.length {
+        requires index <= dep_indices.length
+        terminates by dep_indices.length - index {
+        transition index < dep_indices.length {
             false -> true,
             true -> {
-                let di: u64 = dep_indices[idx];
+                let di: u64 = dep_indices[index];
                 match di < dep_pool.length {
                     false -> false,
                     true -> {
-                        let d: DepSpan = dep_pool[di];
+                        let depth: DepSpan = dep_pool[di];
                         let ok: bool8 = match unknown_writes {
-                            true -> d.kind == DEP_VALUE_IMAGE && d.is_private,
-                            _ -> disjoint_from_writes(segments, d.loc, writes, 0u64)
+                            true -> depth.kind == DEP_VALUE_IMAGE && depth.is_private,
+                            _ -> disjoint_from_writes(segments, depth.loc, writes, 0u64)
                         };
                         match ok {
-                            true -> check_pool(segments, dep_indices, dep_pool, unknown_writes, writes, idx + 1u64),
+                            true -> check_pool(segments, dep_indices, dep_pool, unknown_writes, writes, index + 1u64),
                             _ -> false
                         }
                     }
@@ -437,25 +446,25 @@ public machine fact_survives_invalidation_slice(
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         _ -> 0u64
     }
 }
 
 public machine seg_at(
     loc: LocPath,
-    idx: u64
+    index: u64
 ) -> PathSeg {
-    match idx == 0u64 {
+    match index == 0u64 {
         true -> loc.s0,
         _ ->
-            match idx == 1u64 {
+            match index == 1u64 {
                 true -> loc.s1,
                 _ ->
-                    match idx == 2u64 {
+                    match index == 2u64 {
                         true -> loc.s2,
                         _ -> loc.s3
                     }
@@ -464,18 +473,18 @@ public machine seg_at(
 }
 
 machine seg_eq(
-    a: PathSeg,
-    b: PathSeg
+    left: PathSeg,
+    right: PathSeg
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine set_seg(
     loc: LocPath,
-    idx: u64,
+    index: u64,
     seg: PathSeg
 ) -> LocPath {
-    match idx == 0u64 {
+    match index == 0u64 {
         true -> LocPath {
                 root: loc.root,
                 len: loc.len,
@@ -485,7 +494,7 @@ machine set_seg(
                 s3: loc.s3
             },
         _ ->
-            match idx == 1u64 {
+            match index == 1u64 {
                 true -> LocPath {
                         root: loc.root,
                         len: loc.len,
@@ -495,7 +504,7 @@ machine set_seg(
                         s3: loc.s3
                     },
                 _ ->
-                    match idx == 2u64 {
+                    match index == 2u64 {
                         true -> LocPath {
                                 root: loc.root,
                                 len: loc.len,
@@ -530,16 +539,16 @@ public machine loc_contains(
     machine prefix_eq(
         parent: LocPath,
         child: LocPath,
-        idx: u64
+        index: u64
     ) -> bool8
         requires parent.len <= MAX_PATH
-        requires idx <= parent.len
-        terminates by parent.len - idx {
-        transition idx < parent.len {
+        requires index <= parent.len
+        terminates by parent.len - index {
+        transition index < parent.len {
             false -> true,
             true ->
-                match seg_eq(seg_at(parent, idx), seg_at(child, idx)) {
-                    true -> prefix_eq(parent, child, idx + 1u64),
+                match seg_eq(seg_at(parent, index), seg_at(child, index)) {
+                    true -> prefix_eq(parent, child, index + 1u64),
                     _ -> false
                 }
         }
@@ -548,34 +557,34 @@ public machine loc_contains(
 
 /// 1:1 port of `DescriptorLocation::overlaps` for canonical field/index/case/referent paths.
 public machine loc_overlaps(
-    a: LocPath,
-    b: LocPath
+    left: LocPath,
+    right: LocPath
 ) -> bool8 {
-    match a.root != b.root || a.len > MAX_PATH || b.len > MAX_PATH {
+    match left.root != right.root || left.len > MAX_PATH || right.len > MAX_PATH {
         true -> false,
         _ -> {
-            let min_len: u64 = match a.len < b.len {
-                true -> a.len,
-                _ -> b.len
+            let min_len: u64 = match left.len < right.len {
+                true -> left.len,
+                _ -> right.len
             };
-            check_prefix(a, b, min_len, 0u64)
+            check_prefix(left, right, min_len, 0u64)
         }
     }
 
     machine check_prefix(
-        a: LocPath,
-        b: LocPath,
+        left: LocPath,
+        right: LocPath,
         min_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires min_len <= MAX_PATH
-        requires idx <= min_len
-        terminates by min_len - idx {
-        transition idx < min_len {
+        requires index <= min_len
+        terminates by min_len - index {
+        transition index < min_len {
             false -> true,
             true ->
-                match seg_eq(seg_at(a, idx), seg_at(b, idx)) {
-                    true -> check_prefix(a, b, min_len, idx + 1u64),
+                match seg_eq(seg_at(left, index), seg_at(right, index)) {
+                    true -> check_prefix(left, right, min_len, index + 1u64),
                     _ -> false
                 }
         }
@@ -615,20 +624,20 @@ public machine loc_transported(
         src_len: u64,
         dst_len: u64,
         suffix_len: u64,
-        i: u64,
-        acc: LocPath
+        index: u64,
+        accumulator: LocPath
     ) -> LocPath
         requires src_len <= MAX_PATH
         requires dst_len <= MAX_PATH
         requires suffix_len <= MAX_PATH - src_len
         requires suffix_len <= MAX_PATH - dst_len
-        requires i <= suffix_len
-        terminates by suffix_len - i {
-        transition i < suffix_len {
-            false -> acc,
+        requires index <= suffix_len
+        terminates by suffix_len - index {
+        transition index < suffix_len {
+            false -> accumulator,
             true -> {
-                let next_acc: LocPath = set_seg(acc, dst_len + i, seg_at(loc, src_len + i));
-                append_suffix(loc, src_len, dst_len, suffix_len, i + 1u64, next_acc)
+                let next_acc: LocPath = set_seg(accumulator, dst_len + index, seg_at(loc, src_len + index));
+                append_suffix(loc, src_len, dst_len, suffix_len, index + 1u64, next_acc)
             }
         }
     }
@@ -645,17 +654,17 @@ public machine first_referent_crossing(
 
     machine scan(
         loc: LocPath,
-        idx: u64
+        index: u64
     ) -> u64
         requires loc.len <= MAX_PATH
-        requires idx <= loc.len
-        terminates by loc.len - idx {
-        transition idx < loc.len {
+        requires index <= loc.len
+        terminates by loc.len - index {
+        transition index < loc.len {
             false -> MAX_PATH,
             true ->
-                match seg_at(loc, idx).kind == SEG_REFERENT {
-                    true -> idx,
-                    _ -> scan(loc, idx + 1u64)
+                match seg_at(loc, index).kind == SEG_REFERENT {
+                    true -> index,
+                    _ -> scan(loc, index + 1u64)
                 }
         }
     }
@@ -751,8 +760,8 @@ public machine accept_transfer_survives(
         transition wi < writes.length {
             false -> true,
             true -> {
-                let w: LocPath = writes[wi];
-                match !loc_overlaps(referent, w) || rewrites_only_own_carrier(destination, referent, w) {
+                let width: LocPath = writes[wi];
+                match !loc_overlaps(referent, width) || rewrites_only_own_carrier(destination, referent, width) {
                     true -> referent_safe_against_writes(destination, referent, writes, wi + 1u64),
                     _ -> false
                 }
@@ -775,11 +784,11 @@ public machine accept_transfer_survives(
                 match (deps_mask & bit_u64(di)) == 0u64 {
                     true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
                     _ -> {
-                        let d: DepItem = dep_pool[di];
-                        match d.kind == DEP_VALUE_IMAGE {
+                        let depth: DepItem = dep_pool[di];
+                        match depth.kind == DEP_VALUE_IMAGE {
                             true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
                             _ ->
-                                match referent_safe_against_writes(destination, d.loc, writes, 0u64) {
+                                match referent_safe_against_writes(destination, depth.loc, writes, 0u64) {
                                     true -> check_deps(destination, deps_mask, dep_pool, writes, di + 1u64),
                                     _ -> false
                                 }
@@ -842,10 +851,10 @@ public machine fact_survives_invalidation(
                 match (deps_mask & bit_u64(di)) == 0u64 {
                     true -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
                     _ -> {
-                        let d: DepItem = dep_pool[di];
+                        let depth: DepItem = dep_pool[di];
                         let ok: bool8 = match unknown_writes {
-                            true -> d.kind == DEP_VALUE_IMAGE && d.is_private,
-                            _ -> disjoint_from_writes(d.loc, writes, 0u64)
+                            true -> depth.kind == DEP_VALUE_IMAGE && depth.is_private,
+                            _ -> disjoint_from_writes(depth.loc, writes, 0u64)
                         };
                         match ok {
                             true -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
@@ -874,8 +883,9 @@ public machine intersect_fact_sets(
         transition ri < right.length {
             false -> right.length,
             true -> {
-                let r: FactEntry = right[ri];
-                match r.subj_kind == target.subj_kind && r.subj_id == target.subj_id && r.domain_kind == target.domain_kind && r.domain_id == target.domain_id {
+                let range_value: FactEntry = right[ri];
+                match range_value.subj_kind == target.subj_kind && range_value.subj_id == target.subj_id && range_value.domain_kind == target.domain_kind
+                        && range_value.domain_id == target.domain_id {
                     true -> ri,
                     _ -> find_match(right, target, ri + 1u64)
                 }
@@ -896,14 +906,19 @@ public machine intersect_fact_sets(
         transition li < left.length {
             false -> IntersectSummary { kept_count: kept, changed: changed },
             true -> {
-                let l: FactEntry = left[li];
-                let idx: u64 = find_match(right, l, 0u64);
-                match idx >= right.length {
+                let left_bound: FactEntry = left[li];
+                let index: u64 = find_match(right, left_bound, 0u64);
+                match index >= right.length {
                     true -> scan(left, right, li + 1u64, kept, true),
                     _ -> {
-                        let r: FactEntry = right[idx];
-                        let c: CombinedDeps = combine_dependencies(l.deps_known, l.deps_mask, r.deps_known, r.deps_mask);
-                        scan(left, right, li + 1u64, kept + 1u64, changed || c.changed)
+                        let range_value: FactEntry = right[index];
+                        let count: CombinedDeps = combine_dependencies(
+                            left_bound.deps_known,
+                            left_bound.deps_mask,
+                            range_value.deps_known,
+                            range_value.deps_mask
+                        );
+                        scan(left, right, li + 1u64, kept + 1u64, changed || count.changed)
                     }
                 }
             }
@@ -945,19 +960,19 @@ public machine domain_supplies_into(
     }
 
     machine contains_u32_prefix(
-        arr: @[u32],
-        len: u64,
+        array: @[u32],
+        byte_length: u64,
         target: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires len <= arr.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= array.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true ->
-                match arr[idx] == target {
+                match array[index] == target {
                     true -> true,
-                    _ -> contains_u32_prefix(arr, len, target, idx + 1u64)
+                    _ -> contains_u32_prefix(array, byte_length, target, index + 1u64)
                 }
         }
     }
@@ -965,37 +980,37 @@ public machine domain_supplies_into(
     machine scan_edges(
         edges: @[DomainEdge],
         kind: u8,
-        cur: u32,
+        current: u32,
         required: u32,
         visited: @mutable [u32],
         count: u64,
-        idx: u64
+        index: u64
     ) -> DomainEdgeScanRes
-        requires idx <= edges.length && count <= visited.length
+        requires index <= edges.length && count <= visited.length
         ensures result.count <= visited.length
-        terminates by edges.length - idx {
-        transition idx < edges.length {
+        terminates by edges.length - index {
+        transition index < edges.length {
             false -> DomainEdgeScanRes { found: false, overflow: false, count: count },
             true -> {
-                let e: DomainEdge = edges[idx];
-                match e.domain_kind == kind && e.from_id == cur {
+                let edge: DomainEdge = edges[index];
+                match edge.domain_kind == kind && edge.from_id == current {
                     true ->
-                        match e.req_id == required {
+                        match edge.req_id == required {
                             true -> DomainEdgeScanRes { found: true, overflow: false, count: count },
                             _ ->
-                                match contains_u32_prefix(@visited[..], count, e.req_id, 0u64) {
-                                    true -> scan_edges(edges, kind, cur, required, visited, count, idx + 1u64),
+                                match contains_u32_prefix(@visited[..], count, edge.req_id, 0u64) {
+                                    true -> scan_edges(edges, kind, current, required, visited, count, index + 1u64),
                                     _ ->
                                         match count < visited.length {
                                             true -> {
-                                                visited[count] = e.req_id;
-                                                scan_edges(edges, kind, cur, required, visited, count + 1u64, idx + 1u64)
+                                                visited[count] = edge.req_id;
+                                                scan_edges(edges, kind, current, required, visited, count + 1u64, index + 1u64)
                                             },
                                             _ -> DomainEdgeScanRes { found: false, overflow: true, count: count }
                                         }
                                 }
                         },
-                    _ -> scan_edges(edges, kind, cur, required, visited, count, idx + 1u64)
+                    _ -> scan_edges(edges, kind, current, required, visited, count, index + 1u64)
                 }
             }
         }
@@ -1014,14 +1029,14 @@ public machine domain_supplies_into(
         transition q_idx < count && q_idx < visited.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
-                let cur: u32 = visited[q_idx];
-                let res: DomainEdgeScanRes = scan_edges(edges, kind, cur, required, visited, count, 0u64);
-                match res.found {
+                let current: u32 = visited[q_idx];
+                let outcome: DomainEdgeScanRes = scan_edges(edges, kind, current, required, visited, count, 0u64);
+                match outcome.found {
                     true -> DomainSupplyResult { ok: true, supplies: true },
                     _ ->
-                        match res.overflow || res.count > visited.length {
+                        match outcome.overflow || outcome.count > visited.length {
                             true -> DomainSupplyResult { ok: false, supplies: false },
-                            _ -> bfs_domains(edges, kind, required, visited, q_idx + 1u64, res.count)
+                            _ -> bfs_domains(edges, kind, required, visited, q_idx + 1u64, outcome.count)
                         }
                 }
             }
@@ -1039,6 +1054,6 @@ public machine domain_supplies(
     required_id: u32
 ) -> bool8 {
     mutable visited: [u32; 64];
-    let res: DomainSupplyResult = domain_supplies_into(edges, actual_kind, actual_id, required_kind, required_id, @mutable visited[..]);
-    res.ok && res.supplies
+    let outcome: DomainSupplyResult = domain_supplies_into(edges, actual_kind, actual_id, required_kind, required_id, @mutable visited[..]);
+    outcome.ok && outcome.supplies
 }

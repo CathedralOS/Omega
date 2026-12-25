@@ -55,22 +55,22 @@ machine hash_segment_chunked(
 
     machine hash_chunks(
         enc: @mutable |dde|::DomainDigestEncoder,
-        src: @[u8],
-        pos: u64,
-        rem: u64,
+        source: @[u8],
+        position: u64,
+        remaining: u64,
         chunk_bytes: u64
     )
-        requires pos <= src.length && rem <= src.length - pos && chunk_bytes > 0u64
-        terminates by rem {
-        transition rem > 0u64 {
+        requires position <= source.length && remaining <= source.length - position && chunk_bytes > 0u64
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let step: u64 = match rem > chunk_bytes {
+                let step: u64 = match remaining > chunk_bytes {
                     true -> chunk_bytes,
-                    false -> rem
+                    false -> remaining
                 };
-                let leaf: [u8; 32] = |dde|::content_identity(@src[pos..(pos + step)]);
+                let leaf: [u8; 32] = |dde|::content_identity(@source[position..(position + step)]);
                 |dde|::dde_raw(enc, @leaf[..]);
-                hash_chunks(enc, src, pos + step, rem - step, chunk_bytes)
+                hash_chunks(enc, source, position + step, remaining - step, chunk_bytes)
             },
             false -> {}
         }
@@ -109,16 +109,16 @@ public machine blake3_hash_domain_chunked(
     machine segments_in_bounds(
         pool: @[u8],
         segs: @[ByteSegment],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= segs.length
-        terminates by segs.length - idx {
-        transition idx < segs.length {
+        requires index <= segs.length
+        terminates by segs.length - index {
+        transition index < segs.length {
             false -> true,
             true -> {
-                let seg: ByteSegment = segs[idx];
+                let seg: ByteSegment = segs[index];
                 transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
-                    true -> segments_in_bounds(pool, segs, idx + 1u64),
+                    true -> segments_in_bounds(pool, segs, index + 1u64),
                     false -> false
                 }
             }
@@ -131,20 +131,20 @@ public machine blake3_hash_domain_chunked(
         segs: @[ByteSegment],
         chunk_bytes: u64,
         threshold: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= segs.length && chunk_bytes > 0u64
-        terminates by segs.length - idx {
-        transition idx < segs.length {
+        requires index <= segs.length && chunk_bytes > 0u64
+        terminates by segs.length - index {
+        transition index < segs.length {
             true -> {
-                let seg: ByteSegment = segs[idx];
+                let seg: ByteSegment = segs[index];
                 let s_start: u64 = seg.start;
                 let s_len: u64 = seg.len;
                 transition s_start <= pool.length && s_len <= pool.length - s_start {
                     true -> {
                         let slice: @[u8] = @pool[s_start..(s_start + s_len)];
                         hash_segment_chunked(enc, slice, chunk_bytes, threshold);
-                        hash_segments(enc, pool, segs, chunk_bytes, threshold, idx + 1u64)
+                        hash_segments(enc, pool, segs, chunk_bytes, threshold, index + 1u64)
                     },
                     false -> false
                 }

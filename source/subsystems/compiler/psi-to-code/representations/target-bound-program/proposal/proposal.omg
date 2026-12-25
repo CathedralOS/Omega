@@ -148,10 +148,10 @@ public machine prop_component_import_matches(
 
 public machine prop_sort_authority_permissions(
     rows: @mutable [|np|::AuthorityPermissionRow],
-    len: u64
+    byte_length: u64
 )
-    requires len <= rows.length {
-    |np|::sort_authority_permissions(rows, len);
+    requires byte_length <= rows.length {
+    |np|::sort_authority_permissions(rows, byte_length);
 }
 
 public machine prop_permission_less(

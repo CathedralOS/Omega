@@ -80,20 +80,20 @@ public data FoldOutcomeResult [copy] {
 // --- Retain evaluation entries (`retain_evaluation_entries`) ---
 
 machine contains_u64_loop(
-    arr: @[u64],
-    len: u64,
+    array: @[u64],
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= array.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match arr[idx] == target {
+            match array[index] == target {
                 true -> true,
-                false -> contains_u64_loop(arr, len, target, idx + 1u64)
+                false -> contains_u64_loop(array, byte_length, target, index + 1u64)
             }
     }
 }
@@ -101,25 +101,25 @@ machine contains_u64_loop(
 machine retain_entries_loop(
     decls: @[ConstDeclRow],
     existing_machines: @[u64],
-    idx: u64,
+    index: u64,
     out_symbols: @mutable [u64],
     out_len: u64
 ) -> RetainOutcome
-    requires idx <= decls.length
+    requires index <= decls.length
     requires out_len <= out_symbols.length
     ensures result.added_count <= out_symbols.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> RetainOutcome { error: INIT_OK, added_count: out_len },
         true -> {
-            let d: ConstDeclRow = decls[idx];
-            match d.has_evaluated_value || !d.has_evaluation_entry {
-                true -> retain_entries_loop(decls, existing_machines, idx + 1u64, out_symbols, out_len),
+            let declaration: ConstDeclRow = decls[index];
+            match declaration.has_evaluated_value || !declaration.has_evaluation_entry {
+                true -> retain_entries_loop(decls, existing_machines, index + 1u64, out_symbols, out_len),
                 false ->
-                    match !d.evaluation_entry_valid {
+                    match !declaration.evaluation_entry_valid {
                         true -> RetainOutcome { error: INIT_ERR_MISSING_ENTRY, added_count: out_len },
                         false -> {
-                            let sym: u64 = d.evaluation_entry_symbol;
+                            let sym: u64 = declaration.evaluation_entry_symbol;
                             let already_present: bool8 = contains_u64_loop(existing_machines, existing_machines.length, sym, 0u64) || contains_u64_loop(
                                 @out_symbols[..],
                                 out_len,
@@ -127,13 +127,13 @@ machine retain_entries_loop(
                                 0u64
                             );
                             match already_present {
-                                true -> retain_entries_loop(decls, existing_machines, idx + 1u64, out_symbols, out_len),
+                                true -> retain_entries_loop(decls, existing_machines, index + 1u64, out_symbols, out_len),
                                 false ->
                                     match out_len < out_symbols.length {
                                         false -> RetainOutcome { error: INIT_ERR_CAPACITY, added_count: out_len },
                                         true -> {
                                             out_symbols[out_len] = sym;
-                                            retain_entries_loop(decls, existing_machines, idx + 1u64, out_symbols, out_len + 1u64)
+                                            retain_entries_loop(decls, existing_machines, index + 1u64, out_symbols, out_len + 1u64)
                                         }
                                     }
                             }
@@ -162,29 +162,29 @@ data CsrScopeCollectResult [copy] {
 
 machine collect_nonempty_csr_scopes_loop(
     scopes: @[LayoutScopeCsrRow],
-    idx: u64,
+    index: u64,
     out: @mutable [LayoutScopeCsrRow],
     out_len: u64,
     already_sorted: bool8,
     has_prev: bool8,
     prev_target: u64
 ) -> CsrScopeCollectResult
-    requires idx <= scopes.length && out_len <= out.length
+    requires index <= scopes.length && out_len <= out.length
     ensures result.count <= out.length
-    terminates by scopes.length - idx {
-    transition idx < scopes.length {
+    terminates by scopes.length - index {
+    transition index < scopes.length {
         false -> CsrScopeCollectResult { ok: true, count: out_len, already_sorted: already_sorted },
         true -> {
-            let s: LayoutScopeCsrRow = scopes[idx];
-            match !s.has_entries_or_providers {
-                true -> collect_nonempty_csr_scopes_loop(scopes, idx + 1u64, out, out_len, already_sorted, has_prev, prev_target),
+            let state: LayoutScopeCsrRow = scopes[index];
+            match !state.has_entries_or_providers {
+                true -> collect_nonempty_csr_scopes_loop(scopes, index + 1u64, out, out_len, already_sorted, has_prev, prev_target),
                 false ->
                     match out_len < out.length {
                         false -> CsrScopeCollectResult { ok: false, count: out_len, already_sorted: already_sorted },
                         true -> {
-                            out[out_len] = s;
-                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_target <= s.target_id);
-                            collect_nonempty_csr_scopes_loop(scopes, idx + 1u64, out, out_len + 1u64, next_sorted, true, s.target_id)
+                            out[out_len] = state;
+                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_target <= state.target_id);
+                            collect_nonempty_csr_scopes_loop(scopes, index + 1u64, out, out_len + 1u64, next_sorted, true, state.target_id)
                         }
                     }
             }
@@ -265,31 +265,31 @@ machine extract_csr_scope_heap(
 }
 
 machine sort_csr_scopes_heapsort(
-    arr: @mutable [LayoutScopeCsrRow],
-    len: u64
+    array: @mutable [LayoutScopeCsrRow],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    match len <= 1u64 {
+    requires byte_length <= array.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_csr_scope_heap(arr, len, len / 2u64);
-            extract_csr_scope_heap(arr, len)
+            build_csr_scope_heap(array, byte_length, byte_length / 2u64);
+            extract_csr_scope_heap(array, byte_length)
         }
     }
 }
 
 machine clear_last_has_loop(
     last_has: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= last_has.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= last_has.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            last_has[idx] = false;
-            clear_last_has_loop(last_has, idx + 1u64, count)
+            last_has[index] = false;
+            clear_last_has_loop(last_has, index + 1u64, count)
         }
     }
 }
@@ -297,7 +297,7 @@ machine clear_last_has_loop(
 machine apply_csr_scope_loop(
     scope: LayoutScopeCsrRow,
     reached_consts: @[u64],
-    pos: u64,
+    position: u64,
     end_idx: u64,
     const_count: u64,
     last_has: @mutable [bool8],
@@ -306,15 +306,15 @@ machine apply_csr_scope_loop(
     out: @mutable [ConstantTargetAssignment],
     out_len: u64
 ) -> DeploymentTargetsOutcome
-    requires end_idx <= reached_consts.length && pos <= end_idx
+    requires end_idx <= reached_consts.length && position <= end_idx
     requires const_count <= last_has.length && const_count <= last_target.length && const_count <= last_facts.length
     requires out_len <= out.length
     ensures result.assignment_count <= out.length
-    terminates by end_idx - pos {
-    transition pos < end_idx {
+    terminates by end_idx - position {
+    transition position < end_idx {
         false -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: out_len },
         true -> {
-            let cidx: u64 = reached_consts[pos];
+            let cidx: u64 = reached_consts[position];
             match cidx < const_count {
                 false -> DeploymentTargetsOutcome { error: INIT_ERR_CAPACITY, assignment_count: out_len },
                 true ->
@@ -325,7 +325,7 @@ machine apply_csr_scope_loop(
                                     apply_csr_scope_loop(
                                         scope,
                                         reached_consts,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         end_idx,
                                         const_count,
                                         last_has,
@@ -354,7 +354,7 @@ machine apply_csr_scope_loop(
                                     apply_csr_scope_loop(
                                         scope,
                                         reached_consts,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         end_idx,
                                         const_count,
                                         last_has,
@@ -493,27 +493,27 @@ data SelectedDeclsResult [copy] {
 
 machine collect_selected_decls_loop(
     decls: @[ConstDeclRow],
-    idx: u64,
+    index: u64,
     out: @mutable [ConstDeclRow],
     out_len: u64,
     already_sorted: bool8,
     has_prev: bool8,
     prev_key: u64
 ) -> SelectedDeclsResult
-    requires idx <= decls.length
+    requires index <= decls.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> SelectedDeclsResult {
                 error: INIT_OK,
                 count: out_len,
                 already_sorted: already_sorted
             },
         true -> {
-            let d: ConstDeclRow = decls[idx];
-            match !d.selected {
-                true -> collect_selected_decls_loop(decls, idx + 1u64, out, out_len, already_sorted, has_prev, prev_key),
+            let declaration: ConstDeclRow = decls[index];
+            match !declaration.selected {
+                true -> collect_selected_decls_loop(decls, index + 1u64, out, out_len, already_sorted, has_prev, prev_key),
                 false ->
                     match out_len < out.length {
                         false -> SelectedDeclsResult {
@@ -522,9 +522,9 @@ machine collect_selected_decls_loop(
                                 already_sorted: already_sorted
                             },
                         true -> {
-                            out[out_len] = d;
-                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_key <= d.symbol_key);
-                            collect_selected_decls_loop(decls, idx + 1u64, out, out_len + 1u64, next_sorted, true, d.symbol_key)
+                            out[out_len] = declaration;
+                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_key <= declaration.symbol_key);
+                            collect_selected_decls_loop(decls, index + 1u64, out, out_len + 1u64, next_sorted, true, declaration.symbol_key)
                         }
                     }
             }
@@ -605,60 +605,67 @@ machine extract_decl_heap(
 }
 
 machine sort_decls_by_symbol_heapsort(
-    arr: @mutable [ConstDeclRow],
-    len: u64
+    array: @mutable [ConstDeclRow],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    match len <= 1u64 {
+    requires byte_length <= array.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_decl_heap(arr, len, len / 2u64);
-            extract_decl_heap(arr, len)
+            build_decl_heap(array, byte_length, byte_length / 2u64);
+            extract_decl_heap(array, byte_length)
         }
     }
 }
 
 machine emit_demanded_values_and_jobs_loop(
     sorted_decls: @[ConstDeclRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     out_values: @mutable [ValueInputsRow],
     out_jobs: @mutable [InitJobRow],
     job_count: u64
 ) -> DemandedInitOutcome
-    requires len <= sorted_decls.length
-    requires len <= out_values.length
-    requires idx <= len
+    requires byte_length <= sorted_decls.length
+    requires byte_length <= out_values.length
+    requires index <= byte_length
     requires job_count <= out_jobs.length
     ensures result.value_count <= out_values.length
     ensures result.job_count <= out_jobs.length
-    terminates by len - idx {
-    match idx < len {
-        false -> DemandedInitOutcome { error: INIT_OK, value_count: len, job_count: job_count },
+    terminates by byte_length - index {
+    match index < byte_length {
+        false -> DemandedInitOutcome {
+                error: INIT_OK,
+                value_count: byte_length,
+                job_count: job_count
+            },
         true -> {
-            let d: ConstDeclRow = sorted_decls[idx];
-            let target_mode: u8 = match d.pending_target_observation {
+            let declaration: ConstDeclRow = sorted_decls[index];
+            let target_mode: u8 = match declaration.pending_target_observation {
                 true -> TARGET_INPUTS_DEFERRED,
                 false -> TARGET_INPUTS_NONE
             };
-            out_values[idx] = ValueInputsRow { symbol_key: d.symbol_key, target_inputs: target_mode };
-            match !d.has_evaluated_value && d.has_evaluation_entry && d.evaluation_entry_valid {
-                false -> emit_demanded_values_and_jobs_loop(sorted_decls, len, idx + 1u64, out_values, out_jobs, job_count),
+            out_values[index] = ValueInputsRow {
+                symbol_key: declaration.symbol_key,
+                target_inputs: target_mode
+            };
+            match !declaration.has_evaluated_value && declaration.has_evaluation_entry && declaration.evaluation_entry_valid {
+                false -> emit_demanded_values_and_jobs_loop(sorted_decls, byte_length, index + 1u64, out_values, out_jobs, job_count),
                 true ->
                     match job_count < out_jobs.length {
                         false -> DemandedInitOutcome {
                                 error: INIT_ERR_CAPACITY,
-                                value_count: idx,
+                                value_count: index,
                                 job_count: job_count
                             },
                         true -> {
                             out_jobs[job_count] = InitJobRow {
-                                handle_id: d.handle_id,
-                                symbol_key: d.symbol_key,
-                                entry_symbol: d.evaluation_entry_symbol,
-                                inputs_index: idx
+                                handle_id: declaration.handle_id,
+                                symbol_key: declaration.symbol_key,
+                                entry_symbol: declaration.evaluation_entry_symbol,
+                                inputs_index: index
                             };
-                            emit_demanded_values_and_jobs_loop(sorted_decls, len, idx + 1u64, out_values, out_jobs, job_count + 1u64)
+                            emit_demanded_values_and_jobs_loop(sorted_decls, byte_length, index + 1u64, out_values, out_jobs, job_count + 1u64)
                         }
                     }
             }
@@ -713,30 +720,30 @@ public machine should_defer_to_target(
 
 machine fold_outcomes_loop(
     outcomes: @[DeploymentOutcomeRow],
-    idx: u64,
+    index: u64,
     has_first: bool8,
     first_encoding: u64
 ) -> FoldOutcomeResult
-    requires idx <=
+    requires index <=
     outcomes.length
     terminates by
-    outcomes.length - idx {
-    match idx < outcomes.length {
+    outcomes.length - index {
+    match index < outcomes.length {
         false ->
             match has_first {
                 true -> FoldOutcomeResult { error: INIT_OK, encoding_hash: first_encoding },
                 false -> FoldOutcomeResult { error: INIT_ERR_NO_RESULT, encoding_hash: 0u64 }
             },
         true -> {
-            let row: DeploymentOutcomeRow = outcomes[idx];
+            let row: DeploymentOutcomeRow = outcomes[index];
             match !row.has_encoding {
                 true -> FoldOutcomeResult { error: INIT_ERR_NO_ENCODING, encoding_hash: 0u64 },
                 false ->
                     match !has_first {
-                        true -> fold_outcomes_loop(outcomes, idx + 1u64, true, row.encoding_hash),
+                        true -> fold_outcomes_loop(outcomes, index + 1u64, true, row.encoding_hash),
                         false ->
                             match row.encoding_hash == first_encoding {
-                                true -> fold_outcomes_loop(outcomes, idx + 1u64, true, first_encoding),
+                                true -> fold_outcomes_loop(outcomes, index + 1u64, true, first_encoding),
                                 false -> FoldOutcomeResult { error: INIT_ERR_DEPLOYMENT_MISMATCH, encoding_hash: 0u64 }
                             }
                     }

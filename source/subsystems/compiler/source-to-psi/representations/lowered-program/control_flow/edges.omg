@@ -53,15 +53,15 @@ public data PushSliceOutcome [copy] {
 
 machine clear_u64_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 0u64;
-            clear_u64_slots(slots, idx + 1u64)
+            slots[index] = 0u64;
+            clear_u64_slots(slots, index + 1u64)
         }
     }
 }
@@ -158,17 +158,17 @@ public machine edge_contains_obligation_slice(
 
     machine scan(
         dispositions: @[Disposition],
-        i: u64,
+        index: u64,
         limit: u64,
         obligation: u64
     ) -> bool8
-        requires i <= limit && limit <= dispositions.length
-        terminates by limit - i {
-        transition i < limit {
+        requires index <= limit && limit <= dispositions.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                transition dispositions[i].obligation == obligation {
+                transition dispositions[index].obligation == obligation {
                     true -> true,
-                    _ -> scan(dispositions, i + 1u64, limit, obligation)
+                    _ -> scan(dispositions, index + 1u64, limit, obligation)
                 }
             },
             _ -> false
@@ -203,19 +203,19 @@ public machine edge_has_duplicate_obligation_indexed(
         dispositions: @[Disposition],
         limit: u64,
         slots: @mutable [u64],
-        i: u64
+        index: u64
     ) -> u8
-        requires limit <= dispositions.length && slots.length >= limit && slots.length > 0u64 && i <= limit
-        terminates by limit - i {
-        match i < limit {
+        requires limit <= dispositions.length && slots.length >= limit && slots.length > 0u64 && index <= limit
+        terminates by limit - index {
+        match index < limit {
             false -> DUP_STATUS_UNIQUE,
             true -> {
-                let ob: u64 = dispositions[i].obligation;
+                let ob: u64 = dispositions[index].obligation;
                 let start_slot: u64 = edge_obligation_slot_start(ob, slots.length);
-                let st: u8 = edge_probe_insert_obligation(dispositions, limit, slots, i, ob, start_slot, slots.length);
+                let st: u8 = edge_probe_insert_obligation(dispositions, limit, slots, index, ob, start_slot, slots.length);
                 match st == DUP_STATUS_UNIQUE {
                     false -> st,
-                    true -> check_loop(dispositions, limit, slots, i + 1u64)
+                    true -> check_loop(dispositions, limit, slots, index + 1u64)
                 }
             }
         }
@@ -236,15 +236,15 @@ public machine edge_dispositions_match_destination_slice(
 
     machine check(
         dispositions: @[Disposition],
-        i: u64,
+        index: u64,
         limit: u64,
         is_no_normal: bool8
     ) -> bool8
-        requires i <= limit && limit <= dispositions.length
-        terminates by limit - i {
-        transition i < limit {
+        requires index <= limit && limit <= dispositions.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let fk: u8 = dispositions[i].fate.kind;
+                let fk: u8 = dispositions[index].fate.kind;
                 let ok: bool8 = match fk == FATE_ABANDONED {
                     true -> is_no_normal,
                     _ ->
@@ -254,7 +254,7 @@ public machine edge_dispositions_match_destination_slice(
                         }
                 };
                 transition ok {
-                    true -> check(dispositions, i + 1u64, limit, is_no_normal),
+                    true -> check(dispositions, index + 1u64, limit, is_no_normal),
                     _ -> false
                 }
             },

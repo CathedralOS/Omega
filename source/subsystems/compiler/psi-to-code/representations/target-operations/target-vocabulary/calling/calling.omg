@@ -89,9 +89,9 @@ public data ClaimTransferSummary [copy] {
 }
 
 public machine is_pow2_u16(
-    v: u16
+    value: u16
 ) -> bool8 {
-    v > 0u16 && (v & (v - 1u16)) == 0u16
+    value > 0u16 && (value & (value - 1u16)) == 0u16
 }
 
 // Mirrors `publishes_parameter_abi` in `function_abi.rs`.
@@ -113,15 +113,15 @@ public machine publishes_parameter_abi(
 
     machine has_owned(
         accesses: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= accesses.length
-        terminates by accesses.length - i {
-        transition i < accesses.length {
+        requires index <= accesses.length
+        terminates by accesses.length - index {
+        transition index < accesses.length {
             true -> {
-                transition accesses[i] == |ops|::ACCESS_OWNED {
+                transition accesses[index] == |ops|::ACCESS_OWNED {
                     true -> true,
-                    false -> has_owned(accesses, i + 1u64)
+                    false -> has_owned(accesses, index + 1u64)
                 }
             },
             false -> false
@@ -130,46 +130,46 @@ public machine publishes_parameter_abi(
 }
 
 public machine boundary_result_has_scalar_home(
-    res: TargetBoundaryResultSummary
+    outcome: TargetBoundaryResultSummary
 ) -> bool8 {
-    res.kind == BOUNDARY_RES_SCALAR
+    outcome.kind == BOUNDARY_RES_SCALAR
 }
 
 public machine boundary_result_has_structural_home(
-    res: TargetBoundaryResultSummary
+    outcome: TargetBoundaryResultSummary
 ) -> bool8 {
-    res.kind == BOUNDARY_RES_STRUCTURAL || res.kind == BOUNDARY_RES_SCALAR_REF
+    outcome.kind == BOUNDARY_RES_STRUCTURAL || outcome.kind == BOUNDARY_RES_SCALAR_REF
 }
 
 public machine abi_shape_eq(
-    a: AbiValueShape,
-    b: AbiValueShape
+    left: AbiValueShape,
+    right: AbiValueShape
 ) -> bool8 {
-    a.class == b.class && a.byte_size == b.byte_size && a.alignment == b.alignment
+    left.class == right.class && left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
 machine is_direct_scalar_shape(
-    s: AbiValueShape
+    state: AbiValueShape
 ) -> bool8 {
-    let w: u32 = s.byte_size;
-    let is_int_ok: bool8 = s.class == VCLASS_INTEGER && ((w == 1u32 && s.alignment == 1u16) || (w == 2u32 && s.alignment == 2u16) || (w == 4u32
-        && s.alignment == 4u16) || (w == 8u32 && s.alignment == 8u16));
-    let is_flt_ok: bool8 = s.class == VCLASS_FLOAT && ((w == 4u32 && s.alignment == 4u16) || (w == 8u32 && s.alignment == 8u16));
+    let width: u32 = state.byte_size;
+    let is_int_ok: bool8 = state.class == VCLASS_INTEGER && ((width == 1u32 && state.alignment == 1u16) || (width == 2u32 && state.alignment == 2u16)
+        || (width == 4u32 && state.alignment == 4u16) || (width == 8u32 && state.alignment == 8u16));
+    let is_flt_ok: bool8 = state.class == VCLASS_FLOAT && ((width == 4u32 && state.alignment == 4u16) || (width == 8u32 && state.alignment == 8u16));
     is_int_ok || is_flt_ok
 }
 
 // Mirrors `direct_scalar_register` in `call_validation.rs`.
 public machine direct_scalar_register(
-    p: ValuePlacementDesc,
+    place: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
 ) -> bool8 {
-    transition !is_direct_scalar_shape(p.shape) || p.loc_len != 1u64 {
+    transition !is_direct_scalar_shape(place.shape) || place.loc_len != 1u64 {
         true -> false,
         false -> {
-            transition p.loc_start < locs.length {
+            transition place.loc_start < locs.length {
                 true -> {
-                    let loc: ValueLocationDesc = locs[p.loc_start];
-                    loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == p.shape.byte_size
+                    let loc: ValueLocationDesc = locs[place.loc_start];
+                    loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == place.shape.byte_size
                 },
                 false -> false
             }
@@ -179,20 +179,20 @@ public machine direct_scalar_register(
 
 // Mirrors `direct_scalar_placement` in `call_validation.rs`.
 public machine direct_scalar_placement(
-    p: ValuePlacementDesc,
+    place: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
 ) -> bool8 {
-    transition direct_scalar_register(p, locs) {
+    transition direct_scalar_register(place, locs) {
         true -> true,
         false -> {
-            transition !is_direct_scalar_shape(p.shape) || p.loc_len != 1u64 {
+            transition !is_direct_scalar_shape(place.shape) || place.loc_len != 1u64 {
                 true -> false,
                 false -> {
-                    transition p.loc_start < locs.length {
+                    transition place.loc_start < locs.length {
                         true -> {
-                            let loc: ValueLocationDesc = locs[p.loc_start];
+                            let loc: ValueLocationDesc = locs[place.loc_start];
                             let align32: u32 = loc.alignment as u32;
-                            transition loc.kind == VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == p.shape.byte_size && loc.alignment >= p.shape.alignment
+                            transition loc.kind == VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == place.shape.byte_size && loc.alignment >= place.shape.alignment
                                     && is_pow2_u16(loc.alignment) && align32 > 0u32 {
                                 true -> {
                                     (loc.stack_byte_offset % align32) == 0u32
@@ -210,29 +210,29 @@ public machine direct_scalar_placement(
 
 // Mirrors `direct_aggregate_registers` in `call_validation.rs` (zero-alloc 2-register check).
 public machine direct_aggregate_registers(
-    p: ValuePlacementDesc,
+    place: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
 ) -> bool8 {
-    transition p.shape.class == VCLASS_INTEGER && p.shape.byte_size == 0u32 && p.shape.alignment == 1u16 && p.loc_len == 0u64 {
+    transition place.shape.class == VCLASS_INTEGER && place.shape.byte_size == 0u32 && place.shape.alignment == 1u16 && place.loc_len == 0u64 {
         true -> true,
         false -> {
-            transition p.shape.class == VCLASS_VECTOR128 {
+            transition place.shape.class == VCLASS_VECTOR128 {
                 true -> {
-                    transition p.shape.byte_size == 16u32 && p.loc_len == 1u64 && p.loc_start < locs.length {
+                    transition place.shape.byte_size == 16u32 && place.loc_len == 1u64 && place.loc_start < locs.length {
                         true -> {
-                            let loc: ValueLocationDesc = locs[p.loc_start];
+                            let loc: ValueLocationDesc = locs[place.loc_start];
                             loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32
                         },
                         false -> false
                     }
                 },
                 false -> {
-                    transition p.shape.class != VCLASS_INTEGER || p.shape.byte_size == 0u32 || p.shape.byte_size > 16u32 || p.loc_len == 0u64
-                            || p.loc_len > 2u64 {
+                    transition place.shape.class != VCLASS_INTEGER || place.shape.byte_size == 0u32 || place.shape.byte_size > 16u32 || place.loc_len == 0u64
+                            || place.loc_len > 2u64 {
                         true -> false,
                         false -> {
-                            transition p.loc_start <= locs.length && p.loc_len <= locs.length - p.loc_start {
-                                true -> check_one_or_two(p, locs[p.loc_start..p.loc_start + p.loc_len]),
+                            transition place.loc_start <= locs.length && place.loc_len <= locs.length - place.loc_start {
+                                true -> check_one_or_two(place, locs[place.loc_start..place.loc_start + place.loc_len]),
                                 false -> false
                             }
                         }
@@ -243,13 +243,13 @@ public machine direct_aggregate_registers(
     }
 
     machine check_one_or_two(
-        p: ValuePlacementDesc,
+        place: ValuePlacementDesc,
         slice: @[ValueLocationDesc]
     ) -> bool8 {
         transition slice.length == 1u64 {
             true -> {
                 let l0: ValueLocationDesc = slice[0u64];
-                l0.kind == VLOC_REGISTER && l0.value_byte_offset == 0u32 && l0.byte_size > 0u32 && l0.byte_size <= 8u32 && l0.byte_size == p.shape.byte_size
+                l0.kind == VLOC_REGISTER && l0.value_byte_offset == 0u32 && l0.byte_size > 0u32 && l0.byte_size <= 8u32 && l0.byte_size == place.shape.byte_size
             },
             false -> {
                 transition slice.length == 2u64 {
@@ -263,7 +263,7 @@ public machine direct_aggregate_registers(
                                         let sum: u32 = l0.byte_size + l1.byte_size;
                                         l0.kind == VLOC_REGISTER && l0.value_byte_offset == 0u32 && l0.byte_size > 0u32 && l1.kind == VLOC_REGISTER
                                             && l1.register_id != l0.register_id && l1.value_byte_offset == l0.byte_size && l1.byte_size > 0u32
-                                            && sum == p.shape.byte_size
+                                            && sum == place.shape.byte_size
                                     },
                                     false -> false
                                 }
@@ -280,16 +280,16 @@ public machine direct_aggregate_registers(
 
 // Mirrors `indirect_aggregate_result` in `call_validation.rs`.
 public machine indirect_aggregate_result(
-    p: ValuePlacementDesc,
+    place: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
 ) -> bool8 {
-    transition p.shape.class != VCLASS_INTEGER || p.shape.byte_size == 0u32 || !is_pow2_u16(p.shape.alignment) || p.loc_len != 1u64 {
+    transition place.shape.class != VCLASS_INTEGER || place.shape.byte_size == 0u32 || !is_pow2_u16(place.shape.alignment) || place.loc_len != 1u64 {
         true -> false,
         false -> {
-            transition p.loc_start < locs.length {
+            transition place.loc_start < locs.length {
                 true -> {
-                    let loc: ValueLocationDesc = locs[p.loc_start];
-                    loc.kind == VLOC_INDIRECT_REG && !loc.has_copy_stack_offset && loc.byte_size == p.shape.byte_size && loc.alignment == p.shape.alignment
+                    let loc: ValueLocationDesc = locs[place.loc_start];
+                    loc.kind == VLOC_INDIRECT_REG && !loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size && loc.alignment == place.shape.alignment
                 },
                 false -> false
             }
@@ -299,22 +299,22 @@ public machine indirect_aggregate_result(
 
 // Mirrors `wide_scalar_argument_placement` in `call_validation.rs`.
 public machine wide_scalar_argument_placement(
-    p: ValuePlacementDesc,
+    place: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
 ) -> bool8 {
-    let w: u32 = p.shape.byte_size;
-    transition w <= 8u32 || (w % 8u32) != 0u32 || p.shape.class != VCLASS_INTEGER || p.shape.alignment != 8u16 || p.loc_len == 0u64 {
+    let word: u32 = place.shape.byte_size;
+    transition word <= 8u32 || (word % 8u32) != 0u32 || place.shape.class != VCLASS_INTEGER || place.shape.alignment != 8u16 || place.loc_len == 0u64 {
         true -> false,
         false -> {
-            transition p.loc_start > locs.length || p.loc_len > locs.length - p.loc_start {
+            transition place.loc_start > locs.length || place.loc_len > locs.length - place.loc_start {
                 true -> false,
                 false -> {
-                    let slice: @[ValueLocationDesc] = locs[p.loc_start..p.loc_start + p.loc_len];
+                    let slice: @[ValueLocationDesc] = locs[place.loc_start..place.loc_start + place.loc_len];
                     transition slice.length == 1u64 && (slice[0u64].kind == VLOC_INDIRECT_REG || slice[0u64].kind == VLOC_INDIRECT_STACK) {
                         true -> {
-                            slice[0u64].byte_size == w && slice[0u64].alignment == 8u16
+                            slice[0u64].byte_size == word && slice[0u64].alignment == 8u16
                         },
-                        false -> scan_wide(slice, w, 0u64, 0u32)
+                        false -> scan_wide(slice, word, 0u64, 0u32)
                     }
                 }
             }
@@ -324,19 +324,19 @@ public machine wide_scalar_argument_placement(
     machine scan_wide(
         slice: @[ValueLocationDesc],
         width: u32,
-        i: u64,
+        index: u64,
         offset: u32
     ) -> bool8
-        requires i <= slice.length
-        terminates by slice.length - i {
-        transition i < slice.length {
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
             true -> {
-                let loc: ValueLocationDesc = slice[i];
+                let loc: ValueLocationDesc = slice[index];
                 transition loc.kind == VLOC_REGISTER {
                     true -> {
                         transition loc.value_byte_offset != offset || loc.byte_size == 0u32 || loc.byte_size > 8u32 || loc.byte_size > 4294967295u32 - offset {
                             true -> false,
-                            false -> scan_wide(slice, width, i + 1u64, offset + loc.byte_size)
+                            false -> scan_wide(slice, width, index + 1u64, offset + loc.byte_size)
                         }
                     },
                     false -> {
@@ -348,7 +348,7 @@ public machine wide_scalar_argument_placement(
                                     && loc.byte_size <= 4294967295u32 - offset;
                                 transition !stack_ok {
                                     true -> false,
-                                    false -> scan_wide(slice, width, i + 1u64, offset + loc.byte_size)
+                                    false -> scan_wide(slice, width, index + 1u64, offset + loc.byte_size)
                                 }
                             },
                             false -> false
@@ -365,26 +365,24 @@ public machine wide_scalar_argument_placement(
 
 // Mirrors `wide_scalar_result_placement` in `call_validation.rs`.
 public machine wide_scalar_result_placement(
-    p: ValuePlacementDesc,
+    place: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
 ) -> bool8 {
-    let w: u32 = p.shape.byte_size;
-    w > 8u32 && (w % 8u32) == 0u32 && p.shape.class == VCLASS_INTEGER && p.shape.alignment == 8u16 && (direct_aggregate_registers(p, locs) || indirect_aggregate_result(
-        p,
-        locs
-    ))
+    let width: u32 = place.shape.byte_size;
+    width > 8u32 && (width % 8u32) == 0u32 && place.shape.class == VCLASS_INTEGER && place.shape.alignment == 8u16 && (direct_aggregate_registers(place, locs)
+        || indirect_aggregate_result(place, locs))
 }
 
 machine receipt_lt(
-    a: CompletionReceiptSummary,
-    b: CompletionReceiptSummary
+    left: CompletionReceiptSummary,
+    right: CompletionReceiptSummary
 ) -> bool8 {
-    match a.claim_id != b.claim_id {
-        true -> a.claim_id < b.claim_id,
+    match left.claim_id != right.claim_id {
+        true -> left.claim_id < right.claim_id,
         false ->
-            match a.argument_index != b.argument_index {
-                true -> a.argument_index < b.argument_index,
-                false -> a.path_digest < b.path_digest
+            match left.argument_index != right.argument_index {
+                true -> left.argument_index < right.argument_index,
+                false -> left.path_digest < right.path_digest
             }
     }
 }
@@ -432,15 +430,15 @@ public machine validate_call_completion(
 
     machine all_unique_u64(
         ids: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= ids.length
-        terminates by ids.length - i {
-        transition i < ids.length {
+        requires index <= ids.length
+        terminates by ids.length - index {
+        transition index < ids.length {
             true -> {
-                transition has_dup(ids, ids[i], i + 1u64) {
+                transition has_dup(ids, ids[index], index + 1u64) {
                     true -> false,
-                    false -> all_unique_u64(ids, i + 1u64)
+                    false -> all_unique_u64(ids, index + 1u64)
                 }
             },
             false -> true
@@ -450,15 +448,15 @@ public machine validate_call_completion(
     machine has_dup(
         ids: @[u64],
         target: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= ids.length
-        terminates by ids.length - j {
-        transition j < ids.length {
+        requires inner_index <= ids.length
+        terminates by ids.length - inner_index {
+        transition inner_index < ids.length {
             true -> {
-                transition ids[j] == target {
+                transition ids[inner_index] == target {
                     true -> true,
-                    false -> has_dup(ids, target, j + 1u64)
+                    false -> has_dup(ids, target, inner_index + 1u64)
                 }
             },
             false -> false
@@ -469,23 +467,23 @@ public machine validate_call_completion(
         structural_count: u64,
         receipts: @[CompletionReceiptSummary],
         transfers: @[ClaimTransferSummary],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= receipts.length && receipts.length == transfers.length
-        terminates by receipts.length - i {
-        transition i < receipts.length {
+        requires index <= receipts.length && receipts.length == transfers.length
+        terminates by receipts.length - index {
+        transition index < receipts.length {
             true -> {
-                let r: CompletionReceiptSummary = receipts[i];
-                let t: ClaimTransferSummary = transfers[i];
-                let matches_transfer: bool8 = r.claim_id == t.claim_id && r.argument_index == t.argument_index && r.path_digest == t.path_digest;
-                let order_ok: bool8 = match i > 0u64 {
-                    true -> receipt_lt(receipts[i - 1u64], r),
+                let range_value: CompletionReceiptSummary = receipts[index];
+                let target: ClaimTransferSummary = transfers[index];
+                let matches_transfer: bool8 = range_value.claim_id == target.claim_id && range_value.argument_index == target.argument_index && range_value.path_digest == target.path_digest;
+                let order_ok: bool8 = match index > 0u64 {
+                    true -> receipt_lt(receipts[index - 1u64], range_value),
                     false -> true
                 };
-                let arg_ok: bool8 = (r.argument_index as u64) < structural_count;
+                let arg_ok: bool8 = (range_value.argument_index as u64) < structural_count;
                 transition !matches_transfer || !order_ok || !arg_ok {
                     true -> SOURCE_ERR_COMPLETION_EVIDENCE,
-                    false -> check_receipts(structural_count, receipts, transfers, i + 1u64)
+                    false -> check_receipts(structural_count, receipts, transfers, index + 1u64)
                 }
             },
             false -> SOURCE_OK

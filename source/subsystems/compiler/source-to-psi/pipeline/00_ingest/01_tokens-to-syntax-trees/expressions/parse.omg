@@ -238,26 +238,26 @@ machine fast_operand(
     table: @mutable |values|::ExpressionTable,
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
-    pos: u64,
+    position: u64,
     depth: u64,
     remaining: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
     terminates by remaining {
     transition remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
-            let in_bounds: bool8 = pos < limit;
+            let in_bounds: bool8 = position < limit;
             let tok_start_u32: u32 = match in_bounds {
-                true -> stream.starts[pos],
+                true -> stream.starts[position],
                 false -> stream.source_len
             };
             let tok_end_u32: u32 = match in_bounds {
-                true -> stream.starts[pos + 1u64],
+                true -> stream.starts[position + 1u64],
                 false -> stream.source_len
             };
             let code: u8 = match in_bounds {
-                true -> stream.kinds[pos],
+                true -> stream.kinds[position],
                 false -> |tokens|::TAG_INVALID
             };
             transition code == |tokens|::KIND_IDENTIFIER {
@@ -266,7 +266,7 @@ machine fast_operand(
                 // (`move`/`block`/`blocks`/`suspend`/`suspends`) or start `::`/`<`/`{`/pattern,
                 // emit `ExpressionNode::Name` inline without loading `source[start_offset]` or calling `m57`.
                 true -> {
-                    let id_next_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let id_next_pos: u64 = |st|::fast_next_pos(stream, position, limit);
                     let id_next_code: u8 = match id_next_pos < limit {
                         true -> stream.kinds[id_next_pos],
                         false -> |tokens|::TAG_INVALID
@@ -361,7 +361,7 @@ machine fast_operand(
                                 }
                             };
                             let id_status: u8 = match maybe_unary_word {
-                                true -> |fop|::fast_unary_word_leaf(source, stream, limit, stack, pos, depth),
+                                true -> |fop|::fast_unary_word_leaf(source, stream, limit, stack, position, depth),
                                 false ->
                                     |fop|::fast_plain_identifier_leaf(
                                         stream,
@@ -370,7 +370,7 @@ machine fast_operand(
                                         generation,
                                         table,
                                         stack,
-                                        pos,
+                                        position,
                                         tok_start_u32,
                                         tok_end_u32,
                                         depth
@@ -412,7 +412,7 @@ machine fast_operand(
                                 id_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_INCOMPLETE,
                                 _ -> {
                                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    cursor.pos = (pos) as u32;
+                                    cursor.pos = (position) as u32;
                                     stack.handoff = |prim|::begin_primary(source, stream, cursor, generation, table, stack, depth);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
@@ -430,8 +430,8 @@ machine fast_operand(
                     transition {
                         // Fast path 2: contiguous file-qualified paths (`|alias|::item`, `|alias|::Foo::Bar`, and constructors).
                         // Inline the common plain `|alias|::item` leaf emit directly when `tail_code` is in `PLAIN_IDENT_NEXT_OK`.
-                        code == |input|::PUNCT_PIPE && pos + 4u64 < limit && stream.kinds[pos + 1u64] == |tokens|::KIND_IDENTIFIER && stream.kinds[pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[pos + 3u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(stream.kinds[pos + 4u64]) -> {
-                            let after_item: u64 = |st|::fast_next_pos(stream, pos + 4u64, limit);
+                        code == |input|::PUNCT_PIPE && position + 4u64 < limit && stream.kinds[position + 1u64] == |tokens|::KIND_IDENTIFIER && stream.kinds[position + 2u64] == |input|::PUNCT_PIPE && stream.kinds[position + 3u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(stream.kinds[position + 4u64]) -> {
+                            let after_item: u64 = |st|::fast_next_pos(stream, position + 4u64, limit);
                             let tail_code: u8 = match after_item < limit {
                                 true -> stream.kinds[after_item],
                                 false -> |tokens|::TAG_INVALID
@@ -445,9 +445,9 @@ machine fast_operand(
                                             && expr_slot < table.nodes.length && expr_slot < table.spans.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
-                                            let alias_start: u32 = stream.starts[pos + 1u64];
-                                            let alias_end: u32 = stream.starts[pos + 2u64];
-                                            let item_end: u32 = stream.starts[pos + 5u64];
+                                            let alias_start: u32 = stream.starts[position + 1u64];
+                                            let alias_end: u32 = stream.starts[position + 2u64];
+                                            let item_end: u32 = stream.starts[position + 5u64];
                                             table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                                                 offset: tok_start_u32 as u64,
                                                 alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
@@ -502,7 +502,7 @@ machine fast_operand(
                                         generation,
                                         table,
                                         stack,
-                                        pos,
+                                        position,
                                         tok_start_u32,
                                         depth
                                     );
@@ -541,7 +541,7 @@ machine fast_operand(
                                         q_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_INCOMPLETE,
                                         _ -> {
                                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                                            cursor.pos = (pos) as u32;
+                                            cursor.pos = (position) as u32;
                                             stack.handoff = |prim|::begin_primary(source, stream, cursor, generation, table, stack, depth);
                                             fast_dispatch_step(
                                                 source,
@@ -571,7 +571,7 @@ machine fast_operand(
                                 table,
                                 stack,
                                 code,
-                                pos,
+                                position,
                                 tok_start_u32,
                                 tok_end_u32
                             );
@@ -623,7 +623,7 @@ machine fast_operand(
                                         types,
                                         stack,
                                         handle,
-                                        |st|::fast_next_pos(stream, pos, limit),
+                                        |st|::fast_next_pos(stream, position, limit),
                                         depth,
                                         remaining - 1u64
                                     )
@@ -632,7 +632,17 @@ machine fast_operand(
                         },
                         // Fast path 5: unary prefix punctuation (`@`, `!`, `~`, `$`, `-`).
                         code == |st|::FAST_AT -> {
-                            let at_status: u8 = |fop|::fast_at_operand_leaf(source, stream, limit, source_id, stack, pos, tok_start_u32, tok_end_u32, depth);
+                            let at_status: u8 = |fop|::fast_at_operand_leaf(
+                                source,
+                                stream,
+                                limit,
+                                source_id,
+                                stack,
+                                position,
+                                tok_start_u32,
+                                tok_end_u32,
+                                depth
+                            );
                             transition {
                                 at_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < stack.frames.length ->
                                     fast_operand(
@@ -653,7 +663,7 @@ machine fast_operand(
                                 at_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_INCOMPLETE,
                                 _ -> {
                                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    cursor.pos = (pos) as u32;
+                                    cursor.pos = (position) as u32;
                                     stack.handoff = |prim|::begin_primary(source, stream, cursor, generation, table, stack, depth);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
@@ -685,7 +695,7 @@ machine fast_operand(
                                         table,
                                         types,
                                         stack,
-                                        |st|::fast_next_pos(stream, pos, limit),
+                                        |st|::fast_next_pos(stream, position, limit),
                                         depth + 1u64,
                                         remaining - 1u64
                                     )
@@ -708,7 +718,7 @@ machine fast_operand(
                                         table,
                                         types,
                                         stack,
-                                        |st|::fast_next_pos(stream, pos, limit),
+                                        |st|::fast_next_pos(stream, position, limit),
                                         depth + 1u64,
                                         remaining - 1u64
                                     )
@@ -718,7 +728,7 @@ machine fast_operand(
                         // Fast path 7: string literal.
                         code == |tokens|::KIND_STRING_LITERAL -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = (pos) as u32;
+                            cursor.pos = (position) as u32;
                             transition |input|::take_string_bytes(stream, cursor) {
                                 |input|::StringResult::Refused { .. } -> |st|::FAST_INCOMPLETE,
                                 |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
@@ -762,7 +772,7 @@ machine fast_operand(
                         },
                         // Fast path 8: `match` and `[...]` heads.
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH -> {
-                            let first_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+                            let first_pos: u64 = |st|::fast_next_pos(stream, position, limit);
                             let first_code: u8 = match first_pos < limit {
                                 true -> stream.kinds[first_pos],
                                 false -> |tokens|::TAG_INVALID
@@ -771,7 +781,7 @@ machine fast_operand(
                                     && depth < stack.frames.length {
                                 true -> {
                                     stack.match_frames[depth] = |arms|::Frame {
-                                        match_start_token: pos,
+                                        match_start_token: position,
                                         arm_base: table.pending_arms,
                                         phase: |arms|::Phase::Subject,
                                         ..
@@ -795,7 +805,7 @@ machine fast_operand(
                                 },
                                 false -> {
                                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    cursor.pos = (pos) as u32;
+                                    cursor.pos = (position) as u32;
                                     stack.handoff = |mexpr|::begin_match(source, stream, generation, table, stack, depth, cursor);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
@@ -803,13 +813,13 @@ machine fast_operand(
                         },
                         code == |input|::PUNCT_LEFT_BRACKET -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = (pos) as u32;
+                            cursor.pos = (position) as u32;
                             stack.handoff = |st|::begin_array(stream, generation, table, stack, depth, cursor);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         },
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = (pos) as u32;
+                            cursor.pos = (position) as u32;
                             stack.handoff = |prim|::begin_primary(source, stream, cursor, generation, table, stack, depth);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -822,11 +832,11 @@ machine fast_operand(
 
 machine fast_has_generic_arguments(
     stream: @|tokens|::CompactTokenStream,
-    pos: u64,
+    position: u64,
     limit: u64
 ) -> bool8
-    requires pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let after_cc: u64 = |st|::fast_next_pos(stream, pos, limit);
+    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let after_cc: u64 = |st|::fast_next_pos(stream, position, limit);
     after_cc < limit && stream.kinds[after_cc] == |st|::FAST_LESS
 }
 
@@ -841,17 +851,17 @@ machine fast_value(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
     handle: |rel|::PageHandle,
-    pos: u64,
+    position: u64,
     depth: u64,
     remaining: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
     terminates by remaining {
     transition remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
-            let code: u8 = match pos < limit {
-                true -> stream.kinds[pos],
+            let code: u8 = match position < limit {
+                true -> stream.kinds[position],
                 false -> |tokens|::TAG_INVALID
             };
             transition {
@@ -864,12 +874,12 @@ machine fast_value(
                         },
                         false -> {}
                     };
-                    let member_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let member_pos: u64 = |st|::fast_next_pos(stream, position, limit);
                     let member_code: u8 = match member_pos < limit {
                         true -> stream.kinds[member_pos],
                         false -> |tokens|::TAG_INVALID
                     };
-                    transition member_pos < limit && member_code == |tokens|::KIND_IDENTIFIER && pos < limit {
+                    transition member_pos < limit && member_code == |tokens|::KIND_IDENTIFIER && position < limit {
                         true -> {
                             let after_member: u64 = |st|::fast_next_pos(stream, member_pos, limit);
                             let after_code: u8 = match after_member < limit {
@@ -884,7 +894,7 @@ machine fast_value(
                                             && member_slot < 4294967295u32 {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
-                                            let dot_start: u32 = stream.starts[pos];
+                                            let dot_start: u32 = stream.starts[position];
                                             let m_start: u32 = stream.starts[member_pos];
                                             let m_end: u32 = stream.starts[member_pos + 1u64];
                                             let member_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
@@ -940,7 +950,7 @@ machine fast_value(
                                     }
                                 },
                                 false -> {
-                                    let m_status: u8 = |fop|::fast_member_leaf(source, stream, limit, source_id, table, stack, handle, pos);
+                                    let m_status: u8 = |fop|::fast_member_leaf(source, stream, limit, source_id, table, stack, handle, position);
                                     transition {
                                         m_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                             fast_value(
@@ -966,7 +976,7 @@ machine fast_value(
                             }
                         },
                         false -> {
-                            let m_status: u8 = |fop|::fast_member_leaf(source, stream, limit, source_id, table, stack, handle, pos);
+                            let m_status: u8 = |fop|::fast_member_leaf(source, stream, limit, source_id, table, stack, handle, position);
                             transition {
                                 m_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                     fast_value(
@@ -994,7 +1004,7 @@ machine fast_value(
                 // Fast path B: call arguments `callee(...)`.
                 code == |input|::PUNCT_LEFT_PAREN -> {
                     let arg_base: u64 = stack.lists.pending_count;
-                    let first_arg: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let first_arg: u64 = |st|::fast_next_pos(stream, position, limit);
                     let first_code: u8 = match first_arg < limit {
                         true -> stream.kinds[first_arg],
                         false -> |tokens|::TAG_INVALID
@@ -1092,22 +1102,22 @@ machine fast_value(
                         },
                         false -> {}
                     };
-                    let after_open: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let after_open: u64 = |st|::fast_next_pos(stream, position, limit);
                     let after_code: u8 = match after_open < limit {
                         true -> stream.kinds[after_open],
                         false -> |tokens|::TAG_INVALID
                     };
                     transition after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL {
                         true -> {
-                            transition depth < stack.frames.length && pos < limit {
+                            transition depth < stack.frames.length && position < limit {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
                                     stack.frames[depth] = |st|::Frame::IndexStart {
                                         site: |st|::IndexSite {
                                             collection: handle,
                                             source_id: source_id,
-                                            span_start: stream.starts[pos],
-                                            span_end: stream.starts[pos + 1u64]
+                                            span_start: stream.starts[position],
+                                            span_end: stream.starts[position + 1u64]
                                         }
                                     };
                                     fast_operand(
@@ -1129,7 +1139,7 @@ machine fast_value(
                         },
                         false -> {
                             mutable open_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            open_cursor.pos = (pos) as u32;
+                            open_cursor.pos = (position) as u32;
                             stack.handoff = |suf|::begin_index(stream, table, stack, depth, handle, open_cursor);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -1143,7 +1153,7 @@ machine fast_value(
                         },
                         false -> {}
                     };
-                    let c_status: u8 = |fop|::fast_cast_leaf(source, stream, limit, source_id, table, types, stack, handle, pos, depth);
+                    let c_status: u8 = |fop|::fast_cast_leaf(source, stream, limit, source_id, table, types, stack, handle, position, depth);
                     transition {
                         c_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                             fast_value(
@@ -1169,19 +1179,19 @@ machine fast_value(
                     match depth == stack.base {
                         true -> {
                             stack.fast_handle = handle;
-                            stack.fast_pos = pos;
+                            stack.fast_pos = position;
                             |st|::FAST_PARSED
                         },
                         false -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            rest_cursor.pos = (pos) as u32;
+                            rest_cursor.pos = (position) as u32;
                             stack.handoff = |prim|::begin_named_pattern(source, stream, rest_cursor, table, types, stack, depth, handle);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     },
-                code == |input|::PUNCT_COLON_COLON && pos < limit && fast_has_generic_arguments(stream, pos, limit) -> {
+                code == |input|::PUNCT_COLON_COLON && position < limit && fast_has_generic_arguments(stream, position, limit) -> {
                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                    rest_cursor.pos = (pos) as u32;
+                    rest_cursor.pos = (position) as u32;
                     let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
                         source,
                         stream,
@@ -1222,32 +1232,32 @@ machine fast_value(
                     let next_prec: u8 = |operators|::INFIX_PRECEDENCE_BY_CODE[code as u64];
                     transition {
                         // Hot exit: at base depth with an expression delimiter and no infix operator.
-                        depth == stack.base && next_prec == 0u8 && (pos >= limit || |operators|::DELIMITER_BY_CODE[code as u64] != 0u8) -> {
+                        depth == stack.base && next_prec == 0u8 && (position >= limit || |operators|::DELIMITER_BY_CODE[code as u64] != 0u8) -> {
                             stack.fast_handle = handle;
-                            stack.fast_pos = pos;
+                            stack.fast_pos = position;
                             |st|::FAST_PARSED
                         },
                         // Hot shift at base depth for infix operators (including single `>`, excluding touching `>>`).
-                        depth == stack.base && next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || pos + 1u64 >= limit || stream.kinds[pos + 1u64] != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
+                        depth == stack.base && next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || position + 1u64 >= limit || stream.kinds[position + 1u64] != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
                             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
                             transition next_infix.policy != |domain|::ARITH_EXACT && constant_position {
                                 true -> {
-                                    let op_start: u32 = stream.starts[pos];
-                                    let op_end: u32 = stream.starts[pos + 1u64];
+                                    let op_start: u32 = stream.starts[position];
+                                    let op_end: u32 = stream.starts[position + 1u64];
                                     stack.fast_error = |st|::ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
-                                    stack.fast_pos = pos;
+                                    stack.fast_pos = position;
                                     |st|::FAST_REFUSED
                                 },
                                 false -> {
-                                    transition depth < stack.frames.length && pos < limit {
+                                    transition depth < stack.frames.length && position < limit {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             stack.frames[depth] = |st|::Frame::Binary {
                                                 left: handle,
                                                 infix: next_infix,
                                                 source_id: source_id,
-                                                span_start: stream.starts[pos],
-                                                span_end: stream.starts[pos + 1u64]
+                                                span_start: stream.starts[position],
+                                                span_end: stream.starts[position + 1u64]
                                             };
                                             fast_operand(
                                                 source,
@@ -1259,7 +1269,7 @@ machine fast_value(
                                                 table,
                                                 types,
                                                 stack,
-                                                |st|::fast_next_pos(stream, pos, limit),
+                                                |st|::fast_next_pos(stream, position, limit),
                                                 depth + 1u64,
                                                 remaining - 1u64
                                             )
@@ -1281,7 +1291,7 @@ machine fast_value(
                                 handle,
                                 code,
                                 next_prec,
-                                pos,
+                                position,
                                 depth
                             );
                             transition {
@@ -1383,7 +1393,7 @@ machine fast_value(
                                 },
                                 _ -> {
                                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    rest_cursor.pos = (pos) as u32;
+                                    rest_cursor.pos = (position) as u32;
                                     stack.handoff = |suf|::chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
@@ -1391,7 +1401,7 @@ machine fast_value(
                         },
                         _ -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            rest_cursor.pos = (pos) as u32;
+                            rest_cursor.pos = (position) as u32;
                             stack.handoff = |suf|::chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }

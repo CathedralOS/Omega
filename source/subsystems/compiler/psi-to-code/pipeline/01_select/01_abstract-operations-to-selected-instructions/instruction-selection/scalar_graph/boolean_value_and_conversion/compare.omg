@@ -6,7 +6,7 @@ use boolean_value_and_conversion.omg as boolean;
 // Like boolean_value.rs, keep both carriers until we select the value
 // sequence. All temporary values die at the end of this comparison.
 public machine select_comparison(
-    op: @|ir|::AbstractOperationEntry,
+    operation: @|ir|::AbstractOperationEntry,
     first_temp: u64,
     program: @mutable |selected|::SelectedInstructionProgram,
     si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -24,20 +24,20 @@ public machine select_comparison(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    let pair: |ir|::ScalarComparison = op.comparison;
+    let pair: |ir|::ScalarComparison = operation.comparison;
     let pred: u64 = pair.predicate as u64;
     let left_signed: bool8 = |ir|::signed_integer(pair.left_type);
     let right_signed: bool8 = |ir|::signed_integer(pair.right_type);
-    let result: u64 = op.result_value_id;
+    let result: u64 = operation.result_value_id;
     transition {
-        !|ir|::valid_comparison(pair, op.result_scalar_type, op.has_immediate) -> |selected|::SELECT_REFUSAL_INVALID_COMPARE,
-        op.has_immediate -> {
+        !|ir|::valid_comparison(pair, operation.result_scalar_type, operation.has_immediate) -> |selected|::SELECT_REFUSAL_INVALID_COMPARE,
+        operation.has_immediate -> {
             let plan: |boolean|::ImmediateComparePlan = |boolean|::plan_immediate_compare(
                 pred,
                 |ir|::is_integer(pair.left_type),
                 left_signed,
                 true,
-                op.immediate_magnitude,
+                operation.immediate_magnitude,
                 true,
                 true
             );
@@ -56,7 +56,7 @@ public machine select_comparison(
                 si_arg_param_bits,
                 opcode,
                 result,
-                op.left_value_id,
+                operation.left_value_id,
                 0,
                 plan.effective_imm,
                 plan.materialize_kind
@@ -73,7 +73,7 @@ public machine select_comparison(
                 si_trapping,
                 si_arg_vregs,
                 si_arg_param_bits,
-                op.left_value_id,
+                operation.left_value_id,
                 pair.left_type,
                 @mutable next
             );
@@ -86,7 +86,7 @@ public machine select_comparison(
                 si_trapping,
                 si_arg_vregs,
                 si_arg_param_bits,
-                op.right_value_id,
+                operation.right_value_id,
                 pair.right_type,
                 @mutable next
             );

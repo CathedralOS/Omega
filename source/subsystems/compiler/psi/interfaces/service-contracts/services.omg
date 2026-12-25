@@ -25,18 +25,18 @@ public const NOT_FOUND: u64 = 18446744073709551615u64;
 machine find_service_step(
     services: @[ServiceDeclaration],
     service_index: u64,
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> u64
-    requires service_index <= len
-    requires len <= services.length
-    terminates by len - service_index {
-    transition service_index == len {
+    requires service_index <= byte_length
+    requires byte_length <= services.length
+    terminates by byte_length - service_index {
+    transition service_index == byte_length {
         true -> NOT_FOUND,
         false -> {
             transition services[service_index].id == id {
                 true -> service_index,
-                false -> find_service_step(services, service_index + 1u64, len, id)
+                false -> find_service_step(services, service_index + 1u64, byte_length, id)
             }
         }
     }
@@ -44,16 +44,16 @@ machine find_service_step(
 
 public machine find_service(
     services: @[ServiceDeclaration],
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> u64
-    requires len <= services.length {
-    let first: u64 = find_service_step(services, 0u64, len, id);
-    transition first < len {
+    requires byte_length <= services.length {
+    let first: u64 = find_service_step(services, 0u64, byte_length, id);
+    transition first < byte_length {
         false -> NOT_FOUND,
         true -> {
-            let second: u64 = find_service_step(services, first + 1u64, len, id);
-            transition second < len {
+            let second: u64 = find_service_step(services, first + 1u64, byte_length, id);
+            transition second < byte_length {
                 true -> NOT_FOUND,
                 false -> first
             }
@@ -63,16 +63,16 @@ public machine find_service(
 
 public machine service_has_unique_declaration(
     services: @[ServiceDeclaration],
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> bool8
-    requires len <= services.length {
-    let first: u64 = find_service_step(services, 0u64, len, id);
-    transition first < len {
+    requires byte_length <= services.length {
+    let first: u64 = find_service_step(services, 0u64, byte_length, id);
+    transition first < byte_length {
         false -> false,
         true -> {
-            let second: u64 = find_service_step(services, first + 1u64, len, id);
-            !(second < len)
+            let second: u64 = find_service_step(services, first + 1u64, byte_length, id);
+            !(second < byte_length)
         }
     }
 }

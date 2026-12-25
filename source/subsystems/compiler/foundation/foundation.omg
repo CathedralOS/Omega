@@ -157,15 +157,15 @@ public machine fe_hash_span_key(
 
 // 5. measurements/compile_timings.omg
 public machine fe_timings_init_disabled(
-    t: @mutable |ct|::CompileTimings
+    table: @mutable |ct|::CompileTimings
 ) {
-    |ct|::timings_init_disabled(t);
+    |ct|::timings_init_disabled(table);
 }
 
 public machine fe_timings_is_enabled(
-    t: @|ct|::CompileTimings
+    target: @|ct|::CompileTimings
 ) -> bool8 {
-    |ct|::timings_is_enabled(t)
+    |ct|::timings_is_enabled(target)
 }
 
 // 6. measurements/counters.omg
@@ -175,16 +175,16 @@ public machine fe_work_counters_zero(
 }
 
 public machine fe_record_kernel_verification(
-    c: @mutable |cnt|::CompileWorkCounters
+    count: @mutable |cnt|::CompileWorkCounters
 ) {
-    |cnt|::record_kernel_verification(c);
+    |cnt|::record_kernel_verification(count);
 }
 
 // 7. numerics/core_integer_operators.omg
 public machine fe_scalar_bin_is_valid(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    |cio|::scalar_bin_is_valid(op)
+    |cio|::scalar_bin_is_valid(operation)
 }
 
 // 8. numerics/float_facts.omg
@@ -196,19 +196,19 @@ public machine fe_float_facts_from_bits(
 
 // 9. numerics/scalar_predicates.omg
 public machine fe_pred_op_compare_i64(
-    op: u8,
+    operation: u8,
     left: i64,
     right: i64
 ) -> |sp|::EvalScalarResult {
-    |sp|::pred_op_compare_i64(op, left, right)
+    |sp|::pred_op_compare_i64(operation, left, right)
 }
 
 // 10. semantic-records/proofs/clause_identity.omg
 public machine fe_clause_carrier_eq(
-    a: |clid|::ClauseCarrier,
-    b: |clid|::ClauseCarrier
+    left: |clid|::ClauseCarrier,
+    right: |clid|::ClauseCarrier
 ) -> bool8 {
-    |clid|::clause_carrier_eq(a, b)
+    |clid|::clause_carrier_eq(left, right)
 }
 
 // 11. semantic-records/proofs/proof_terms_ops.omg
@@ -347,10 +347,10 @@ public machine fe_float_proj_from_source_identity(
 
 // 26. numerics/float_semantics.omg
 public machine fe_float_format_eq(
-    a: |fsem|::FloatFormat,
-    b: |fsem|::FloatFormat
+    left: |fsem|::FloatFormat,
+    right: |fsem|::FloatFormat
 ) -> bool8 {
-    |fsem|::float_format_eq(a, b)
+    |fsem|::float_format_eq(left, right)
 }
 
 // 27. numerics/integer_bounds.omg
@@ -378,10 +378,10 @@ public machine fe_psi_selections_is_empty(
 
 // 29. semantic-records/proofs/float_meaning_clauses.omg
 public machine fe_fm_value_eq(
-    a: @|fmc|::FloatMeaningValue,
-    b: @|fmc|::FloatMeaningValue
+    left: @|fmc|::FloatMeaningValue,
+    right: @|fmc|::FloatMeaningValue
 ) -> bool8 {
-    |fmc|::fm_value_eq(a, b)
+    |fmc|::fm_value_eq(left, right)
 }
 
 // 30. semantic-records/proofs/proof_terms.omg
@@ -399,10 +399,10 @@ public machine fe_validate_proof_term_node(
 
 // 31. semantic-records/proofs/propositions.omg
 public machine fe_prop_scalar_type_eq(
-    a: |sc|::ScalarTypeDesc,
-    b: |sc|::ScalarTypeDesc
+    left: |sc|::ScalarTypeDesc,
+    right: |sc|::ScalarTypeDesc
 ) -> bool8 {
-    |props|::scalar_type_eq(a, b)
+    |props|::scalar_type_eq(left, right)
 }
 
 // 32. semantic-records/scalars/expression_ops.omg
@@ -448,12 +448,12 @@ public machine fe_default_host_workers(
 
 public machine fe_event_table_add_slice(
     rows: @mutable [|wbud|::EventCountRow],
-    len: @mutable u64,
+    length: @mutable u64,
     machine_id: u64,
     event_tag: u64,
     delta: u64
 ) -> bool8 {
-    |wbud|::event_table_add_slice(rows, len, machine_id, event_tag, delta)
+    |wbud|::event_table_add_slice(rows, length, machine_id, event_tag, delta)
 }
 
 public machine fe_event_table_merge_slices(
@@ -506,10 +506,10 @@ public machine fe_foundation_wiring_clamp_budget_workers(
 
 // 38. declaration-identity/symbol.omg
 public machine fe_symbol_handle_is_valid(
-    h: |sym|::SymbolHandle
+    handle: |sym|::SymbolHandle
 ) -> bool8
     reaches none {
-    |sym|::symbol_handle_is_valid(h)
+    |sym|::symbol_handle_is_valid(handle)
 }
 
 // 39. declaration-scope/declaration_scope.omg (+ source-provenance/source_provenance.omg)
@@ -620,11 +620,11 @@ public machine fe_selection_protocol_name(
 
 // 42. language-core/core_vocabulary.omg
 public machine fe_core_vocabulary_eq(
-    a: |cvocab|::CoreVocabulary,
-    b: |cvocab|::CoreVocabulary
+    left: |cvocab|::CoreVocabulary,
+    right: |cvocab|::CoreVocabulary
 ) -> bool8
     reaches none {
-    |cvocab|::core_vocabulary_eq(a, b)
+    |cvocab|::core_vocabulary_eq(left, right)
 }
 
 // 43. language-core/intrinsics/builtin_function.omg
@@ -716,9 +716,9 @@ public machine fe_authority_class_is_valid(
 // 55. semantic-records/source/boundary.omg
 public machine fe_callback_fingerprint_1(
     domain: @[u8],
-    p0: @[u8]
+    first_param: @[u8]
 ) -> u64 {
-    |sbnd|::callback_fingerprint_1(domain, p0)
+    |sbnd|::callback_fingerprint_1(domain, first_param)
 }
 
 // 56. semantic-records/source/dependency_reach.omg
@@ -854,16 +854,16 @@ public machine fe_bit_width_mask_u64(
 }
 
 public machine fe_i64_to_raw_u64(
-    v: i64
+    value: i64
 ) -> u64 {
-    |sbr|::i64_to_raw_u64(v)
+    |sbr|::i64_to_raw_u64(value)
 }
 
 // 68. semantic-records/scalars/integer_types.omg
 public machine fe_int_val_u(
-    v: u64
+    value: u64
 ) -> |sity|::IntegerVal {
-    |sity|::int_val_u(v)
+    |sity|::int_val_u(value)
 }
 
 public machine fe_int_type_supported_address(
@@ -873,9 +873,9 @@ public machine fe_int_type_supported_address(
 
 // 69. Unbounded core/infra slice, into, csr, and scratch entrypoints
 public machine fe_normalize_relative_path_separators_slice(
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) {
-    |ci|::normalize_relative_path_separators_slice(buf);
+    |ci|::normalize_relative_path_separators_slice(buffer);
 }
 
 public machine fe_is_tracked_cargo_env_prefix_slice(
@@ -996,7 +996,7 @@ public machine fe_aarch64_feature_set_from_slice(
 }
 
 public machine fe_timings_add_phase_slice(
-    t: @mutable |ct|::CompileTimings,
+    table: @mutable |ct|::CompileTimings,
     label: @[u8],
     l_off: u64,
     l_len: u64,
@@ -1014,7 +1014,7 @@ public machine fe_timings_add_phase_slice(
     out_len: u64
 ) {
     |ct|::timings_add_phase_slice(
-        t,
+        table,
         label,
         l_off,
         l_len,
@@ -1052,23 +1052,23 @@ public machine fe_evaluate_predicate_nodes_with_scratch(
 
 public machine fe_event_table_lookup_slice(
     rows: @[|wbud|::EventCountRow],
-    len: u64,
+    byte_length: u64,
     machine_id: u64,
     event_tag: u64
 ) -> |wbud|::EventLookup
-    requires len <= rows.length
-    ensures result.index <= len {
-    |wbud|::event_table_lookup_slice(rows, len, machine_id, event_tag)
+    requires byte_length <= rows.length
+    ensures result.index <= byte_length {
+    |wbud|::event_table_lookup_slice(rows, byte_length, machine_id, event_tag)
 }
 
 public machine fe_event_table_get_count_slice(
     rows: @[|wbud|::EventCountRow],
-    len: u64,
+    byte_length: u64,
     machine_id: u64,
     event_tag: u64
 ) -> u64
-    requires len <= rows.length {
-    |wbud|::event_table_get_count_slice(rows, len, machine_id, event_tag)
+    requires byte_length <= rows.length {
+    |wbud|::event_table_get_count_slice(rows, byte_length, machine_id, event_tag)
 }
 
 public machine fe_lineage_queue_push_one_slice(
@@ -1494,9 +1494,9 @@ public machine fe_proof_term_clone_into(
 
 public machine fe_scalar_node_validate_slice(
     nodes: @[|props|::ScalarNode],
-    idx: u64
+    index: u64
 ) -> u8 {
-    |props|::scalar_node_validate_slice(nodes, idx)
+    |props|::scalar_node_validate_slice(nodes, index)
 }
 
 public machine fe_scalar_arena_validate_slice(
@@ -1518,9 +1518,9 @@ public machine fe_prop_node_validate_slice(
     prop_nodes: @[|props|::PropNode],
     prop_children: @[u16],
     scalar_nodes: @[|props|::ScalarNode],
-    idx: u64
+    index: u64
 ) -> u8 {
-    |props|::prop_node_validate_slice(prop_nodes, prop_children, scalar_nodes, idx)
+    |props|::prop_node_validate_slice(prop_nodes, prop_children, scalar_nodes, index)
 }
 
 public machine fe_prop_context_insert_value_into(
@@ -1545,9 +1545,9 @@ public machine fe_prop_context_check_scalar_slice(
     values: @[|props|::CtxValueEntry],
     places: @[|props|::CtxPlaceEntry],
     scalar_nodes: @[|props|::ScalarNode],
-    idx: u64
+    index: u64
 ) -> u8 {
-    |props|::prop_context_check_scalar_slice(values, places, scalar_nodes, idx)
+    |props|::prop_context_check_scalar_slice(values, places, scalar_nodes, index)
 }
 
 public machine fe_prop_same_structural_into(
@@ -1565,14 +1565,14 @@ public machine fe_prop_same_structural_into(
 public machine fe_prop_same_commutative_into(
     prop_nodes: @[|props|::PropNode],
     prop_children: @[u16],
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     frames: @mutable [|props|::CommFrame],
     left_stack: @mutable [u16],
     right_stack: @mutable [u16],
     step_budget: u64
 ) -> bool8 {
-    |props|::prop_same_commutative_into(prop_nodes, prop_children, a, b, frames, left_stack, right_stack, step_budget)
+    |props|::prop_same_commutative_into(prop_nodes, prop_children, left, right, frames, left_stack, right_stack, step_budget)
 }
 
 public machine fe_dependency_reach_from_checked_into(
@@ -2611,18 +2611,18 @@ public machine fe_full_prop_push_decl_identity_into(
 
 public machine fe_value_set_contains_slice(
     ids: @[u64],
-    len: u64,
+    length: u64,
     value_id: u64
 ) -> bool8 {
-    |vids|::value_set_contains_slice(ids, len, value_id)
+    |vids|::value_set_contains_slice(ids, length, value_id)
 }
 
 public machine fe_value_set_insert_into(
     ids: @mutable [u64],
-    len: @mutable u64,
+    length: @mutable u64,
     value_id: u64
 ) -> bool8 {
-    |vids|::value_set_insert_into(ids, len, value_id)
+    |vids|::value_set_insert_into(ids, length, value_id)
 }
 
 public machine fe_value_set_union_slice_into(
@@ -2636,31 +2636,31 @@ public machine fe_value_set_union_slice_into(
 
 public machine fe_remap_table_insert_into(
     entries: @mutable [|vids|::ValueIdRemapEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     old_id: u64,
     new_id: u64
 ) -> bool8 {
-    |vids|::remap_table_insert_into(entries, len, old_id, new_id)
+    |vids|::remap_table_insert_into(entries, length, old_id, new_id)
 }
 
 public machine fe_remap_table_try_apply_slice(
     entries: @[|vids|::ValueIdRemapEntry],
-    len: u64,
+    length: u64,
     use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> |vids|::RemapApplyResult {
-    |vids|::remap_table_try_apply_slice(entries, len, use_offset, add_offset, value_id)
+    |vids|::remap_table_try_apply_slice(entries, length, use_offset, add_offset, value_id)
 }
 
 public machine fe_remap_table_apply_slice(
     entries: @[|vids|::ValueIdRemapEntry],
-    len: u64,
+    length: u64,
     use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> u64 {
-    |vids|::remap_table_apply_slice(entries, len, use_offset, add_offset, value_id)
+    |vids|::remap_table_apply_slice(entries, length, use_offset, add_offset, value_id)
 }
 
 public machine fe_prop_visit_value_ids_into(

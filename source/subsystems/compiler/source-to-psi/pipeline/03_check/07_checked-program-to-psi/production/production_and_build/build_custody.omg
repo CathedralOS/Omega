@@ -364,16 +364,16 @@ machine sort_companion_sites(
     machine is_sorted(
         buffer: @[BuildCompanionSite],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires limit <= buffer.length && idx <= limit
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires limit <= buffer.length && index <= limit
+        terminates by limit - index {
+        transition index >= limit {
             true -> true,
             false ->
-                match idx > 0u64 && companion_site_is_less(buffer[idx], buffer[idx - 1u64]) {
+                match index > 0u64 && companion_site_is_less(buffer[index], buffer[index - 1u64]) {
                     true -> false,
-                    false -> is_sorted(buffer, limit, idx + 1u64)
+                    false -> is_sorted(buffer, limit, index + 1u64)
                 }
         }
     }
@@ -406,9 +406,9 @@ machine sort_companion_sites(
                 };
                 match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
-                        let tmp: BuildCompanionSite = buffer[root];
+                        let temporary: BuildCompanionSite = buffer[root];
                         buffer[root] = buffer[best];
-                        buffer[best] = tmp;
+                        buffer[best] = temporary;
                         sift_down(buffer, best, heap_len)
                     },
                     false -> {}
@@ -420,14 +420,14 @@ machine sort_companion_sites(
 
     machine heapify(
         buffer: @mutable [BuildCompanionSite],
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires limit <= buffer.length && idx <= limit
-        terminates by idx {
-        transition idx > 0u64 {
+        requires limit <= buffer.length && index <= limit
+        terminates by index {
+        transition index > 0u64 {
             true -> {
-                let parent: u64 = idx - 1u64;
+                let parent: u64 = index - 1u64;
                 sift_down(buffer, parent, limit);
                 heapify(buffer, parent, limit)
             },
@@ -444,9 +444,9 @@ machine sort_companion_sites(
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: BuildCompanionSite = buffer[0u64];
+                let temporary: BuildCompanionSite = buffer[0u64];
                 buffer[0u64] = buffer[last];
-                buffer[last] = tmp;
+                buffer[last] = temporary;
                 sift_down(buffer, 0u64, last);
                 extract(buffer, last)
             },

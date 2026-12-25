@@ -211,9 +211,9 @@ machine extend(
                         (!goal.strict || strict) && same(program, history, edge.high, goal.read) -> true,
                         search.count >= search.queue.length -> false,
                         _ -> {
-                            let pos: u64 = search.count;
-                            search.queue[pos] = Step { read: read(program, edge.high), strict: strict };
-                            search.count = pos + 1;
+                            let position: u64 = search.count;
+                            search.queue[position] = Step { read: read(program, edge.high), strict: strict };
+                            search.count = position + 1;
                             extend(program, branches, history, path, current, goal, search, slot + 1)
                         }
                     }
@@ -267,14 +267,14 @@ machine same_subtraction(
     left: u32,
     right: u32
 ) -> bool8 {
-    let a: |ir|::LoweredInst = |records|::instruction(program, left);
-    let b: |ir|::LoweredInst = |records|::instruction(program, right);
-    a.op == |ir|::OP_SUB && b.op == |ir|::OP_SUB && a.type_id == b.type_id && a.imm_u64 == b.imm_u64 && same_leaf(
+    let first: |ir|::LoweredInst = |records|::instruction(program, left);
+    let second: |ir|::LoweredInst = |records|::instruction(program, right);
+    first.op == |ir|::OP_SUB && second.op == |ir|::OP_SUB && first.type_id == second.type_id && first.imm_u64 == second.imm_u64 && same_leaf(
         program,
         history,
-        read(program, a.arg_a),
-        read(program, b.arg_a)
-    ) && same_leaf(program, history, read(program, a.arg_b), read(program, b.arg_b))
+        read(program, first.arg_a),
+        read(program, second.arg_a)
+    ) && same_leaf(program, history, read(program, first.arg_b), read(program, second.arg_b))
 }
 
 machine same(

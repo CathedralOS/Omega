@@ -134,17 +134,17 @@ machine collect_candidates_loop(
 machine set_cand_if(
     eligible: bool8,
     cands: @mutable [CandState],
-    dst: u64,
+    destination: u64,
     def_idx: u64,
     off1: u32,
     prev_found: bool8
 ) -> bool8 {
-    transition eligible && dst < cands.length {
+    transition eligible && destination < cands.length {
         true -> {
-            let existing: CandState = cands[dst];
+            let existing: CandState = cands[destination];
             transition existing.def_inst != |regs|::EMPTY_IDX {
                 true -> {
-                    cands[dst] = CandState {
+                    cands[destination] = CandState {
                         active: false,
                         def_inst: existing.def_inst,
                         off1: existing.off1,
@@ -155,7 +155,7 @@ machine set_cand_if(
                     prev_found
                 },
                 false -> {
-                    cands[dst] = CandState {
+                    cands[destination] = CandState {
                         active: true,
                         def_inst: def_idx,
                         off1: off1,
@@ -173,12 +173,12 @@ machine set_cand_if(
 
 machine disqualify_vreg(
     cands: @mutable [CandState],
-    v: u64
+    value: u64
 ) -> u64 {
-    transition v < cands.length {
+    transition value < cands.length {
         true -> {
-            let st: CandState = cands[v];
-            cands[v] = CandState {
+            let st: CandState = cands[value];
+            cands[value] = CandState {
                 active: false,
                 def_inst: st.def_inst,
                 off1: st.off1,
@@ -196,27 +196,27 @@ machine check_operand_use(
     ins: |regs|::InstRec,
     inst_idx: u64,
     op_pos: u8,
-    v: u64,
+    value: u64,
     access: u8,
     cands: @mutable [CandState],
     users: @mutable [SplitUser],
     user_len: u64
 ) -> u64 {
-    transition op_pos >= ins.op_count || access == |regs|::ACCESS_NONE || access == |regs|::ACCESS_DEF || v >= cands.length {
+    transition op_pos >= ins.op_count || access == |regs|::ACCESS_NONE || access == |regs|::ACCESS_DEF || value >= cands.length {
         true -> user_len,
         false -> {
-            let st: CandState = cands[v];
+            let st: CandState = cands[value];
             transition !st.active {
                 true -> user_len,
                 false -> {
                     let spec: ScalarMemSpec = scalar_mem_spec(ins.kind, ins.byte_offset, ins.byte_size);
                     let mem_ok: bool8 = access == |regs|::ACCESS_USE && op_pos == 0u8 && ins.op_count == 2u8 && ins.unprotected && spec.valid
                         && spec.scale >= 1u32;
-                    let rem: u32 = 4294967295u32 - st.off1;
-                    let no_ovf: bool8 = spec.byte_offset <= rem;
+                    let remaining: u32 = 4294967295u32 - st.off1;
+                    let no_ovf: bool8 = spec.byte_offset <= remaining;
                     transition mem_ok && no_ovf {
                         false -> {
-                            _ = disqualify_vreg(cands, v);
+                            _ = disqualify_vreg(cands, value);
                             user_len
                         },
                         true -> {
@@ -227,7 +227,7 @@ machine check_operand_use(
                             let page_ok: bool8 = hi > 0u32 && aligned && (!st.has_hi || st.target_hi == hi);
                             transition page_ok && user_len < users.length && st.user_count < 18446744073709551615u64 {
                                 true -> {
-                                    cands[v] = CandState {
+                                    cands[value] = CandState {
                                         active: true,
                                         def_inst: st.def_inst,
                                         off1: st.off1,
@@ -235,11 +235,11 @@ machine check_operand_use(
                                         target_hi: hi,
                                         user_count: st.user_count + 1u64
                                     };
-                                    users[user_len] = SplitUser { vreg: v, inst_idx: inst_idx, new_lo: lo };
+                                    users[user_len] = SplitUser { vreg: value, inst_idx: inst_idx, new_lo: lo };
                                     user_len + 1u64
                                 },
                                 false -> {
-                                    _ = disqualify_vreg(cands, v);
+                                    _ = disqualify_vreg(cands, value);
                                     user_len
                                 }
                             }
@@ -334,9 +334,9 @@ machine apply_user_offsets_loop(
     transition user_index >= user_len || user_index >= users.length {
         true -> 0u64,
         false -> {
-            let u: SplitUser = users[user_index];
-            let ok: bool8 = u.vreg < cands.length && cands[u.vreg].active && cands[u.vreg].has_hi && u.inst_idx < insts.length;
-            _ = apply_one_user(ok, insts, u.inst_idx, u.new_lo);
+            let unit_value: SplitUser = users[user_index];
+            let ok: bool8 = unit_value.vreg < cands.length && cands[unit_value.vreg].active && cands[unit_value.vreg].has_hi && unit_value.inst_idx < insts.length;
+            _ = apply_one_user(ok, insts, unit_value.inst_idx, unit_value.new_lo);
             apply_user_offsets_loop(insts, cands, users, user_len, user_index + 1u64)
         }
     }

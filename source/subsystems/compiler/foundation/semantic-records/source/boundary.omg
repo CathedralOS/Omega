@@ -35,38 +35,38 @@ public data BoundaryNativeParameterOrigin [copy] {
 
 public machine callback_fingerprint_1(
     domain: @[u8],
-    p0: @[u8]
+    first_param: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes_framed(@mutable h, domain);
-    |fnv|::fnv1a_bytes_framed(@mutable h, p0);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable handle, domain);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, first_param);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_fingerprint_2(
     domain: @[u8],
-    p0: @[u8],
-    p1: @[u8]
+    first_param: @[u8],
+    second_param: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes_framed(@mutable h, domain);
-    |fnv|::fnv1a_bytes_framed(@mutable h, p0);
-    |fnv|::fnv1a_bytes_framed(@mutable h, p1);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable handle, domain);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, first_param);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, second_param);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_fingerprint_3(
     domain: @[u8],
-    p0: @[u8],
-    p1: @[u8],
+    first_param: @[u8],
+    second_param: @[u8],
     p2: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes_framed(@mutable h, domain);
-    |fnv|::fnv1a_bytes_framed(@mutable h, p0);
-    |fnv|::fnv1a_bytes_framed(@mutable h, p1);
-    |fnv|::fnv1a_bytes_framed(@mutable h, p2);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable handle, domain);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, first_param);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, second_param);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, p2);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_requirement_id(

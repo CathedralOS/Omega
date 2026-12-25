@@ -105,10 +105,10 @@ public data CleanupDeclarationSpec [copy] {
 
 public machine machine_at(
     table: CleanupMachineTable,
-    idx: u64
+    index: u64
 ) -> CleanupMachineSpec
-    requires idx < 4u64 {
-    transition (idx) {
+    requires index < 4u64 {
+    transition (index) {
         0u64 -> table.m0,
         1u64 -> table.m1,
         2u64 -> table.m2,
@@ -118,18 +118,18 @@ public machine machine_at(
 
 public machine machines_strictly_sorted_loop(
     table: CleanupMachineTable,
-    idx: u64
+    index: u64
 ) -> bool8
     requires table.len <= 4u64
-    requires idx <= table.len
-    terminates by table.len - idx {
-    transition (idx + 1u64 >= table.len) {
+    requires index <= table.len
+    terminates by table.len - index {
+    transition (index + 1u64 >= table.len) {
         true -> true,
         false -> {
-            let prev: CleanupMachineSpec = machine_at(table, idx);
-            let next: CleanupMachineSpec = machine_at(table, idx + 1u64);
+            let prev: CleanupMachineSpec = machine_at(table, index);
+            let next: CleanupMachineSpec = machine_at(table, index + 1u64);
             transition (prev.id < next.id) {
-                true -> machines_strictly_sorted_loop(table, idx + 1u64),
+                true -> machines_strictly_sorted_loop(table, index + 1u64),
                 false -> false
             }
         }
@@ -145,19 +145,19 @@ public machine machines_strictly_sorted(
 
 machine has_duplicate_with(
     table: CleanupMachineTable,
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> bool8
     requires table.len <= 4u64
-    requires idx <= table.len
-    terminates by table.len - idx {
-    transition (idx >= table.len) {
+    requires index <= table.len
+    terminates by table.len - index {
+    transition (index >= table.len) {
         true -> false,
         false -> {
-            let current: CleanupMachineSpec = machine_at(table, idx);
+            let current: CleanupMachineSpec = machine_at(table, index);
             transition (current.id == target_id) {
                 true -> true,
-                false -> has_duplicate_with(table, idx + 1u64, target_id)
+                false -> has_duplicate_with(table, index + 1u64, target_id)
             }
         }
     }
@@ -165,18 +165,18 @@ machine has_duplicate_with(
 
 machine machines_unique_unsorted_loop(
     table: CleanupMachineTable,
-    idx: u64
+    index: u64
 ) -> bool8
     requires table.len <= 4u64
-    requires idx <= table.len
-    terminates by table.len - idx {
-    transition (idx >= table.len) {
+    requires index <= table.len
+    terminates by table.len - index {
+    transition (index >= table.len) {
         true -> true,
         false -> {
-            let current: CleanupMachineSpec = machine_at(table, idx);
-            transition (has_duplicate_with(table, idx + 1u64, current.id)) {
+            let current: CleanupMachineSpec = machine_at(table, index);
+            transition (has_duplicate_with(table, index + 1u64, current.id)) {
                 true -> false,
-                false -> machines_unique_unsorted_loop(table, idx + 1u64)
+                false -> machines_unique_unsorted_loop(table, index + 1u64)
             }
         }
     }
@@ -195,19 +195,19 @@ public machine machines_have_unique_ids(
 
 machine find_machine_linear(
     table: CleanupMachineTable,
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> u64
     requires table.len <= 4u64
-    requires idx <= table.len
-    terminates by table.len - idx {
-    transition (idx >= table.len) {
+    requires index <= table.len
+    terminates by table.len - index {
+    transition (index >= table.len) {
         true -> 999u64,
         false -> {
-            let current: CleanupMachineSpec = machine_at(table, idx);
+            let current: CleanupMachineSpec = machine_at(table, index);
             transition (current.id == target_id) {
-                true -> idx,
-                false -> find_machine_linear(table, idx + 1u64, target_id)
+                true -> index,
+                false -> find_machine_linear(table, index + 1u64, target_id)
             }
         }
     }
@@ -410,10 +410,10 @@ machine set_color(
 
 machine stack_slot_at(
     stack: DfsStack,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx < 8u64 {
-    transition (idx) {
+    requires index < 8u64 {
+    transition (index) {
         0u64 -> stack.s0,
         1u64 -> stack.s1,
         2u64 -> stack.s2,
@@ -427,10 +427,10 @@ machine stack_slot_at(
 
 machine stack_ret_at(
     stack: DfsStack,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx < 8u64 {
-    transition (idx) {
+    requires index < 8u64 {
+    transition (index) {
         0u64 -> stack.r0,
         1u64 -> stack.r1,
         2u64 -> stack.r2,
@@ -715,19 +715,23 @@ machine validate_normal_returns_dfs(
                                     transition (color == 1u64) {
                                         true -> status_recursive_cleanup(),
                                         false -> {
-                                            let m: CleanupMachineSpec = machine_at(table, slot);
-                                            transition (!contract_is_safe_for_cleanup(m.contract) || m.has_boundary_call || m.has_unsafe_callable) {
+                                            let machine_entry: CleanupMachineSpec = machine_at(table, slot);
+                                            transition (!contract_is_safe_for_cleanup(machine_entry.contract) || machine_entry.has_boundary_call
+                                                    || machine_entry.has_unsafe_callable) {
                                                 true -> status_unsafe_contract(),
                                                 false -> {
-                                                    transition (!m.has_blocks || m.has_unranked_cycle || m.has_abnormal_terminator) {
+                                                    transition (!machine_entry.has_blocks || machine_entry.has_unranked_cycle || machine_entry.has_abnormal_terminator) {
                                                         true -> status_unranked_cycle_or_abnormal_exit(),
                                                         false -> {
-                                                            transition (!callee_exists_or_none(table, m.callee0) || !callee_exists_or_none(table, m.callee1)) {
+                                                            transition (!callee_exists_or_none(table, machine_entry.callee0) || !callee_exists_or_none(
+                                                                    table,
+                                                                    machine_entry.callee1
+                                                                )) {
                                                                 true -> status_missing_target(),
                                                                 false -> {
                                                                     let s1: DfsStack = stack_push(popped, slot, true);
-                                                                    let s2: DfsStack = push_callee_if_present(table, s1, m.callee1);
-                                                                    let s3: DfsStack = push_callee_if_present(table, s2, m.callee0);
+                                                                    let s2: DfsStack = push_callee_if_present(table, s1, machine_entry.callee1);
+                                                                    let s3: DfsStack = push_callee_if_present(table, s2, machine_entry.callee0);
                                                                     transition (rem_unvisited > 0u64 && s3.len <= 8u64 && 9u64 * (rem_unvisited - 1u64) + s3.len < 9u64 * rem_unvisited + stack.len) {
                                                                         true ->
                                                                             validate_normal_returns_dfs(

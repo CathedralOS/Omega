@@ -100,48 +100,48 @@ public machine validate_storage_tag(
 }
 
 public machine handle_is_canonical(
-    h: WireHandle
+    handle: WireHandle
 ) -> bool8 {
-    match h.slot == 0u32 {
-        true -> h.generation == 0u32,
-        false -> h.generation == 1u32
+    match handle.slot == 0u32 {
+        true -> handle.generation == 0u32,
+        false -> handle.generation == 1u32
     }
 }
 
 public machine handle_is_valid(
-    h: WireHandle
+    handle: WireHandle
 ) -> bool8 {
-    h.slot != 0u32 && h.generation == 1u32
+    handle.slot != 0u32 && handle.generation == 1u32
 }
 
 public machine span_is_canonical(
-    s: WireSpan
+    span: WireSpan
 ) -> bool8 {
-    handle_is_canonical(s.start) && ((s.count == 0u32) != handle_is_valid(s.start))
+    handle_is_canonical(span.start) && ((span.count == 0u32) != handle_is_valid(span.start))
 }
 
 machine arena_has_handle(
-    h: WireHandle,
+    handle: WireHandle,
     arena_len: u64
 ) -> bool8 {
-    handle_is_valid(h) && ((h.slot as u64) <= arena_len)
+    handle_is_valid(handle) && ((handle.slot as u64) <= arena_len)
 }
 
 machine arena_has_span(
-    s: WireSpan,
+    span: WireSpan,
     arena_len: u64
 ) -> bool8 {
-    match span_is_canonical(s) {
+    match span_is_canonical(span) {
         false -> false,
         true ->
-            match s.count == 0u32 {
+            match span.count == 0u32 {
                 true -> true,
                 false ->
-                    match s.start.slot == 0u32 {
+                    match span.start.slot == 0u32 {
                         true -> false,
                         false -> {
-                            let start_idx: u64 = (s.start.slot as u64) - 1u64;
-                            let end_idx: u64 = start_idx +% (s.count as u64);
+                            let start_idx: u64 = (span.start.slot as u64) - 1u64;
+                            let end_idx: u64 = start_idx +% (span.count as u64);
                             end_idx >= start_idx && end_idx <= arena_len
                         }
                     }
@@ -151,17 +151,17 @@ machine arena_has_span(
 
 machine is_physical_loan(
     occurrences: @[SuspensionLoanRec],
-    h: WireHandle
+    handle: WireHandle
 ) -> bool8 {
-    match h.slot == 0u32 || h.generation != 1u32 {
+    match handle.slot == 0u32 || handle.generation != 1u32 {
         true -> false,
         false -> {
-            let idx: u64 = (h.slot as u64) - 1u64;
-            match idx >= occurrences.length {
+            let index: u64 = (handle.slot as u64) - 1u64;
+            match index >= occurrences.length {
                 true -> false,
                 false -> {
-                    let res: u8 = occurrences[idx].resource;
-                    res != RES_LIFETIME_DEP && res != RES_OUTPUT_INPUT
+                    let outcome: u8 = occurrences[index].resource;
+                    outcome != RES_LIFETIME_DEP && outcome != RES_OUTPUT_INPUT
                 }
             }
         }
@@ -173,16 +173,16 @@ machine is_physical_loan(
 machine check_value_links(
     occurrences: @[SuspensionLoanRec],
     value_links: @[WireHandle],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= value_links.length
-    terminates by value_links.length - idx {
-    match idx >= value_links.length {
+    requires index <= value_links.length
+    terminates by value_links.length - index {
+    match index >= value_links.length {
         true -> OK,
         false ->
-            match is_physical_loan(occurrences, value_links[idx]) {
+            match is_physical_loan(occurrences, value_links[index]) {
                 false -> ERR_NONCANONICAL,
-                true -> check_value_links(occurrences, value_links, idx + 1u64)
+                true -> check_value_links(occurrences, value_links, index + 1u64)
             }
     }
 }
@@ -190,16 +190,16 @@ machine check_value_links(
 machine check_supplier_links(
     occurrences: @[SuspensionLoanRec],
     supplier_links: @[WireHandle],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= supplier_links.length
-    terminates by supplier_links.length - idx {
-    match idx >= supplier_links.length {
+    requires index <= supplier_links.length
+    terminates by supplier_links.length - index {
+    match index >= supplier_links.length {
         true -> OK,
         false ->
-            match arena_has_handle(supplier_links[idx], occurrences.length) {
+            match arena_has_handle(supplier_links[index], occurrences.length) {
                 false -> ERR_NONCANONICAL,
-                true -> check_supplier_links(occurrences, supplier_links, idx + 1u64)
+                true -> check_supplier_links(occurrences, supplier_links, index + 1u64)
             }
     }
 }
@@ -207,24 +207,24 @@ machine check_supplier_links(
 machine check_input_links(
     occurrences: @[SuspensionLoanRec],
     input_links: @[WireHandle],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= input_links.length
-    terminates by input_links.length - idx {
-    match idx >= input_links.length {
+    requires index <= input_links.length
+    terminates by input_links.length - index {
+    match index >= input_links.length {
         true -> OK,
         false -> {
-            let h: WireHandle = input_links[idx];
-            match h.slot == 0u32 || h.generation != 1u32 {
+            let handle: WireHandle = input_links[index];
+            match handle.slot == 0u32 || handle.generation != 1u32 {
                 true -> ERR_NONCANONICAL,
                 false -> {
-                    let slot_idx: u64 = (h.slot as u64) - 1u64;
+                    let slot_idx: u64 = (handle.slot as u64) - 1u64;
                     match slot_idx >= occurrences.length {
                         true -> ERR_NONCANONICAL,
                         false ->
                             match occurrences[slot_idx].resource == RES_OUTPUT_INPUT {
                                 false -> ERR_NONCANONICAL,
-                                true -> check_input_links(occurrences, input_links, idx + 1u64)
+                                true -> check_input_links(occurrences, input_links, index + 1u64)
                             }
                     }
                 }
@@ -360,17 +360,17 @@ machine check_loans_loop(
     supplier_link_count: u64,
     input_link_count: u64,
     live_values: @[SuspensionLiveValueRec],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= occurrences.length
-    terminates by occurrences.length - idx {
-    match idx >= occurrences.length {
+    requires index <= occurrences.length
+    terminates by occurrences.length - index {
+    match index >= occurrences.length {
         true -> OK,
         false -> {
-            let code: u32 = validate_single_loan(occurrences[idx], occurrences, route_seg_count, supplier_link_count, input_link_count, live_values);
+            let code: u32 = validate_single_loan(occurrences[index], occurrences, route_seg_count, supplier_link_count, input_link_count, live_values);
             match code == OK {
                 false -> code,
-                true -> check_loans_loop(occurrences, route_seg_count, supplier_link_count, input_link_count, live_values, idx + 1u64)
+                true -> check_loans_loop(occurrences, route_seg_count, supplier_link_count, input_link_count, live_values, index + 1u64)
             }
         }
     }
@@ -379,23 +379,23 @@ machine check_loans_loop(
 machine check_live_values_loans(
     live_values: @[SuspensionLiveValueRec],
     value_link_count: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= live_values.length
-    terminates by live_values.length - idx {
-    match idx >= live_values.length {
+    requires index <= live_values.length
+    terminates by live_values.length - index {
+    match index >= live_values.length {
         true -> OK,
         false -> {
-            let lv: SuspensionLiveValueRec = live_values[idx];
+            let lv: SuspensionLiveValueRec = live_values[index];
             match lv.loans_kind > VALUE_LOANS_RETAINED || (lv.place_kind != PLACE_SCALAR && lv.place_kind != PLACE_STRUCTURAL) || validate_storage_tag(lv.storage) != OK {
                 true -> ERR_INVALID_TAG,
                 false ->
                     match lv.loans_kind == VALUE_LOANS_RETAINED {
-                        false -> check_live_values_loans(live_values, value_link_count, idx + 1u64),
+                        false -> check_live_values_loans(live_values, value_link_count, index + 1u64),
                         true ->
                             match lv.loans_span.count > 0u32 && arena_has_span(lv.loans_span, value_link_count) {
                                 false -> ERR_NONCANONICAL,
-                                true -> check_live_values_loans(live_values, value_link_count, idx + 1u64)
+                                true -> check_live_values_loans(live_values, value_link_count, index + 1u64)
                             }
                     }
             }

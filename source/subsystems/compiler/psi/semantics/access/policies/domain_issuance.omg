@@ -50,22 +50,22 @@ public data ProviderCandidateRow [copy] {
 
 machine app_has_matching_row_loop(
     rows: @[ConformanceRow],
-    idx: u64,
+    index: u64,
     app_id: u32,
     issuer: u64,
     req_id: u64,
     callable: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            let r: ConformanceRow = rows[idx];
-            let matched: bool8 = r.app_id == app_id && r.public_requirement_identity == req_id && r.requirement_declaration == issuer && r.has_realization_callable
-                && r.realization_callable_identity == callable;
+            let row: ConformanceRow = rows[index];
+            let matched: bool8 = row.app_id == app_id && row.public_requirement_identity == req_id && row.requirement_declaration == issuer && row.has_realization_callable
+                && row.realization_callable_identity == callable;
             transition matched {
                 true -> true,
-                false -> app_has_matching_row_loop(rows, idx + 1u64, app_id, issuer, req_id, callable)
+                false -> app_has_matching_row_loop(rows, index + 1u64, app_id, issuer, req_id, callable)
             }
         },
         false -> false
@@ -74,19 +74,19 @@ machine app_has_matching_row_loop(
 
 machine app_has_matching_callable_loop(
     callables: @[RealizationCallableRow],
-    idx: u64,
+    index: u64,
     app_id: u32,
     callable: u64,
     machine_id: u64
 ) -> bool8
-    requires idx <= callables.length
-    terminates by callables.length - idx {
-    transition idx < callables.length {
+    requires index <= callables.length
+    terminates by callables.length - index {
+    transition index < callables.length {
         true -> {
-            let c: RealizationCallableRow = callables[idx];
-            transition c.app_id == app_id && c.source_callable_identity == callable && c.is_machine_target && c.target_machine_id == machine_id {
+            let count: RealizationCallableRow = callables[index];
+            transition count.app_id == app_id && count.source_callable_identity == callable && count.is_machine_target && count.target_machine_id == machine_id {
                 true -> true,
-                false -> app_has_matching_callable_loop(callables, idx + 1u64, app_id, callable, machine_id)
+                false -> app_has_matching_callable_loop(callables, index + 1u64, app_id, callable, machine_id)
             }
         },
         false -> false
@@ -95,7 +95,7 @@ machine app_has_matching_callable_loop(
 
 machine closed_conformance_apps_loop(
     app_ids: @[u32],
-    idx: u64,
+    index: u64,
     rows: @[ConformanceRow],
     callables: @[RealizationCallableRow],
     machine_id: u64,
@@ -103,11 +103,11 @@ machine closed_conformance_apps_loop(
     issuer: u64,
     req_id: u64
 ) -> bool8
-    requires idx <= app_ids.length
-    terminates by app_ids.length - idx {
-    transition idx < app_ids.length {
+    requires index <= app_ids.length
+    terminates by app_ids.length - index {
+    transition index < app_ids.length {
         true -> {
-            let aid: u32 = app_ids[idx];
+            let aid: u32 = app_ids[index];
             let ok: bool8 = app_has_matching_row_loop(rows, 0u64, aid, issuer, req_id, callable) && app_has_matching_callable_loop(
                 callables,
                 0u64,
@@ -117,7 +117,7 @@ machine closed_conformance_apps_loop(
             );
             transition ok {
                 true -> true,
-                false -> closed_conformance_apps_loop(app_ids, idx + 1u64, rows, callables, machine_id, callable, issuer, req_id)
+                false -> closed_conformance_apps_loop(app_ids, index + 1u64, rows, callables, machine_id, callable, issuer, req_id)
             }
         },
         false -> false
@@ -138,22 +138,22 @@ public machine closed_conformance_authorizes(
 
 machine provider_candidates_authorize_loop(
     candidates: @[ProviderCandidateRow],
-    idx: u64,
+    index: u64,
     machine_id: u64,
     issuer: u64,
     req_id: u64
 ) -> bool8
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    transition idx < candidates.length {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index < candidates.length {
         true -> {
-            let c: ProviderCandidateRow = candidates[idx];
-            let same_direct: bool8 = c.has_boundary_decl && c.boundary_state == issuer && c.boundary_callable == req_id;
-            let same_spec: bool8 = c.has_boundary_decl && c.boundary_has_spec && c.boundary_spec_template == req_id;
-            let ok: bool8 = c.candidate_machine_id == machine_id && (c.source_requirement_identity == req_id || same_direct || same_spec);
+            let count: ProviderCandidateRow = candidates[index];
+            let same_direct: bool8 = count.has_boundary_decl && count.boundary_state == issuer && count.boundary_callable == req_id;
+            let same_spec: bool8 = count.has_boundary_decl && count.boundary_has_spec && count.boundary_spec_template == req_id;
+            let ok: bool8 = count.candidate_machine_id == machine_id && (count.source_requirement_identity == req_id || same_direct || same_spec);
             transition ok {
                 true -> true,
-                false -> provider_candidates_authorize_loop(candidates, idx + 1u64, machine_id, issuer, req_id)
+                false -> provider_candidates_authorize_loop(candidates, index + 1u64, machine_id, issuer, req_id)
             }
         },
         false -> false
@@ -201,19 +201,19 @@ public machine issuer_route_authorizes(
 machine any_route_authorizes_loop(
     info: CheckedMachineInfo,
     routes: @[EstablishmentRoute],
-    idx: u64,
+    index: u64,
     app_ids: @[u32],
     rows: @[ConformanceRow],
     callables: @[RealizationCallableRow],
     candidates: @[ProviderCandidateRow]
 ) -> bool8
-    requires idx <= routes.length
-    terminates by routes.length - idx {
-    transition idx < routes.length {
+    requires index <= routes.length
+    terminates by routes.length - index {
+    transition index < routes.length {
         true -> {
-            transition issuer_route_authorizes(info, routes[idx], app_ids, rows, callables, candidates) {
+            transition issuer_route_authorizes(info, routes[index], app_ids, rows, callables, candidates) {
                 true -> true,
-                false -> any_route_authorizes_loop(info, routes, idx + 1u64, app_ids, rows, callables, candidates)
+                false -> any_route_authorizes_loop(info, routes, index + 1u64, app_ids, rows, callables, candidates)
             }
         },
         false -> false

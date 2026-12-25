@@ -115,58 +115,58 @@ public machine confirm_admitted(
 machine write_u64_decimal(
     value: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cw|::WriteNameResult {
-    match pos > out.length {
+    match position > out.length {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             mutable digits: [u8; 20];
             let count: u64 = extract_digits(value, @mutable digits[..], 0u64);
-            match count > 20u64 || count > out.length - pos {
+            match count > 20u64 || count > out.length - position {
                 true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                 _ -> {
-                    write_rev(@digits[..], count, out, pos, 0u64);
-                    |cw|::WriteNameResult { ok: true, len: pos + count }
+                    write_rev(@digits[..], count, out, position, 0u64);
+                    |cw|::WriteNameResult { ok: true, len: position + count }
                 }
             }
         }
     }
 
     machine extract_digits(
-        v: u64,
-        buf: @mutable [u8],
-        n: u64
+        value: u64,
+        buffer: @mutable [u8],
+        count: u64
     ) -> u64
-        requires buf.length == 20u64
-        requires n <= 20u64
-        terminates by 20u64 - n {
-        transition n == 0u64 || (v > 0u64 && n < 20u64) {
+        requires buffer.length == 20u64
+        requires count <= 20u64
+        terminates by 20u64 - count {
+        transition count == 0u64 || (value > 0u64 && count < 20u64) {
             true -> {
-                let d: u64 = v % 10u64;
-                buf[n] = 48u8 + (d as u8);
-                extract_digits(v / 10u64, buf, n + 1u64)
+                let depth: u64 = value % 10u64;
+                buffer[count] = 48u8 + (depth as u8);
+                extract_digits(value / 10u64, buffer, count + 1u64)
             },
-            _ -> n
+            _ -> count
         }
     }
 
     machine write_rev(
-        buf: @[u8],
+        buffer: @[u8],
         count: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         base: u64,
-        i: u64
+        index: u64
     )
-        requires count <= buf.length
-        requires base <= dst.length
-        requires count <= dst.length - base
-        requires i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= buffer.length
+        requires base <= destination.length
+        requires count <= destination.length - base
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let src_idx: u64 = (count - 1u64) - i;
-                dst[base + i] = buf[src_idx];
-                write_rev(buf, count, dst, base, i + 1u64)
+                let src_idx: u64 = (count - 1u64) - index;
+                destination[base + index] = buffer[src_idx];
+                write_rev(buffer, count, destination, base, index + 1u64)
             },
             _ -> done()
         }
@@ -177,15 +177,15 @@ machine write_u64_decimal(
 }
 
 machine append_literal(
-    dst: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    destination: @mutable [u8],
+    position: u64,
+    source: @[u8]
 ) -> |cw|::WriteNameResult {
-    match pos > dst.length || src.length > dst.length - pos {
+    match position > destination.length || source.length > destination.length - position {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
-            |cw|::copy_bytes(@mutable dst[pos..pos + src.length], src, 0u64);
-            |cw|::WriteNameResult { ok: true, len: pos + src.length }
+            |cw|::copy_bytes(@mutable destination[position..position + source.length], source, 0u64);
+            |cw|::WriteNameResult { ok: true, len: position + source.length }
         }
     }
 }
@@ -239,58 +239,58 @@ public machine format_occupant_detail(
     }
 
     machine find_nl(
-        s: @[u8],
-        i: u64
+        slice: @[u8],
+        index: u64
     ) -> u64
-        requires i <= s.length
-        ensures result <= s.length
-        terminates by s.length - i {
-        transition i < s.length {
+        requires index <= slice.length
+        ensures result <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
             true ->
-                match s[i] == 10u8 {
-                    true -> i,
-                    _ -> find_nl(s, i + 1u64)
+                match slice[index] == 10u8 {
+                    true -> index,
+                    _ -> find_nl(slice, index + 1u64)
                 },
-            _ -> s.length
+            _ -> slice.length
         }
     }
 
     machine join_lines(
-        rem: @[u8],
-        dst: @mutable [u8],
-        pos: u64,
+        remaining: @[u8],
+        destination: @mutable [u8],
+        position: u64,
         wrote_any: bool8
     ) -> |cw|::WriteNameResult
-        requires pos <= dst.length
-        terminates by rem.length {
-        transition rem.length > 0u64 {
+        requires position <= destination.length
+        terminates by remaining.length {
+        transition remaining.length > 0u64 {
             true -> {
-                let nl_pos: u64 = find_nl(rem, 0u64);
-                let line_end: u64 = match nl_pos < rem.length && nl_pos > 0u64 && rem[nl_pos - 1u64] == 13u8 {
+                let nl_pos: u64 = find_nl(remaining, 0u64);
+                let line_end: u64 = match nl_pos < remaining.length && nl_pos > 0u64 && remaining[nl_pos - 1u64] == 13u8 {
                     true -> nl_pos - 1u64,
                     _ -> nl_pos
                 };
                 let sep: [u8; 2] = ", ";
                 let after_sep: |cw|::WriteNameResult = match wrote_any {
-                    true -> append_literal(dst, pos, @sep[..]),
-                    _ -> |cw|::WriteNameResult { ok: true, len: pos }
+                    true -> append_literal(destination, position, @sep[..]),
+                    _ -> |cw|::WriteNameResult { ok: true, len: position }
                 };
-                match !after_sep.ok || after_sep.len > dst.length {
+                match !after_sep.ok || after_sep.len > destination.length {
                     true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                     _ -> {
-                        let after_line: |cw|::WriteNameResult = append_literal(dst, after_sep.len, @rem[0u64..line_end]);
-                        match !after_line.ok || after_line.len > dst.length {
+                        let after_line: |cw|::WriteNameResult = append_literal(destination, after_sep.len, @remaining[0u64..line_end]);
+                        match !after_line.ok || after_line.len > destination.length {
                             true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                             _ ->
-                                match nl_pos < rem.length {
-                                    true -> join_lines(@rem[nl_pos + 1u64..rem.length], dst, after_line.len, true),
+                                match nl_pos < remaining.length {
+                                    true -> join_lines(@remaining[nl_pos + 1u64..remaining.length], destination, after_line.len, true),
                                     _ -> |cw|::WriteNameResult { ok: true, len: after_line.len }
                                 }
                         }
                     }
                 }
             },
-            _ -> |cw|::WriteNameResult { ok: true, len: pos }
+            _ -> |cw|::WriteNameResult { ok: true, len: position }
         }
     }
 }
@@ -321,18 +321,18 @@ machine append_component(
     component: @[u8],
     windows: bool8
 ) -> |cw|::WriteNameResult {
-    let pos: u64 = base.len;
+    let position: u64 = base.len;
     transition {
-        !base.ok || pos > out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
+        !base.ok || position > out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
         component.length == 0 -> base,
-        pos == 0 || out[pos - 1] == 47u8 || (windows && out[pos - 1] == 92u8) -> append_literal(out, pos, component),
-        pos == out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
+        position == 0 || out[position - 1] == 47u8 || (windows && out[position - 1] == 92u8) -> append_literal(out, position, component),
+        position == out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
         _ -> {
-            out[pos] = match windows {
+            out[position] = match windows {
                 true -> 92u8,
                 false -> 47u8
             };
-            append_literal(out, pos + 1, component)
+            append_literal(out, position + 1, component)
         }
     }
 }

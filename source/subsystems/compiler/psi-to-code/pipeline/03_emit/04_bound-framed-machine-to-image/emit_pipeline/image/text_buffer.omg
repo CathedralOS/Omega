@@ -14,17 +14,17 @@ data EncodeCursor [copy] {
 }
 
 machine append_text_slice(
-    src: @[u8],
+    source: @[u8],
     count: u64,
     text_len: u64,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u64
-    requires count <= src.length {
-    let cap: u64 = dst.length;
-    transition text_len > cap || count > cap - text_len {
+    requires count <= source.length {
+    let capacity: u64 = destination.length;
+    transition text_len > capacity || count > capacity - text_len {
         true -> INVALID_OFFSET,
         false -> {
-            copy_loop(src, 0u64, count, text_len, text_len + count, dst);
+            copy_loop(source, 0u64, count, text_len, text_len + count, destination);
             text_len + count
         }
     }
@@ -76,13 +76,13 @@ machine append_text_slice(
 machine append_u32_le_text(
     word: u32,
     text_len: u64,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u64 {
-    let cap: u64 = dst.length;
-    transition cap < 4u64 || text_len > cap - 4u64 {
+    let capacity: u64 = destination.length;
+    transition capacity < 4u64 || text_len > capacity - 4u64 {
         true -> INVALID_OFFSET,
         false -> {
-            |byte_obs|::store_u32_le(dst, text_len, word);
+            |byte_obs|::store_u32_le(destination, text_len, word);
             text_len + 4u64
         }
     }

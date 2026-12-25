@@ -130,10 +130,11 @@ public data AddressModelSpec [copy] {
 }
 
 public machine obs_eq(
-    a: ObservationRef,
-    b: ObservationRef
+    left: ObservationRef,
+    right: ObservationRef
 ) -> bool8 {
-    a.kind == b.kind && a.application_id == b.application_id && a.machine_id == b.machine_id && a.result_value_id == b.result_value_id && a.scalar_type_tag == b.scalar_type_tag
+    left.kind == right.kind && left.application_id == right.application_id && left.machine_id == right.machine_id && left.result_value_id == right.result_value_id
+        && left.scalar_type_tag == right.scalar_type_tag
 }
 
 public machine obs_is_local(

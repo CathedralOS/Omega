@@ -734,23 +734,23 @@ machine property_message(
     ensures result <= out.length {
     transition issue {
         |props|::PropertyError::Unknown { word } -> {
-            let a: u64 = |src|::append_bytes(out, 0, "unknown type property `");
-            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, word));
-            |src|::append_bytes(out, b, "`; declared properties are `copy`, `linear`, and `erased`")
+            let left: u64 = |src|::append_bytes(out, 0, "unknown type property `");
+            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, word));
+            |src|::append_bytes(out, right, "`; declared properties are `copy`, `linear`, and `erased`")
         },
         |props|::PropertyError::Duplicate { word } -> {
-            let a: u64 = |src|::append_bytes(out, 0, "duplicate type property `");
-            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, word));
-            |src|::append_bytes(out, b, "`")
+            let first: u64 = |src|::append_bytes(out, 0, "duplicate type property `");
+            let second: u64 = |src|::append_bytes(out, first, |text|::spelling(source, word));
+            |src|::append_bytes(out, second, "`")
         },
         |props|::PropertyError::Conflict { previous } -> {
             let name: @[u8] = match previous == |semantics|::MULTIPLICITY_LINEAR {
                 true -> "linear",
                 false -> "copy"
             };
-            let a: u64 = |src|::append_bytes(out, 0, "type properties `[copy]` and `[linear]` are mutually exclusive; `");
-            let b: u64 = |src|::append_bytes(out, a, name);
-            |src|::append_bytes(out, b, "` was already declared")
+            let left_value: u64 = |src|::append_bytes(out, 0, "type properties `[copy]` and `[linear]` are mutually exclusive; `");
+            let right_value: u64 = |src|::append_bytes(out, left_value, name);
+            |src|::append_bytes(out, right_value, "` was already declared")
         },
         |props|::PropertyError::ZeroInit ->
             |src|::append_bytes(
@@ -950,11 +950,11 @@ machine data_message(
             transition field.start <= field.end && field.end <= source.length {
                 false -> 0,
                 true -> {
-                    let a: u64 = |src|::append_bytes(out, 0, "expected `:` after data field `");
-                    let b: u64 = |src|::append_bytes(out, a, @source[(field.start as u64)..(field.end as u64)]);
-                    let c: u64 = |src|::append_bytes(out, b, "` (alternatives are spelled `case ");
-                    let d: u64 = |src|::append_bytes(out, c, @source[(field.start as u64)..(field.end as u64)]);
-                    |src|::append_bytes(out, d, ";`)")
+                    let left: u64 = |src|::append_bytes(out, 0, "expected `:` after data field `");
+                    let right: u64 = |src|::append_bytes(out, left, @source[(field.start as u64)..(field.end as u64)]);
+                    let count: u64 = |src|::append_bytes(out, right, "` (alternatives are spelled `case ");
+                    let depth: u64 = |src|::append_bytes(out, count, @source[(field.start as u64)..(field.end as u64)]);
+                    |src|::append_bytes(out, depth, ";`)")
                 }
             }
         },
@@ -962,11 +962,11 @@ machine data_message(
             transition field.start <= field.end && field.end <= source.length {
                 false -> 0,
                 true -> {
-                    let a: u64 = |src|::append_bytes(out, 0, "data field `");
-                    let b: u64 = |src|::append_bytes(out, a, @source[(field.start as u64)..(field.end as u64)]);
+                    let first: u64 = |src|::append_bytes(out, 0, "data field `");
+                    let second: u64 = |src|::append_bytes(out, first, @source[(field.start as u64)..(field.end as u64)]);
                     |src|::append_bytes(
                         out,
-                        b,
+                        second,
                         "` declares a default initializer -- field defaults are retired: every field is zero-initialized (ZII), and a constructed default belongs in an ordinary constructor machine that writes the field"
                     )
                 }
@@ -1362,15 +1362,15 @@ public machine error_message(
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::DuplicatePublic -> |src|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
         Reason::Duplicate { original } -> {
-            let pos: |src|::SourcePosition = |src|::line_column_at_offset(source, original);
+            let position: |src|::SourcePosition = |src|::line_column_at_offset(source, original);
             transition error.start <= error.end && error.end <= source.length {
                 true -> {
-                    let a: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
-                    let b: u64 = |src|::append_bytes(out, a, @source[(error.start as u64)..(error.end as u64)]);
-                    let c: u64 = |src|::append_bytes(out, b, "`, first imported at line ");
-                    let d: u64 = |src|::append_u64_decimal(out, c, pos.line);
-                    let e: u64 = |src|::append_bytes(out, d, ", column ");
-                    |src|::append_u64_decimal(out, e, pos.column)
+                    let left: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
+                    let right: u64 = |src|::append_bytes(out, left, @source[(error.start as u64)..(error.end as u64)]);
+                    let third: u64 = |src|::append_bytes(out, right, "`, first imported at line ");
+                    let depth: u64 = |src|::append_u64_decimal(out, third, position.line);
+                    let entry: u64 = |src|::append_bytes(out, depth, ", column ");
+                    |src|::append_u64_decimal(out, entry, position.column)
                 },
                 false -> 0
             }
@@ -1594,9 +1594,9 @@ machine clause_message(
         |clauses|::Issue::NamedFactCount -> |src|::append_bytes(out, 0, "a named requires or ensures clause must contain exactly one proposition"),
         |clauses|::Issue::ExpectedFactSeparator -> |src|::append_bytes(out, 0, "expected `;`, `,`, or end of proof facts"),
         |clauses|::Issue::DuplicateSelector { name } -> {
-            let a: u64 = |src|::append_bytes(out, 0, "duplicate machine-wide public ensures selector `");
-            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));
-            |src|::append_bytes(out, b, "`")
+            let left: u64 = |src|::append_bytes(out, 0, "duplicate machine-wide public ensures selector `");
+            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
+            |src|::append_bytes(out, right, "`")
         },
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
@@ -1648,9 +1648,9 @@ machine pattern_message(
     ensures result <= out.length {
     transition issue {
         |fields|::Issue::Duplicate { name } -> {
-            let a: u64 = |src|::append_bytes(out, 0, "pattern binding `");
-            let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));
-            |src|::append_bytes(out, b, "` is introduced more than once in this pattern")
+            let left: u64 = |src|::append_bytes(out, 0, "pattern binding `");
+            let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
+            |src|::append_bytes(out, right, "` is introduced more than once in this pattern")
         },
         |fields|::Issue::MissingBrace -> |src|::append_bytes(out, 0, "expected `{` to open the fields of this data pattern"),
         |fields|::Issue::FieldTest ->

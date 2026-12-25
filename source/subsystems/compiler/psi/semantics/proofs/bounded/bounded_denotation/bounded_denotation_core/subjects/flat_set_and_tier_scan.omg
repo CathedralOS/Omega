@@ -100,48 +100,48 @@ machine flat_u64_next_slot(
 
 machine zero_u64_buckets(
     buckets: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= buckets.length
-    terminates by buckets.length - idx {
-    transition idx == buckets.length {
+    requires index <= buckets.length
+    terminates by buckets.length - index {
+    transition index == buckets.length {
         true -> {},
         false -> {
-            buckets[idx] = 0u64;
-            zero_u64_buckets(buckets, idx + 1u64)
+            buckets[index] = 0u64;
+            zero_u64_buckets(buckets, index + 1u64)
         }
     }
 }
 
 machine inline_contains_loop(
     keys: @[u64],
-    len: u64,
+    byte_length: u64,
     key: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= keys.length && idx <= len
-    terminates by len - idx {
-    match idx == len {
+    requires byte_length <= keys.length && index <= byte_length
+    terminates by byte_length - index {
+    match index == byte_length {
         true -> false,
         false ->
-            match keys[idx] == key {
+            match keys[index] == key {
                 true -> true,
-                false -> inline_contains_loop(keys, len, key, idx + 1u64)
+                false -> inline_contains_loop(keys, byte_length, key, index + 1u64)
             }
     }
 }
 
 machine table_probe_contains_slice(
     keys: @[u64],
-    len: u64,
+    byte_length: u64,
     buckets: @[u64],
     key: u64,
     slot: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    requires len <= keys.length && slot < buckets.length
-    terminates by rem {
-    match rem == 0u64 {
+    requires byte_length <= keys.length && slot < buckets.length
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> false,
         false -> {
             let stored: u64 = buckets[slot];
@@ -149,9 +149,9 @@ machine table_probe_contains_slice(
                 true -> false,
                 false -> {
                     let entry_idx: u64 = stored - 1u64;
-                    match entry_idx < len && keys[entry_idx] == key {
+                    match entry_idx < byte_length && keys[entry_idx] == key {
                         true -> true,
-                        false -> table_probe_contains_slice(keys, len, buckets, key, flat_u64_next_slot(slot, buckets.length), rem - 1u64)
+                        false -> table_probe_contains_slice(keys, byte_length, buckets, key, flat_u64_next_slot(slot, buckets.length), remaining - 1u64)
                     }
                 }
             }
@@ -186,11 +186,11 @@ machine bucket_insert_entry_slice(
     buckets: @mutable [u64],
     entry_index_plus_one: u64,
     slot: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
     requires slot < buckets.length
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> false,
         false ->
             match buckets[slot] == 0u64 {
@@ -198,26 +198,26 @@ machine bucket_insert_entry_slice(
                     buckets[slot] = entry_index_plus_one;
                     true
                 },
-                false -> bucket_insert_entry_slice(buckets, entry_index_plus_one, flat_u64_next_slot(slot, buckets.length), rem - 1u64)
+                false -> bucket_insert_entry_slice(buckets, entry_index_plus_one, flat_u64_next_slot(slot, buckets.length), remaining - 1u64)
             }
     }
 }
 
 machine spill_populate_buckets_loop(
     keys: @[u64],
-    len: u64,
+    byte_length: u64,
     buckets: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len && len <= keys.length && len < 18446744073709551615u64 && buckets.length > 0u64
-    terminates by len - idx {
-    match idx == len {
+    requires index <= byte_length && byte_length <= keys.length && byte_length < 18446744073709551615u64 && buckets.length > 0u64
+    terminates by byte_length - index {
+    match index == byte_length {
         true -> true,
         false -> {
-            let start: u64 = flat_u64_hash(keys[idx]) % buckets.length;
-            match bucket_insert_entry_slice(buckets, idx + 1u64, start, buckets.length) {
+            let start: u64 = flat_u64_hash(keys[index]) % buckets.length;
+            match bucket_insert_entry_slice(buckets, index + 1u64, start, buckets.length) {
                 false -> false,
-                true -> spill_populate_buckets_loop(keys, len, buckets, idx + 1u64)
+                true -> spill_populate_buckets_loop(keys, byte_length, buckets, index + 1u64)
             }
         }
     }
@@ -225,33 +225,38 @@ machine spill_populate_buckets_loop(
 
 machine table_probe_insert_slice(
     keys: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     buckets: @mutable [u64],
     key: u64,
     slot: u64,
-    rem: u64
+    remaining: u64
 ) -> FlatU64InsertSliceResult
-    requires len <= keys.length && slot < buckets.length
-    terminates by rem {
-    match rem == 0u64 {
-        true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: len, spilled: true },
+    requires byte_length <= keys.length && slot < buckets.length
+    terminates by remaining {
+    match remaining == 0u64 {
+        true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: byte_length, spilled: true },
         false -> {
             let stored: u64 = buckets[slot];
             match stored == 0u64 {
                 true ->
-                    match len < keys.length && len < 18446744073709551615u64 {
+                    match byte_length < keys.length && byte_length < 18446744073709551615u64 {
                         true -> {
-                            keys[len] = key;
-                            buckets[slot] = len + 1u64;
-                            FlatU64InsertSliceResult { ok: true, inserted: true, len: len + 1u64, spilled: true }
+                            keys[byte_length] = key;
+                            buckets[slot] = byte_length + 1u64;
+                            FlatU64InsertSliceResult {
+                                ok: true,
+                                inserted: true,
+                                len: byte_length + 1u64,
+                                spilled: true
+                            }
                         },
-                        false -> FlatU64InsertSliceResult { ok: false, inserted: false, len: len, spilled: true }
+                        false -> FlatU64InsertSliceResult { ok: false, inserted: false, len: byte_length, spilled: true }
                     },
                 false -> {
                     let entry_idx: u64 = stored - 1u64;
-                    match entry_idx < len && keys[entry_idx] == key {
-                        true -> FlatU64InsertSliceResult { ok: true, inserted: false, len: len, spilled: true },
-                        false -> table_probe_insert_slice(keys, len, buckets, key, flat_u64_next_slot(slot, buckets.length), rem - 1u64)
+                    match entry_idx < byte_length && keys[entry_idx] == key {
+                        true -> FlatU64InsertSliceResult { ok: true, inserted: false, len: byte_length, spilled: true },
+                        false -> table_probe_insert_slice(keys, byte_length, buckets, key, flat_u64_next_slot(slot, buckets.length), remaining - 1u64)
                     }
                 }
             }
@@ -332,10 +337,10 @@ public machine tier_rank(
 }
 
 public machine tier_eq(
-    a: IntegerTheoryTier,
-    b: IntegerTheoryTier
+    left: IntegerTheoryTier,
+    right: IntegerTheoryTier
 ) -> bool8 {
-    tier_rank(a) == tier_rank(b)
+    tier_rank(left) == tier_rank(right)
 }
 
 public machine tier_needs_new(
@@ -480,11 +485,11 @@ machine scan_proof_dag_slice_loop(
             },
         false -> {
             let top: u64 = stack_len - 1u64;
-            let idx: u64 = stack[top];
-            match idx >= nodes.length {
+            let index: u64 = stack[top];
+            match index >= nodes.length {
                 true -> scan_proof_dag_slice_loop(nodes, visited_keys, visited_buckets, visited_hdr, stack, top, needs, visited_count, rem_unvisited),
                 false -> {
-                    let node: ProofDagNode = nodes[idx];
+                    let node: ProofDagNode = nodes[index];
                     let ins: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
                         visited_keys,
                         visited_buckets,
@@ -660,13 +665,13 @@ machine bfs_expand_edges_slice(
     match edge_idx == edges.length {
         true -> BfsExpandResult { ok: true, tail: tail },
         false -> {
-            let e: IdentityEdge = edges[edge_idx];
-            match e.carrier != carrier || (e.from != at && e.to != at) {
+            let edge: IdentityEdge = edges[edge_idx];
+            match edge.carrier != carrier || (edge.from != at && edge.to != at) {
                 true -> bfs_expand_edges_slice(edges, carrier, at, at_hops, queue_node, queue_hops, tail, seen_keys, seen_buckets, seen_hdr, edge_idx + 1u64),
                 false -> {
-                    let neighbor: u32 = match e.from == at {
-                        true -> e.to,
-                        false -> e.from
+                    let neighbor: u32 = match edge.from == at {
+                        true -> edge.to,
+                        false -> edge.from
                     };
                     let ins: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
                         seen_keys,
@@ -804,7 +809,7 @@ public machine identity_graph_find_path_with_scratch(
                                     seen_hdr.spilled = init_seen.spilled;
                                     queue_node[0u64] = start;
                                     queue_hops[0u64] = 0u64;
-                                    let res: PathSearchSliceResult = bfs_loop_slice(
+                                    let outcome: PathSearchSliceResult = bfs_loop_slice(
                                         edges,
                                         carrier,
                                         end,
@@ -816,8 +821,8 @@ public machine identity_graph_find_path_with_scratch(
                                         seen_buckets,
                                         @mutable seen_hdr
                                     );
-                                    match !res.ok || res.found {
-                                        true -> res,
+                                    match !outcome.ok || outcome.found {
+                                        true -> outcome,
                                         false -> {
                                             let memo: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
                                                 failed_keys,
@@ -832,7 +837,7 @@ public machine identity_graph_find_path_with_scratch(
                                                 },
                                                 false -> {}
                                             };
-                                            res
+                                            outcome
                                         }
                                     }
                                 }

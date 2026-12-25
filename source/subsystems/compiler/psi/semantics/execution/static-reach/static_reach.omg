@@ -76,10 +76,10 @@ public data ContribDesc [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         false -> 0u64
     }
 }
@@ -94,8 +94,8 @@ machine popcount16(
     mask: u64
 ) -> u64
     ensures result <= 510u64 {
-    let m: u64 = mask & 65535u64;
-    let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
+    let member: u64 = mask & 65535u64;
+    let b1: u64 = (member & 21845u64) + ((member >> 1u64) & 21845u64);
     let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
     let b4: u64 = (b2 & 3855u64) + ((b2 >> 4u64) & 3855u64);
     (b4 & 255u64) + ((b4 >> 8u64) & 255u64)
@@ -123,14 +123,14 @@ data ExpandOut [copy] {
 machine clear_bools(
     flags: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= flags.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= flags.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            flags[idx] = false;
-            clear_bools(flags, count, idx + 1u64)
+            flags[index] = false;
+            clear_bools(flags, count, index + 1u64)
         },
         false -> {}
     }
@@ -155,8 +155,8 @@ machine lattice_rank_loop(
     out_trap: @[OpTerm],
     out_abort: @[OpTerm],
     out_diverge: @[OpTerm],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
     requires count <= MAX_UNBOUNDED_MACHINES
         && max_rank == count * RANK_PER_MACHINE
@@ -166,20 +166,20 @@ machine lattice_rank_loop(
         && count <= out_trap.length
         && count <= out_abort.length
         && count <= out_diverge.length
-        && idx <= count
-        && acc <= max_rank
+        && index <= count
+        && accumulator <= max_rank
     ensures result <= max_rank
-    terminates by count - idx {
-    transition idx < count {
-        false -> acc,
+    terminates by count - index {
+    transition index < count {
+        false -> accumulator,
         true -> {
-            let r: ReachTerm = out_reach[idx];
-            let row_rank: u64 = popcount64(r.concrete) + popcount64(r.params) + op_rank(out_suspend[idx]) + op_rank(out_block[idx]) + op_rank(out_trap[idx]) + op_rank(out_abort[idx]) + op_rank(out_diverge[idx]);
-            let next_acc: u64 = match acc + row_rank <= max_rank {
-                true -> acc + row_rank,
+            let range_value: ReachTerm = out_reach[index];
+            let row_rank: u64 = popcount64(range_value.concrete) + popcount64(range_value.params) + op_rank(out_suspend[index]) + op_rank(out_block[index]) + op_rank(out_trap[index]) + op_rank(out_abort[index]) + op_rank(out_diverge[index]);
+            let next_acc: u64 = match accumulator + row_rank <= max_rank {
+                true -> accumulator + row_rank,
                 false -> max_rank
             };
-            lattice_rank_loop(count, max_rank, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64, next_acc)
+            lattice_rank_loop(count, max_rank, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, index + 1u64, next_acc)
         }
     }
 }
@@ -208,30 +208,30 @@ machine lattice_remaining(
 machine find_arg(
     args: @[ReachArg],
     start: u64,
-    len: u64,
+    byte_length: u64,
     req: u64
 ) -> u64
     ensures result <= args.length {
-    match start <= args.length && len <= args.length - start {
+    match start <= args.length && byte_length <= args.length - start {
         false -> args.length,
-        true -> scan(args, start, len, req, 0u64)
+        true -> scan(args, start, byte_length, req, 0u64)
     }
 
     machine scan(
         args: @[ReachArg],
         start: u64,
-        len: u64,
+        byte_length: u64,
         req: u64,
         offset: u64
     ) -> u64
-        requires start <= args.length && len <= args.length - start && offset <= len
+        requires start <= args.length && byte_length <= args.length - start && offset <= byte_length
         ensures result <= args.length
-        terminates by len - offset {
-        transition offset < len {
+        terminates by byte_length - offset {
+        transition offset < byte_length {
             true ->
                 match args[start + offset].requirement == req {
                     true -> start + offset,
-                    false -> scan(args, start, len, req, offset + 1u64)
+                    false -> scan(args, start, byte_length, req, offset + 1u64)
                 },
             false -> args.length
         }
@@ -335,11 +335,11 @@ public machine substitute_reach_into(
                     false -> {
                         let top: u64 = sp - 1u64;
                         let frame: ReachSubFrame = stack[top];
-                        let c: u64 = acc_concrete | frame.concrete;
+                        let count: u64 = acc_concrete | frame.concrete;
                         match frame.astart <= args.length && frame.alen <= args.length - frame.astart {
                             false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
                             true -> {
-                                let res: ExpandOut = expand_params(
+                                let outcome: ExpandOut = expand_params(
                                     published,
                                     args,
                                     frame.astart,
@@ -351,9 +351,9 @@ public machine substitute_reach_into(
                                     0u64,
                                     acc_params
                                 );
-                                match res.overflow {
+                                match outcome.overflow {
                                     true -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
-                                    false -> loop_pop(published, args, stack, used_args, res.next_sp, c, res.out_params, steps_left - 1u64)
+                                    false -> loop_pop(published, args, stack, used_args, outcome.next_sp, count, outcome.out_params, steps_left - 1u64)
                                 }
                             }
                         }
@@ -464,7 +464,7 @@ public machine substitute_operational_into(
                                 match frame.astart <= args.length && frame.alen <= args.length - frame.astart {
                                     false -> OpTerm { concrete: true, params: 0u64 },
                                     true -> {
-                                        let res: ExpandOut = expand_params(
+                                        let outcome: ExpandOut = expand_params(
                                             published,
                                             args,
                                             frame.astart,
@@ -476,9 +476,9 @@ public machine substitute_operational_into(
                                             0u64,
                                             acc_params
                                         );
-                                        match res.overflow {
+                                        match outcome.overflow {
                                             true -> OpTerm { concrete: true, params: 0u64 },
-                                            false -> loop_pop(published, args, stack, used_args, res.next_sp, res.out_params, steps_left - 1u64)
+                                            false -> loop_pop(published, args, stack, used_args, outcome.next_sp, outcome.out_params, steps_left - 1u64)
                                         }
                                     }
                                 }
@@ -490,12 +490,12 @@ public machine substitute_operational_into(
 }
 
 machine join_op(
-    a: OpTerm,
-    b: OpTerm
+    left: OpTerm,
+    right: OpTerm
 ) -> OpTerm {
-    match a.concrete || b.concrete {
+    match left.concrete || right.concrete {
         true -> OpTerm { concrete: true, params: 0u64 },
-        false -> OpTerm { concrete: false, params: a.params | b.params }
+        false -> OpTerm { concrete: false, params: left.params | right.params }
     }
 }
 
@@ -589,7 +589,7 @@ public machine derive_static_reach_into(
         out_trap: @mutable [OpTerm],
         out_abort: @mutable [OpTerm],
         out_diverge: @mutable [OpTerm],
-        idx: u64
+        index: u64
     )
         requires machines.length <= out_reach.length
             && machines.length <= out_suspend.length
@@ -597,18 +597,18 @@ public machine derive_static_reach_into(
             && machines.length <= out_trap.length
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
-            && idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+            && index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             true -> {
-                let m: MachineStaticDesc = machines[idx];
-                out_reach[idx] = m.init_reach;
-                out_suspend[idx] = m.init_suspend;
-                out_block[idx] = m.init_block;
-                out_trap[idx] = m.init_trap;
-                out_abort[idx] = m.init_abort;
-                out_diverge[idx] = m.init_diverge;
-                init_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64)
+                let machine_entry: MachineStaticDesc = machines[index];
+                out_reach[index] = machine_entry.init_reach;
+                out_suspend[index] = machine_entry.init_suspend;
+                out_block[index] = machine_entry.init_block;
+                out_trap[index] = machine_entry.init_trap;
+                out_abort[index] = machine_entry.init_abort;
+                out_diverge[index] = machine_entry.init_diverge;
+                init_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, index + 1u64)
             },
             false -> {}
         }
@@ -621,46 +621,49 @@ public machine derive_static_reach_into(
         reach_stack: @mutable [ReachSubFrame],
         used_args: @mutable [bool8],
         start: u64,
-        len: u64,
+        byte_length: u64,
         offset: u64,
-        acc: ReachTerm
+        accumulator: ReachTerm
     ) -> ReachTerm
-        requires offset <= len
-        terminates by len - offset {
-        transition offset < len {
-            false -> acc,
+        requires offset <= byte_length
+        terminates by byte_length - offset {
+        transition offset < byte_length {
+            false -> accumulator,
             true ->
                 match start <= contribs.length && offset < contribs.length - start {
                     false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
                     true -> {
-                        let c: ContribDesc = contribs[start + offset];
-                        let next_acc: ReachTerm = match c.kind == CONTRIB_FIXED {
-                            true -> ReachTerm { concrete: acc.concrete | c.fixed_reach, params: acc.params },
+                        let count: ContribDesc = contribs[start + offset];
+                        let next_acc: ReachTerm = match count.kind == CONTRIB_FIXED {
+                            true -> ReachTerm {
+                                    concrete: accumulator.concrete | count.fixed_reach,
+                                    params: accumulator.params
+                                },
                             false ->
-                                match c.kind == CONTRIB_CALL {
+                                match count.kind == CONTRIB_CALL {
                                     true ->
-                                        match c.callee < published.length {
+                                        match count.callee < published.length {
                                             false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
                                             true -> {
                                                 let sub: ReachTerm = substitute_reach_into(
                                                     published,
-                                                    published[c.callee],
+                                                    published[count.callee],
                                                     args,
-                                                    c.args_start,
-                                                    c.args_len,
+                                                    count.args_start,
+                                                    count.args_len,
                                                     reach_stack,
                                                     used_args
                                                 );
                                                 ReachTerm {
-                                                    concrete: acc.concrete | sub.concrete,
-                                                    params: acc.params | sub.params
+                                                    concrete: accumulator.concrete | sub.concrete,
+                                                    params: accumulator.params | sub.params
                                                 }
                                             }
                                         },
-                                    false -> acc
+                                    false -> accumulator
                                 }
                         };
-                        fold_reach(contribs, args, published, reach_stack, used_args, start, len, offset + 1u64, next_acc)
+                        fold_reach(contribs, args, published, reach_stack, used_args, start, byte_length, offset + 1u64, next_acc)
                     }
                 }
         }
@@ -674,55 +677,55 @@ public machine derive_static_reach_into(
         used_args: @mutable [bool8],
         axis_bit: u32,
         start: u64,
-        len: u64,
+        byte_length: u64,
         offset: u64,
-        acc: OpTerm
+        accumulator: OpTerm
     ) -> OpTerm
-        requires offset <= len
-        terminates by len - offset {
-        transition offset < len {
-            false -> acc,
+        requires offset <= byte_length
+        terminates by byte_length - offset {
+        transition offset < byte_length {
+            false -> accumulator,
             true ->
                 match start <= contribs.length && offset < contribs.length - start {
                     false -> OpTerm { concrete: true, params: 0u64 },
                     true -> {
-                        let c: ContribDesc = contribs[start + offset];
-                        let next_acc: OpTerm = match c.kind == CONTRIB_FIXED {
+                        let count: ContribDesc = contribs[start + offset];
+                        let next_acc: OpTerm = match count.kind == CONTRIB_FIXED {
                             true ->
-                                match (c.fixed_op_mask & axis_bit) != 0u32 {
+                                match (count.fixed_op_mask & axis_bit) != 0u32 {
                                     true -> OpTerm { concrete: true, params: 0u64 },
-                                    false -> acc
+                                    false -> accumulator
                                 },
                             false ->
-                                match c.kind == CONTRIB_CALL {
+                                match count.kind == CONTRIB_CALL {
                                     true ->
-                                        match c.callee < published.length {
+                                        match count.callee < published.length {
                                             false -> OpTerm { concrete: true, params: 0u64 },
                                             true -> {
                                                 let sub: OpTerm = substitute_operational_into(
                                                     published,
-                                                    published[c.callee],
+                                                    published[count.callee],
                                                     args,
-                                                    c.args_start,
-                                                    c.args_len,
+                                                    count.args_start,
+                                                    count.args_len,
                                                     op_stack,
                                                     used_args
                                                 );
-                                                join_op(acc, sub)
+                                                join_op(accumulator, sub)
                                             }
                                         },
                                     false ->
-                                        match c.kind == CONTRIB_OP_CALL {
+                                        match count.kind == CONTRIB_OP_CALL {
                                             true ->
-                                                match c.callee < published.length {
+                                                match count.callee < published.length {
                                                     false -> OpTerm { concrete: true, params: 0u64 },
-                                                    true -> join_op(acc, published[c.callee])
+                                                    true -> join_op(accumulator, published[count.callee])
                                                 },
-                                            false -> acc
+                                            false -> accumulator
                                         }
                                 }
                         };
-                        fold_op_axis(contribs, args, published, op_stack, used_args, axis_bit, start, len, offset + 1u64, next_acc)
+                        fold_op_axis(contribs, args, published, op_stack, used_args, axis_bit, start, byte_length, offset + 1u64, next_acc)
                     }
                 }
         }
@@ -736,7 +739,7 @@ public machine derive_static_reach_into(
         out_trap: @mutable [OpTerm],
         out_abort: @mutable [OpTerm],
         out_diverge: @mutable [OpTerm],
-        idx: u64
+        index: u64
     )
         requires machines.length <= out_reach.length
             && machines.length <= out_suspend.length
@@ -744,39 +747,39 @@ public machine derive_static_reach_into(
             && machines.length <= out_trap.length
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
-            && idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+            && index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             false -> {},
             true -> {
-                let m: MachineStaticDesc = machines[idx];
-                match m.reach_fixed {
+                let machine_entry: MachineStaticDesc = machines[index];
+                match machine_entry.reach_fixed {
                     true -> {},
                     false -> {
-                        out_reach[idx] = ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK };
+                        out_reach[index] = ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK };
                     }
                 };
-                match m.op_fixed {
+                match machine_entry.op_fixed {
                     true -> {},
                     false -> {
                         let top_op: OpTerm = OpTerm { concrete: true, params: 0u64 };
-                        out_suspend[idx] = top_op;
-                        out_block[idx] = top_op;
-                        out_trap[idx] = top_op;
-                        out_abort[idx] = top_op;
-                        out_diverge[idx] = top_op;
+                        out_suspend[index] = top_op;
+                        out_block[index] = top_op;
+                        out_trap[index] = top_op;
+                        out_abort[index] = top_op;
+                        out_diverge[index] = top_op;
                     }
                 };
-                widen_non_fixed_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64)
+                widen_non_fixed_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, index + 1u64)
             }
         }
     }
 
     machine op_eq(
-        a: OpTerm,
-        b: OpTerm
+        left: OpTerm,
+        right: OpTerm
     ) -> bool8 {
-        a.concrete == b.concrete && a.params == b.params
+        left.concrete == right.concrete && left.params == right.params
     }
 
     machine sweep_machines(
@@ -793,7 +796,7 @@ public machine derive_static_reach_into(
         reach_stack: @mutable [ReachSubFrame],
         op_stack: @mutable [OpSubFrame],
         used_args: @mutable [bool8],
-        idx: u64,
+        index: u64,
         changed: bool8
     ) -> bool8
         requires machines.length <= out_reach.length
@@ -802,13 +805,13 @@ public machine derive_static_reach_into(
             && machines.length <= out_trap.length
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
-            && idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+            && index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             false -> changed,
             true -> {
-                let m: MachineStaticDesc = machines[idx];
-                let c_reach: bool8 = match m.reach_fixed {
+                let machine_entry: MachineStaticDesc = machines[index];
+                let c_reach: bool8 = match machine_entry.reach_fixed {
                     true -> false,
                     false -> {
                         let next_r: ReachTerm = fold_reach(
@@ -817,62 +820,119 @@ public machine derive_static_reach_into(
                             @out_reach[..],
                             reach_stack,
                             used_args,
-                            m.contrib_start,
-                            m.contrib_len,
+                            machine_entry.contrib_start,
+                            machine_entry.contrib_len,
                             0u64,
                             ReachTerm { concrete: 0u64, params: 0u64 }
                         );
-                        let prev_r: ReachTerm = out_reach[idx];
+                        let prev_r: ReachTerm = out_reach[index];
                         match next_r.concrete != prev_r.concrete || next_r.params != prev_r.params {
                             true -> {
-                                out_reach[idx] = next_r;
+                                out_reach[index] = next_r;
                                 true
                             },
                             false -> false
                         }
                     }
                 };
-                let c_ops: bool8 = match m.op_fixed {
+                let c_ops: bool8 = match machine_entry.op_fixed {
                     true -> false,
                     false -> {
                         let zero_op: OpTerm = OpTerm { concrete: false, params: 0u64 };
                         let s0: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_suspend[..], op_stack, used_args, 1u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(
+                                contribs,
+                                args,
+                                @out_suspend[..],
+                                op_stack,
+                                used_args,
+                                1u32,
+                                machine_entry.contrib_start,
+                                machine_entry.contrib_len,
+                                0u64,
+                                zero_op
+                            ),
                             0u32,
-                            m.decl_suspend,
+                            machine_entry.decl_suspend,
                             conservative
                         );
                         let s1: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_block[..], op_stack, used_args, 2u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(
+                                contribs,
+                                args,
+                                @out_block[..],
+                                op_stack,
+                                used_args,
+                                2u32,
+                                machine_entry.contrib_start,
+                                machine_entry.contrib_len,
+                                0u64,
+                                zero_op
+                            ),
                             1u32,
-                            m.decl_block,
+                            machine_entry.decl_block,
                             conservative
                         );
                         let s2: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_trap[..], op_stack, used_args, 4u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(
+                                contribs,
+                                args,
+                                @out_trap[..],
+                                op_stack,
+                                used_args,
+                                4u32,
+                                machine_entry.contrib_start,
+                                machine_entry.contrib_len,
+                                0u64,
+                                zero_op
+                            ),
                             2u32,
-                            m.decl_trap,
+                            machine_entry.decl_trap,
                             conservative
                         );
                         let s3: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_abort[..], op_stack, used_args, 8u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(
+                                contribs,
+                                args,
+                                @out_abort[..],
+                                op_stack,
+                                used_args,
+                                8u32,
+                                machine_entry.contrib_start,
+                                machine_entry.contrib_len,
+                                0u64,
+                                zero_op
+                            ),
                             3u32,
-                            m.decl_abort,
+                            machine_entry.decl_abort,
                             conservative
                         );
                         let s4: OpTerm = apply_declared_axis(
-                            fold_op_axis(contribs, args, @out_diverge[..], op_stack, used_args, 16u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
+                            fold_op_axis(
+                                contribs,
+                                args,
+                                @out_diverge[..],
+                                op_stack,
+                                used_args,
+                                16u32,
+                                machine_entry.contrib_start,
+                                machine_entry.contrib_len,
+                                0u64,
+                                zero_op
+                            ),
                             4u32,
-                            m.decl_diverge,
+                            machine_entry.decl_diverge,
                             false
                         );
-                        let diff: bool8 = !op_eq(out_suspend[idx], s0) || !op_eq(out_block[idx], s1) || !op_eq(out_trap[idx], s2) || !op_eq(out_abort[idx], s3)
-                            || !op_eq(out_diverge[idx], s4);
-                        out_suspend[idx] = s0;
-                        out_block[idx] = s1;
-                        out_trap[idx] = s2;
-                        out_abort[idx] = s3;
-                        out_diverge[idx] = s4;
+                        let diff: bool8 = !op_eq(out_suspend[index], s0) || !op_eq(out_block[index], s1) || !op_eq(out_trap[index], s2) || !op_eq(
+                            out_abort[index],
+                            s3
+                        ) || !op_eq(out_diverge[index], s4);
+                        out_suspend[index] = s0;
+                        out_block[index] = s1;
+                        out_trap[index] = s2;
+                        out_abort[index] = s3;
+                        out_diverge[index] = s4;
                         diff
                     }
                 };
@@ -890,7 +950,7 @@ public machine derive_static_reach_into(
                     reach_stack,
                     op_stack,
                     used_args,
-                    idx + 1u64,
+                    index + 1u64,
                     changed || c_reach || c_ops
                 )
             }

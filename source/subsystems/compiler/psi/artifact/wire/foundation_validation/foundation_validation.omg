@@ -170,23 +170,23 @@ public machine require_unique_nonempty_identities(
     machine scan_fast(
         identities: @[u64],
         scratch: @mutable [u64],
-        idx: u64,
+        index: u64,
         prev: u64
     ) -> u32
-        requires idx <= identities.length
-        terminates by identities.length - idx {
-        match idx >= identities.length {
+        requires index <= identities.length
+        terminates by identities.length - index {
+        match index >= identities.length {
             true -> ERR_OK,
             false -> {
-                let cur: u64 = identities[idx];
-                match cur == 0u64 {
+                let current: u64 = identities[index];
+                match current == 0u64 {
                     true -> ERR_IDENTITY_ABSENT,
                     false ->
-                        match cur == prev {
+                        match current == prev {
                             true -> ERR_IDENTITY_DUPLICATE,
                             false ->
-                                match cur > prev {
-                                    true -> scan_fast(identities, scratch, idx + 1u64, cur),
+                                match current > prev {
+                                    true -> scan_fast(identities, scratch, index + 1u64, current),
                                     false ->
                                         match identities.length > scratch.length {
                                             true -> ERR_CAPACITY,
@@ -202,20 +202,20 @@ public machine require_unique_nonempty_identities(
     machine sort_and_check(
         identities: @[u64],
         scratch: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> u32
         requires identities.length <= scratch.length
-        requires idx <= identities.length
-        terminates by identities.length - idx {
-        match idx >= identities.length {
+        requires index <= identities.length
+        terminates by identities.length - index {
+        match index >= identities.length {
             true -> order_unique_identities(@mutable scratch[..identities.length]),
             false -> {
-                let cur: u64 = identities[idx];
-                match cur == 0u64 {
+                let current: u64 = identities[index];
+                match current == 0u64 {
                     true -> ERR_IDENTITY_ABSENT,
                     false -> {
-                        scratch[idx] = cur;
-                        sort_and_check(identities, scratch, idx + 1u64)
+                        scratch[index] = current;
+                        sort_and_check(identities, scratch, index + 1u64)
                     }
                 }
             }
@@ -237,19 +237,19 @@ public machine order_unique_identities(
 
     machine check_adj(
         sorted: @mutable [u64],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> u32
-        requires len <= sorted.length
-        requires idx >= 1u64
-        requires idx <= len
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= sorted.length
+        requires index >= 1u64
+        requires index <= byte_length
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> ERR_OK,
             false ->
-                match sorted[idx - 1u64] == sorted[idx] {
+                match sorted[index - 1u64] == sorted[index] {
                     true -> ERR_IDENTITY_DUPLICATE,
-                    false -> check_adj(sorted, len, idx + 1u64)
+                    false -> check_adj(sorted, byte_length, index + 1u64)
                 }
         }
     }
@@ -272,11 +272,11 @@ public machine bsearch_u64(
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
                 false -> sorted.length,
                 true -> {
-                    let cur: u64 = sorted[mid];
-                    match cur == needle {
+                    let current: u64 = sorted[mid];
+                    match current == needle {
                         true -> mid,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true -> bsearch_u64(sorted, needle, mid + 1u64, hi),
                                 false -> bsearch_u64(sorted, needle, lo, mid)
                             }
@@ -312,17 +312,17 @@ public machine validate_boundary_application_operations(
 
     machine clear_flags(
         flags: @mutable [bool8],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= flags.length
-        requires idx <= len
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= flags.length
+        requires index <= byte_length
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> {},
             false -> {
-                flags[idx] = false;
-                clear_flags(flags, len, idx + 1u64)
+                flags[index] = false;
+                clear_flags(flags, byte_length, index + 1u64)
             }
         }
     }
@@ -367,24 +367,24 @@ public machine validate_boundary_application_operations(
         sorted_demand_ops: @[u64],
         ops: @[OpEntry],
         found_scratch: @mutable [bool8],
-        idx: u64
+        index: u64
     ) -> u32
         requires sorted_demand_ops.length <= found_scratch.length
-        requires idx <= ops.length
-        terminates by ops.length - idx {
-        match idx >= ops.length {
+        requires index <= ops.length
+        terminates by ops.length - index {
+        match index >= ops.length {
             true -> ERR_OK,
             false -> {
-                let op: OpEntry = ops[idx];
-                let pos: u64 = lookup_demand(sorted_demand_ops, op.op_id);
-                match pos >= sorted_demand_ops.length {
-                    true -> scan_ops(sorted_demand_ops, ops, found_scratch, idx + 1u64),
+                let operation: OpEntry = ops[index];
+                let position: u64 = lookup_demand(sorted_demand_ops, operation.op_id);
+                match position >= sorted_demand_ops.length {
+                    true -> scan_ops(sorted_demand_ops, ops, found_scratch, index + 1u64),
                     false ->
-                        match found_scratch[pos] {
+                        match found_scratch[position] {
                             true -> ERR_BOUNDARY_OP_REPEATED,
                             false -> {
-                                found_scratch[pos] = true;
-                                scan_ops(sorted_demand_ops, ops, found_scratch, idx + 1u64)
+                                found_scratch[position] = true;
+                                scan_ops(sorted_demand_ops, ops, found_scratch, index + 1u64)
                             }
                         }
                 }
@@ -394,18 +394,18 @@ public machine validate_boundary_application_operations(
 
     machine all_found(
         flags: @mutable [bool8],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> u32
-        requires len <= flags.length
-        requires idx <= len
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= flags.length
+        requires index <= byte_length
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> ERR_OK,
             false ->
-                match flags[idx] {
+                match flags[index] {
                     false -> ERR_BOUNDARY_OP_ABSENT,
-                    true -> all_found(flags, len, idx + 1u64)
+                    true -> all_found(flags, byte_length, index + 1u64)
                 }
         }
     }
@@ -432,28 +432,28 @@ public machine validate_callback_registrars(
 
     machine clear_flags(
         flags: @mutable [bool8],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= flags.length
-        requires idx <= len
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= flags.length
+        requires index <= byte_length
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> {},
             false -> {
-                flags[idx] = false;
-                clear_flags(flags, len, idx + 1u64)
+                flags[index] = false;
+                clear_flags(flags, byte_length, index + 1u64)
             }
         }
     }
 
     machine pair_lt(
-        a: RegistrarPair,
-        b: RegistrarPair
+        left: RegistrarPair,
+        right: RegistrarPair
     ) -> bool8 {
-        match a.machine_id < b.machine_id {
+        match left.machine_id < right.machine_id {
             true -> true,
-            false -> a.machine_id == b.machine_id && a.op_id < b.op_id
+            false -> left.machine_id == right.machine_id && left.op_id < right.op_id
         }
     }
 
@@ -473,11 +473,11 @@ public machine validate_callback_registrars(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
                     false -> sorted.length,
                     true -> {
-                        let cur: RegistrarPair = sorted[mid];
-                        match cur.machine_id == target.machine_id && cur.op_id == target.op_id {
+                        let current: RegistrarPair = sorted[mid];
+                        match current.machine_id == target.machine_id && current.op_id == target.op_id {
                             true -> mid,
                             false ->
-                                match pair_lt(cur, target) {
+                                match pair_lt(current, target) {
                                     true -> bsearch_pair(sorted, target, mid + 1u64, hi),
                                     false -> bsearch_pair(sorted, target, lo, mid)
                                 }
@@ -489,10 +489,10 @@ public machine validate_callback_registrars(
     }
 
     machine pair_eq(
-        a: RegistrarPair,
-        b: RegistrarPair
+        left: RegistrarPair,
+        right: RegistrarPair
     ) -> bool8 {
-        a.machine_id == b.machine_id && a.op_id == b.op_id
+        left.machine_id == right.machine_id && left.op_id == right.op_id
     }
 
     machine lookup_registrar(
@@ -535,32 +535,32 @@ public machine validate_callback_registrars(
         registrars: @[RegistrarPair],
         ops: @[OpEntry],
         matched: @mutable [bool8],
-        idx: u64,
+        index: u64,
         remaining: u64
     ) -> u32
         requires registrars.length <= matched.length
-        requires idx <= ops.length
-        terminates by ops.length - idx {
+        requires index <= ops.length
+        terminates by ops.length - index {
         match remaining == 0u64 {
             true -> ERR_OK,
             false ->
-                match idx >= ops.length {
+                match index >= ops.length {
                     true -> ERR_CALLBACK_NOT_BOUNDARY_CALL,
                     false -> {
-                        let op: OpEntry = ops[idx];
-                        match !op.is_boundary_call {
-                            true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
+                        let operation: OpEntry = ops[index];
+                        match !operation.is_boundary_call {
+                            true -> scan_ops(registrars, ops, matched, index + 1u64, remaining),
                             false -> {
-                                let target: RegistrarPair = RegistrarPair { machine_id: op.machine_id, op_id: op.op_id };
-                                let pos: u64 = lookup_registrar(registrars, target);
-                                match pos >= registrars.length {
-                                    true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
+                                let target: RegistrarPair = RegistrarPair { machine_id: operation.machine_id, op_id: operation.op_id };
+                                let position: u64 = lookup_registrar(registrars, target);
+                                match position >= registrars.length {
+                                    true -> scan_ops(registrars, ops, matched, index + 1u64, remaining),
                                     false ->
-                                        match matched[pos] {
-                                            true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
+                                        match matched[position] {
+                                            true -> scan_ops(registrars, ops, matched, index + 1u64, remaining),
                                             false -> {
-                                                matched[pos] = true;
-                                                scan_ops(registrars, ops, matched, idx + 1u64, remaining - 1u64)
+                                                matched[position] = true;
+                                                scan_ops(registrars, ops, matched, index + 1u64, remaining - 1u64)
                                             }
                                         }
                                 }
@@ -696,11 +696,11 @@ public machine validate_service_parent_graph(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < services.length {
                     false -> services.length,
                     true -> {
-                        let cur: u64 = services[mid].service_id;
-                        match cur == id {
+                        let current: u64 = services[mid].service_id;
+                        match current == id {
                             true -> mid,
                             false ->
-                                match cur < id {
+                                match current < id {
                                     true -> find_service(services, id, mid + 1u64, hi),
                                     false -> find_service(services, id, lo, mid)
                                 }
@@ -821,18 +821,18 @@ public machine validate_service_parent_graph(
         start: u64,
         count: u64,
         target: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires start <= pool.length
         requires count <= pool.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> false,
             false ->
-                match pool[start + idx] == target {
+                match pool[start + index] == target {
                     true -> true,
-                    false -> slice_contains(pool, start, count, target, idx + 1u64)
+                    false -> slice_contains(pool, start, count, target, index + 1u64)
                 }
         }
     }
@@ -843,20 +843,20 @@ public machine validate_service_parent_graph(
         decl_count: u64,
         par_start: u64,
         par_count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires decl_start <= pool.length
         requires decl_count <= pool.length - decl_start
         requires par_start <= pool.length
         requires par_count <= pool.length - par_start
-        requires idx <= par_count
-        terminates by par_count - idx {
-        match idx >= par_count {
+        requires index <= par_count
+        terminates by par_count - index {
+        match index >= par_count {
             true -> true,
             false ->
-                match slice_contains(pool, decl_start, decl_count, pool[par_start + idx], 0u64) {
+                match slice_contains(pool, decl_start, decl_count, pool[par_start + index], 0u64) {
                     false -> false,
-                    true -> ancestors_included(pool, decl_start, decl_count, par_start, par_count, idx + 1u64)
+                    true -> ancestors_included(pool, decl_start, decl_count, par_start, par_count, index + 1u64)
                 }
         }
     }
@@ -866,16 +866,16 @@ public machine validate_service_parent_graph(
         pool: @[u64],
         decl_start: u64,
         decl_count: u64,
-        idx: u64
+        index: u64
     ) -> u32
         requires decl_start <= pool.length
         requires decl_count <= pool.length - decl_start
-        requires idx <= decl_count
-        terminates by decl_count - idx {
-        match idx >= decl_count {
+        requires index <= decl_count
+        terminates by decl_count - index {
+        match index >= decl_count {
             true -> ERR_OK,
             false -> {
-                let parent_id: u64 = pool[decl_start + idx];
+                let parent_id: u64 = pool[decl_start + index];
                 let parent_slot: u64 = lookup_service(services, parent_id);
                 transition parent_slot < services.length {
                     false -> ERR_SERVICE_PARENT,
@@ -886,7 +886,7 @@ public machine validate_service_parent_graph(
                         transition {
                             start > pool.length || count > pool.length - start -> ERR_SERVICE_PARENT,
                             !ancestors_included(pool, decl_start, decl_count, start, count, 0u64) -> ERR_SERVICE_CLOSURE_INCOMPLETE,
-                            _ -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64)
+                            _ -> check_node_closure(services, pool, decl_start, decl_count, index + 1u64)
                         }
                     }
                 }
@@ -897,14 +897,14 @@ public machine validate_service_parent_graph(
     machine check_all_closure(
         services: @[|svc|::ServiceDeclarationRow],
         pool: @[u64],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= services.length
-        terminates by services.length - idx {
-        match idx >= services.length {
+        requires index <= services.length
+        terminates by services.length - index {
+        match index >= services.length {
             true -> ERR_OK,
             false -> {
-                let node: |svc|::ServiceDeclarationRow = services[idx];
+                let node: |svc|::ServiceDeclarationRow = services[index];
                 let start: u64 = node.parents_start;
                 let count: u64 = node.parents_count;
                 transition {
@@ -912,7 +912,7 @@ public machine validate_service_parent_graph(
                     _ -> {
                         let status: u32 = check_node_closure(services, pool, start, count, 0u64);
                         transition status == ERR_OK {
-                            true -> check_all_closure(services, pool, idx + 1u64),
+                            true -> check_all_closure(services, pool, index + 1u64),
                             false -> status
                         }
                     }
@@ -946,16 +946,16 @@ public machine validate_provider_instance_obligation(
 
     machine all_req_nonempty(
         instances: @[ProviderInstanceSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= instances.length
-        terminates by instances.length - idx {
-        match idx >= instances.length {
+        requires index <= instances.length
+        terminates by instances.length - index {
+        match index >= instances.length {
             true -> true,
             false ->
-                match !instances[idx].requirement_nonempty {
+                match !instances[index].requirement_nonempty {
                     true -> false,
-                    false -> all_req_nonempty(instances, idx + 1u64)
+                    false -> all_req_nonempty(instances, index + 1u64)
                 }
         }
     }
@@ -963,14 +963,14 @@ public machine validate_provider_instance_obligation(
     machine check_instances(
         has_selecting: bool8,
         instances: @[ProviderInstanceSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= instances.length
-        terminates by instances.length - idx {
-        match idx >= instances.length {
+        requires index <= instances.length
+        terminates by instances.length - index {
+        match index >= instances.length {
             true -> ERR_OK,
             false -> {
-                let inst: ProviderInstanceSpec = instances[idx];
+                let inst: ProviderInstanceSpec = instances[index];
                 let cand_ok: bool8 = match has_selecting {
                     true -> inst.candidate_nonempty,
                     false -> inst.candidate_absent
@@ -982,7 +982,7 @@ public machine validate_provider_instance_obligation(
                         let bad_absent: bool8 = inst.receiving_app_absent && (!inst.decl_app_absent || inst.region_count > 0u64);
                         match bad_present || !inst.all_regions_nonempty || bad_absent {
                             true -> ERR_PROVIDER_OBLIGATION_RECEIVING,
-                            false -> check_instances(has_selecting, instances, idx + 1u64)
+                            false -> check_instances(has_selecting, instances, index + 1u64)
                         }
                     }
                 }

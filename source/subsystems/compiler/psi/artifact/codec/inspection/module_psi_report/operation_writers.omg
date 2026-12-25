@@ -53,33 +53,33 @@ machine write_prefixed_id_list_debug(
     }
 
     machine write_ids_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
         prefix_text: @[u8],
-        idx: u64,
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let id_res: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let id_res: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 match id_res.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, prefix_text);
-                        |fmt|::write_u64(c, dst, id_res.value);
-                        |fmt|::write_slice(c, dst, ")");
-                        write_ids_loop(c, dst, r, b, prefix_text, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, prefix_text);
+                        |fmt|::write_u64(cursor, destination, id_res.value);
+                        |fmt|::write_slice(cursor, destination, ")");
+                        write_ids_loop(cursor, destination, reader, bytes, prefix_text, index + 1u64, total)
                     }
                 }
             }
@@ -137,37 +137,37 @@ machine write_path_qualifications_debug(
     }
 
     machine write_pq_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                match idx > 0u64 {
-                    true -> |fmt|::write_slice(c, dst, ", "),
+                match index > 0u64 {
+                    true -> |fmt|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                |fmt|::write_slice(c, dst, "StructuralPathQualification { path: ");
-                |decl_w|::write_structural_path_debug(c, dst, r, b, |fmt|::PATH_MODE_QUALIFICATION);
-                let dom: |wire|::ReadU64Result = match c.ok {
-                    true -> |wire|::read_id(r, b),
+                |fmt|::write_slice(cursor, destination, "StructuralPathQualification { path: ");
+                |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |fmt|::PATH_MODE_QUALIFICATION);
+                let dom: |wire|::ReadU64Result = match cursor.ok {
+                    true -> |wire|::read_id(reader, bytes),
                     false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
                 };
                 match dom.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        |fmt|::write_slice(c, dst, ", domain: StructuralDomainId(");
-                        |fmt|::write_u64(c, dst, dom.value);
-                        |fmt|::write_slice(c, dst, ") }");
-                        write_pq_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, ", domain: StructuralDomainId(");
+                        |fmt|::write_u64(cursor, destination, dom.value);
+                        |fmt|::write_slice(cursor, destination, ") }");
+                        write_pq_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -194,38 +194,38 @@ machine write_qualification_establishments_debug(
     }
 
     machine write_est_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let dom: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let dom: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 let route: |wire|::ReadU64Result = match dom.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u64(r, b),
+                    true -> |wire|::read_u64(reader, bytes),
                     false -> |wire|::ReadU64Result { status: dom.status, value: 0u64 }
                 };
                 match route.status == |codec|::CODEC_OK && route.value <= 4294967295u64 {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "ResultQualificationEstablishment { domain: StructuralDomainId(");
-                        |fmt|::write_u64(c, dst, dom.value);
-                        |fmt|::write_slice(c, dst, "), route: ");
-                        |fmt|::write_u64(c, dst, route.value);
-                        |fmt|::write_slice(c, dst, " }");
-                        write_est_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, "ResultQualificationEstablishment { domain: StructuralDomainId(");
+                        |fmt|::write_u64(cursor, destination, dom.value);
+                        |fmt|::write_slice(cursor, destination, "), route: ");
+                        |fmt|::write_u64(cursor, destination, route.value);
+                        |fmt|::write_slice(cursor, destination, " }");
+                        write_est_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -252,34 +252,34 @@ machine write_claim_bindings_debug(
     }
 
     machine write_cb_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let claim_id: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let claim_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 match claim_id.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "StructuralResultClaimBinding { claim: ClaimId(");
-                        |fmt|::write_u64(c, dst, claim_id.value);
-                        |fmt|::write_slice(c, dst, "), path: ");
-                        |decl_w|::write_structural_path_debug(c, dst, r, b, |fmt|::PATH_MODE_OPERAND);
-                        |fmt|::write_slice(c, dst, " }");
-                        write_cb_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, "StructuralResultClaimBinding { claim: ClaimId(");
+                        |fmt|::write_u64(cursor, destination, claim_id.value);
+                        |fmt|::write_slice(cursor, destination, "), path: ");
+                        |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+                        |fmt|::write_slice(cursor, destination, " }");
+                        write_cb_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -335,24 +335,24 @@ machine write_structural_arguments_debug(
     }
 
     machine write_args_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                match idx > 0u64 {
-                    true -> |fmt|::write_slice(c, dst, ", "),
+                match index > 0u64 {
+                    true -> |fmt|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                write_structural_argument_debug(c, dst, r, b);
-                write_args_loop(c, dst, r, b, idx + 1u64, total)
+                write_structural_argument_debug(cursor, destination, reader, bytes);
+                write_args_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         }
     }
@@ -377,39 +377,39 @@ machine write_argument_places_bracketed(
     }
 
     machine write_places_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let place: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 let access: |wire|::ReadU8Result = match place.status == |codec|::CODEC_OK {
-                    true -> |scan|::read_access_wire(r, b),
+                    true -> |scan|::read_access_wire(reader, bytes),
                     false -> |wire|::ReadU8Result { status: place.status, value: 0u8 }
                 };
                 let path_s: u8 = match access.status == |codec|::CODEC_OK {
-                    true -> |scan|::skip_structural_path(r, b, |fmt|::PATH_MODE_OPERAND),
+                    true -> |scan|::skip_structural_path(reader, bytes, |fmt|::PATH_MODE_OPERAND),
                     false -> access.status
                 };
                 match path_s == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ","),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ","),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "place:");
-                        |fmt|::write_u64(c, dst, place.value);
-                        write_places_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, "place:");
+                        |fmt|::write_u64(cursor, destination, place.value);
+                        write_places_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -436,40 +436,40 @@ machine write_claim_transfers_debug(
     }
 
     machine write_ct_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let claim: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let claim: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 let arg_index: |wire|::ReadU32Result = match claim.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(r, b),
+                    true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: claim.status, value: 0u32 }
                 };
                 match arg_index.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "ClaimTransfer { claim: ClaimId(");
-                        |fmt|::write_u64(c, dst, claim.value);
-                        |fmt|::write_slice(c, dst, "), argument_index: ");
-                        |fmt|::write_u64(c, dst, arg_index.value as u64);
-                        |fmt|::write_slice(c, dst, ", path: ");
-                        |decl_w|::write_structural_path_debug(c, dst, r, b, |fmt|::PATH_MODE_OPERAND);
-                        |fmt|::write_slice(c, dst, " }");
-                        write_ct_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, "ClaimTransfer { claim: ClaimId(");
+                        |fmt|::write_u64(cursor, destination, claim.value);
+                        |fmt|::write_slice(cursor, destination, "), argument_index: ");
+                        |fmt|::write_u64(cursor, destination, arg_index.value as u64);
+                        |fmt|::write_slice(cursor, destination, ", path: ");
+                        |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+                        |fmt|::write_slice(cursor, destination, " }");
+                        write_ct_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -496,41 +496,41 @@ machine write_claim_transfers_bracketed(
     }
 
     machine write_ct_bracketed_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let claim: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let claim: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 let arg_index: |wire|::ReadU32Result = match claim.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(r, b),
+                    true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: claim.status, value: 0u32 }
                 };
                 let path_s: u8 = match arg_index.status == |codec|::CODEC_OK {
-                    true -> |scan|::skip_structural_path(r, b, |fmt|::PATH_MODE_OPERAND),
+                    true -> |scan|::skip_structural_path(reader, bytes, |fmt|::PATH_MODE_OPERAND),
                     false -> arg_index.status
                 };
                 match path_s == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ","),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ","),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "claim:");
-                        |fmt|::write_u64(c, dst, claim.value);
-                        |fmt|::write_slice(c, dst, "->argument:");
-                        |fmt|::write_u64(c, dst, arg_index.value as u64);
-                        write_ct_bracketed_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, "claim:");
+                        |fmt|::write_u64(cursor, destination, claim.value);
+                        |fmt|::write_slice(cursor, destination, "->argument:");
+                        |fmt|::write_u64(cursor, destination, arg_index.value as u64);
+                        write_ct_bracketed_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -557,114 +557,114 @@ machine write_cleanup_actions_debug(
     }
 
     machine write_cleanup_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                match idx > 0u64 {
-                    true -> |fmt|::write_slice(c, dst, ", "),
+                match index > 0u64 {
+                    true -> |fmt|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                let tag: |wire|::ReadU8Result = |wire|::read_u8(r, b);
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                 match {
                     tag.status != |codec|::CODEC_OK -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     tag.value == 1u8 -> {
-                        let place: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                        let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                         match place.status == |codec|::CODEC_OK {
                             false -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             },
                             true -> {
-                                |fmt|::write_slice(c, dst, "DiscardRoot(PlaceId(");
-                                |fmt|::write_u64(c, dst, place.value);
-                                |fmt|::write_slice(c, dst, "))");
+                                |fmt|::write_slice(cursor, destination, "DiscardRoot(PlaceId(");
+                                |fmt|::write_u64(cursor, destination, place.value);
+                                |fmt|::write_slice(cursor, destination, "))");
                             }
                         };
                     },
                     tag.value == 2u8 -> {
-                        let place: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                        let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                         match place.status == |codec|::CODEC_OK {
                             false -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             },
                             true -> {
-                                |fmt|::write_slice(c, dst, "DiscardResidual(StructuralAffineDiscard { place: PlaceId(");
-                                |fmt|::write_u64(c, dst, place.value);
-                                |fmt|::write_slice(c, dst, "), path: ");
-                                |decl_w|::write_structural_path_debug(c, dst, r, b, |fmt|::PATH_MODE_OPERAND);
-                                let ty: |wire|::ReadU64Result = match c.ok {
-                                    true -> |wire|::read_id(r, b),
+                                |fmt|::write_slice(cursor, destination, "DiscardResidual(StructuralAffineDiscard { place: PlaceId(");
+                                |fmt|::write_u64(cursor, destination, place.value);
+                                |fmt|::write_slice(cursor, destination, "), path: ");
+                                |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+                                let ty: |wire|::ReadU64Result = match cursor.ok {
+                                    true -> |wire|::read_id(reader, bytes),
                                     false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
                                 };
                                 match ty.status == |codec|::CODEC_OK {
                                     false -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     },
                                     true -> {
-                                        |fmt|::write_slice(c, dst, ", structural_type: StructuralTypeId(");
-                                        |fmt|::write_u64(c, dst, ty.value);
-                                        |fmt|::write_slice(c, dst, ") })");
+                                        |fmt|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
+                                        |fmt|::write_u64(cursor, destination, ty.value);
+                                        |fmt|::write_slice(cursor, destination, ") })");
                                     }
                                 };
                             }
                         };
                     },
                     tag.value == 4u8 -> {
-                        let place: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                        let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                         match place.status == |codec|::CODEC_OK {
                             false -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             },
                             true -> {
-                                |fmt|::write_slice(c, dst, "RetireHome(PlaceId(");
-                                |fmt|::write_u64(c, dst, place.value);
-                                |fmt|::write_slice(c, dst, "))");
+                                |fmt|::write_slice(cursor, destination, "RetireHome(PlaceId(");
+                                |fmt|::write_u64(cursor, destination, place.value);
+                                |fmt|::write_slice(cursor, destination, "))");
                             }
                         };
                     },
                     tag.value == 6u8 -> {
-                        |fmt|::write_slice(c, dst, "InvokeOwned(OwnedCleanupInvocation { subject: ");
-                        write_structural_argument_debug(c, dst, r, b);
-                        let ty: |wire|::ReadU64Result = match c.ok {
-                            true -> |wire|::read_id(r, b),
+                        |fmt|::write_slice(cursor, destination, "InvokeOwned(OwnedCleanupInvocation { subject: ");
+                        write_structural_argument_debug(cursor, destination, reader, bytes);
+                        let ty: |wire|::ReadU64Result = match cursor.ok {
+                            true -> |wire|::read_id(reader, bytes),
                             false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
                         };
                         let mc: |wire|::ReadU64Result = match ty.status == |codec|::CODEC_OK {
-                            true -> |wire|::read_id(r, b),
+                            true -> |wire|::read_id(reader, bytes),
                             false -> |wire|::ReadU64Result { status: ty.status, value: 0u64 }
                         };
                         match mc.status == |codec|::CODEC_OK {
                             false -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             },
                             true -> {
-                                |fmt|::write_slice(c, dst, ", structural_type: StructuralTypeId(");
-                                |fmt|::write_u64(c, dst, ty.value);
-                                |fmt|::write_slice(c, dst, "), cleanup_machine: MachineId(");
-                                |fmt|::write_u64(c, dst, mc.value);
-                                |fmt|::write_slice(c, dst, "), claim_transfers: ");
-                                write_claim_transfers_debug(c, dst, r, b);
-                                |fmt|::write_slice(c, dst, ", requirement_obligations: ");
-                                write_prefixed_id_list_debug(c, dst, r, b, "ObligationId(");
-                                |fmt|::write_slice(c, dst, " })");
+                                |fmt|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
+                                |fmt|::write_u64(cursor, destination, ty.value);
+                                |fmt|::write_slice(cursor, destination, "), cleanup_machine: MachineId(");
+                                |fmt|::write_u64(cursor, destination, mc.value);
+                                |fmt|::write_slice(cursor, destination, "), claim_transfers: ");
+                                write_claim_transfers_debug(cursor, destination, reader, bytes);
+                                |fmt|::write_slice(cursor, destination, ", requirement_obligations: ");
+                                write_prefixed_id_list_debug(cursor, destination, reader, bytes, "ObligationId(");
+                                |fmt|::write_slice(cursor, destination, " })");
                             }
                         };
                     },
                     _ -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     }
                 };
-                write_cleanup_loop(c, dst, r, b, idx + 1u64, total)
+                write_cleanup_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         }
     }
@@ -689,80 +689,80 @@ machine write_record_fields_debug(
     }
 
     machine write_rf_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let field_id: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 let val_tag: |wire|::ReadU8Result = match field_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u8(r, b),
+                    true -> |wire|::read_u8(reader, bytes),
                     false -> |wire|::ReadU8Result { status: field_id.status, value: 0u8 }
                 };
                 match val_tag.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "RecordFieldInitializer { field: StructuralFieldId(");
-                        |fmt|::write_u64(c, dst, field_id.value);
-                        |fmt|::write_slice(c, dst, "), value: ");
+                        |fmt|::write_slice(cursor, destination, "RecordFieldInitializer { field: StructuralFieldId(");
+                        |fmt|::write_u64(cursor, destination, field_id.value);
+                        |fmt|::write_slice(cursor, destination, "), value: ");
                         match val_tag.value {
                             1u8 -> {
-                                let val_id: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                                let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                                 let obl: |wire|::ReadOptIdResult = match val_id.status == |codec|::CODEC_OK {
-                                    true -> |wire|::read_optional_id(r, b),
+                                    true -> |wire|::read_optional_id(reader, bytes),
                                     false -> |wire|::ReadOptIdResult { status: val_id.status, present: false, value: 0u64 }
                                 };
                                 match obl.status == |codec|::CODEC_OK {
                                     false -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     },
                                     true -> {
-                                        |fmt|::write_slice(c, dst, "Scalar { value: ValueId(");
-                                        |fmt|::write_u64(c, dst, val_id.value);
-                                        |fmt|::write_slice(c, dst, "), range_obligation: ");
-                                        write_optional_obligation_debug(c, dst, obl.present, obl.value);
-                                        |fmt|::write_slice(c, dst, " }");
+                                        |fmt|::write_slice(cursor, destination, "Scalar { value: ValueId(");
+                                        |fmt|::write_u64(cursor, destination, val_id.value);
+                                        |fmt|::write_slice(cursor, destination, "), range_obligation: ");
+                                        write_optional_obligation_debug(cursor, destination, obl.present, obl.value);
+                                        |fmt|::write_slice(cursor, destination, " }");
                                     }
                                 };
                             },
                             2u8 -> {
-                                |fmt|::write_slice(c, dst, "Structural(");
-                                write_structural_argument_debug(c, dst, r, b);
-                                |fmt|::write_slice(c, dst, ")");
+                                |fmt|::write_slice(cursor, destination, "Structural(");
+                                write_structural_argument_debug(cursor, destination, reader, bytes);
+                                |fmt|::write_slice(cursor, destination, ")");
                             },
-                            3u8 -> |fmt|::write_slice(c, dst, "Uninitialized"),
+                            3u8 -> |fmt|::write_slice(cursor, destination, "Uninitialized"),
                             4u8 -> {
-                                let val_id: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                                let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                                 match val_id.status == |codec|::CODEC_OK {
                                     false -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     },
                                     true -> {
-                                        |fmt|::write_slice(c, dst, "PendingScalar { value: ValueId(");
-                                        |fmt|::write_u64(c, dst, val_id.value);
-                                        |fmt|::write_slice(c, dst, ") }");
+                                        |fmt|::write_slice(cursor, destination, "PendingScalar { value: ValueId(");
+                                        |fmt|::write_u64(cursor, destination, val_id.value);
+                                        |fmt|::write_slice(cursor, destination, ") }");
                                     }
                                 };
                             },
                             _ -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             }
                         };
-                        |fmt|::write_slice(c, dst, " }");
-                        write_rf_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, " }");
+                        write_rf_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -789,44 +789,44 @@ machine write_scalar_case_fields_debug(
     }
 
     machine write_scf_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
-        idx: u64,
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        index: u64,
         total: u64
     )
-        requires idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                let field_id: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 let val_id: |wire|::ReadU64Result = match field_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(r, b),
+                    true -> |wire|::read_id(reader, bytes),
                     false -> |wire|::ReadU64Result { status: field_id.status, value: 0u64 }
                 };
                 let obl: |wire|::ReadOptIdResult = match val_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_optional_id(r, b),
+                    true -> |wire|::read_optional_id(reader, bytes),
                     false -> |wire|::ReadOptIdResult { status: val_id.status, present: false, value: 0u64 }
                 };
                 match obl.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> |fmt|::write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> |fmt|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        |fmt|::write_slice(c, dst, "ScalarCaseField { field: StructuralFieldId(");
-                        |fmt|::write_u64(c, dst, field_id.value);
-                        |fmt|::write_slice(c, dst, "), value: ValueId(");
-                        |fmt|::write_u64(c, dst, val_id.value);
-                        |fmt|::write_slice(c, dst, "), range_obligation: ");
-                        write_optional_obligation_debug(c, dst, obl.present, obl.value);
-                        |fmt|::write_slice(c, dst, " }");
-                        write_scf_loop(c, dst, r, b, idx + 1u64, total)
+                        |fmt|::write_slice(cursor, destination, "ScalarCaseField { field: StructuralFieldId(");
+                        |fmt|::write_u64(cursor, destination, field_id.value);
+                        |fmt|::write_slice(cursor, destination, "), value: ValueId(");
+                        |fmt|::write_u64(cursor, destination, val_id.value);
+                        |fmt|::write_slice(cursor, destination, "), range_obligation: ");
+                        write_optional_obligation_debug(cursor, destination, obl.present, obl.value);
+                        |fmt|::write_slice(cursor, destination, " }");
+                        write_scf_loop(cursor, destination, reader, bytes, index + 1u64, total)
                     }
                 }
             }
@@ -839,32 +839,32 @@ machine write_byte_span_decimal_debug(
     out: @mutable [u8],
     bytes: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 )
-    requires start <= bytes.length && len <= bytes.length - start {
+    requires start <= bytes.length && byte_length <= bytes.length - start {
     |fmt|::write_slice(cursor, out, "[");
-    write_bytes_loop(cursor, out, bytes, start, len, 0u64);
+    write_bytes_loop(cursor, out, bytes, start, byte_length, 0u64);
     |fmt|::write_slice(cursor, out, "]");
 
     machine write_bytes_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        b: @[u8],
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        bytes: @[u8],
         base: u64,
         total: u64,
-        idx: u64
+        index: u64
     )
-        requires base <= b.length && total <= b.length - base && idx <= total
-        terminates by total - idx {
-        transition idx == total || !c.ok {
+        requires base <= bytes.length && total <= bytes.length - base && index <= total
+        terminates by total - index {
+        transition index == total || !cursor.ok {
             true -> {},
             false -> {
-                match idx > 0u64 {
-                    true -> |fmt|::write_slice(c, dst, ", "),
+                match index > 0u64 {
+                    true -> |fmt|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                |fmt|::write_u64(c, dst, b[base + idx] as u64);
-                write_bytes_loop(c, dst, b, base, total, idx + 1u64)
+                |fmt|::write_u64(cursor, destination, bytes[base + index] as u64);
+                write_bytes_loop(cursor, destination, bytes, base, total, index + 1u64)
             }
         }
     }
@@ -927,21 +927,21 @@ machine write_binary_vc_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let val: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let cnt: |wire|::ReadU64Result = match val.status == |codec|::CODEC_OK {
+    let item_value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let count: |wire|::ReadU64Result = match item_value.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: val.status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: item_value.status, value: 0u64 }
     };
-    match cnt.status == |codec|::CODEC_OK {
+    match count.status == |codec|::CODEC_OK {
         false -> {
             cursor.ok = false;
         },
         true -> {
             |fmt|::write_slice(cursor, out, name);
             |fmt|::write_slice(cursor, out, " { value: ValueId(");
-            |fmt|::write_u64(cursor, out, val.value);
+            |fmt|::write_u64(cursor, out, item_value.value);
             |fmt|::write_slice(cursor, out, "), count: ValueId(");
-            |fmt|::write_u64(cursor, out, cnt.value);
+            |fmt|::write_u64(cursor, out, count.value);
             |fmt|::write_slice(cursor, out, ") }");
         }
     }
@@ -987,14 +987,14 @@ machine write_exact_vc_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let val: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let cnt: |wire|::ReadU64Result = match val.status == |codec|::CODEC_OK {
+    let item_value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let count: |wire|::ReadU64Result = match item_value.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: val.status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: item_value.status, value: 0u64 }
     };
-    let obl: |wire|::ReadU64Result = match cnt.status == |codec|::CODEC_OK {
+    let obl: |wire|::ReadU64Result = match count.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: cnt.status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: count.status, value: 0u64 }
     };
     match obl.status == |codec|::CODEC_OK {
         false -> {
@@ -1003,9 +1003,9 @@ machine write_exact_vc_op(
         true -> {
             |fmt|::write_slice(cursor, out, name);
             |fmt|::write_slice(cursor, out, " { value: ValueId(");
-            |fmt|::write_u64(cursor, out, val.value);
+            |fmt|::write_u64(cursor, out, item_value.value);
             |fmt|::write_slice(cursor, out, "), count: ValueId(");
-            |fmt|::write_u64(cursor, out, cnt.value);
+            |fmt|::write_u64(cursor, out, count.value);
             |fmt|::write_slice(cursor, out, "), obligation: ObligationId(");
             |fmt|::write_u64(cursor, out, obl.value);
             |fmt|::write_slice(cursor, out, ") }");
@@ -1062,28 +1062,28 @@ machine write_scalar_op_kind(
 ) {
     match op_tag {
         1u8 -> {
-            mutable val: |integers|::IntegerValue;
-            let status: u8 = |integers|::read_value(reader, bytes, @mutable val);
+            mutable item_value: |integers|::IntegerValue;
+            let status: u8 = |integers|::read_value(reader, bytes, @mutable item_value);
             match status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "IntegerConstant { value: ");
-                    |decl_w|::write_integer_value(cursor, out, val);
+                    |decl_w|::write_integer_value(cursor, out, item_value);
                     |fmt|::write_slice(cursor, out, " }");
                 }
             };
         },
         2u8 -> {
-            let val: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            match val.status == |codec|::CODEC_OK {
+            let scalar_value: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            match scalar_value.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "BooleanConstant { value: ");
-                    |fmt|::write_bool(cursor, out, val.value);
+                    |fmt|::write_bool(cursor, out, scalar_value.value);
                     |fmt|::write_slice(cursor, out, " }");
                 }
             };
@@ -1304,76 +1304,76 @@ machine write_canonical_structural_path_debug(
     }
 
     machine write_canon_segs(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
         index: u64,
         remaining: u64
     )
         terminates by remaining {
-        transition remaining == 0u64 || !c.ok {
+        transition remaining == 0u64 || !cursor.ok {
             true -> {},
             false -> {
                 match index > 0u64 {
-                    true -> |fmt|::write_slice(c, dst, ", "),
+                    true -> |fmt|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                let tag: |wire|::ReadU8Result = |wire|::read_u8(r, b);
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                 match tag.status == |codec|::CODEC_OK {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
                         match {
                             tag.value == 1u8 -> {
-                                let fid: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                                let fid: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                                 match fid.status == |codec|::CODEC_OK {
                                     true -> {
-                                        |fmt|::write_slice(c, dst, "Field(StructuralFieldId(");
-                                        |fmt|::write_u64(c, dst, fid.value);
-                                        |fmt|::write_slice(c, dst, "))");
+                                        |fmt|::write_slice(cursor, destination, "Field(StructuralFieldId(");
+                                        |fmt|::write_u64(cursor, destination, fid.value);
+                                        |fmt|::write_slice(cursor, destination, "))");
                                     },
                                     false -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     }
                                 };
                             },
                             tag.value == 2u8 -> {
-                                let idx_v: |wire|::ReadU64Result = |wire|::read_u64(r, b);
+                                let idx_v: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
                                 match idx_v.status == |codec|::CODEC_OK {
                                     true -> {
-                                        |fmt|::write_slice(c, dst, "FixedIndex(");
-                                        |fmt|::write_u64(c, dst, idx_v.value);
-                                        |fmt|::write_slice(c, dst, ")");
+                                        |fmt|::write_slice(cursor, destination, "FixedIndex(");
+                                        |fmt|::write_u64(cursor, destination, idx_v.value);
+                                        |fmt|::write_slice(cursor, destination, ")");
                                     },
                                     false -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     }
                                 };
                             },
                             tag.value == 3u8 -> {
-                                let cid: |wire|::ReadU64Result = |wire|::read_id(r, b);
+                                let cid: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                                 match cid.status == |codec|::CODEC_OK {
                                     true -> {
-                                        |fmt|::write_slice(c, dst, "Case(StructuralCaseId(");
-                                        |fmt|::write_u64(c, dst, cid.value);
-                                        |fmt|::write_slice(c, dst, "))");
+                                        |fmt|::write_slice(cursor, destination, "Case(StructuralCaseId(");
+                                        |fmt|::write_u64(cursor, destination, cid.value);
+                                        |fmt|::write_slice(cursor, destination, "))");
                                     },
                                     false -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     }
                                 };
                             },
-                            tag.value == 4u8 -> |fmt|::write_slice(c, dst, "Referent"),
+                            tag.value == 4u8 -> |fmt|::write_slice(cursor, destination, "Referent"),
                             _ -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             }
                         };
                         match index < 18446744073709551615u64 {
-                            true -> write_canon_segs(c, dst, r, b, index + 1u64, remaining - 1u64),
+                            true -> write_canon_segs(cursor, destination, reader, bytes, index + 1u64, remaining - 1u64),
                             false -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             }
                         }
                     }
@@ -1390,8 +1390,8 @@ machine write_structural_field_read_op(
     bytes: @[u8],
     is_boolean: bool8
 ) {
-    let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match src.status == |codec|::CODEC_OK {
+    let source: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match source.status == |codec|::CODEC_OK {
         false -> {
             cursor.ok = false;
         },
@@ -1400,7 +1400,7 @@ machine write_structural_field_read_op(
                 true -> |fmt|::write_slice(cursor, out, "BooleanStructuralField { source: PlaceId("),
                 false -> |fmt|::write_slice(cursor, out, "ScalarStructuralField { source: PlaceId(")
             };
-            |fmt|::write_u64(cursor, out, src.value);
+            |fmt|::write_u64(cursor, out, source.value);
             |fmt|::write_slice(cursor, out, "), path: ");
             write_canonical_structural_path_debug(cursor, out, reader, bytes);
             let field_id: |wire|::ReadU64Result = match cursor.ok {
@@ -1710,8 +1710,8 @@ machine write_place_read(
     bytes: @[u8],
     membership: bool8
 ) {
-    let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match src.status == |codec|::CODEC_OK {
+    let source: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match source.status == |codec|::CODEC_OK {
         false -> {
             cursor.ok = false;
         },
@@ -1720,7 +1720,7 @@ machine write_place_read(
                 true -> |fmt|::write_slice(cursor, out, "StructuralCaseMembership { source: PlaceId("),
                 false -> |fmt|::write_slice(cursor, out, "StructuralLeafCopy { source: PlaceId(")
             };
-            |fmt|::write_u64(cursor, out, src.value);
+            |fmt|::write_u64(cursor, out, source.value);
             |fmt|::write_slice(cursor, out, "), path: ");
             |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
             match membership && cursor.ok {
@@ -1836,27 +1836,27 @@ machine write_structural_op_kind(
         47u8 -> write_structural_field_read_op(cursor, out, reader, bytes, false),
         75u8 -> write_structural_scalar_field_store_op(cursor, out, reader, bytes, true),
         62u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
+            let source: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match source.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "PrimitiveScalarRead { source: PlaceId(");
-                    |fmt|::write_u64(cursor, out, src.value);
+                    |fmt|::write_u64(cursor, out, source.value);
                     |fmt|::write_slice(cursor, out, "), path: [] }");
                 }
             };
         },
         89u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
+            let source_value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match source_value.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "PrimitiveScalarRead { source: PlaceId(");
-                    |fmt|::write_u64(cursor, out, src.value);
+                    |fmt|::write_u64(cursor, out, source_value.value);
                     |fmt|::write_slice(cursor, out, "), path: ");
                     write_nonempty_structural_path_debug(cursor, out, reader, bytes);
                     |fmt|::write_slice(cursor, out, " }");
@@ -1872,27 +1872,27 @@ machine write_structural_op_kind(
         69u8 -> write_establish_reference_op(cursor, out, reader, bytes, false),
         111u8 -> write_establish_reference_op(cursor, out, reader, bytes, true),
         70u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
+            let source_bytes: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match source_bytes.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "ReleaseReference { source: PlaceId(");
-                    |fmt|::write_u64(cursor, out, src.value);
+                    |fmt|::write_u64(cursor, out, source_bytes.value);
                     |fmt|::write_slice(cursor, out, "), path: [] }");
                 }
             };
         },
         108u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
+            let source_slice: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match source_slice.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "ReleaseReference { source: PlaceId(");
-                    |fmt|::write_u64(cursor, out, src.value);
+                    |fmt|::write_u64(cursor, out, source_slice.value);
                     |fmt|::write_slice(cursor, out, "), path: ");
                     write_nonempty_structural_path_debug(cursor, out, reader, bytes);
                     |fmt|::write_slice(cursor, out, " }");
@@ -1900,17 +1900,17 @@ machine write_structural_op_kind(
             };
         },
         77u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
+            let source_index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match source_index.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "MoveStructuralField { source: PlaceId(");
-                    |fmt|::write_u64(cursor, out, src.value);
+                    |fmt|::write_u64(cursor, out, source_index.value);
                     |fmt|::write_slice(cursor, out, "), path: ");
                     |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
-                    let fld: |wire|::ReadOptIdResult = match cursor.ok {
+                    let field: |wire|::ReadOptIdResult = match cursor.ok {
                         true -> |wire|::read_optional_id(reader, bytes),
                         false -> |wire|::ReadOptIdResult {
                                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -1918,16 +1918,16 @@ machine write_structural_op_kind(
                                 value: 0u64
                             }
                     };
-                    match fld.status == |codec|::CODEC_OK {
+                    match field.status == |codec|::CODEC_OK {
                         false -> {
                             cursor.ok = false;
                         },
                         true -> {
                             |fmt|::write_slice(cursor, out, ", field: ");
-                            match fld.present {
+                            match field.present {
                                 true -> {
                                     |fmt|::write_slice(cursor, out, "Some(StructuralFieldId(");
-                                    |fmt|::write_u64(cursor, out, fld.value);
+                                    |fmt|::write_u64(cursor, out, field.value);
                                     |fmt|::write_slice(cursor, out, ")) }");
                                 },
                                 false -> |fmt|::write_slice(cursor, out, "None }")
@@ -1957,14 +1957,14 @@ machine write_structural_op_kind(
         },
         84u8 -> write_place_read(cursor, out, reader, bytes, false),
         85u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
+            let source_2: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match source_2.status == |codec|::CODEC_OK {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     |fmt|::write_slice(cursor, out, "StructuralCaseLeafCopy { source: PlaceId(");
-                    |fmt|::write_u64(cursor, out, src.value);
+                    |fmt|::write_u64(cursor, out, source_2.value);
                     |fmt|::write_slice(cursor, out, "), path: ");
                     write_canonical_structural_path_debug(cursor, out, reader, bytes);
                     |fmt|::write_slice(cursor, out, " }");
@@ -2223,11 +2223,11 @@ machine write_single_operation(
                         true -> |wire|::read_u16(reader, bytes),
                         false -> |wire|::ReadU16Result { status: svc_id.status, value: 0u16 }
                     };
-                    let val: |wire|::ReadU8Result = match port.status == |codec|::CODEC_OK {
+                    let item_value: |wire|::ReadU8Result = match port.status == |codec|::CODEC_OK {
                         true -> |wire|::read_u8(reader, bytes),
                         false -> |wire|::ReadU8Result { status: port.status, value: 0u8 }
                     };
-                    match val.status == |codec|::CODEC_OK {
+                    match item_value.status == |codec|::CODEC_OK {
                         false -> {
                             cursor.ok = false;
                         },
@@ -2245,7 +2245,7 @@ machine write_single_operation(
                             |fmt|::write_slice(cursor, out, " port=0x");
                             |fmt|::write_hex_u16(cursor, out, port.value);
                             |fmt|::write_slice(cursor, out, " value=0x");
-                            |fmt|::write_hex_u8(cursor, out, val.value);
+                            |fmt|::write_hex_u8(cursor, out, item_value.value);
                             |fmt|::write_byte(cursor, out, 10u8);
                         }
                     };

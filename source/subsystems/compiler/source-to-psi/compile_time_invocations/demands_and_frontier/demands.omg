@@ -224,19 +224,19 @@ public machine sort_symbols_in_place(
     }
 
     machine is_sorted(
-        buf: @[SymbolKey],
+        buffer: @[SymbolKey],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         reaches none
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index >= count {
             true -> true,
             false ->
-                match idx > 0u64 && symbol_key_less(buf[idx], buf[idx - 1u64]) {
+                match index > 0u64 && symbol_key_less(buffer[index], buffer[index - 1u64]) {
                     true -> false,
-                    false -> is_sorted(buf, count, idx + 1u64)
+                    false -> is_sorted(buffer, count, index + 1u64)
                 }
         }
     }

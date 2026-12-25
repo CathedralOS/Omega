@@ -16,21 +16,21 @@ public data WriteTargetNormResult [copy] {
 // Count leading Field (kind == 0) segments to widen sum-case payload paths.
 machine leading_field_end_slice_loop(
     kinds: @[u64],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> u64
     requires end <= kinds.length
-    requires idx <= end
-    ensures result >= idx
+    requires index <= end
+    ensures result >= index
     ensures result <= end
     ensures result <= kinds.length
-    terminates by end - idx {
-    transition (idx < end) {
-        false -> idx,
+    terminates by end - index {
+    transition (index < end) {
+        false -> index,
         true -> {
-            transition (kinds[idx] == 0u64) {
-                false -> idx,
-                true -> leading_field_end_slice_loop(kinds, idx + 1u64, end)
+            transition (kinds[index] == 0u64) {
+                false -> index,
+                true -> leading_field_end_slice_loop(kinds, index + 1u64, end)
             }
         }
     }
@@ -48,19 +48,19 @@ machine wt_prefix_slice_loop(
     prior_ids: @[u64],
     other_kinds: @[u64],
     other_ids: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
     requires prior_kinds.length == prior_ids.length
     requires other_kinds.length == other_ids.length
     requires prior_kinds.length <= other_kinds.length
-    requires idx <= prior_kinds.length
-    terminates by prior_kinds.length - idx {
-    transition (idx < prior_kinds.length) {
+    requires index <= prior_kinds.length
+    terminates by prior_kinds.length - index {
+    transition (index < prior_kinds.length) {
         false -> true,
         true -> {
-            transition (prior_kinds[idx] == other_kinds[idx] && prior_ids[idx] == other_ids[idx]) {
+            transition (prior_kinds[index] == other_kinds[index] && prior_ids[index] == other_ids[index]) {
                 false -> false,
-                true -> wt_prefix_slice_loop(prior_kinds, prior_ids, other_kinds, other_ids, idx + 1u64)
+                true -> wt_prefix_slice_loop(prior_kinds, prior_ids, other_kinds, other_ids, index + 1u64)
             }
         }
     }
@@ -90,33 +90,33 @@ public machine write_target_contains_slices(
 // Mirrors `normalize_write_targets` over arbitrary CSR-backed sorted write target spans.
 // Fails closed (`ok: false`) if any span exceeds `seg_kinds`/`seg_ids` or `out` lacks capacity.
 machine normalize_sorted_write_targets_slice_loop(
-    src: @[WriteTargetSpan],
+    source: @[WriteTargetSpan],
     seg_kinds: @[u64],
     seg_ids: @[u64],
     out: @mutable [WriteTargetSpan],
-    idx: u64,
+    index: u64,
     out_len: u64,
     has_prev: bool8,
     prev_root: u64,
     prev_start: u64,
     prev_end: u64
 ) -> WriteTargetNormResult
-    requires idx <= src.length
+    requires index <= source.length
     requires out_len <= out.length
     requires seg_kinds.length == seg_ids.length
     requires prev_start <= prev_end
     requires prev_end <= seg_kinds.length
-    terminates by src.length - idx {
-    transition (idx == src.length) {
+    terminates by source.length - index {
+    transition (index == source.length) {
         true -> WriteTargetNormResult { ok: true, out_len: out_len },
         false -> {
-            let raw: WriteTargetSpan = src[idx];
+            let raw: WriteTargetSpan = source[index];
             transition (raw.seg_start <= seg_kinds.length && raw.seg_len <= seg_kinds.length - raw.seg_start) {
                 false -> WriteTargetNormResult { ok: false, out_len: out_len },
                 true -> {
                     let raw_end: u64 = raw.seg_start + raw.seg_len;
                     let cur_end: u64 = leading_field_end_slice_loop(seg_kinds, raw.seg_start, raw_end);
-                    let cur: WriteTargetSpan = WriteTargetSpan {
+                    let current: WriteTargetSpan = WriteTargetSpan {
                         root: raw.root,
                         seg_start: raw.seg_start,
                         seg_len: cur_end - raw.seg_start
@@ -128,7 +128,7 @@ machine normalize_sorted_write_targets_slice_loop(
                                 prev_root,
                                 @seg_kinds[prev_start..prev_end],
                                 @seg_ids[prev_start..prev_end],
-                                cur.root,
+                                current.root,
                                 @seg_kinds[raw.seg_start..cur_end],
                                 @seg_ids[raw.seg_start..cur_end]
                             )
@@ -136,11 +136,11 @@ machine normalize_sorted_write_targets_slice_loop(
                     transition (covered) {
                         true ->
                             normalize_sorted_write_targets_slice_loop(
-                                src,
+                                source,
                                 seg_kinds,
                                 seg_ids,
                                 out,
-                                idx + 1u64,
+                                index + 1u64,
                                 out_len,
                                 has_prev,
                                 prev_root,
@@ -151,16 +151,16 @@ machine normalize_sorted_write_targets_slice_loop(
                             transition (out_len < out.length) {
                                 false -> WriteTargetNormResult { ok: false, out_len: out_len },
                                 true -> {
-                                    out[out_len] = cur;
+                                    out[out_len] = current;
                                     normalize_sorted_write_targets_slice_loop(
-                                        src,
+                                        source,
                                         seg_kinds,
                                         seg_ids,
                                         out,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         out_len + 1u64,
                                         true,
-                                        cur.root,
+                                        current.root,
                                         raw.seg_start,
                                         cur_end
                                     )
@@ -175,7 +175,7 @@ machine normalize_sorted_write_targets_slice_loop(
 }
 
 public machine normalize_sorted_write_targets_slices(
-    src: @[WriteTargetSpan],
+    source: @[WriteTargetSpan],
     seg_kinds: @[u64],
     seg_ids: @[u64],
     out: @mutable [WriteTargetSpan]
@@ -184,7 +184,7 @@ public machine normalize_sorted_write_targets_slices(
         true -> seg_kinds.length,
         false -> seg_ids.length
     };
-    normalize_sorted_write_targets_slice_loop(src, @seg_kinds[0u64..common_len], @seg_ids[0u64..common_len], out, 0u64, 0u64, false, 0u64, 0u64, 0u64)
+    normalize_sorted_write_targets_slice_loop(source, @seg_kinds[0u64..common_len], @seg_ids[0u64..common_len], out, 0u64, 0u64, false, 0u64, 0u64, 0u64)
 }
 
 // LocalReturnBacking classification mirroring `results.rs`:
@@ -196,13 +196,13 @@ public data ReturnSlotObservation [copy] {
 
 machine local_backing_slice_loop(
     obs: @[ReturnSlotObservation],
-    idx: u64,
+    index: u64,
     any_local: bool8,
     every_return: bool8
 ) -> u64
-    requires idx <= obs.length
-    terminates by obs.length - idx {
-    transition (idx < obs.length) {
+    requires index <= obs.length
+    terminates by obs.length - index {
+    transition (index < obs.length) {
         false -> {
             transition (every_return) {
                 true -> 2u64,
@@ -215,8 +215,8 @@ machine local_backing_slice_loop(
             }
         },
         true -> {
-            let cur: ReturnSlotObservation = obs[idx];
-            local_backing_slice_loop(obs, idx + 1u64, any_local || cur.any_local, every_return && cur.all_local_nonempty)
+            let current: ReturnSlotObservation = obs[index];
+            local_backing_slice_loop(obs, index + 1u64, any_local || current.any_local, every_return && current.all_local_nonempty)
         }
     }
 }
@@ -271,20 +271,20 @@ machine cache_lower_bound_slice(
 machine cache_shift_right_slices(
     ids: @mutable [u64],
     handles: @mutable [u64],
-    pos: u64,
+    position: u64,
     cursor: u64
 )
     requires cursor < ids.length
     requires cursor < handles.length
-    requires pos <= cursor
-    terminates by cursor - pos {
-    transition (cursor == pos) {
+    requires position <= cursor
+    terminates by cursor - position {
+    transition (cursor == position) {
         true -> {},
         false -> {
             let prev: u64 = cursor - 1u64;
             ids[cursor] = ids[prev];
             handles[cursor] = handles[prev];
-            cache_shift_right_slices(ids, handles, pos, prev)
+            cache_shift_right_slices(ids, handles, position, prev)
         }
     }
 }
@@ -293,15 +293,15 @@ machine cache_shift_right_slices(
 public machine lookup_prepared_flow_slices(
     ids: @[u64],
     handles: @[u64],
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> PreparedFlowLookup {
-    transition (len > ids.length || len > handles.length) {
+    transition (byte_length > ids.length || byte_length > handles.length) {
         true -> PreparedFlowLookup { found: false, flow_handle: 0u64 },
         false -> {
-            let pos: u64 = cache_lower_bound_slice(ids, 0u64, len, len, id);
-            transition (pos < len && ids[pos] == id) {
-                true -> PreparedFlowLookup { found: true, flow_handle: handles[pos] },
+            let position: u64 = cache_lower_bound_slice(ids, 0u64, byte_length, byte_length, id);
+            transition (position < byte_length && ids[position] == id) {
+                true -> PreparedFlowLookup { found: true, flow_handle: handles[position] },
                 false -> PreparedFlowLookup { found: false, flow_handle: 0u64 }
             }
         }
@@ -313,14 +313,14 @@ public machine lookup_prepared_flow_slices(
 public machine install_prepared_flow_slices(
     ids: @mutable [u64],
     handles: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     id: u64,
     handle: u64
 ) -> PreparedFlowCacheSliceResult {
-    transition (len > ids.length || len > handles.length) {
-        true -> PreparedFlowCacheSliceResult { ok: false, len: len },
+    transition (byte_length > ids.length || byte_length > handles.length) {
+        true -> PreparedFlowCacheSliceResult { ok: false, len: byte_length },
         false -> {
-            transition (len == 0u64) {
+            transition (byte_length == 0u64) {
                 true -> {
                     transition (ids.length == 0u64 || handles.length == 0u64) {
                         true -> PreparedFlowCacheSliceResult { ok: false, len: 0u64 },
@@ -332,33 +332,33 @@ public machine install_prepared_flow_slices(
                     }
                 },
                 false -> {
-                    let last_idx: u64 = len - 1u64;
+                    let last_idx: u64 = byte_length - 1u64;
                     transition (ids[last_idx] < id) {
                         true -> {
-                            transition (len < ids.length && len < handles.length) {
-                                false -> PreparedFlowCacheSliceResult { ok: false, len: len },
+                            transition (byte_length < ids.length && byte_length < handles.length) {
+                                false -> PreparedFlowCacheSliceResult { ok: false, len: byte_length },
                                 true -> {
-                                    ids[len] = id;
-                                    handles[len] = handle;
-                                    PreparedFlowCacheSliceResult { ok: true, len: len + 1u64 }
+                                    ids[byte_length] = id;
+                                    handles[byte_length] = handle;
+                                    PreparedFlowCacheSliceResult { ok: true, len: byte_length + 1u64 }
                                 }
                             }
                         },
                         false -> {
-                            let pos: u64 = cache_lower_bound_slice(ids, 0u64, len, len, id);
-                            transition (pos < len && ids[pos] == id) {
+                            let position: u64 = cache_lower_bound_slice(ids, 0u64, byte_length, byte_length, id);
+                            transition (position < byte_length && ids[position] == id) {
                                 true -> {
-                                    handles[pos] = handle;
-                                    PreparedFlowCacheSliceResult { ok: true, len: len }
+                                    handles[position] = handle;
+                                    PreparedFlowCacheSliceResult { ok: true, len: byte_length }
                                 },
                                 false -> {
-                                    transition (len < ids.length && len < handles.length) {
-                                        false -> PreparedFlowCacheSliceResult { ok: false, len: len },
+                                    transition (byte_length < ids.length && byte_length < handles.length) {
+                                        false -> PreparedFlowCacheSliceResult { ok: false, len: byte_length },
                                         true -> {
-                                            cache_shift_right_slices(ids, handles, pos, len);
-                                            ids[pos] = id;
-                                            handles[pos] = handle;
-                                            PreparedFlowCacheSliceResult { ok: true, len: len + 1u64 }
+                                            cache_shift_right_slices(ids, handles, position, byte_length);
+                                            ids[position] = id;
+                                            handles[position] = handle;
+                                            PreparedFlowCacheSliceResult { ok: true, len: byte_length + 1u64 }
                                         }
                                     }
                                 }

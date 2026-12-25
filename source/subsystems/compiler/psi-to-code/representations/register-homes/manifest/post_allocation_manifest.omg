@@ -75,22 +75,22 @@ public data AllocationPublicationFacts [copy] {
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -99,11 +99,11 @@ public machine digest32_eq(
 }
 
 public machine statistics_eq(
-    a: @PostAllocationStatistics,
-    b: @PostAllocationStatistics
+    left: @PostAllocationStatistics,
+    right: @PostAllocationStatistics
 ) -> bool8 {
-    a.functions == b.functions && a.assignments == b.assignments && a.distinct_physical_views == b.distinct_physical_views && a.virtual_interferences == b.virtual_interferences
-        && a.fixed_view_transitions == b.fixed_view_transitions
+    left.functions == right.functions && left.assignments == right.assignments && left.distinct_physical_views == right.distinct_physical_views
+        && left.virtual_interferences == right.virtual_interferences && left.fixed_view_transitions == right.fixed_view_transitions
 }
 
 machine u8_range_eq(
@@ -121,25 +121,22 @@ machine u8_range_eq(
 // Structural equality across every recorded manifest decision, handle,
 // statistics counter, and ordered selected-transformation ledger.
 public machine manifest_eq(
-    a: @PostAllocationOptimizationManifest,
-    b: @PostAllocationOptimizationManifest,
+    left: @PostAllocationOptimizationManifest,
+    right: @PostAllocationOptimizationManifest,
     xforms_a: @[u8],
     xforms_b: @[u8]
 ) -> bool8 {
-    a.stage == b.stage && digest32_eq(@a.optimization_unit, @b.optimization_unit) && digest32_eq(@a.selection, @b.selection) && |bud|::budget_equals(
-        a.budget_per_pass,
-        b.budget_per_pass
-    ) && |tp|::native_target_eq(a.target, b.target) && a.selected_handle == b.selected_handle && a.has_selected_lowering_output == b.has_selected_lowering_output
-        && (!a.has_selected_lowering_output || a.selected_lowering_output_handle == b.selected_lowering_output_handle) && a.has_pre_allocation_output == b.has_pre_allocation_output
-        && (!a.has_pre_allocation_output || a.pre_allocation_output_handle == b.pre_allocation_output_handle) && u8_range_eq(
-        a.selected_transformations,
-        xforms_a,
-        b.selected_transformations,
-        xforms_b
-    ) && digest32_eq(@a.register_environment, @b.register_environment) && digest32_eq(@a.allocator_availability, @b.allocator_availability) && a.homes_handle == b.homes_handle
-        && a.spills == b.spills && a.frame == b.frame && a.emission == b.emission && a.publication == b.publication && statistics_eq(
-        @a.statistics,
-        @b.statistics
+    left.stage == right.stage && digest32_eq(@left.optimization_unit, @right.optimization_unit) && digest32_eq(@left.selection, @right.selection)
+        && |bud|::budget_equals(left.budget_per_pass, right.budget_per_pass) && |tp|::native_target_eq(left.target, right.target) && left.selected_handle == right.selected_handle
+        && left.has_selected_lowering_output == right.has_selected_lowering_output && (!left.has_selected_lowering_output || left.selected_lowering_output_handle == right.selected_lowering_output_handle)
+        && left.has_pre_allocation_output == right.has_pre_allocation_output && (!left.has_pre_allocation_output || left.pre_allocation_output_handle == right.pre_allocation_output_handle)
+        && u8_range_eq(left.selected_transformations, xforms_a, right.selected_transformations, xforms_b) && digest32_eq(
+        @left.register_environment,
+        @right.register_environment
+    ) && digest32_eq(@left.allocator_availability, @right.allocator_availability) && left.homes_handle == right.homes_handle && left.spills == right.spills
+        && left.frame == right.frame && left.emission == right.emission && left.publication == right.publication && statistics_eq(
+        @left.statistics,
+        @right.statistics
     )
 }
 
@@ -156,8 +153,11 @@ public machine allocation_publication_facts_retain(
 }
 
 public machine allocation_publication_facts_eq(
-    a: @AllocationPublicationFacts,
-    b: @AllocationPublicationFacts
+    left: @AllocationPublicationFacts,
+    right: @AllocationPublicationFacts
 ) -> bool8 {
-    a.manifest_handle == b.manifest_handle && digest32_eq(@a.selections_identity, @b.selections_identity) && |bud|::budget_equals(a.budget, b.budget)
+    left.manifest_handle == right.manifest_handle && digest32_eq(@left.selections_identity, @right.selections_identity) && |bud|::budget_equals(
+        left.budget,
+        right.budget
+    )
 }

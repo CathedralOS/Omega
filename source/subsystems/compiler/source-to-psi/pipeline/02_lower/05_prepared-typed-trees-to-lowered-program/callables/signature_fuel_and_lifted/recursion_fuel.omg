@@ -87,15 +87,15 @@ machine find_case_with_arity_loop(
     arities: @[u64],
     case_count: u64,
     target_arity: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= arities.length
-    terminates by arities.length - idx {
-    match idx < case_count && idx < arities.length {
+    requires index <= arities.length
+    terminates by arities.length - index {
+    match index < case_count && index < arities.length {
         true ->
-            match arities[idx] == target_arity {
-                true -> idx,
-                false -> find_case_with_arity_loop(arities, case_count, target_arity, idx + 1u64)
+            match arities[index] == target_arity {
+                true -> index,
+                false -> find_case_with_arity_loop(arities, case_count, target_arity, index + 1u64)
             },
         false -> arities.length
     }
@@ -230,20 +230,20 @@ machine scan_unfolding_arms_loop(
     target_case: u64,
     match_count: @mutable u64,
     matched_idx: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= arms.length
-    terminates by arms.length - idx {
-    match idx < arm_count && idx < arms.length {
+    requires index <= arms.length
+    terminates by arms.length - index {
+    match index < arm_count && index < arms.length {
         true -> {
-            match arms[idx].case_id == target_case {
+            match arms[index].case_id == target_case {
                 true -> {
                     $match_count = $match_count +| 1u64;
-                    $matched_idx = idx;
+                    $matched_idx = index;
                 },
                 false -> {}
             };
-            scan_unfolding_arms_loop(arms, arm_count, target_case, match_count, matched_idx, idx + 1u64)
+            scan_unfolding_arms_loop(arms, arm_count, target_case, match_count, matched_idx, index + 1u64)
         },
         false -> true
     }

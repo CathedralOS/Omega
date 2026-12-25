@@ -28,38 +28,38 @@ public data InternOutcome [copy] {
 }
 
 public machine digest_words_eq(
-    a: DigestWords,
-    b: DigestWords
+    left: DigestWords,
+    right: DigestWords
 ) -> bool8 {
-    a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
+    left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
 }
 
 public machine digest_words_cmp(
-    a: DigestWords,
-    b: DigestWords
+    left: DigestWords,
+    right: DigestWords
 ) -> i8 {
-    match a.w0 < b.w0 {
+    match left.w0 < right.w0 {
         true -> CMP_LESS,
         false ->
-            match a.w0 > b.w0 {
+            match left.w0 > right.w0 {
                 true -> CMP_GREATER,
                 false ->
-                    match a.w1 < b.w1 {
+                    match left.w1 < right.w1 {
                         true -> CMP_LESS,
                         false ->
-                            match a.w1 > b.w1 {
+                            match left.w1 > right.w1 {
                                 true -> CMP_GREATER,
                                 false ->
-                                    match a.w2 < b.w2 {
+                                    match left.w2 < right.w2 {
                                         true -> CMP_LESS,
                                         false ->
-                                            match a.w2 > b.w2 {
+                                            match left.w2 > right.w2 {
                                                 true -> CMP_GREATER,
                                                 false ->
-                                                    match a.w3 < b.w3 {
+                                                    match left.w3 < right.w3 {
                                                         true -> CMP_LESS,
                                                         false ->
-                                                            match a.w3 > b.w3 {
+                                                            match left.w3 > right.w3 {
                                                                 true -> CMP_GREATER,
                                                                 false -> CMP_EQUAL
                                                             }
@@ -76,80 +76,80 @@ public machine digest_words_cmp(
 // receipt slices into `out`, returning the merged count.
 // Mirrors `admit_same_stack_contribution.rs::with_hosted_foreign_frames`.
 public machine merge_sorted_hosted_receipts(
-    a: @[DigestWords],
-    b: @[DigestWords],
+    left_slice: @[DigestWords],
+    bytes: @[DigestWords],
     out: @mutable [DigestWords]
 ) -> u64
-    requires a.length <= 1000000u64
-    requires b.length <= 1000000u64
-    requires a.length + b.length <= out.length {
-    merge_sorted_loop(a, b, out, 0u64, 0u64, 0u64, a.length + b.length)
+    requires left_slice.length <= 1000000u64
+    requires bytes.length <= 1000000u64
+    requires left_slice.length + bytes.length <= out.length {
+    merge_sorted_loop(left_slice, bytes, out, 0u64, 0u64, 0u64, left_slice.length + bytes.length)
 }
 
 machine merge_sorted_loop(
-    a: @[DigestWords],
-    b: @[DigestWords],
+    left_slice: @[DigestWords],
+    bytes: @[DigestWords],
     out: @mutable [DigestWords],
-    i: u64,
-    j: u64,
-    k: u64,
-    rem: u64
+    index: u64,
+    inner_index: u64,
+    key: u64,
+    remaining: u64
 ) -> u64
-    requires a.length <= 1000000u64
-    requires b.length <= 1000000u64
-    requires i <= a.length
-    requires j <= b.length
-    requires k <= out.length
-    requires rem == (a.length - i) + (b.length - j)
-    terminates by rem {
-    match i < a.length && j < b.length {
+    requires left_slice.length <= 1000000u64
+    requires bytes.length <= 1000000u64
+    requires index <= left_slice.length
+    requires inner_index <= bytes.length
+    requires key <= out.length
+    requires remaining == (left_slice.length - index) + (bytes.length - inner_index)
+    terminates by remaining {
+    match index < left_slice.length && inner_index < bytes.length {
         true ->
-            match k < out.length && rem >= 2u64 {
-                false -> k,
+            match key < out.length && remaining >= 2u64 {
+                false -> key,
                 true -> {
-                    let da: DigestWords = a[i];
-                    let db: DigestWords = b[j];
+                    let da: DigestWords = left_slice[index];
+                    let db: DigestWords = bytes[inner_index];
                     let ord: i8 = digest_words_cmp(da, db);
                     match ord == CMP_LESS {
                         true -> {
-                            out[k] = da;
-                            merge_sorted_loop(a, b, out, i + 1u64, j, k + 1u64, rem - 1u64)
+                            out[key] = da;
+                            merge_sorted_loop(left_slice, bytes, out, index + 1u64, inner_index, key + 1u64, remaining - 1u64)
                         },
                         false ->
                             match ord == CMP_GREATER {
                                 true -> {
-                                    out[k] = db;
-                                    merge_sorted_loop(a, b, out, i, j + 1u64, k + 1u64, rem - 1u64)
+                                    out[key] = db;
+                                    merge_sorted_loop(left_slice, bytes, out, index, inner_index + 1u64, key + 1u64, remaining - 1u64)
                                 },
                                 false -> {
-                                    out[k] = da;
-                                    merge_sorted_loop(a, b, out, i + 1u64, j + 1u64, k + 1u64, rem - 2u64)
+                                    out[key] = da;
+                                    merge_sorted_loop(left_slice, bytes, out, index + 1u64, inner_index + 1u64, key + 1u64, remaining - 2u64)
                                 }
                             }
                     }
                 }
             },
         false ->
-            match i < a.length {
+            match index < left_slice.length {
                 true ->
-                    match k < out.length && rem >= 1u64 {
-                        false -> k,
+                    match key < out.length && remaining >= 1u64 {
+                        false -> key,
                         true -> {
-                            out[k] = a[i];
-                            merge_sorted_loop(a, b, out, i + 1u64, j, k + 1u64, rem - 1u64)
+                            out[key] = left_slice[index];
+                            merge_sorted_loop(left_slice, bytes, out, index + 1u64, inner_index, key + 1u64, remaining - 1u64)
                         }
                     },
                 false ->
-                    match j < b.length {
+                    match inner_index < bytes.length {
                         true ->
-                            match k < out.length && rem >= 1u64 {
-                                false -> k,
+                            match key < out.length && remaining >= 1u64 {
+                                false -> key,
                                 true -> {
-                                    out[k] = b[j];
-                                    merge_sorted_loop(a, b, out, i, j + 1u64, k + 1u64, rem - 1u64)
+                                    out[key] = bytes[inner_index];
+                                    merge_sorted_loop(left_slice, bytes, out, index, inner_index + 1u64, key + 1u64, remaining - 1u64)
                                 }
                             },
-                        false -> k
+                        false -> key
                     }
             }
     }
@@ -157,29 +157,29 @@ machine merge_sorted_loop(
 
 // Canonical sorted slice equality check mirroring `publication.rs::validate_same_stack`.
 public machine hosted_receipts_eq(
-    a: @[DigestWords],
-    b: @[DigestWords]
+    left_slice: @[DigestWords],
+    bytes: @[DigestWords]
 ) -> bool8 {
-    match a.length == b.length {
+    match left_slice.length == bytes.length {
         false -> false,
-        true -> hosted_receipts_eq_loop(a, b, 0u64)
+        true -> hosted_receipts_eq_loop(left_slice, bytes, 0u64)
     }
 }
 
 machine hosted_receipts_eq_loop(
-    a: @[DigestWords],
-    b: @[DigestWords],
-    idx: u64
+    left_slice: @[DigestWords],
+    bytes: @[DigestWords],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    match idx < a.length {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    match index < left_slice.length {
         false -> true,
         true ->
-            match digest_words_eq(a[idx], b[idx]) {
+            match digest_words_eq(left_slice[index], bytes[index]) {
                 false -> false,
-                true -> hosted_receipts_eq_loop(a, b, idx + 1u64)
+                true -> hosted_receipts_eq_loop(left_slice, bytes, index + 1u64)
             }
     }
 }

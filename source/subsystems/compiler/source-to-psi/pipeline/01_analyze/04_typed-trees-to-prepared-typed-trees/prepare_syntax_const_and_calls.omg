@@ -512,10 +512,10 @@ public machine comparison_refusal(
     transition {
         lhs == 0 || lhs > typed.expr_types.length || rhs == 0 || rhs > typed.expr_types.length -> |pside|::PREP_REFUSAL_NON_CONST_EXPR,
         _ -> {
-            let a: u32 = typed.expr_types[lhs - 1];
-            let b: u32 = typed.expr_types[rhs - 1];
-            let first: IntegerRange = integer_range(typed, a);
-            let second: IntegerRange = integer_range(typed, b);
+            let left_value: u32 = typed.expr_types[lhs - 1];
+            let right_value: u32 = typed.expr_types[rhs - 1];
+            let first: IntegerRange = integer_range(typed, left_value);
+            let second: IntegerRange = integer_range(typed, right_value);
             let left_range: IntegerRange = match first.anonymous {
                 true -> second,
                 false -> first
@@ -525,7 +525,7 @@ public machine comparison_refusal(
                 false -> second
             };
             match {
-                !|tside|::is_int_type(@typed.pool, a) || !|tside|::is_int_type(@typed.pool, b) || (first.anonymous && second.anonymous) ->
+                !|tside|::is_int_type(@typed.pool, left_value) || !|tside|::is_int_type(@typed.pool, right_value) || (first.anonymous && second.anonymous) ->
                     |pside|::PREP_REFUSAL_NON_CONST_EXPR,
                 !admits(left_range, as_literal(left)) || !admits(right_range, as_literal(right)) -> |pside|::PREP_REFUSAL_CONST_OVERFLOW,
                 _ -> |pside|::PREP_REFUSAL_NONE
@@ -594,7 +594,7 @@ public machine integer_result(
 // Rust substituted_const_int folds exact +, - and *. Combine signs before
 // checking the unsigned magnitude so that MIN is never negated as an i64.
 machine prepare_arithmetic(
-    op: u8,
+    operation: u8,
     policy: u8,
     left: |numbers|::IntegerLiteral,
     right: |numbers|::IntegerLiteral,
@@ -615,8 +615,8 @@ machine prepare_arithmetic(
             |pside|::const_none()
         },
         _ -> {
-            let product: bool8 = op == |const_sub|::BINOP_MUL;
-            let right_negative: bool8 = right.negative != (op == |const_sub|::BINOP_SUB);
+            let product: bool8 = operation == |const_sub|::BINOP_MUL;
+            let right_negative: bool8 = right.negative != (operation == |const_sub|::BINOP_SUB);
             let magnitude_op: u8 = match {
                 product -> |const_sub|::BINOP_MUL,
                 left.negative == right_negative -> |const_sub|::BINOP_ADD,

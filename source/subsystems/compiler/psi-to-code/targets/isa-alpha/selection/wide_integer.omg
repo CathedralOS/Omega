@@ -22,131 +22,131 @@ const ALPHA_ALL_ONES: u64 = 18446744073709551615u64;
 const ALPHA_TWO_POW_32: u64 = 4294967296u64;
 
 machine is_alloc_reg(
-    reg: u8
+    register: u8
 ) -> bool8 {
-    reg >= 16u8 && reg < 32u8
+    register >= 16u8 && register < 32u8
 }
 
 // Jumps to the returned forward patch if `left < right` in unsigned 64-bit order.
 // Clobbers `R3` and `R4`.
 machine emit_jump_u64_less(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left: u8,
     right: u8
 ) -> u64 {
-    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-    |tape|::pair(t, out, |tape|::MOV, 4u8, 3u8);
-    |tape|::pair(t, out, |tape|::ADD, 3u8, left);
-    |tape|::pair(t, out, |tape|::ADD, 4u8, right);
-    |tape|::pair(t, out, |tape|::JLT, 3u8, 4u8);
-    |tape|::forward(t, out)
+    |tape|::immediate(table, out, 3u8, ALPHA_SIGN_BIT);
+    |tape|::pair(table, out, |tape|::MOV, 4u8, 3u8);
+    |tape|::pair(table, out, |tape|::ADD, 3u8, left);
+    |tape|::pair(table, out, |tape|::ADD, 4u8, right);
+    |tape|::pair(table, out, |tape|::JLT, 3u8, 4u8);
+    |tape|::forward(table, out)
 }
 
 // Sets `dst` to 1 if `src` has bit 63 set (`src < 0` signed), else 0.
 // Clobbers `R3`.
 machine emit_high_bit(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    dst: u8,
-    src: u8
+    destination: u8,
+    source: u8
 ) {
-    |tape|::immediate(t, out, 3u8, 0u64);
-    |tape|::pair(t, out, |tape|::JLT, src, 3u8);
-    let is_neg: u64 = |tape|::forward(t, out);
-    |tape|::immediate(t, out, dst, 0u64);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, is_neg);
-    |tape|::immediate(t, out, dst, 1u64);
-    |tape|::resolve(t, out, done);
+    |tape|::immediate(table, out, 3u8, 0u64);
+    |tape|::pair(table, out, |tape|::JLT, source, 3u8);
+    let is_neg: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, out, destination, 0u64);
+    |tape|::byte(table, out, |tape|::JMP);
+    let done: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, is_neg);
+    |tape|::immediate(table, out, destination, 1u64);
+    |tape|::resolve(table, out, done);
 }
 
 // Unsigned right shift by 32 on `reg` in place (`reg != 3 && reg != 4`).
 // Clobbers `R3` and `R4`.
 machine emit_shr32_u64_in_place(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    reg: u8
+    register: u8
 ) {
-    |tape|::immediate(t, out, 3u8, 0u64);
-    |tape|::immediate(t, out, 4u8, ALPHA_TWO_POW_32);
-    |tape|::pair(t, out, |tape|::JLT, reg, 3u8);
-    let is_neg: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::DIV, reg, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, is_neg);
-    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-    |tape|::pair(t, out, |tape|::ADD, reg, 3u8);
-    |tape|::pair(t, out, |tape|::DIV, reg, 4u8);
-    |tape|::immediate(t, out, 3u8, 2147483648u64); // 2^31
-    |tape|::pair(t, out, |tape|::ADD, reg, 3u8);
-    |tape|::resolve(t, out, done);
+    |tape|::immediate(table, out, 3u8, 0u64);
+    |tape|::immediate(table, out, 4u8, ALPHA_TWO_POW_32);
+    |tape|::pair(table, out, |tape|::JLT, register, 3u8);
+    let is_neg: u64 = |tape|::forward(table, out);
+    |tape|::pair(table, out, |tape|::DIV, register, 4u8);
+    |tape|::byte(table, out, |tape|::JMP);
+    let done: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, is_neg);
+    |tape|::immediate(table, out, 3u8, ALPHA_SIGN_BIT);
+    |tape|::pair(table, out, |tape|::ADD, register, 3u8);
+    |tape|::pair(table, out, |tape|::DIV, register, 4u8);
+    |tape|::immediate(table, out, 3u8, 2147483648u64); // 2^31
+    |tape|::pair(table, out, |tape|::ADD, register, 3u8);
+    |tape|::resolve(table, out, done);
 }
 
 // Splits unsigned 64-bit `src` into unsigned 32-bit `(lo_dst, hi_dst)` halves.
 // Clobbers `R3`, `R4`. `src`, `lo_dst`, `hi_dst` must not be `R3`/`R4`, and `lo_dst != hi_dst`.
 machine emit_split_u64_32(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    src: u8,
+    source: u8,
     lo_dst: u8,
     hi_dst: u8
 ) {
-    |tape|::pair(t, out, |tape|::MOV, hi_dst, src);
-    emit_shr32_u64_in_place(t, out, hi_dst);
-    |tape|::pair(t, out, |tape|::MOV, lo_dst, hi_dst);
-    |tape|::immediate(t, out, 4u8, ALPHA_TWO_POW_32);
-    |tape|::pair(t, out, |tape|::MUL, lo_dst, 4u8);
-    |tape|::pair(t, out, |tape|::MOV, 3u8, src);
-    |tape|::pair(t, out, |tape|::SUB, 3u8, lo_dst);
-    |tape|::pair(t, out, |tape|::MOV, lo_dst, 3u8);
+    |tape|::pair(table, out, |tape|::MOV, hi_dst, source);
+    emit_shr32_u64_in_place(table, out, hi_dst);
+    |tape|::pair(table, out, |tape|::MOV, lo_dst, hi_dst);
+    |tape|::immediate(table, out, 4u8, ALPHA_TWO_POW_32);
+    |tape|::pair(table, out, |tape|::MUL, lo_dst, 4u8);
+    |tape|::pair(table, out, |tape|::MOV, 3u8, source);
+    |tape|::pair(table, out, |tape|::SUB, 3u8, lo_dst);
+    |tape|::pair(table, out, |tape|::MOV, lo_dst, 3u8);
 }
 
 // Computes unsigned `(a * b) >>u 64` for `a = R10`, `b = R12`, writing result to `R14`.
 // Preserves `R10..R13` and all allocatable `R16..R31`. Clobbers `R3..R9`, `R14`, `R15`.
 machine emit_mul_hi_u64_r10_r12_to_r14(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8]
 ) {
     // R5 = a_lo, R6 = a_hi, R7 = b_lo, R8 = b_hi.
-    emit_split_u64_32(t, out, 10u8, 5u8, 6u8);
-    emit_split_u64_32(t, out, 12u8, 7u8, 8u8);
+    emit_split_u64_32(table, out, 10u8, 5u8, 6u8);
+    emit_split_u64_32(table, out, 12u8, 7u8, 8u8);
 
     // R14 = p11 = a_hi * b_hi.
-    |tape|::pair(t, out, |tape|::MOV, 14u8, 6u8);
-    |tape|::pair(t, out, |tape|::MUL, 14u8, 8u8);
+    |tape|::pair(table, out, |tape|::MOV, 14u8, 6u8);
+    |tape|::pair(table, out, |tape|::MUL, 14u8, 8u8);
 
     // R9 = p00 >>u 32 (carry from low*low into bit 32..63).
-    |tape|::pair(t, out, |tape|::MOV, 9u8, 5u8);
-    |tape|::pair(t, out, |tape|::MUL, 9u8, 7u8);
-    emit_shr32_u64_in_place(t, out, 9u8);
+    |tape|::pair(table, out, |tape|::MOV, 9u8, 5u8);
+    |tape|::pair(table, out, |tape|::MUL, 9u8, 7u8);
+    emit_shr32_u64_in_place(table, out, 9u8);
 
     // p01 = a_lo * b_hi -> add high half to R14 and low half to R9.
-    |tape|::pair(t, out, |tape|::MOV, 15u8, 5u8);
-    |tape|::pair(t, out, |tape|::MUL, 15u8, 8u8);
-    emit_split_u64_32(t, out, 15u8, 5u8, 8u8);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 8u8);
-    |tape|::pair(t, out, |tape|::ADD, 9u8, 5u8);
+    |tape|::pair(table, out, |tape|::MOV, 15u8, 5u8);
+    |tape|::pair(table, out, |tape|::MUL, 15u8, 8u8);
+    emit_split_u64_32(table, out, 15u8, 5u8, 8u8);
+    |tape|::pair(table, out, |tape|::ADD, 14u8, 8u8);
+    |tape|::pair(table, out, |tape|::ADD, 9u8, 5u8);
 
     // p10 = a_hi * b_lo -> add high half to R14 and low half to R9.
-    |tape|::pair(t, out, |tape|::MOV, 15u8, 6u8);
-    |tape|::pair(t, out, |tape|::MUL, 15u8, 7u8);
-    emit_split_u64_32(t, out, 15u8, 6u8, 7u8);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 7u8);
-    |tape|::pair(t, out, |tape|::ADD, 9u8, 6u8);
+    |tape|::pair(table, out, |tape|::MOV, 15u8, 6u8);
+    |tape|::pair(table, out, |tape|::MUL, 15u8, 7u8);
+    emit_split_u64_32(table, out, 15u8, 6u8, 7u8);
+    |tape|::pair(table, out, |tape|::ADD, 14u8, 7u8);
+    |tape|::pair(table, out, |tape|::ADD, 9u8, 6u8);
 
     // R9 < 3 * 2^32 < 2^63, so signed DIV by 2^32 is exact unsigned >> 32.
-    |tape|::immediate(t, out, 4u8, ALPHA_TWO_POW_32);
-    |tape|::pair(t, out, |tape|::DIV, 9u8, 4u8);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 9u8);
+    |tape|::immediate(table, out, 4u8, ALPHA_TWO_POW_32);
+    |tape|::pair(table, out, |tape|::DIV, 9u8, 4u8);
+    |tape|::pair(table, out, |tape|::ADD, 14u8, 9u8);
 }
 
 // Extends 64-bit `src_lo_reg` to 128-bit `(dst_lo_reg, dst_hi_reg)` (zero- or sign-extended).
 // Clobbers `R3`.
 public machine emit_wide_extend_u64(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     src_lo_reg: u8,
     dst_lo_reg: u8,
@@ -156,20 +156,20 @@ public machine emit_wide_extend_u64(
     match !is_alloc_reg(src_lo_reg) || !is_alloc_reg(dst_lo_reg) || !is_alloc_reg(dst_hi_reg) || dst_lo_reg == dst_hi_reg {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, src_lo_reg);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo_reg, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, src_lo_reg);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo_reg, 10u8);
             match signed {
-                false -> |tape|::immediate(t, out, dst_hi_reg, 0u64),
+                false -> |tape|::immediate(table, out, dst_hi_reg, 0u64),
                 true -> {
-                    |tape|::immediate(t, out, 3u8, 0u64);
-                    |tape|::pair(t, out, |tape|::JLT, 10u8, 3u8);
-                    let is_neg: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, dst_hi_reg, 0u64);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, is_neg);
-                    |tape|::immediate(t, out, dst_hi_reg, ALPHA_ALL_ONES);
-                    |tape|::resolve(t, out, done);
+                    |tape|::immediate(table, out, 3u8, 0u64);
+                    |tape|::pair(table, out, |tape|::JLT, 10u8, 3u8);
+                    let is_neg: u64 = |tape|::forward(table, out);
+                    |tape|::immediate(table, out, dst_hi_reg, 0u64);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, is_neg);
+                    |tape|::immediate(table, out, dst_hi_reg, ALPHA_ALL_ONES);
+                    |tape|::resolve(table, out, done);
                 }
             };
             true
@@ -180,7 +180,7 @@ public machine emit_wide_extend_u64(
 // Negates 128-bit `(src_lo, src_hi)` into `(dst_lo, dst_hi)` (two's complement).
 // Clobbers `R3`, `R4`, `R10`, `R11`.
 public machine emit_wide_negate(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     src_lo: u8,
     src_hi: u8,
@@ -190,22 +190,22 @@ public machine emit_wide_negate(
     match !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, src_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, src_hi);
-            |tape|::immediate(t, out, 3u8, 0u64);
-            |tape|::pair(t, out, |tape|::SUB, 3u8, 10u8);
-            |tape|::pair(t, out, |tape|::MOV, 10u8, 3u8);
-            |tape|::immediate(t, out, 4u8, 0u64);
-            |tape|::pair(t, out, |tape|::SUB, 4u8, 11u8);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, 4u8);
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 10u8);
-            let no_borrow: u64 = |tape|::forward(t, out);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::SUB, 11u8, 3u8);
-            |tape|::resolve(t, out, no_borrow);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, src_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, src_hi);
+            |tape|::immediate(table, out, 3u8, 0u64);
+            |tape|::pair(table, out, |tape|::SUB, 3u8, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, 3u8);
+            |tape|::immediate(table, out, 4u8, 0u64);
+            |tape|::pair(table, out, |tape|::SUB, 4u8, 11u8);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, 4u8);
+            |tape|::byte(table, out, |tape|::JZ);
+            |tape|::byte(table, out, 10u8);
+            let no_borrow: u64 = |tape|::forward(table, out);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::SUB, 11u8, 3u8);
+            |tape|::resolve(table, out, no_borrow);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
             true
         }
     }
@@ -216,7 +216,7 @@ public machine emit_wide_negate(
 // signed, unsigned, and mixed-sign comparisons. Writes 0 or 1 into `dst_reg`.
 // Clobbers `R3`, `R4`, `R10..R13`.
 public machine emit_wide_compare(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     predicate: u8,
     left_signed: bool8,
@@ -231,10 +231,10 @@ public machine emit_wide_compare(
             || !is_alloc_reg(dst_reg) {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
             match predicate == ALPHA_WIDE_CMP_EQ {
                 true -> {
                     let neg_patch: u64 = match left_signed != right_signed {
@@ -243,27 +243,27 @@ public machine emit_wide_compare(
                                 true -> 11u8,
                                 false -> 13u8
                             };
-                            |tape|::immediate(t, out, 3u8, 0u64);
-                            |tape|::pair(t, out, |tape|::JLT, signed_hi, 3u8);
-                            |tape|::forward(t, out)
+                            |tape|::immediate(table, out, 3u8, 0u64);
+                            |tape|::pair(table, out, |tape|::JLT, signed_hi, 3u8);
+                            |tape|::forward(table, out)
                         },
                         false -> 0u64
                     };
-                    |tape|::pair(t, out, |tape|::JEQ, 11u8, 13u8);
-                    let hi_eq: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let not_eq_hi: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, hi_eq);
-                    |tape|::immediate(t, out, dst_reg, 1u64);
-                    |tape|::pair(t, out, |tape|::JEQ, 10u8, 12u8);
-                    let done_eq: u64 = |tape|::forward(t, out);
+                    |tape|::pair(table, out, |tape|::JEQ, 11u8, 13u8);
+                    let hi_eq: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let not_eq_hi: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, hi_eq);
+                    |tape|::immediate(table, out, dst_reg, 1u64);
+                    |tape|::pair(table, out, |tape|::JEQ, 10u8, 12u8);
+                    let done_eq: u64 = |tape|::forward(table, out);
                     match left_signed != right_signed {
-                        true -> |tape|::resolve(t, out, neg_patch),
+                        true -> |tape|::resolve(table, out, neg_patch),
                         false -> {}
                     };
-                    |tape|::resolve(t, out, not_eq_hi);
-                    |tape|::immediate(t, out, dst_reg, 0u64);
-                    |tape|::resolve(t, out, done_eq);
+                    |tape|::resolve(table, out, not_eq_hi);
+                    |tape|::immediate(table, out, dst_reg, 0u64);
+                    |tape|::resolve(table, out, done_eq);
                 },
                 false -> {
                     // `a <= b` is `!(b < a)`.
@@ -294,53 +294,53 @@ public machine emit_wide_compare(
                     };
                     let mixed_less_patch: u64 = match a_signed && !b_signed {
                         true -> {
-                            |tape|::immediate(t, out, 3u8, 0u64);
-                            |tape|::pair(t, out, |tape|::JLT, a_hi, 3u8);
-                            |tape|::forward(t, out)
+                            |tape|::immediate(table, out, 3u8, 0u64);
+                            |tape|::pair(table, out, |tape|::JLT, a_hi, 3u8);
+                            |tape|::forward(table, out)
                         },
                         false -> 0u64
                     };
                     let mixed_not_less_patch: u64 = match !a_signed && b_signed {
                         true -> {
-                            |tape|::immediate(t, out, 3u8, 0u64);
-                            |tape|::pair(t, out, |tape|::JLT, b_hi, 3u8);
-                            |tape|::forward(t, out)
+                            |tape|::immediate(table, out, 3u8, 0u64);
+                            |tape|::pair(table, out, |tape|::JLT, b_hi, 3u8);
+                            |tape|::forward(table, out)
                         },
                         false -> 0u64
                     };
                     let hi_less_patch: u64 = match a_signed && b_signed {
                         true -> {
-                            |tape|::pair(t, out, |tape|::JLT, a_hi, b_hi);
-                            |tape|::forward(t, out)
+                            |tape|::pair(table, out, |tape|::JLT, a_hi, b_hi);
+                            |tape|::forward(table, out)
                         },
-                        false -> emit_jump_u64_less(t, out, a_hi, b_hi)
+                        false -> emit_jump_u64_less(table, out, a_hi, b_hi)
                     };
-                    |tape|::pair(t, out, |tape|::JEQ, a_hi, b_hi);
-                    let hi_eq: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let not_less_hi: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, hi_eq);
-                    let lo_less_patch: u64 = emit_jump_u64_less(t, out, a_lo, b_lo);
+                    |tape|::pair(table, out, |tape|::JEQ, a_hi, b_hi);
+                    let hi_eq: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let not_less_hi: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, hi_eq);
+                    let lo_less_patch: u64 = emit_jump_u64_less(table, out, a_lo, b_lo);
                     match !a_signed && b_signed {
-                        true -> |tape|::resolve(t, out, mixed_not_less_patch),
+                        true -> |tape|::resolve(table, out, mixed_not_less_patch),
                         false -> {}
                     };
-                    |tape|::resolve(t, out, not_less_hi);
+                    |tape|::resolve(table, out, not_less_hi);
                     let not_less_val: u64 = match invert {
                         true -> 1u64,
                         false -> 0u64
                     };
-                    |tape|::immediate(t, out, dst_reg, not_less_val);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done_cmp: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(table, out, dst_reg, not_less_val);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done_cmp: u64 = |tape|::forward(table, out);
                     match a_signed && !b_signed {
-                        true -> |tape|::resolve(t, out, mixed_less_patch),
+                        true -> |tape|::resolve(table, out, mixed_less_patch),
                         false -> {}
                     };
-                    |tape|::resolve(t, out, hi_less_patch);
-                    |tape|::resolve(t, out, lo_less_patch);
-                    |tape|::immediate(t, out, dst_reg, 1u64 -% not_less_val);
-                    |tape|::resolve(t, out, done_cmp);
+                    |tape|::resolve(table, out, hi_less_patch);
+                    |tape|::resolve(table, out, lo_less_patch);
+                    |tape|::immediate(table, out, dst_reg, 1u64 -% not_less_val);
+                    |tape|::resolve(table, out, done_cmp);
                 }
             };
             true
@@ -351,7 +351,7 @@ public machine emit_wide_compare(
 // Wrapping 128-bit addition: `(dst_lo, dst_hi) = (left_lo, left_hi) +% (right_lo, right_hi)`.
 // Clobbers `R3`, `R4`, `R10..R15`.
 public machine emit_wide_add(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -364,23 +364,23 @@ public machine emit_wide_add(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-            |tape|::pair(t, out, |tape|::ADD, 14u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::ADD, 15u8, 13u8);
-            let add_carry: u64 = emit_jump_u64_less(t, out, 14u8, 10u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            let no_carry: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, add_carry);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
-            |tape|::resolve(t, out, no_carry);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(table, out, |tape|::ADD, 14u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::ADD, 15u8, 13u8);
+            let add_carry: u64 = emit_jump_u64_less(table, out, 14u8, 10u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            let no_carry: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, add_carry);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::ADD, 15u8, 3u8);
+            |tape|::resolve(table, out, no_carry);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
     }
@@ -389,7 +389,7 @@ public machine emit_wide_add(
 // Wrapping 128-bit subtraction: `(dst_lo, dst_hi) = (left_lo, left_hi) -% (right_lo, right_hi)`.
 // Clobbers `R3`, `R4`, `R10..R15`.
 public machine emit_wide_sub(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -402,23 +402,23 @@ public machine emit_wide_sub(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-            |tape|::pair(t, out, |tape|::SUB, 14u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::SUB, 15u8, 13u8);
-            let sub_borrow: u64 = emit_jump_u64_less(t, out, 10u8, 12u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            let no_borrow: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, sub_borrow);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::SUB, 15u8, 3u8);
-            |tape|::resolve(t, out, no_borrow);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(table, out, |tape|::SUB, 14u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::SUB, 15u8, 13u8);
+            let sub_borrow: u64 = emit_jump_u64_less(table, out, 10u8, 12u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            let no_borrow: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, sub_borrow);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::SUB, 15u8, 3u8);
+            |tape|::resolve(table, out, no_borrow);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
     }
@@ -427,7 +427,7 @@ public machine emit_wide_sub(
 // Wrapping 128-bit multiplication: `(dst_lo, dst_hi) = (left_lo, left_hi) *% (right_lo, right_hi)`.
 // Clobbers `R3..R15`.
 public machine emit_wide_mul(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -440,23 +440,23 @@ public machine emit_wide_mul(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
             // R14 = mul_hi_u64(R10, R12)
-            emit_mul_hi_u64_r10_r12_to_r14(t, out);
+            emit_mul_hi_u64_r10_r12_to_r14(table, out);
             // R14 += R10 * R13 + R11 * R12
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 10u8);
-            |tape|::pair(t, out, |tape|::MUL, 15u8, 13u8);
-            |tape|::pair(t, out, |tape|::ADD, 14u8, 15u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::MUL, 15u8, 12u8);
-            |tape|::pair(t, out, |tape|::ADD, 14u8, 15u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 10u8);
+            |tape|::pair(table, out, |tape|::MUL, 15u8, 13u8);
+            |tape|::pair(table, out, |tape|::ADD, 14u8, 15u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::MUL, 15u8, 12u8);
+            |tape|::pair(table, out, |tape|::ADD, 14u8, 15u8);
             // dst_lo = R10 * R12, dst_hi = R14
-            |tape|::pair(t, out, |tape|::MUL, 10u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 14u8);
+            |tape|::pair(table, out, |tape|::MUL, 10u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 14u8);
             true
         }
     }
@@ -465,7 +465,7 @@ public machine emit_wide_mul(
 // 128-bit bitwise NOT: `(dst_lo, dst_hi) = (~src_lo, ~src_hi)`.
 // Clobbers `R3`, `R10`, `R11`.
 public machine emit_wide_bitwise_not(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     src_lo: u8,
     src_hi: u8,
@@ -475,14 +475,14 @@ public machine emit_wide_bitwise_not(
     match !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, src_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, src_hi);
-            |tape|::immediate(t, out, 3u8, ALPHA_ALL_ONES);
-            |tape|::pair(t, out, |tape|::SUB, 3u8, 10u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 3u8);
-            |tape|::immediate(t, out, 3u8, ALPHA_ALL_ONES);
-            |tape|::pair(t, out, |tape|::SUB, 3u8, 11u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 3u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, src_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, src_hi);
+            |tape|::immediate(table, out, 3u8, ALPHA_ALL_ONES);
+            |tape|::pair(table, out, |tape|::SUB, 3u8, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 3u8);
+            |tape|::immediate(table, out, 3u8, ALPHA_ALL_ONES);
+            |tape|::pair(table, out, |tape|::SUB, 3u8, 11u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 3u8);
             true
         }
     }
@@ -491,7 +491,7 @@ public machine emit_wide_bitwise_not(
 // 128-bit bitwise AND (`0`), OR (`1`), or XOR (`2`) using `|ops|::bitwise_64`.
 // Clobbers `R3..R14`.
 public machine emit_wide_bitwise(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     kind: u8,
     left_lo: u8,
@@ -505,19 +505,19 @@ public machine emit_wide_bitwise(
             || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            |tape|::pair(t, out, |tape|::MOV, 5u8, 10u8);
-            |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
-            |ops|::bitwise_64(t, out, kind);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 7u8);
-            |tape|::pair(t, out, |tape|::MOV, 5u8, 11u8);
-            |tape|::pair(t, out, |tape|::MOV, 6u8, 13u8);
-            |ops|::bitwise_64(t, out, kind);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 7u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 5u8, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, 6u8, 12u8);
+            |ops|::bitwise_64(table, out, kind);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 7u8);
+            |tape|::pair(table, out, |tape|::MOV, 5u8, 11u8);
+            |tape|::pair(table, out, |tape|::MOV, 6u8, 13u8);
+            |ops|::bitwise_64(table, out, kind);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 7u8);
             true
         }
     }
@@ -527,7 +527,7 @@ public machine emit_wide_bitwise(
 // When `wrapping` is true, reduces `count_reg` modulo 128 into `[0, 127]`.
 // Clobbers `R3`, `R4`, `R10..R13`.
 public machine emit_wide_shift(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     right: bool8,
     signed: bool8,
@@ -542,36 +542,36 @@ public machine emit_wide_shift(
     match !is_alloc_reg(val_lo) || !is_alloc_reg(val_hi) || !is_alloc_reg(count_reg) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, val_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, val_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, count_reg);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, val_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, val_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, count_reg);
             match wrapping {
                 true ->
                     match count_signed {
                         true -> {
-                            |tape|::immediate(t, out, 3u8, 128u64);
-                            |tape|::pair(t, out, |tape|::MOD, 12u8, 3u8);
-                            |tape|::immediate(t, out, 4u8, 0u64);
-                            |tape|::pair(t, out, |tape|::JLT, 12u8, 4u8);
-                            let neg_mod: u64 = |tape|::forward(t, out);
-                            |tape|::byte(t, out, |tape|::JMP);
-                            let done_mod: u64 = |tape|::forward(t, out);
-                            |tape|::resolve(t, out, neg_mod);
-                            |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
-                            |tape|::resolve(t, out, done_mod);
+                            |tape|::immediate(table, out, 3u8, 128u64);
+                            |tape|::pair(table, out, |tape|::MOD, 12u8, 3u8);
+                            |tape|::immediate(table, out, 4u8, 0u64);
+                            |tape|::pair(table, out, |tape|::JLT, 12u8, 4u8);
+                            let neg_mod: u64 = |tape|::forward(table, out);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            let done_mod: u64 = |tape|::forward(table, out);
+                            |tape|::resolve(table, out, neg_mod);
+                            |tape|::pair(table, out, |tape|::ADD, 12u8, 3u8);
+                            |tape|::resolve(table, out, done_mod);
                         },
                         false -> {
-                            |tape|::immediate(t, out, 3u8, 0u64);
-                            |tape|::pair(t, out, |tape|::JLT, 12u8, 3u8);
-                            let high_set: u64 = |tape|::forward(t, out);
-                            |tape|::byte(t, out, |tape|::JMP);
-                            let nonneg: u64 = |tape|::forward(t, out);
-                            |tape|::resolve(t, out, high_set);
-                            |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-                            |tape|::pair(t, out, |tape|::SUB, 12u8, 3u8);
-                            |tape|::resolve(t, out, nonneg);
-                            |tape|::immediate(t, out, 3u8, 128u64);
-                            |tape|::pair(t, out, |tape|::MOD, 12u8, 3u8);
+                            |tape|::immediate(table, out, 3u8, 0u64);
+                            |tape|::pair(table, out, |tape|::JLT, 12u8, 3u8);
+                            let high_set: u64 = |tape|::forward(table, out);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            let nonneg: u64 = |tape|::forward(table, out);
+                            |tape|::resolve(table, out, high_set);
+                            |tape|::immediate(table, out, 3u8, ALPHA_SIGN_BIT);
+                            |tape|::pair(table, out, |tape|::SUB, 12u8, 3u8);
+                            |tape|::resolve(table, out, nonneg);
+                            |tape|::immediate(table, out, 3u8, 128u64);
+                            |tape|::pair(table, out, |tape|::MOD, 12u8, 3u8);
                         }
                     },
                 false -> {}
@@ -579,79 +579,79 @@ public machine emit_wide_shift(
             // O(1) word-swap fast path when shift count >= 64: shifts by 64 bits
             // in one step, cutting max loop iterations from 127 to 63 and making
             // `<< 64` / `>> 64` execute with zero loop iterations.
-            |tape|::immediate(t, out, 3u8, 64u64);
-            |tape|::pair(t, out, |tape|::JLT, 12u8, 3u8);
-            let less_than_64: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::SUB, 12u8, 3u8);
+            |tape|::immediate(table, out, 3u8, 64u64);
+            |tape|::pair(table, out, |tape|::JLT, 12u8, 3u8);
+            let less_than_64: u64 = |tape|::forward(table, out);
+            |tape|::pair(table, out, |tape|::SUB, 12u8, 3u8);
             match right {
                 false -> {
-                    |tape|::pair(t, out, |tape|::MOV, 11u8, 10u8);
-                    |tape|::immediate(t, out, 10u8, 0u64);
+                    |tape|::pair(table, out, |tape|::MOV, 11u8, 10u8);
+                    |tape|::immediate(table, out, 10u8, 0u64);
                 },
                 true -> {
-                    |tape|::pair(t, out, |tape|::MOV, 10u8, 11u8);
+                    |tape|::pair(table, out, |tape|::MOV, 10u8, 11u8);
                     match signed {
-                        false -> |tape|::immediate(t, out, 11u8, 0u64),
+                        false -> |tape|::immediate(table, out, 11u8, 0u64),
                         true -> {
-                            |tape|::immediate(t, out, 3u8, 0u64);
-                            |tape|::pair(t, out, |tape|::JLT, 10u8, 3u8);
-                            let sign_neg_64: u64 = |tape|::forward(t, out);
-                            |tape|::immediate(t, out, 11u8, 0u64);
-                            |tape|::byte(t, out, |tape|::JMP);
-                            let sign_done_64: u64 = |tape|::forward(t, out);
-                            |tape|::resolve(t, out, sign_neg_64);
-                            |tape|::immediate(t, out, 11u8, ALPHA_ALL_ONES);
-                            |tape|::resolve(t, out, sign_done_64);
+                            |tape|::immediate(table, out, 3u8, 0u64);
+                            |tape|::pair(table, out, |tape|::JLT, 10u8, 3u8);
+                            let sign_neg_64: u64 = |tape|::forward(table, out);
+                            |tape|::immediate(table, out, 11u8, 0u64);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            let sign_done_64: u64 = |tape|::forward(table, out);
+                            |tape|::resolve(table, out, sign_neg_64);
+                            |tape|::immediate(table, out, 11u8, ALPHA_ALL_ONES);
+                            |tape|::resolve(table, out, sign_done_64);
                         }
                     };
                 }
             };
-            |tape|::resolve(t, out, less_than_64);
+            |tape|::resolve(table, out, less_than_64);
 
             // O(log n) cross-word shift for remaining `1 <= R12 <= 63` using 64-bit
             // binary-exponentiation `|ops|::shift_64` (preserves `R10..R13`).
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 12u8);
-            let done_shift: u64 = |tape|::forward(t, out);
-            |tape|::immediate(t, out, 13u8, 64u64);
-            |tape|::pair(t, out, |tape|::SUB, 13u8, 12u8);
+            |tape|::byte(table, out, |tape|::JZ);
+            |tape|::byte(table, out, 12u8);
+            let done_shift: u64 = |tape|::forward(table, out);
+            |tape|::immediate(table, out, 13u8, 64u64);
+            |tape|::pair(table, out, |tape|::SUB, 13u8, 12u8);
             match right {
                 false -> {
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 11u8);
-                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
-                    |ops|::shift_64(t, out, 0u8);
-                    |tape|::pair(t, out, |tape|::MOV, 11u8, 7u8);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
-                    |tape|::pair(t, out, |tape|::MOV, 6u8, 13u8);
-                    |ops|::shift_64(t, out, 1u8);
-                    |tape|::pair(t, out, |tape|::ADD, 11u8, 7u8);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
-                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
-                    |ops|::shift_64(t, out, 0u8);
-                    |tape|::pair(t, out, |tape|::MOV, 10u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 11u8);
+                    |tape|::pair(table, out, |tape|::MOV, 6u8, 12u8);
+                    |ops|::shift_64(table, out, 0u8);
+                    |tape|::pair(table, out, |tape|::MOV, 11u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(table, out, |tape|::MOV, 6u8, 13u8);
+                    |ops|::shift_64(table, out, 1u8);
+                    |tape|::pair(table, out, |tape|::ADD, 11u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(table, out, |tape|::MOV, 6u8, 12u8);
+                    |ops|::shift_64(table, out, 0u8);
+                    |tape|::pair(table, out, |tape|::MOV, 10u8, 7u8);
                 },
                 true -> {
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
-                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
-                    |ops|::shift_64(t, out, 1u8);
-                    |tape|::pair(t, out, |tape|::MOV, 10u8, 7u8);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 11u8);
-                    |tape|::pair(t, out, |tape|::MOV, 6u8, 13u8);
-                    |ops|::shift_64(t, out, 0u8);
-                    |tape|::pair(t, out, |tape|::ADD, 10u8, 7u8);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 11u8);
-                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(table, out, |tape|::MOV, 6u8, 12u8);
+                    |ops|::shift_64(table, out, 1u8);
+                    |tape|::pair(table, out, |tape|::MOV, 10u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 11u8);
+                    |tape|::pair(table, out, |tape|::MOV, 6u8, 13u8);
+                    |ops|::shift_64(table, out, 0u8);
+                    |tape|::pair(table, out, |tape|::ADD, 10u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 11u8);
+                    |tape|::pair(table, out, |tape|::MOV, 6u8, 12u8);
                     let hi_kind: u8 = match signed {
                         true -> 2u8,
                         false -> 1u8
                     };
-                    |ops|::shift_64(t, out, hi_kind);
-                    |tape|::pair(t, out, |tape|::MOV, 11u8, 7u8);
+                    |ops|::shift_64(table, out, hi_kind);
+                    |tape|::pair(table, out, |tape|::MOV, 11u8, 7u8);
                 }
             };
-            |tape|::resolve(t, out, done_shift);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+            |tape|::resolve(table, out, done_shift);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 10u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
             true
         }
     }
@@ -660,7 +660,7 @@ public machine emit_wide_shift(
 // Saturating unsigned 128-bit addition: clamps to `(u64::MAX, u64::MAX)` on overflow.
 // Clobbers `R3`, `R4`, `R10..R15`.
 public machine emit_wide_saturating_add_u128(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -673,34 +673,34 @@ public machine emit_wide_saturating_add_u128(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-            |tape|::pair(t, out, |tape|::ADD, 14u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::ADD, 15u8, 13u8);
-            let ov_hi: u64 = emit_jump_u64_less(t, out, 15u8, 11u8);
-            let has_carry: u64 = emit_jump_u64_less(t, out, 14u8, 10u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            let no_carry: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, has_carry);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 15u8);
-            let ov_carry: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, no_carry);
-            |tape|::byte(t, out, |tape|::JMP);
-            let done_add: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, ov_hi);
-            |tape|::resolve(t, out, ov_carry);
-            |tape|::immediate(t, out, 14u8, ALPHA_ALL_ONES);
-            |tape|::immediate(t, out, 15u8, ALPHA_ALL_ONES);
-            |tape|::resolve(t, out, done_add);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(table, out, |tape|::ADD, 14u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::ADD, 15u8, 13u8);
+            let ov_hi: u64 = emit_jump_u64_less(table, out, 15u8, 11u8);
+            let has_carry: u64 = emit_jump_u64_less(table, out, 14u8, 10u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            let no_carry: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, has_carry);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::ADD, 15u8, 3u8);
+            |tape|::byte(table, out, |tape|::JZ);
+            |tape|::byte(table, out, 15u8);
+            let ov_carry: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, no_carry);
+            |tape|::byte(table, out, |tape|::JMP);
+            let done_add: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, ov_hi);
+            |tape|::resolve(table, out, ov_carry);
+            |tape|::immediate(table, out, 14u8, ALPHA_ALL_ONES);
+            |tape|::immediate(table, out, 15u8, ALPHA_ALL_ONES);
+            |tape|::resolve(table, out, done_add);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
     }
@@ -709,7 +709,7 @@ public machine emit_wide_saturating_add_u128(
 // Saturating unsigned 128-bit subtraction: clamps to `(0, 0)` on underflow.
 // Clobbers `R3`, `R4`, `R10..R15`.
 public machine emit_wide_saturating_sub_u128(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -722,38 +722,38 @@ public machine emit_wide_saturating_sub_u128(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            let uf_hi: u64 = emit_jump_u64_less(t, out, 11u8, 13u8);
-            |tape|::pair(t, out, |tape|::JEQ, 11u8, 13u8);
-            let hi_eq: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JMP);
-            let do_sub: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, hi_eq);
-            let uf_lo: u64 = emit_jump_u64_less(t, out, 10u8, 12u8);
-            |tape|::resolve(t, out, do_sub);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-            |tape|::pair(t, out, |tape|::SUB, 14u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::SUB, 15u8, 13u8);
-            let has_borrow: u64 = emit_jump_u64_less(t, out, 10u8, 12u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            let no_borrow: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, has_borrow);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::SUB, 15u8, 3u8);
-            |tape|::resolve(t, out, no_borrow);
-            |tape|::byte(t, out, |tape|::JMP);
-            let done_sub: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, uf_hi);
-            |tape|::resolve(t, out, uf_lo);
-            |tape|::immediate(t, out, 14u8, 0u64);
-            |tape|::immediate(t, out, 15u8, 0u64);
-            |tape|::resolve(t, out, done_sub);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            let uf_hi: u64 = emit_jump_u64_less(table, out, 11u8, 13u8);
+            |tape|::pair(table, out, |tape|::JEQ, 11u8, 13u8);
+            let hi_eq: u64 = |tape|::forward(table, out);
+            |tape|::byte(table, out, |tape|::JMP);
+            let do_sub: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, hi_eq);
+            let uf_lo: u64 = emit_jump_u64_less(table, out, 10u8, 12u8);
+            |tape|::resolve(table, out, do_sub);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(table, out, |tape|::SUB, 14u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::SUB, 15u8, 13u8);
+            let has_borrow: u64 = emit_jump_u64_less(table, out, 10u8, 12u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            let no_borrow: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, has_borrow);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::SUB, 15u8, 3u8);
+            |tape|::resolve(table, out, no_borrow);
+            |tape|::byte(table, out, |tape|::JMP);
+            let done_sub: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, uf_hi);
+            |tape|::resolve(table, out, uf_lo);
+            |tape|::immediate(table, out, 14u8, 0u64);
+            |tape|::immediate(table, out, 15u8, 0u64);
+            |tape|::resolve(table, out, done_sub);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
     }
@@ -761,23 +761,23 @@ public machine emit_wide_saturating_sub_u128(
 
 // Negates `(lo, hi)` in place (two's complement). Clobbers `R3`, `R4`.
 machine emit_negate_pair_in_place(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     lo: u8,
     hi: u8
 ) {
-    |tape|::immediate(t, out, 3u8, 0u64);
-    |tape|::pair(t, out, |tape|::SUB, 3u8, lo);
-    |tape|::pair(t, out, |tape|::MOV, lo, 3u8);
-    |tape|::immediate(t, out, 4u8, 0u64);
-    |tape|::pair(t, out, |tape|::SUB, 4u8, hi);
-    |tape|::pair(t, out, |tape|::MOV, hi, 4u8);
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, lo);
-    let no_borrow: u64 = |tape|::forward(t, out);
-    |tape|::immediate(t, out, 3u8, 1u64);
-    |tape|::pair(t, out, |tape|::SUB, hi, 3u8);
-    |tape|::resolve(t, out, no_borrow);
+    |tape|::immediate(table, out, 3u8, 0u64);
+    |tape|::pair(table, out, |tape|::SUB, 3u8, lo);
+    |tape|::pair(table, out, |tape|::MOV, lo, 3u8);
+    |tape|::immediate(table, out, 4u8, 0u64);
+    |tape|::pair(table, out, |tape|::SUB, 4u8, hi);
+    |tape|::pair(table, out, |tape|::MOV, hi, 4u8);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, lo);
+    let no_borrow: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, out, 3u8, 1u64);
+    |tape|::pair(table, out, |tape|::SUB, hi, 3u8);
+    |tape|::resolve(table, out, no_borrow);
 }
 
 // Unsigned 128-bit restoring binary division:
@@ -785,133 +785,133 @@ machine emit_negate_pair_in_place(
 // OUT: quotient `(R10=lo, R11=hi)`, remainder `(R14=lo, R15=hi)`.
 // Traps on division by zero. Clobbers `R3..R9`, `R10`, `R11`, `R14`, `R15`.
 machine emit_div_rem_u128_core(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8]
 ) {
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 12u8);
-    let check_hi: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let nonzero_lo: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, check_hi);
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 13u8);
-    let trap_zero: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let nonzero_hi: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, trap_zero);
-    |tape|::byte(t, out, |tape|::TRAP);
-    |tape|::resolve(t, out, nonzero_lo);
-    |tape|::resolve(t, out, nonzero_hi);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 12u8);
+    let check_hi: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, out, |tape|::JMP);
+    let nonzero_lo: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, check_hi);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 13u8);
+    let trap_zero: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, out, |tape|::JMP);
+    let nonzero_hi: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, trap_zero);
+    |tape|::byte(table, out, |tape|::TRAP);
+    |tape|::resolve(table, out, nonzero_lo);
+    |tape|::resolve(table, out, nonzero_hi);
 
-    |tape|::immediate(t, out, 14u8, 0u64);
-    |tape|::immediate(t, out, 15u8, 0u64);
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 11u8);
-    let fast_hi_zero: u64 = |tape|::forward(t, out);
-    |tape|::immediate(t, out, 6u8, 128u64);
-    |tape|::byte(t, out, |tape|::JMP);
-    let enter_full_loop: u64 = |tape|::forward(t, out);
+    |tape|::immediate(table, out, 14u8, 0u64);
+    |tape|::immediate(table, out, 15u8, 0u64);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 11u8);
+    let fast_hi_zero: u64 = |tape|::forward(table, out);
+    |tape|::immediate(table, out, 6u8, 128u64);
+    |tape|::byte(table, out, |tape|::JMP);
+    let enter_full_loop: u64 = |tape|::forward(table, out);
 
     // Dividend fits in 64 bits (R11 == 0):
-    |tape|::resolve(t, out, fast_hi_zero);
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 13u8);
-    let fast_both_u64: u64 = |tape|::forward(t, out);
+    |tape|::resolve(table, out, fast_hi_zero);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 13u8);
+    let fast_both_u64: u64 = |tape|::forward(table, out);
     // Divisor >= 2^64 > dividend: q = (0, 0), r = (R10, 0).
-    |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-    |tape|::immediate(t, out, 10u8, 0u64);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done_div_gt: u64 = |tape|::forward(t, out);
+    |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+    |tape|::immediate(table, out, 10u8, 0u64);
+    |tape|::byte(table, out, |tape|::JMP);
+    let done_div_gt: u64 = |tape|::forward(table, out);
 
     // Both dividend and divisor fit in 64 bits (R11 == 0 && R13 == 0):
-    |tape|::resolve(t, out, fast_both_u64);
-    |tape|::immediate(t, out, 3u8, 0u64);
-    |tape|::pair(t, out, |tape|::JLT, 10u8, 3u8);
-    let fast_64_loop_a: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::JLT, 12u8, 3u8);
-    let fast_64_loop_b: u64 = |tape|::forward(t, out);
+    |tape|::resolve(table, out, fast_both_u64);
+    |tape|::immediate(table, out, 3u8, 0u64);
+    |tape|::pair(table, out, |tape|::JLT, 10u8, 3u8);
+    let fast_64_loop_a: u64 = |tape|::forward(table, out);
+    |tape|::pair(table, out, |tape|::JLT, 12u8, 3u8);
+    let fast_64_loop_b: u64 = |tape|::forward(table, out);
     // Both < 2^63: single hardware DIV/MOD is exact!
-    |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-    |tape|::pair(t, out, |tape|::MOD, 14u8, 12u8);
-    |tape|::pair(t, out, |tape|::DIV, 10u8, 12u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done_u63: u64 = |tape|::forward(t, out);
+    |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+    |tape|::pair(table, out, |tape|::MOD, 14u8, 12u8);
+    |tape|::pair(table, out, |tape|::DIV, 10u8, 12u8);
+    |tape|::byte(table, out, |tape|::JMP);
+    let done_u63: u64 = |tape|::forward(table, out);
 
     // One operand >= 2^63: skip the 64 leading zero bits of R11.
-    |tape|::resolve(t, out, fast_64_loop_a);
-    |tape|::resolve(t, out, fast_64_loop_b);
-    |tape|::pair(t, out, |tape|::MOV, 11u8, 10u8);
-    |tape|::immediate(t, out, 10u8, 0u64);
-    |tape|::immediate(t, out, 6u8, 64u64);
+    |tape|::resolve(table, out, fast_64_loop_a);
+    |tape|::resolve(table, out, fast_64_loop_b);
+    |tape|::pair(table, out, |tape|::MOV, 11u8, 10u8);
+    |tape|::immediate(table, out, 10u8, 0u64);
+    |tape|::immediate(table, out, 6u8, 64u64);
 
-    |tape|::resolve(t, out, enter_full_loop);
-    let loop_head: u64 = t.length;
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 6u8);
-    let done: u64 = |tape|::forward(t, out);
+    |tape|::resolve(table, out, enter_full_loop);
+    let loop_head: u64 = table.length;
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 6u8);
+    let done: u64 = |tape|::forward(table, out);
 
     // R7 = msb(R11), R8 = msb(R10), R9 = msb(R15), R5 = msb(R14).
-    emit_high_bit(t, out, 7u8, 11u8);
-    emit_high_bit(t, out, 8u8, 10u8);
-    emit_high_bit(t, out, 9u8, 15u8);
-    emit_high_bit(t, out, 5u8, 14u8);
+    emit_high_bit(table, out, 7u8, 11u8);
+    emit_high_bit(table, out, 8u8, 10u8);
+    emit_high_bit(table, out, 9u8, 15u8);
+    emit_high_bit(table, out, 5u8, 14u8);
 
-    |tape|::pair(t, out, |tape|::ADD, 10u8, 10u8);
-    |tape|::pair(t, out, |tape|::ADD, 11u8, 11u8);
-    |tape|::pair(t, out, |tape|::ADD, 11u8, 8u8);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 7u8);
-    |tape|::pair(t, out, |tape|::ADD, 15u8, 15u8);
-    |tape|::pair(t, out, |tape|::ADD, 15u8, 5u8);
+    |tape|::pair(table, out, |tape|::ADD, 10u8, 10u8);
+    |tape|::pair(table, out, |tape|::ADD, 11u8, 11u8);
+    |tape|::pair(table, out, |tape|::ADD, 11u8, 8u8);
+    |tape|::pair(table, out, |tape|::ADD, 14u8, 14u8);
+    |tape|::pair(table, out, |tape|::ADD, 14u8, 7u8);
+    |tape|::pair(table, out, |tape|::ADD, 15u8, 15u8);
+    |tape|::pair(table, out, |tape|::ADD, 15u8, 5u8);
 
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 9u8);
-    let check_r_ge_d: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let do_sub_carry: u64 = |tape|::forward(t, out);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 9u8);
+    let check_r_ge_d: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, out, |tape|::JMP);
+    let do_sub_carry: u64 = |tape|::forward(table, out);
 
-    |tape|::resolve(t, out, check_r_ge_d);
-    let skip_hi: u64 = emit_jump_u64_less(t, out, 15u8, 13u8);
-    |tape|::pair(t, out, |tape|::JEQ, 15u8, 13u8);
-    let hi_eq: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let do_sub_hi: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, hi_eq);
-    let skip_lo: u64 = emit_jump_u64_less(t, out, 14u8, 12u8);
+    |tape|::resolve(table, out, check_r_ge_d);
+    let skip_hi: u64 = emit_jump_u64_less(table, out, 15u8, 13u8);
+    |tape|::pair(table, out, |tape|::JEQ, 15u8, 13u8);
+    let hi_eq: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, out, |tape|::JMP);
+    let do_sub_hi: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, hi_eq);
+    let skip_lo: u64 = emit_jump_u64_less(table, out, 14u8, 12u8);
 
-    |tape|::resolve(t, out, do_sub_carry);
-    |tape|::resolve(t, out, do_sub_hi);
-    |tape|::immediate(t, out, 5u8, 0u64);
-    let set_borrow: u64 = emit_jump_u64_less(t, out, 14u8, 12u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let no_borrow: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, set_borrow);
-    |tape|::immediate(t, out, 5u8, 1u64);
-    |tape|::resolve(t, out, no_borrow);
+    |tape|::resolve(table, out, do_sub_carry);
+    |tape|::resolve(table, out, do_sub_hi);
+    |tape|::immediate(table, out, 5u8, 0u64);
+    let set_borrow: u64 = emit_jump_u64_less(table, out, 14u8, 12u8);
+    |tape|::byte(table, out, |tape|::JMP);
+    let no_borrow: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, set_borrow);
+    |tape|::immediate(table, out, 5u8, 1u64);
+    |tape|::resolve(table, out, no_borrow);
 
-    |tape|::pair(t, out, |tape|::SUB, 14u8, 12u8);
-    |tape|::pair(t, out, |tape|::SUB, 15u8, 13u8);
-    |tape|::pair(t, out, |tape|::SUB, 15u8, 5u8);
-    |tape|::immediate(t, out, 3u8, 1u64);
-    |tape|::pair(t, out, |tape|::ADD, 10u8, 3u8);
+    |tape|::pair(table, out, |tape|::SUB, 14u8, 12u8);
+    |tape|::pair(table, out, |tape|::SUB, 15u8, 13u8);
+    |tape|::pair(table, out, |tape|::SUB, 15u8, 5u8);
+    |tape|::immediate(table, out, 3u8, 1u64);
+    |tape|::pair(table, out, |tape|::ADD, 10u8, 3u8);
 
-    |tape|::resolve(t, out, skip_hi);
-    |tape|::resolve(t, out, skip_lo);
-    |tape|::immediate(t, out, 3u8, 1u64);
-    |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    |tape|::word(t, out, loop_head);
-    |tape|::resolve(t, out, done);
-    |tape|::resolve(t, out, done_div_gt);
-    |tape|::resolve(t, out, done_u63);
+    |tape|::resolve(table, out, skip_hi);
+    |tape|::resolve(table, out, skip_lo);
+    |tape|::immediate(table, out, 3u8, 1u64);
+    |tape|::pair(table, out, |tape|::SUB, 6u8, 3u8);
+    |tape|::byte(table, out, |tape|::JMP);
+    |tape|::word(table, out, loop_head);
+    |tape|::resolve(table, out, done);
+    |tape|::resolve(table, out, done_div_gt);
+    |tape|::resolve(table, out, done_u63);
 }
 
 // 128-bit unsigned or signed division (`is_rem == false`) or remainder
 // (`is_rem == true`). Traps on division by zero. Uses `R128`/`R129` staging
 // registers for sign bits when `signed` is true. Clobbers `R3..R15`, `R128`, `R129`.
 public machine emit_wide_div_rem(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     is_rem: bool8,
     signed: bool8,
@@ -926,59 +926,59 @@ public machine emit_wide_div_rem(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
             match signed {
                 false -> {
-                    emit_div_rem_u128_core(t, out);
+                    emit_div_rem_u128_core(table, out);
                     match is_rem {
                         true -> {
-                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
                         },
                         false -> {
-                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
-                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_lo, 10u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
                         }
                     };
                 },
                 true -> {
                     // Record sign bits in staging R128 (n_neg) and R129 (d_neg).
-                    emit_high_bit(t, out, 128u8, 11u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 128u8);
-                    let n_nonneg: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
-                    |tape|::resolve(t, out, n_nonneg);
+                    emit_high_bit(table, out, 128u8, 11u8);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 128u8);
+                    let n_nonneg: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 10u8, 11u8);
+                    |tape|::resolve(table, out, n_nonneg);
 
-                    emit_high_bit(t, out, 129u8, 13u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 129u8);
-                    let d_nonneg: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 12u8, 13u8);
-                    |tape|::resolve(t, out, d_nonneg);
+                    emit_high_bit(table, out, 129u8, 13u8);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 129u8);
+                    let d_nonneg: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 12u8, 13u8);
+                    |tape|::resolve(table, out, d_nonneg);
 
-                    emit_div_rem_u128_core(t, out);
+                    emit_div_rem_u128_core(table, out);
 
                     match is_rem {
                         true -> {
-                            |tape|::byte(t, out, |tape|::JZ);
-                            |tape|::byte(t, out, 128u8);
-                            let rem_done: u64 = |tape|::forward(t, out);
-                            emit_negate_pair_in_place(t, out, 14u8, 15u8);
-                            |tape|::resolve(t, out, rem_done);
-                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+                            |tape|::byte(table, out, |tape|::JZ);
+                            |tape|::byte(table, out, 128u8);
+                            let rem_done: u64 = |tape|::forward(table, out);
+                            emit_negate_pair_in_place(table, out, 14u8, 15u8);
+                            |tape|::resolve(table, out, rem_done);
+                            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
                         },
                         false -> {
-                            |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
-                            let quot_done: u64 = |tape|::forward(t, out);
-                            emit_negate_pair_in_place(t, out, 10u8, 11u8);
-                            |tape|::resolve(t, out, quot_done);
-                            |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
-                            |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+                            |tape|::pair(table, out, |tape|::JEQ, 128u8, 129u8);
+                            let quot_done: u64 = |tape|::forward(table, out);
+                            emit_negate_pair_in_place(table, out, 10u8, 11u8);
+                            |tape|::resolve(table, out, quot_done);
+                            |tape|::pair(table, out, |tape|::MOV, dst_lo, 10u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
                         }
                     };
                 }
@@ -993,7 +993,7 @@ public machine emit_wide_div_rem(
 // For count ops, `dst_lo` receives the count in `0..=128` and `dst_hi` receives `0`.
 // Clobbers `R3..R15`.
 public machine emit_wide_bit_op(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     op_kind: u8,
     src_lo: u8,
@@ -1007,61 +1007,61 @@ public machine emit_wide_bit_op(
         true -> false,
         false -> {
             // Stage input pair in R14/R15 (preserved across all `ops::emit_*_u64_r7` helpers).
-            |tape|::pair(t, out, |tape|::MOV, 14u8, src_lo);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, src_hi);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, src_lo);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, src_hi);
             match {
                 op_kind == ALPHA_WIDE_BIT_OP_LEADING_ZEROS -> {
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 15u8);
-                    let hi_zero: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
-                    |ops|::emit_clz_u64_r7(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, hi_zero);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
-                    |ops|::emit_clz_u64_r7(t, out);
-                    |tape|::immediate(t, out, 3u8, 64u64);
-                    |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
-                    |tape|::resolve(t, out, done);
-                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 7u8);
-                    |tape|::immediate(t, out, dst_hi, 0u64);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 15u8);
+                    let hi_zero: u64 = |tape|::forward(table, out);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_clz_u64_r7(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, hi_zero);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_clz_u64_r7(table, out);
+                    |tape|::immediate(table, out, 3u8, 64u64);
+                    |tape|::pair(table, out, |tape|::ADD, 7u8, 3u8);
+                    |tape|::resolve(table, out, done);
+                    |tape|::pair(table, out, |tape|::MOV, dst_lo, 7u8);
+                    |tape|::immediate(table, out, dst_hi, 0u64);
                 },
                 op_kind == ALPHA_WIDE_BIT_OP_TRAILING_ZEROS -> {
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 14u8);
-                    let lo_zero: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
-                    |ops|::emit_ctz_u64_r7(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, lo_zero);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
-                    |ops|::emit_ctz_u64_r7(t, out);
-                    |tape|::immediate(t, out, 3u8, 64u64);
-                    |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
-                    |tape|::resolve(t, out, done);
-                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 7u8);
-                    |tape|::immediate(t, out, dst_hi, 0u64);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 14u8);
+                    let lo_zero: u64 = |tape|::forward(table, out);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_ctz_u64_r7(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, lo_zero);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_ctz_u64_r7(table, out);
+                    |tape|::immediate(table, out, 3u8, 64u64);
+                    |tape|::pair(table, out, |tape|::ADD, 7u8, 3u8);
+                    |tape|::resolve(table, out, done);
+                    |tape|::pair(table, out, |tape|::MOV, dst_lo, 7u8);
+                    |tape|::immediate(table, out, dst_hi, 0u64);
                 },
                 op_kind == ALPHA_WIDE_BIT_OP_COUNT_ONES -> {
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
-                    |ops|::emit_popcnt_u64_r7(t, out);
-                    |tape|::pair(t, out, |tape|::MOV, 13u8, 7u8);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
-                    |ops|::emit_popcnt_u64_r7(t, out);
-                    |tape|::pair(t, out, |tape|::ADD, 7u8, 13u8);
-                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 7u8);
-                    |tape|::immediate(t, out, dst_hi, 0u64);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_popcnt_u64_r7(table, out);
+                    |tape|::pair(table, out, |tape|::MOV, 13u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_popcnt_u64_r7(table, out);
+                    |tape|::pair(table, out, |tape|::ADD, 7u8, 13u8);
+                    |tape|::pair(table, out, |tape|::MOV, dst_lo, 7u8);
+                    |tape|::immediate(table, out, dst_hi, 0u64);
                 },
                 _ -> {
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
-                    |ops|::emit_bswap_u64_r7(t, out);
-                    |tape|::pair(t, out, |tape|::MOV, 13u8, 7u8);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
-                    |ops|::emit_bswap_u64_r7(t, out);
-                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 13u8);
-                    |tape|::pair(t, out, |tape|::MOV, dst_hi, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_bswap_u64_r7(table, out);
+                    |tape|::pair(table, out, |tape|::MOV, 13u8, 7u8);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_bswap_u64_r7(table, out);
+                    |tape|::pair(table, out, |tape|::MOV, dst_lo, 13u8);
+                    |tape|::pair(table, out, |tape|::MOV, dst_hi, 7u8);
                 }
             };
             true
@@ -1072,7 +1072,7 @@ public machine emit_wide_bit_op(
 // Signed saturating 128-bit addition: clamps overflow to `i128::MIN` / `i128::MAX`.
 // Clobbers `R3..R5`, `R10..R15`, `R128..R130`.
 public machine emit_wide_saturating_add_i128(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -1085,47 +1085,47 @@ public machine emit_wide_saturating_add_i128(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-            |tape|::pair(t, out, |tape|::ADD, 14u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::ADD, 15u8, 13u8);
-            let has_carry: u64 = emit_jump_u64_less(t, out, 14u8, 10u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            let no_carry: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, has_carry);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
-            |tape|::resolve(t, out, no_carry);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(table, out, |tape|::ADD, 14u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::ADD, 15u8, 13u8);
+            let has_carry: u64 = emit_jump_u64_less(table, out, 14u8, 10u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            let no_carry: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, has_carry);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::ADD, 15u8, 3u8);
+            |tape|::resolve(table, out, no_carry);
             // Signed add overflows iff sign(a) == sign(b) && sign(res) != sign(a).
-            emit_high_bit(t, out, 128u8, 11u8);
-            emit_high_bit(t, out, 129u8, 13u8);
-            emit_high_bit(t, out, 130u8, 15u8);
-            |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
-            let same_sign: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JMP);
-            let done_diff: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, same_sign);
-            |tape|::pair(t, out, |tape|::JEQ, 128u8, 130u8);
-            let done_no_ovf: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 128u8);
-            let clamp_max: u64 = |tape|::forward(t, out);
-            |tape|::immediate(t, out, 14u8, 0u64);
-            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT);
-            |tape|::byte(t, out, |tape|::JMP);
-            let done_min: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, clamp_max);
-            |tape|::immediate(t, out, 14u8, ALPHA_ALL_ONES);
-            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT - 1u64);
-            |tape|::resolve(t, out, done_diff);
-            |tape|::resolve(t, out, done_no_ovf);
-            |tape|::resolve(t, out, done_min);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            emit_high_bit(table, out, 128u8, 11u8);
+            emit_high_bit(table, out, 129u8, 13u8);
+            emit_high_bit(table, out, 130u8, 15u8);
+            |tape|::pair(table, out, |tape|::JEQ, 128u8, 129u8);
+            let same_sign: u64 = |tape|::forward(table, out);
+            |tape|::byte(table, out, |tape|::JMP);
+            let done_diff: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, same_sign);
+            |tape|::pair(table, out, |tape|::JEQ, 128u8, 130u8);
+            let done_no_ovf: u64 = |tape|::forward(table, out);
+            |tape|::byte(table, out, |tape|::JZ);
+            |tape|::byte(table, out, 128u8);
+            let clamp_max: u64 = |tape|::forward(table, out);
+            |tape|::immediate(table, out, 14u8, 0u64);
+            |tape|::immediate(table, out, 15u8, ALPHA_SIGN_BIT);
+            |tape|::byte(table, out, |tape|::JMP);
+            let done_min: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, clamp_max);
+            |tape|::immediate(table, out, 14u8, ALPHA_ALL_ONES);
+            |tape|::immediate(table, out, 15u8, ALPHA_SIGN_BIT - 1u64);
+            |tape|::resolve(table, out, done_diff);
+            |tape|::resolve(table, out, done_no_ovf);
+            |tape|::resolve(table, out, done_min);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
     }
@@ -1134,7 +1134,7 @@ public machine emit_wide_saturating_add_i128(
 // Signed saturating 128-bit subtraction: clamps overflow to `i128::MIN` / `i128::MAX`.
 // Clobbers `R3..R5`, `R10..R15`, `R128..R130`.
 public machine emit_wide_saturating_sub_i128(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     left_lo: u8,
     left_hi: u8,
@@ -1147,44 +1147,44 @@ public machine emit_wide_saturating_sub_i128(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
-            |tape|::pair(t, out, |tape|::SUB, 14u8, 12u8);
-            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-            |tape|::pair(t, out, |tape|::SUB, 15u8, 13u8);
-            let has_borrow: u64 = emit_jump_u64_less(t, out, 10u8, 12u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            let no_borrow: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, has_borrow);
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::SUB, 15u8, 3u8);
-            |tape|::resolve(t, out, no_borrow);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(table, out, |tape|::SUB, 14u8, 12u8);
+            |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(table, out, |tape|::SUB, 15u8, 13u8);
+            let has_borrow: u64 = emit_jump_u64_less(table, out, 10u8, 12u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            let no_borrow: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, has_borrow);
+            |tape|::immediate(table, out, 3u8, 1u64);
+            |tape|::pair(table, out, |tape|::SUB, 15u8, 3u8);
+            |tape|::resolve(table, out, no_borrow);
             // Signed sub overflows iff sign(a) != sign(b) && sign(res) != sign(a).
-            emit_high_bit(t, out, 128u8, 11u8);
-            emit_high_bit(t, out, 129u8, 13u8);
-            emit_high_bit(t, out, 130u8, 15u8);
-            |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
-            let done_same: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::JEQ, 128u8, 130u8);
-            let done_no_ovf: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 128u8);
-            let clamp_max: u64 = |tape|::forward(t, out);
-            |tape|::immediate(t, out, 14u8, 0u64);
-            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT);
-            |tape|::byte(t, out, |tape|::JMP);
-            let done_min: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, clamp_max);
-            |tape|::immediate(t, out, 14u8, ALPHA_ALL_ONES);
-            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT - 1u64);
-            |tape|::resolve(t, out, done_same);
-            |tape|::resolve(t, out, done_no_ovf);
-            |tape|::resolve(t, out, done_min);
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            emit_high_bit(table, out, 128u8, 11u8);
+            emit_high_bit(table, out, 129u8, 13u8);
+            emit_high_bit(table, out, 130u8, 15u8);
+            |tape|::pair(table, out, |tape|::JEQ, 128u8, 129u8);
+            let done_same: u64 = |tape|::forward(table, out);
+            |tape|::pair(table, out, |tape|::JEQ, 128u8, 130u8);
+            let done_no_ovf: u64 = |tape|::forward(table, out);
+            |tape|::byte(table, out, |tape|::JZ);
+            |tape|::byte(table, out, 128u8);
+            let clamp_max: u64 = |tape|::forward(table, out);
+            |tape|::immediate(table, out, 14u8, 0u64);
+            |tape|::immediate(table, out, 15u8, ALPHA_SIGN_BIT);
+            |tape|::byte(table, out, |tape|::JMP);
+            let done_min: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, clamp_max);
+            |tape|::immediate(table, out, 14u8, ALPHA_ALL_ONES);
+            |tape|::immediate(table, out, 15u8, ALPHA_SIGN_BIT - 1u64);
+            |tape|::resolve(table, out, done_same);
+            |tape|::resolve(table, out, done_no_ovf);
+            |tape|::resolve(table, out, done_min);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
     }
@@ -1194,67 +1194,67 @@ public machine emit_wide_saturating_sub_i128(
 // overflow flag `R132` (`1` iff exact product `>= 2^128`). Preserves `R128`.
 // Clobbers `R3..R15`, `R130..R132`.
 machine emit_mul_u128_checked_to_r130_r131(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8]
 ) {
-    |tape|::immediate(t, out, 132u8, 0u64);
-    emit_mul_hi_u64_r10_r12_to_r14(t, out);
-    |tape|::pair(t, out, |tape|::MOV, 131u8, 14u8);
-    |tape|::pair(t, out, |tape|::MOV, 130u8, 10u8);
-    |tape|::pair(t, out, |tape|::MUL, 130u8, 12u8);
+    |tape|::immediate(table, out, 132u8, 0u64);
+    emit_mul_hi_u64_r10_r12_to_r14(table, out);
+    |tape|::pair(table, out, |tape|::MOV, 131u8, 14u8);
+    |tape|::pair(table, out, |tape|::MOV, 130u8, 10u8);
+    |tape|::pair(table, out, |tape|::MUL, 130u8, 12u8);
 
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 11u8);
-    let check_r13: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 13u8);
-    let r11_only: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let ovf_both_hi: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, r11_only);
-    |tape|::pair(t, out, |tape|::MOV, 10u8, 11u8);
-    emit_mul_hi_u64_r10_r12_to_r14(t, out);
-    |tape|::byte(t, out, |tape|::JNZ);
-    |tape|::byte(t, out, 14u8);
-    let ovf_r11_hi: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
-    |tape|::pair(t, out, |tape|::MUL, 15u8, 12u8);
-    |tape|::pair(t, out, |tape|::ADD, 131u8, 15u8);
-    let ovf_r11_carry: u64 = emit_jump_u64_less(t, out, 131u8, 15u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done_r11: u64 = |tape|::forward(t, out);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 11u8);
+    let check_r13: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 13u8);
+    let r11_only: u64 = |tape|::forward(table, out);
+    |tape|::byte(table, out, |tape|::JMP);
+    let ovf_both_hi: u64 = |tape|::forward(table, out);
+    |tape|::resolve(table, out, r11_only);
+    |tape|::pair(table, out, |tape|::MOV, 10u8, 11u8);
+    emit_mul_hi_u64_r10_r12_to_r14(table, out);
+    |tape|::byte(table, out, |tape|::JNZ);
+    |tape|::byte(table, out, 14u8);
+    let ovf_r11_hi: u64 = |tape|::forward(table, out);
+    |tape|::pair(table, out, |tape|::MOV, 15u8, 11u8);
+    |tape|::pair(table, out, |tape|::MUL, 15u8, 12u8);
+    |tape|::pair(table, out, |tape|::ADD, 131u8, 15u8);
+    let ovf_r11_carry: u64 = emit_jump_u64_less(table, out, 131u8, 15u8);
+    |tape|::byte(table, out, |tape|::JMP);
+    let done_r11: u64 = |tape|::forward(table, out);
 
-    |tape|::resolve(t, out, check_r13);
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 13u8);
-    let done_lo_only: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::MOV, 12u8, 13u8);
-    emit_mul_hi_u64_r10_r12_to_r14(t, out);
-    |tape|::byte(t, out, |tape|::JNZ);
-    |tape|::byte(t, out, 14u8);
-    let ovf_r13_hi: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::MOV, 15u8, 10u8);
-    |tape|::pair(t, out, |tape|::MUL, 15u8, 13u8);
-    |tape|::pair(t, out, |tape|::ADD, 131u8, 15u8);
-    let ovf_r13_carry: u64 = emit_jump_u64_less(t, out, 131u8, 15u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done_r13: u64 = |tape|::forward(t, out);
+    |tape|::resolve(table, out, check_r13);
+    |tape|::byte(table, out, |tape|::JZ);
+    |tape|::byte(table, out, 13u8);
+    let done_lo_only: u64 = |tape|::forward(table, out);
+    |tape|::pair(table, out, |tape|::MOV, 12u8, 13u8);
+    emit_mul_hi_u64_r10_r12_to_r14(table, out);
+    |tape|::byte(table, out, |tape|::JNZ);
+    |tape|::byte(table, out, 14u8);
+    let ovf_r13_hi: u64 = |tape|::forward(table, out);
+    |tape|::pair(table, out, |tape|::MOV, 15u8, 10u8);
+    |tape|::pair(table, out, |tape|::MUL, 15u8, 13u8);
+    |tape|::pair(table, out, |tape|::ADD, 131u8, 15u8);
+    let ovf_r13_carry: u64 = emit_jump_u64_less(table, out, 131u8, 15u8);
+    |tape|::byte(table, out, |tape|::JMP);
+    let done_r13: u64 = |tape|::forward(table, out);
 
-    |tape|::resolve(t, out, ovf_both_hi);
-    |tape|::resolve(t, out, ovf_r11_hi);
-    |tape|::resolve(t, out, ovf_r11_carry);
-    |tape|::resolve(t, out, ovf_r13_hi);
-    |tape|::resolve(t, out, ovf_r13_carry);
-    |tape|::immediate(t, out, 132u8, 1u64);
-    |tape|::resolve(t, out, done_r11);
-    |tape|::resolve(t, out, done_lo_only);
-    |tape|::resolve(t, out, done_r13);
+    |tape|::resolve(table, out, ovf_both_hi);
+    |tape|::resolve(table, out, ovf_r11_hi);
+    |tape|::resolve(table, out, ovf_r11_carry);
+    |tape|::resolve(table, out, ovf_r13_hi);
+    |tape|::resolve(table, out, ovf_r13_carry);
+    |tape|::immediate(table, out, 132u8, 1u64);
+    |tape|::resolve(table, out, done_r11);
+    |tape|::resolve(table, out, done_lo_only);
+    |tape|::resolve(table, out, done_r13);
 }
 
 // Saturating 128-bit multiplication (`signed == false` -> `u128`, `signed == true` -> `i128`).
 // Clobbers `R3..R15`, `R128..R132`.
 public machine emit_wide_saturating_mul(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     signed: bool8,
     left_lo: u8,
@@ -1268,101 +1268,101 @@ public machine emit_wide_saturating_mul(
             || dst_lo == dst_hi {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
             match signed {
                 false -> {
-                    emit_mul_u128_checked_to_r130_r131(t, out);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 132u8);
-                    let done: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 130u8, ALPHA_ALL_ONES);
-                    |tape|::immediate(t, out, 131u8, ALPHA_ALL_ONES);
-                    |tape|::resolve(t, out, done);
+                    emit_mul_u128_checked_to_r130_r131(table, out);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 132u8);
+                    let done: u64 = |tape|::forward(table, out);
+                    |tape|::immediate(table, out, 130u8, ALPHA_ALL_ONES);
+                    |tape|::immediate(table, out, 131u8, ALPHA_ALL_ONES);
+                    |tape|::resolve(table, out, done);
                 },
                 true -> {
-                    emit_high_bit(t, out, 128u8, 11u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 128u8);
-                    let a_pos: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
-                    |tape|::resolve(t, out, a_pos);
+                    emit_high_bit(table, out, 128u8, 11u8);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 128u8);
+                    let a_pos: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 10u8, 11u8);
+                    |tape|::resolve(table, out, a_pos);
 
-                    emit_high_bit(t, out, 129u8, 13u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 129u8);
-                    let b_pos: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 12u8, 13u8);
-                    |tape|::resolve(t, out, b_pos);
+                    emit_high_bit(table, out, 129u8, 13u8);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 129u8);
+                    let b_pos: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 12u8, 13u8);
+                    |tape|::resolve(table, out, b_pos);
 
-                    |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
-                    let same_sign: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 128u8, 1u64);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let sign_ready: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, same_sign);
-                    |tape|::immediate(t, out, 128u8, 0u64);
-                    |tape|::resolve(t, out, sign_ready);
+                    |tape|::pair(table, out, |tape|::JEQ, 128u8, 129u8);
+                    let same_sign: u64 = |tape|::forward(table, out);
+                    |tape|::immediate(table, out, 128u8, 1u64);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let sign_ready: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, same_sign);
+                    |tape|::immediate(table, out, 128u8, 0u64);
+                    |tape|::resolve(table, out, sign_ready);
 
-                    emit_mul_u128_checked_to_r130_r131(t, out);
-                    |tape|::byte(t, out, |tape|::JNZ);
-                    |tape|::byte(t, out, 132u8);
-                    let ovf_mag: u64 = |tape|::forward(t, out);
+                    emit_mul_u128_checked_to_r130_r131(table, out);
+                    |tape|::byte(table, out, |tape|::JNZ);
+                    |tape|::byte(table, out, 132u8);
+                    let ovf_mag: u64 = |tape|::forward(table, out);
 
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 128u8);
-                    let res_pos: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 3u8, 0u64);
-                    |tape|::pair(t, out, |tape|::JLT, 131u8, 3u8);
-                    let check_neg_msb: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 130u8, 131u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done_neg: u64 = |tape|::forward(t, out);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 128u8);
+                    let res_pos: u64 = |tape|::forward(table, out);
+                    |tape|::immediate(table, out, 3u8, 0u64);
+                    |tape|::pair(table, out, |tape|::JLT, 131u8, 3u8);
+                    let check_neg_msb: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 130u8, 131u8);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done_neg: u64 = |tape|::forward(table, out);
 
-                    |tape|::resolve(t, out, check_neg_msb);
-                    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-                    |tape|::pair(t, out, |tape|::JEQ, 131u8, 3u8);
-                    let check_neg_lo: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let ovf_neg_hi: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, check_neg_lo);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 130u8);
-                    let done_exact_min: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let ovf_neg_lo: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(table, out, check_neg_msb);
+                    |tape|::immediate(table, out, 3u8, ALPHA_SIGN_BIT);
+                    |tape|::pair(table, out, |tape|::JEQ, 131u8, 3u8);
+                    let check_neg_lo: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let ovf_neg_hi: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, check_neg_lo);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 130u8);
+                    let done_exact_min: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let ovf_neg_lo: u64 = |tape|::forward(table, out);
 
-                    |tape|::resolve(t, out, res_pos);
-                    |tape|::immediate(t, out, 3u8, 0u64);
-                    |tape|::pair(t, out, |tape|::JLT, 131u8, 3u8);
-                    let ovf_pos_msb: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done_pos: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(table, out, res_pos);
+                    |tape|::immediate(table, out, 3u8, 0u64);
+                    |tape|::pair(table, out, |tape|::JLT, 131u8, 3u8);
+                    let ovf_pos_msb: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done_pos: u64 = |tape|::forward(table, out);
 
-                    |tape|::resolve(t, out, ovf_mag);
-                    |tape|::resolve(t, out, ovf_neg_hi);
-                    |tape|::resolve(t, out, ovf_neg_lo);
-                    |tape|::resolve(t, out, ovf_pos_msb);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 128u8);
-                    let clamp_pos_max: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 130u8, 0u64);
-                    |tape|::immediate(t, out, 131u8, ALPHA_SIGN_BIT);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done_clamp_min: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, clamp_pos_max);
-                    |tape|::immediate(t, out, 130u8, ALPHA_ALL_ONES);
-                    |tape|::immediate(t, out, 131u8, ALPHA_SIGN_BIT - 1u64);
-                    |tape|::resolve(t, out, done_neg);
-                    |tape|::resolve(t, out, done_exact_min);
-                    |tape|::resolve(t, out, done_pos);
-                    |tape|::resolve(t, out, done_clamp_min);
+                    |tape|::resolve(table, out, ovf_mag);
+                    |tape|::resolve(table, out, ovf_neg_hi);
+                    |tape|::resolve(table, out, ovf_neg_lo);
+                    |tape|::resolve(table, out, ovf_pos_msb);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 128u8);
+                    let clamp_pos_max: u64 = |tape|::forward(table, out);
+                    |tape|::immediate(table, out, 130u8, 0u64);
+                    |tape|::immediate(table, out, 131u8, ALPHA_SIGN_BIT);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done_clamp_min: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, clamp_pos_max);
+                    |tape|::immediate(table, out, 130u8, ALPHA_ALL_ONES);
+                    |tape|::immediate(table, out, 131u8, ALPHA_SIGN_BIT - 1u64);
+                    |tape|::resolve(table, out, done_neg);
+                    |tape|::resolve(table, out, done_exact_min);
+                    |tape|::resolve(table, out, done_pos);
+                    |tape|::resolve(table, out, done_clamp_min);
                 }
             };
-            |tape|::pair(t, out, |tape|::MOV, dst_lo, 130u8);
-            |tape|::pair(t, out, |tape|::MOV, dst_hi, 131u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_lo, 130u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_hi, 131u8);
             true
         }
     }
@@ -1372,7 +1372,7 @@ public machine emit_wide_saturating_mul(
 // Traps on division by zero; saturates `i128::MIN / -1` to `i128::MAX`.
 // Clobbers `R3..R15`, `R128`, `R129`.
 public machine emit_wide_saturating_div(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     signed: bool8,
     left_lo: u8,
@@ -1383,63 +1383,63 @@ public machine emit_wide_saturating_div(
     dst_hi: u8
 ) -> bool8 {
     match !signed {
-        true -> emit_wide_div_rem(t, out, false, false, left_lo, left_hi, right_lo, right_hi, dst_lo, dst_hi),
+        true -> emit_wide_div_rem(table, out, false, false, left_lo, left_hi, right_lo, right_hi, dst_lo, dst_hi),
         false ->
             match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
                     || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
                 true -> false,
                 false -> {
-                    |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
-                    |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
-                    |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
-                    |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
-                    |tape|::byte(t, out, |tape|::JNZ);
-                    |tape|::byte(t, out, 10u8);
-                    let norm_lo: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-                    |tape|::pair(t, out, |tape|::JEQ, 11u8, 3u8);
-                    let check_d_lo: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let norm_hi: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, check_d_lo);
-                    |tape|::immediate(t, out, 3u8, ALPHA_ALL_ONES);
-                    |tape|::pair(t, out, |tape|::JEQ, 12u8, 3u8);
-                    let check_d_hi: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let norm_d_lo: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, check_d_hi);
-                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 3u8);
-                    let is_min_div_neg1: u64 = |tape|::forward(t, out);
+                    |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
+                    |tape|::pair(table, out, |tape|::MOV, 11u8, left_hi);
+                    |tape|::pair(table, out, |tape|::MOV, 12u8, right_lo);
+                    |tape|::pair(table, out, |tape|::MOV, 13u8, right_hi);
+                    |tape|::byte(table, out, |tape|::JNZ);
+                    |tape|::byte(table, out, 10u8);
+                    let norm_lo: u64 = |tape|::forward(table, out);
+                    |tape|::immediate(table, out, 3u8, ALPHA_SIGN_BIT);
+                    |tape|::pair(table, out, |tape|::JEQ, 11u8, 3u8);
+                    let check_d_lo: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let norm_hi: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, check_d_lo);
+                    |tape|::immediate(table, out, 3u8, ALPHA_ALL_ONES);
+                    |tape|::pair(table, out, |tape|::JEQ, 12u8, 3u8);
+                    let check_d_hi: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let norm_d_lo: u64 = |tape|::forward(table, out);
+                    |tape|::resolve(table, out, check_d_hi);
+                    |tape|::pair(table, out, |tape|::JEQ, 13u8, 3u8);
+                    let is_min_div_neg1: u64 = |tape|::forward(table, out);
 
-                    |tape|::resolve(t, out, norm_lo);
-                    |tape|::resolve(t, out, norm_hi);
-                    |tape|::resolve(t, out, norm_d_lo);
-                    emit_high_bit(t, out, 128u8, 11u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 128u8);
-                    let n_nonneg: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
-                    |tape|::resolve(t, out, n_nonneg);
-                    emit_high_bit(t, out, 129u8, 13u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 129u8);
-                    let d_nonneg: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 12u8, 13u8);
-                    |tape|::resolve(t, out, d_nonneg);
-                    emit_div_rem_u128_core(t, out);
-                    |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
-                    let quot_done: u64 = |tape|::forward(t, out);
-                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
-                    |tape|::resolve(t, out, quot_done);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let done: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(table, out, norm_lo);
+                    |tape|::resolve(table, out, norm_hi);
+                    |tape|::resolve(table, out, norm_d_lo);
+                    emit_high_bit(table, out, 128u8, 11u8);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 128u8);
+                    let n_nonneg: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 10u8, 11u8);
+                    |tape|::resolve(table, out, n_nonneg);
+                    emit_high_bit(table, out, 129u8, 13u8);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 129u8);
+                    let d_nonneg: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 12u8, 13u8);
+                    |tape|::resolve(table, out, d_nonneg);
+                    emit_div_rem_u128_core(table, out);
+                    |tape|::pair(table, out, |tape|::JEQ, 128u8, 129u8);
+                    let quot_done: u64 = |tape|::forward(table, out);
+                    emit_negate_pair_in_place(table, out, 10u8, 11u8);
+                    |tape|::resolve(table, out, quot_done);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(table, out);
 
-                    |tape|::resolve(t, out, is_min_div_neg1);
-                    |tape|::immediate(t, out, 10u8, ALPHA_ALL_ONES);
-                    |tape|::immediate(t, out, 11u8, ALPHA_SIGN_BIT - 1u64);
-                    |tape|::resolve(t, out, done);
-                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
-                    |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+                    |tape|::resolve(table, out, is_min_div_neg1);
+                    |tape|::immediate(table, out, 10u8, ALPHA_ALL_ONES);
+                    |tape|::immediate(table, out, 11u8, ALPHA_SIGN_BIT - 1u64);
+                    |tape|::resolve(table, out, done);
+                    |tape|::pair(table, out, |tape|::MOV, dst_lo, 10u8);
+                    |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
                     true
                 }
             }

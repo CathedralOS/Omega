@@ -84,11 +84,11 @@ machine apply_edge(
     transition {
         edge.owner != query.owner || edge.carrier != query.carrier || (query.equality_only && !equal) -> known,
         _ -> {
-            let a: u64 = bit(program, query, edge.left, edge.left_length);
-            let b: u64 = bit(program, query, edge.right, edge.right_length);
-            let forward: Bounds = follow(known, a, b, edge.relation in |ir|::ParameterRelation::Less);
+            let first: u64 = bit(program, query, edge.left, edge.left_length);
+            let second: u64 = bit(program, query, edge.right, edge.right_length);
+            let forward: Bounds = follow(known, first, second, edge.relation in |ir|::ParameterRelation::Less);
             match equal {
-                true -> follow(forward, b, a, false),
+                true -> follow(forward, second, first, false),
                 false -> forward
             }
         }

@@ -225,17 +225,17 @@ public machine const_scope_find(
 public machine find_substitution_loop(
     subs: @[SubstitutionEntry],
     handle: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= subs.length
-    terminates by subs.length - idx {
-    match idx >= subs.length {
+    requires index <= subs.length
+    terminates by subs.length - index {
+    match index >= subs.length {
         true -> handle,
         false -> {
-            let entry: SubstitutionEntry = subs[idx];
+            let entry: SubstitutionEntry = subs[index];
             match entry.from_ref == handle {
                 true -> entry.to_ref,
-                false -> find_substitution_loop(subs, handle, idx + 1u64)
+                false -> find_substitution_loop(subs, handle, index + 1u64)
             }
         }
     }
@@ -285,10 +285,10 @@ machine declared_named_value_shape(
             match sym.valid {
                 false -> STATUS_FOREIGN_IDENTITY,
                 true -> {
-                    let pos: u64 = scope_find(scope, symbol_id);
+                    let position: u64 = scope_find(scope, symbol_id);
                     match {
-                        pos < scope.length -> {
-                            let entry: ScopeEntry = scope[pos];
+                        position < scope.length -> {
+                            let entry: ScopeEntry = scope[position];
                             match entry.has_declared && (reading_schema || !entry.is_rigid) {
                                 true -> STATUS_OK_VALUE,
                                 false -> STATUS_OK_STORAGE
@@ -376,18 +376,18 @@ public machine declared_value_shape(
 }
 
 machine zero_bool_prefix_vt(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     limit: u64
 )
-    requires idx <= limit
-    requires limit <= buf.length
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit
+    requires limit <= buffer.length
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_prefix_vt(buf, idx + 1u64, limit)
+            buffer[index] = false;
+            zero_bool_prefix_vt(buffer, index + 1u64, limit)
         }
     }
 }
@@ -455,17 +455,17 @@ public machine storage_carrier_into(
 public machine open_width_find_loop(
     open_widths: @[OpenWidthEntry],
     identity: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= open_widths.length
-    terminates by open_widths.length - idx
+    requires index <= open_widths.length
+    terminates by open_widths.length - index
     ensures result <= open_widths.length {
-    match idx >= open_widths.length {
+    match index >= open_widths.length {
         true -> open_widths.length,
         false ->
-            match open_widths[idx].identity == identity {
-                true -> idx,
-                false -> open_width_find_loop(open_widths, identity, idx + 1u64)
+            match open_widths[index].identity == identity {
+                true -> index,
+                false -> open_width_find_loop(open_widths, identity, index + 1u64)
             }
     }
 }
@@ -518,10 +518,10 @@ machine scalar_generic_named_width(
             match arg_sym.valid {
                 false -> scalar_result_err(STATUS_FOREIGN_IDENTITY),
                 true -> {
-                    let pos: u64 = const_scope_find(const_scope, arg_symbol);
+                    let position: u64 = const_scope_find(const_scope, arg_symbol);
                     match {
-                        pos < const_scope.length -> {
-                            let binding: ConstScopeEntry = const_scope[pos];
+                        position < const_scope.length -> {
+                            let binding: ConstScopeEntry = const_scope[position];
                             match binding.is_width_binder {
                                 true ->
                                     ScalarResult {
@@ -685,26 +685,26 @@ machine qualification_stop(
 
 public machine type_qualification_loop(
     constraints: @[ConstraintRow],
-    idx: u64,
+    index: u64,
     is_integer_carrier: bool8,
     is_unbounded_integer: bool8,
     state: QualificationState
 ) -> QualificationState
-    requires idx <= constraints.length
-    terminates by constraints.length - idx {
-    match idx >= constraints.length {
+    requires index <= constraints.length
+    terminates by constraints.length - index {
+    match index >= constraints.length {
         true -> state,
         false -> {
-            let constraint_row: ConstraintRow = constraints[idx];
+            let constraint_row: ConstraintRow = constraints[index];
             match {
                 constraint_row.kind == CONSTRAINT_ARITHMETIC_POLICY && (constraint_row.policy == POLICY_EXACT || constraint_row.policy == POLICY_NONE) ->
-                    type_qualification_loop(constraints, idx + 1u64, is_integer_carrier, is_unbounded_integer, state),
+                    type_qualification_loop(constraints, index + 1u64, is_integer_carrier, is_unbounded_integer, state),
                 constraint_row.kind == CONSTRAINT_ARITHMETIC_POLICY && (state.policy != POLICY_NONE || !is_integer_carrier || is_unbounded_integer) ->
                     qualification_stop(STATUS_REJECTED, state),
                 constraint_row.kind == CONSTRAINT_ARITHMETIC_POLICY ->
                     type_qualification_loop(
                         constraints,
-                        idx + 1u64,
+                        index + 1u64,
                         is_integer_carrier,
                         is_unbounded_integer,
                         QualificationState {
@@ -719,7 +719,7 @@ public machine type_qualification_loop(
                 constraint_row.kind == CONSTRAINT_DECLARED_DOMAIN ->
                     type_qualification_loop(
                         constraints,
-                        idx + 1u64,
+                        index + 1u64,
                         is_integer_carrier,
                         is_unbounded_integer,
                         QualificationState {

@@ -73,66 +73,66 @@ machine zero32(
 }
 
 machine bytes_eq_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> bytes_eq_loop(a, b, idx + 1u64)
+                true -> bytes_eq_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> bytes_eq_loop(a, b, 0u64)
+        false -> bytes_eq_loop(left_slice, bytes, 0u64)
     }
 }
 
 machine copy_bytes_loop(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_off <= dst.length && src.length <= dst.length - dst_off && idx <= src.length
-    terminates by src.length - idx {
-    transition src.length >= 8u64 && idx <= src.length - 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && idx <= dst.length - dst_off - 8u64 {
+    requires dst_off <= destination.length && source.length <= destination.length - dst_off && index <= source.length
+    terminates by source.length - index {
+    transition source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && index <= destination.length - dst_off - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, dst_off + idx, |byte_obs|::load_u64_le(src, idx));
-            copy_bytes_loop(src, dst, dst_off, idx + 8u64)
+            |byte_obs|::store_u64_le(destination, dst_off + index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes_loop(source, destination, dst_off, index + 8u64)
         },
         false ->
-            match idx < src.length {
+            match index < source.length {
                 false -> {},
                 true -> {
-                    dst[dst_off + idx] = src[idx];
-                    copy_bytes_loop(src, dst, dst_off, idx + 1u64)
+                    destination[dst_off + index] = source[index];
+                    copy_bytes_loop(source, destination, dst_off, index + 1u64)
                 }
             }
     }
 }
 
 machine append_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
-    pos: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    position: u64
 ) -> |pi|::EncodeResult {
-    match pos <= dst.length && src.length <= dst.length - pos {
+    match position <= destination.length && source.length <= destination.length - position {
         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
         true -> {
-            copy_bytes_loop(src, dst, pos, 0u64);
-            |pi|::EncodeResult { ok: true, len: pos + src.length }
+            copy_bytes_loop(source, destination, position, 0u64);
+            |pi|::EncodeResult { ok: true, len: position + source.length }
         }
     }
 }
@@ -140,12 +140,12 @@ machine append_bytes(
 machine span_equals_bytes(
     pool: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     expected: @[u8]
 ) -> bool8 {
-    match start <= pool.length && len <= pool.length - start {
+    match start <= pool.length && byte_length <= pool.length - start {
         false -> false,
-        true -> bytes_eq(@pool[start..(start + len)], expected)
+        true -> bytes_eq(@pool[start..(start + byte_length)], expected)
     }
 }
 
@@ -153,19 +153,19 @@ machine span_equals_bytes(
 machine last_slash_pos_loop(
     path: @[u8],
     end: u64,
-    idx: u64,
+    index: u64,
     last_after: u64
 ) -> u64
-    requires idx <= end && end <= path.length && last_after <= end
-    terminates by end - idx {
-    transition idx < end {
+    requires index <= end && end <= path.length && last_after <= end
+    terminates by end - index {
+    transition index < end {
         false -> last_after,
         true -> {
-            let next_after: u64 = match path[idx] == 47u8 {
-                true -> idx + 1u64,
+            let next_after: u64 = match path[index] == 47u8 {
+                true -> index + 1u64,
                 false -> last_after
             };
-            last_slash_pos_loop(path, end, idx + 1u64, next_after)
+            last_slash_pos_loop(path, end, index + 1u64, next_after)
         }
     }
 }
@@ -217,15 +217,15 @@ public machine render_info_plist_bytes(
     let part2: [u8; 44] = "</string>\n\t<key>CFBundleName</key>\n\t<string>";
     let part3: [u8; 82] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n</dict>\n</plist>\n";
 
-    let r0: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
-    match !r0.ok {
-        true -> r0,
+    let first_value: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
+    match !first_value.ok {
+        true -> first_value,
         false -> {
-            let r1: |pi|::EncodeResult = append_bytes(application_name, out_buf, r0.len);
-            match !r1.ok {
-                true -> r1,
+            let second_value: |pi|::EncodeResult = append_bytes(application_name, out_buf, first_value.len);
+            match !second_value.ok {
+                true -> second_value,
                 false -> {
-                    let r2: |pi|::EncodeResult = append_bytes(@part1[..], out_buf, r1.len);
+                    let r2: |pi|::EncodeResult = append_bytes(@part1[..], out_buf, second_value.len);
                     match !r2.ok {
                         true -> r2,
                         false -> {
@@ -263,10 +263,10 @@ public machine format_macos_executable_relative_path(
     out_buf: @mutable [u8]
 ) -> |pi|::EncodeResult {
     let prefix: [u8; 15] = "Contents/MacOS/";
-    let r0: |pi|::EncodeResult = append_bytes(@prefix[..], out_buf, 0u64);
-    match !r0.ok {
-        true -> r0,
-        false -> append_bytes(application_name, out_buf, r0.len)
+    let first_value: |pi|::EncodeResult = append_bytes(@prefix[..], out_buf, 0u64);
+    match !first_value.ok {
+        true -> first_value,
+        false -> append_bytes(application_name, out_buf, first_value.len)
     }
 }
 
@@ -279,15 +279,15 @@ public machine format_macos_inner_executable_path(
     match trimmed > package_root.length {
         true -> |pi|::EncodeResult { ok: false, len: 0u64 },
         false -> {
-            let r0: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
-            match !r0.ok {
-                true -> r0,
+            let first_value: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
+            match !first_value.ok {
+                true -> first_value,
                 false -> {
                     let slash_prefix: [u8; 16] = "/Contents/MacOS/";
-                    let r1: |pi|::EncodeResult = append_bytes(@slash_prefix[..], out_buf, r0.len);
-                    match !r1.ok {
-                        true -> r1,
-                        false -> append_bytes(application_name, out_buf, r1.len)
+                    let second_value: |pi|::EncodeResult = append_bytes(@slash_prefix[..], out_buf, first_value.len);
+                    match !second_value.ok {
+                        true -> second_value,
+                        false -> append_bytes(application_name, out_buf, second_value.len)
                     }
                 }
             }
@@ -339,12 +339,12 @@ public machine validate_exact_macos_package_tree(
 
 machine append_bytes_if_ok(
     prev: |pi|::EncodeResult,
-    src: @[u8],
+    source: @[u8],
     out_buf: @mutable [u8]
 ) -> |pi|::EncodeResult {
     match prev.ok {
         false -> prev,
-        true -> append_bytes(src, out_buf, prev.len)
+        true -> append_bytes(source, out_buf, prev.len)
     }
 }
 
@@ -361,9 +361,9 @@ public machine render_ios_info_plist_bytes(
     let part3_dev: [u8; 364] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array><string>iPhoneOS</string></array>\n</dict>\n</plist>\n";
     let part3_sim: [u8; 371] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array><string>iPhoneSimulator</string></array>\n</dict>\n</plist>\n";
 
-    let r0: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
-    let r1: |pi|::EncodeResult = append_bytes_if_ok(r0, application_name, out_buf);
-    let r2: |pi|::EncodeResult = append_bytes_if_ok(r1, @part1[..], out_buf);
+    let first_value: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
+    let second_value: |pi|::EncodeResult = append_bytes_if_ok(first_value, application_name, out_buf);
+    let r2: |pi|::EncodeResult = append_bytes_if_ok(second_value, @part1[..], out_buf);
     let r3: |pi|::EncodeResult = append_bytes_if_ok(r2, identifier, out_buf);
     let r4: |pi|::EncodeResult = append_bytes_if_ok(r3, @part2[..], out_buf);
     let r5: |pi|::EncodeResult = append_bytes_if_ok(r4, application_name, out_buf);
@@ -389,15 +389,15 @@ public machine format_ios_inner_executable_path(
     match trimmed > package_root.length {
         true -> |pi|::EncodeResult { ok: false, len: 0u64 },
         false -> {
-            let r0: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
-            match !r0.ok {
-                true -> r0,
+            let first_value: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
+            match !first_value.ok {
+                true -> first_value,
                 false -> {
                     let slash: [u8; 1] = "/";
-                    let r1: |pi|::EncodeResult = append_bytes(@slash[..], out_buf, r0.len);
-                    match !r1.ok {
-                        true -> r1,
-                        false -> append_bytes(application_name, out_buf, r1.len)
+                    let second_value: |pi|::EncodeResult = append_bytes(@slash[..], out_buf, first_value.len);
+                    match !second_value.ok {
+                        true -> second_value,
+                        false -> append_bytes(application_name, out_buf, second_value.len)
                     }
                 }
             }
@@ -443,29 +443,29 @@ machine compute_contract_package_evidence(
     path_scratch: @mutable [u8]
 ) -> |pwd|::EvidenceDigestResult {
     let p_plist: [u8; 19] = "Contents/Info.plist";
-    let r0: |pi|::EncodeResult = append_bytes(@p_plist[..], path_scratch, 0u64);
-    match !r0.ok || r0.len > path_scratch.length {
+    let first_value: |pi|::EncodeResult = append_bytes(@p_plist[..], path_scratch, 0u64);
+    match !first_value.ok || first_value.len > path_scratch.length {
         true -> |pwd|::EvidenceDigestResult { ok: false, digest: zero32() },
         false -> {
             let prefix: [u8; 15] = "Contents/MacOS/";
-            let r1: |pi|::EncodeResult = append_bytes(@prefix[..], path_scratch, r0.len);
-            match !r1.ok || r1.len > path_scratch.length {
+            let second_value: |pi|::EncodeResult = append_bytes(@prefix[..], path_scratch, first_value.len);
+            match !second_value.ok || second_value.len > path_scratch.length {
                 true -> |pwd|::EvidenceDigestResult { ok: false, digest: zero32() },
                 false -> {
-                    let r2: |pi|::EncodeResult = append_bytes(application_name, path_scratch, r1.len);
-                    match !r2.ok || r2.len > path_scratch.length || r2.len < r0.len {
+                    let r2: |pi|::EncodeResult = append_bytes(application_name, path_scratch, second_value.len);
+                    match !r2.ok || r2.len > path_scratch.length || r2.len < first_value.len {
                         true -> |pwd|::EvidenceDigestResult { ok: false, digest: zero32() },
                         false -> {
                             let comps: [|pwd|::PackageComponentEntry; 2] = [
                                 |pwd|::PackageComponentEntry {
                                     path_start: 0u64,
-                                    path_length: r0.len,
+                                    path_length: first_value.len,
                                     byte_count: plist_byte_count,
                                     digest: plist_digest
                                 },
                                 |pwd|::PackageComponentEntry {
-                                    path_start: r0.len,
-                                    path_length: r2.len - r0.len,
+                                    path_start: first_value.len,
+                                    path_length: r2.len - first_value.len,
                                     byte_count: exec_byte_count,
                                     digest: exec_digest
                                 }

@@ -5,14 +5,14 @@ public data BitwisePrefixImage [copy] {
 }
 
 machine bit_length_u64_step(
-    x: u64,
-    acc: u8
+    first_value: u64,
+    accumulator: u8
 ) -> u8
-    requires acc <= 64u8
-    terminates by 64u8 - acc {
-    match x == 0u64 || acc >= 64u8 {
-        true -> acc,
-        false -> bit_length_u64_step(x >> 1u8, acc + 1u8)
+    requires accumulator <= 64u8
+    terminates by 64u8 - accumulator {
+    match first_value == 0u64 || accumulator >= 64u8 {
+        true -> accumulator,
+        false -> bit_length_u64_step(first_value >> 1u8, accumulator + 1u8)
     }
 }
 

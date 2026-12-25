@@ -43,10 +43,10 @@ public machine checked_instance_key_eq(
 }
 
 machine mix_hash_u64(
-    acc: u64,
+    accumulator: u64,
     value: u64
 ) -> u64 {
-    (acc ^ value) *% 1099511628211u64
+    (accumulator ^ value) *% 1099511628211u64
 }
 
 // Hashes the lookup metadata of a checked instance (scope, origin, stratum,
@@ -143,11 +143,11 @@ public machine checked_instance_record(
             let hash: u64 = hash_checked_instance_key(key);
             hashes[source_id] = hash;
             let start_bucket: u64 = hash % buckets.length;
-            let res: CheckedInstanceLookup = probe_checked_instance_loop(files, @hashes[..], @buckets[..], key, hash, start_bucket, 0u64);
-            match res.bucket < buckets.length {
+            let outcome: CheckedInstanceLookup = probe_checked_instance_loop(files, @hashes[..], @buckets[..], key, hash, start_bucket, 0u64);
+            match outcome.bucket < buckets.length {
                 false -> false,
                 true -> {
-                    buckets[res.bucket] = (source_id + 1u64) as u32;
+                    buckets[outcome.bucket] = (source_id + 1u64) as u32;
                     true
                 }
             }
@@ -157,15 +157,15 @@ public machine checked_instance_record(
 
 machine zero_buckets_loop(
     buckets: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= buckets.length
-    terminates by buckets.length - idx {
-    match idx < buckets.length {
+    requires index <= buckets.length
+    terminates by buckets.length - index {
+    match index < buckets.length {
         false -> {},
         true -> {
-            buckets[idx] = 0u32;
-            zero_buckets_loop(buckets, idx + 1u64)
+            buckets[index] = 0u32;
+            zero_buckets_loop(buckets, index + 1u64)
         }
     }
 }
@@ -175,17 +175,17 @@ machine rebuild_checked_index_loop(
     count: u64,
     hashes: @mutable [u64],
     buckets: @mutable [u32],
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= files.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match checked_instance_record(files, hashes, buckets, idx) {
+            match checked_instance_record(files, hashes, buckets, index) {
                 false -> false,
-                true -> rebuild_checked_index_loop(files, count, hashes, buckets, idx + 1u64)
+                true -> rebuild_checked_index_loop(files, count, hashes, buckets, index + 1u64)
             }
     }
 }

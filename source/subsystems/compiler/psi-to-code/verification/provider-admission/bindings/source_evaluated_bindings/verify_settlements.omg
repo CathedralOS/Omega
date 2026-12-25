@@ -37,12 +37,12 @@ machine same_binding(
 }
 
 machine
-    same_stack(a: @|stack|::AdmittedSameStackContribution, b: @|stack|::AdmittedSameStackContribution)
+    same_stack(left: @|stack|::AdmittedSameStackContribution, right: @|stack|::AdmittedSameStackContribution)
     -> bool8 {
-    a.report_identity == b.report_identity && |stack|::digest_eq(@a.commitment, @b.commitment) && a.candidate.provider_plan_report_identity == b.candidate.provider_plan_report_identity
-        && |stack|::digest_eq(@a.candidate.provider_plan_commitment, @b.candidate.provider_plan_commitment) && a.candidate.requirement_identity == b.candidate.requirement_identity
-        && a.candidate.receipt == b.candidate.receipt && a.candidate.bytes == b.candidate.bytes && a.candidate.alignment == b.candidate.alignment
-        && a.hosted_foreign_frame_count == b.hosted_foreign_frame_count
+    left.report_identity == right.report_identity && |stack|::digest_eq(@left.commitment, @right.commitment) && left.candidate.provider_plan_report_identity == right.candidate.provider_plan_report_identity
+        && |stack|::digest_eq(@left.candidate.provider_plan_commitment, @right.candidate.provider_plan_commitment) && left.candidate.requirement_identity == right.candidate.requirement_identity
+        && left.candidate.receipt == right.candidate.receipt && left.candidate.bytes == right.candidate.bytes && left.candidate.alignment == right.candidate.alignment
+        && left.hosted_foreign_frame_count == right.hosted_foreign_frame_count
 }
 
 machine matches_stack(
@@ -70,28 +70,28 @@ machine same_realization(
 }
 
 machine matches(
-    a: @|seb|::Settlement,
-    b: @|seb|::Settlement
+    left: @|seb|::Settlement,
+    right: @|seb|::Settlement
 ) -> bool8 {
-    a.selected.requirement == b.selected.requirement && |stack|::digest_eq(@a.selected.commitment, @b.selected.commitment) && same_binding(
-        a.selected.binding,
-        b.selected.binding
-    ) && a.execution.plan_report == b.execution.plan_report && a.execution.identity == b.execution.identity && a.execution.fingerprint == b.execution.fingerprint
-        && a.execution.contract == b.execution.contract && same_realization(a.realization, b.realization)
+    left.selected.requirement == right.selected.requirement && |stack|::digest_eq(@left.selected.commitment, @right.selected.commitment) && same_binding(
+        left.selected.binding,
+        right.selected.binding
+    ) && left.execution.plan_report == right.execution.plan_report && left.execution.identity == right.execution.identity && left.execution.fingerprint == right.execution.fingerprint
+        && left.execution.contract == right.execution.contract && same_realization(left.realization, right.realization)
 }
 
 machine consume(
     supplied: @[|seb|::Settlement],
     prepared: @[|seb|::Settlement],
     slots: @mutable [|seb|::Demand],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= supplied.length
-    terminates by supplied.length - i {
-    transition i < supplied.length {
+    requires index <= supplied.length
+    terminates by supplied.length - index {
+    transition index < supplied.length {
         false -> true,
         true -> {
-            let supplied_row: |seb|::Settlement = supplied[i];
+            let supplied_row: |seb|::Settlement = supplied[index];
             let key: u64 = supplied_row.selected.requirement as u64;
             transition key < slots.length {
                 false -> false,
@@ -103,7 +103,7 @@ machine consume(
                             transition {
                                 ordinal >= prepared.length -> false,
                                 !matches(@prepared[ordinal], @supplied_row) -> false,
-                                _ -> consume(supplied, prepared, slots, i + 1)
+                                _ -> consume(supplied, prepared, slots, index + 1)
                             }
                         },
                         _ -> false

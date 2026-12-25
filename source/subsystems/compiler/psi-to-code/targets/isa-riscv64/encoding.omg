@@ -145,11 +145,11 @@ public data EncodePairResult [copy] {
 }
 
 machine shl_u32(
-    val: u32,
+    value: u32,
     shift: u32
 ) -> u32
     requires shift < 32u32 {
-    let wide: u64 = (val as u64) << (shift as u64);
+    let wide: u64 = (value as u64) << (shift as u64);
     (wide & 4294967295u64) as u32
 }
 
@@ -515,9 +515,9 @@ public machine rv_signed_low(
     transition raw12 < 2048u64 {
         true -> raw12 as i64,
         _ -> {
-            let res: i64 = (raw12 as i64) - 4096i64;
-            transition res >= -2048i64 && res <= 2047i64 {
-                true -> res,
+            let outcome: i64 = (raw12 as i64) - 4096i64;
+            transition outcome >= -2048i64 && outcome <= 2047i64 {
+                true -> outcome,
                 _ -> 0i64
             }
         }
@@ -532,9 +532,9 @@ machine arith_shr12(
     let logical: u64 = bits >> 12u64;
     transition value < 0i64 {
         true -> {
-            let s: i64 = rv_bits_to_i64(logical | 18442240474082181120u64);
-            transition s >= -2251799813685248i64 && s <= 2251799813685247i64 {
-                true -> s,
+            let state: i64 = rv_bits_to_i64(logical | 18442240474082181120u64);
+            transition state >= -2251799813685248i64 && state <= 2251799813685247i64 {
+                true -> state,
                 _ -> 0i64
             }
         },
@@ -631,15 +631,15 @@ machine constant_drain_loop(
     count: u64,
     destination: u8,
     lows: @[i64],
-    rem: u64
+    remaining: u64
 ) -> u64
-    requires count <= out.length && rem <= lows.length
+    requires count <= out.length && remaining <= lows.length
     ensures result <= out.length
-    terminates by rem {
-    transition rem == 0u64 {
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> count,
         _ -> {
-            let next_rem: u64 = rem - 1u64;
+            let next_rem: u64 = remaining - 1u64;
             let low: i64 = lows[next_rem];
             let c1: u64 = push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 1u32, destination, destination, 0u8), 12i64));
             let c2: u64 = match low != 0i64 {

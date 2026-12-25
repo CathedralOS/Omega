@@ -594,7 +594,7 @@ public machine emit(
     program: @|ir|::LoweredProgram,
     slot: u64,
     machine_id: u64,
-    op: u64,
+    operation: u64,
     caller_may_block: bool8,
     result: |scalar|::ScalarValue,
     shape: |machine_results|::Shape,
@@ -717,11 +717,15 @@ public machine emit(
                         false -> old,
                         true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
                     };
-                    let emitted: |args|::Emitted = |args|::finish(input, rows, start, op, id, result, shape.storage);
+                    let emitted: |args|::Emitted = |args|::finish(input, rows, start, operation, id, result, shape.storage);
                     match {
                         !emitted.ok || !catalog.collect_requests -> {},
                         binding || selecting || grouping -> {
-                            let site: |roots|::Site = |roots|::Site { machine_id: machine_id, operation_id: op, boundary_id: id };
+                            let site: |roots|::Site = |roots|::Site {
+                                machine_id: machine_id,
+                                operation_id: operation,
+                                boundary_id: id
+                            };
                             let kept: bool8 = match {
                                 grouping ->
                                     |groups|::retain(resolved, typed, program, slot, site, @mutable catalog.pending_groups, @mutable catalog.requests.groups),
@@ -752,7 +756,7 @@ public machine emit(
                                 @mutable catalog.requests,
                                 |requests|::Call {
                                     machine_id: machine_id,
-                                    operation_id: op,
+                                    operation_id: operation,
                                     boundary_id: id,
                                     request: captured
                                 }
@@ -763,7 +767,7 @@ public machine emit(
                                 @mutable catalog.requests,
                                 |requests|::Call {
                                     machine_id: machine_id,
-                                    operation_id: op,
+                                    operation_id: operation,
                                     boundary_id: id,
                                     request: request
                                 }
@@ -796,7 +800,7 @@ machine declare(
     let core_memory: bool8 = core_binding.found && member != 0 && owner == member;
     let direct_machine: bool8 = primitive || core_memory;
     let terminal: bool8 = !core_memory && owner != 0 && owner == resolved.primitives.process_exit.service;
-    let op: u8 = match {
+    let op_entry: u8 = match {
         core_memory -> core_binding.tag,
         primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
         primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
@@ -865,7 +869,7 @@ machine declare(
                 true -> {
                     input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
                         source: |codec|::PublishedBoundarySource {
-                            execution: |execution|::Execution { tag: op, operation: exec_op, .. },
+                            execution: |execution|::Execution { tag: op_entry, operation: exec_op, .. },
                             package_key: package,
                             may_block: may_block,
                             ..
@@ -1096,19 +1100,19 @@ machine append_services(
 ) -> bool8
     requires at <= selected.length
     terminates by selected.length - at {
-    let i: u64 = input.machine_service_id_count;
-    let j: u64 = input.root_service_reach_concrete_count;
+    let index: u64 = input.machine_service_id_count;
+    let inner_index: u64 = input.root_service_reach_concrete_count;
     transition {
         at == selected.length -> true,
         !selected[at] -> append_services(selected, root, input, at + 1),
-        i >= input.machine_service_ids.length || (root && j >= input.root_service_reach_concrete.length) -> false,
+        index >= input.machine_service_ids.length || (root && inner_index >= input.root_service_reach_concrete.length) -> false,
         _ -> {
-            input.machine_service_ids[i] = at + 1;
-            input.machine_service_id_count = i + 1;
-            match root && j < input.root_service_reach_concrete.length {
+            input.machine_service_ids[index] = at + 1;
+            input.machine_service_id_count = index + 1;
+            match root && inner_index < input.root_service_reach_concrete.length {
                 true -> {
-                    input.root_service_reach_concrete[j] = at + 1;
-                    input.root_service_reach_concrete_count = j + 1;
+                    input.root_service_reach_concrete[inner_index] = at + 1;
+                    input.root_service_reach_concrete_count = inner_index + 1;
                 },
                 false -> {}
             };
@@ -1191,13 +1195,13 @@ machine publish_parents(
     machine lookup(
         rows: @[|ir|::ServiceClosure],
         owner: u64,
-        n: u64
+        count: u64
     ) -> u64
-        terminates by n {
+        terminates by count {
         transition {
-            n == 0 || n > rows.length -> 0,
-            rows[n - 1].owner == owner -> n,
-            _ -> lookup(rows, owner, n - 1)
+            count == 0 || count > rows.length -> 0,
+            rows[count - 1].owner == owner -> count,
+            _ -> lookup(rows, owner, count - 1)
         }
     }
 }

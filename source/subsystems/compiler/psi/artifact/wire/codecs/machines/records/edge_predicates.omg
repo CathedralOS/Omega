@@ -21,19 +21,19 @@ public data Witness [copy] {
 
 public machine proves(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     edge: Witness,
     count: u64
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable values: [bool8; 256];
     transition {
         edge.source == 0 || edge.source > locals.slots.length || locals.result_place == 0 -> false,
         locals.slots[edge.source - 1].selected_case == 0 || count == 0 -> false,
         !clauses(bytes, @mutable reader, locals, edge, @mutable values[..], count, count) -> false,
         _ -> {
-            pos.offset = reader.offset;
+            cursor_position.offset = reader.offset;
             true
         }
     }
@@ -69,10 +69,10 @@ public machine proves(
 public machine predicate(
     bytes: @[u8],
     locals: @|homes|::Locals,
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     edge: Witness
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
     mutable stack: |terms|::TermTableStack = begin.stack;
     mutable values: [bool8; 256];
@@ -80,7 +80,7 @@ public machine predicate(
         begin.status != |err|::CODEC_OK || begin.stack.row_count == 0 -> false,
         !rows(bytes, @mutable reader, locals, edge, @mutable values[..], @mutable stack, begin.stack.row_count) -> false,
         _ -> {
-            pos.offset = reader.offset;
+            cursor_position.offset = reader.offset;
             true
         }
     }

@@ -29,18 +29,18 @@ data SumResult [copy] {
 
 machine sum_natural_quantities_loop(
     values: @[SignedQuantity],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> SumResult
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition (idx >= values.length) {
-        true -> SumResult { ok: true, total: acc },
+    requires index <= values.length
+    terminates by values.length - index {
+    transition (index >= values.length) {
+        true -> SumResult { ok: true, total: accumulator },
         false -> {
-            let q: SignedQuantity = values[idx];
-            transition (q.nonnegative && q.magnitude <= 18446744073709551615u64 - acc) {
+            let quotient: SignedQuantity = values[index];
+            transition (quotient.nonnegative && quotient.magnitude <= 18446744073709551615u64 - accumulator) {
                 false -> SumResult { ok: false, total: 0u64 },
-                true -> sum_natural_quantities_loop(values, idx + 1u64, acc + q.magnitude)
+                true -> sum_natural_quantities_loop(values, index + 1u64, accumulator + quotient.magnitude)
             }
         }
     }
@@ -95,16 +95,16 @@ data MachineLookup [copy] {
 machine find_disposal_machine_loop(
     machines: @[DisposalMachineRow],
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> MachineLookup
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition (idx >= machines.length) {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition (index >= machines.length) {
         true -> MachineLookup { found: false, idx: 0u64 },
         false -> {
-            transition (machines[idx].machine_id == machine_id) {
-                true -> MachineLookup { found: true, idx: idx },
-                false -> find_disposal_machine_loop(machines, machine_id, idx + 1u64)
+            transition (machines[index].machine_id == machine_id) {
+                true -> MachineLookup { found: true, idx: index },
+                false -> find_disposal_machine_loop(machines, machine_id, index + 1u64)
             }
         }
     }
@@ -112,20 +112,20 @@ machine find_disposal_machine_loop(
 
 machine disposal_machines_sorted_by_id_loop(
     machines: @[DisposalMachineRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition (idx >= machines.length) {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition (index >= machines.length) {
         true -> true,
         false -> {
-            let ordered: bool8 = match idx == 0u64 {
+            let ordered: bool8 = match index == 0u64 {
                 true -> true,
-                false -> machines[idx - 1u64].machine_id < machines[idx].machine_id
+                false -> machines[index - 1u64].machine_id < machines[index].machine_id
             };
             transition (ordered) {
                 false -> false,
-                true -> disposal_machines_sorted_by_id_loop(machines, idx + 1u64)
+                true -> disposal_machines_sorted_by_id_loop(machines, index + 1u64)
             }
         }
     }
@@ -177,15 +177,15 @@ machine lookup_disposal_machine(
 machine clear_visited_bool_loop(
     visited: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= limit && limit <= visited.length
-    terminates by limit - idx {
-    transition (idx < limit) {
+    requires index <= limit && limit <= visited.length
+    terminates by limit - index {
+    transition (index < limit) {
         false -> {},
         true -> {
-            visited[idx] = false;
-            clear_visited_bool_loop(visited, limit, idx + 1u64)
+            visited[index] = false;
+            clear_visited_bool_loop(visited, limit, index + 1u64)
         }
     }
 }
@@ -219,14 +219,19 @@ machine opens_parameter_scratch_loop(
                                 true -> OpensResult { ok: false, opens: false },
                                 false -> {
                                     visited[lu.idx] = true;
-                                    let m: DisposalMachineRow = machines[lu.idx];
-                                    transition (m.entry_decomposes_place == place) {
+                                    let machine_entry: DisposalMachineRow = machines[lu.idx];
+                                    transition (machine_entry.entry_decomposes_place == place) {
                                         true -> OpensResult { ok: true, opens: true },
                                         false -> {
-                                            transition (m.entry_ops_empty && m.entry_returns_cleanly && m.has_invoke_owned_cleanup && m.cleanup_subject_place == place) {
+                                            transition (machine_entry.entry_ops_empty && machine_entry.entry_returns_cleanly && machine_entry.has_invoke_owned_cleanup
+                                                    && machine_entry.cleanup_subject_place == place) {
                                                 false -> OpensResult { ok: true, opens: false },
                                                 true -> {
-                                                    let tlu: MachineLookup = lookup_disposal_machine(machines, m.cleanup_target_machine, machines_sorted);
+                                                    let tlu: MachineLookup = lookup_disposal_machine(
+                                                        machines,
+                                                        machine_entry.cleanup_target_machine,
+                                                        machines_sorted
+                                                    );
                                                     transition (tlu.found) {
                                                         false -> OpensResult { ok: false, opens: false },
                                                         true -> {
@@ -312,16 +317,16 @@ public data ReturnCustodyResult [copy] {
 machine find_held_loop(
     held: @[HeldEntry],
     key: u64,
-    idx: u64
+    index: u64
 ) -> MachineLookup
-    requires idx <= held.length
-    terminates by held.length - idx {
-    transition (idx >= held.length) {
+    requires index <= held.length
+    terminates by held.length - index {
+    transition (index >= held.length) {
         true -> MachineLookup { found: false, idx: 0u64 },
         false -> {
-            transition (held[idx].key == key) {
-                true -> MachineLookup { found: true, idx: idx },
-                false -> find_held_loop(held, key, idx + 1u64)
+            transition (held[index].key == key) {
+                true -> MachineLookup { found: true, idx: index },
+                false -> find_held_loop(held, key, index + 1u64)
             }
         }
     }
@@ -329,21 +334,21 @@ machine find_held_loop(
 
 machine earlier_same_origin_or_key(
     outputs: @[ReturnOutputRow],
-    idx: u64,
+    index: u64,
     prior: u64,
     want_built: bool8
 ) -> bool8
-    requires idx < outputs.length
-    requires prior <= idx
-    terminates by idx - prior {
-    transition (prior >= idx) {
+    requires index < outputs.length
+    requires prior <= index
+    terminates by index - prior {
+    transition (prior >= index) {
         true -> false,
         false -> {
-            let p: ReturnOutputRow = outputs[prior];
-            let cur: ReturnOutputRow = outputs[idx];
-            transition (p.is_built == want_built && p.origin_or_key == cur.origin_or_key) {
+            let position: ReturnOutputRow = outputs[prior];
+            let current: ReturnOutputRow = outputs[index];
+            transition (position.is_built == want_built && position.origin_or_key == current.origin_or_key) {
                 true -> true,
-                false -> earlier_same_origin_or_key(outputs, idx, prior + 1u64, want_built)
+                false -> earlier_same_origin_or_key(outputs, index, prior + 1u64, want_built)
             }
         }
     }
@@ -352,15 +357,15 @@ machine earlier_same_origin_or_key(
 machine check_return_outputs_loop(
     held: @[HeldEntry],
     outputs: @[ReturnOutputRow],
-    idx: u64,
+    index: u64,
     built_count: u64,
     forwarded_count: u64
 ) -> ReturnCustodyResult
-    requires idx <= outputs.length
-    requires built_count <= idx
-    requires forwarded_count <= idx
-    terminates by outputs.length - idx {
-    transition (idx >= outputs.length) {
+    requires index <= outputs.length
+    requires built_count <= index
+    requires forwarded_count <= index
+    terminates by outputs.length - index {
+    transition (index >= outputs.length) {
         true -> {
             transition (forwarded_count == held.length) {
                 true -> ReturnCustodyResult {
@@ -380,7 +385,7 @@ machine check_return_outputs_loop(
             }
         },
         false -> {
-            let out: ReturnOutputRow = outputs[idx];
+            let out: ReturnOutputRow = outputs[index];
             transition (out.has_unique_returned_claim) {
                 false -> ReturnCustodyResult {
                         ok: false,
@@ -392,7 +397,7 @@ machine check_return_outputs_loop(
                 true -> {
                     transition (out.is_built) {
                         true -> {
-                            transition (earlier_same_origin_or_key(outputs, idx, 0u64, true)) {
+                            transition (earlier_same_origin_or_key(outputs, index, 0u64, true)) {
                                 true ->
                                     ReturnCustodyResult {
                                         ok: false,
@@ -401,11 +406,11 @@ machine check_return_outputs_loop(
                                         built_count: built_count,
                                         forwarded_count: forwarded_count
                                     },
-                                false -> check_return_outputs_loop(held, outputs, idx + 1u64, built_count + 1u64, forwarded_count)
+                                false -> check_return_outputs_loop(held, outputs, index + 1u64, built_count + 1u64, forwarded_count)
                             }
                         },
                         false -> {
-                            transition (earlier_same_origin_or_key(outputs, idx, 0u64, false)) {
+                            transition (earlier_same_origin_or_key(outputs, index, 0u64, false)) {
                                 true ->
                                     ReturnCustodyResult {
                                         ok: false,
@@ -445,7 +450,7 @@ machine check_return_outputs_loop(
                                                                 built_count: built_count,
                                                                 forwarded_count: forwarded_count
                                                             },
-                                                        true -> check_return_outputs_loop(held, outputs, idx + 1u64, built_count, forwarded_count + 1u64)
+                                                        true -> check_return_outputs_loop(held, outputs, index + 1u64, built_count, forwarded_count + 1u64)
                                                     }
                                                 }
                                             }
@@ -482,16 +487,16 @@ machine held_key_in_prefix(
 
 machine held_has_duplicate_keys(
     held: @[HeldEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= held.length
-    terminates by held.length - idx {
-    match idx >= held.length {
+    requires index <= held.length
+    terminates by held.length - index {
+    match index >= held.length {
         true -> false,
         false ->
-            match held_key_in_prefix(held, held[idx].key, idx, 0u64) {
+            match held_key_in_prefix(held, held[index].key, index, 0u64) {
                 true -> true,
-                false -> held_has_duplicate_keys(held, idx + 1u64)
+                false -> held_has_duplicate_keys(held, index + 1u64)
             }
     }
 }
@@ -618,15 +623,15 @@ public machine has_separated_key_group(
 // O(1) dense multi-word `IdSet<BlockId>` bitset cycle detector for partition paths.
 machine clear_u64_words_loop(
     words: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= words.length
-    terminates by words.length - idx {
-    transition (idx < words.length) {
+    requires index <= words.length
+    terminates by words.length - index {
+    transition (index < words.length) {
         false -> {},
         true -> {
-            words[idx] = 0u64;
-            clear_u64_words_loop(words, idx + 1u64)
+            words[index] = 0u64;
+            clear_u64_words_loop(words, index + 1u64)
         }
     }
 }

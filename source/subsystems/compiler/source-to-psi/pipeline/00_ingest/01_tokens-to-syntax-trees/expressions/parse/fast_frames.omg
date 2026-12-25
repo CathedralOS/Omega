@@ -23,7 +23,7 @@ machine fast_simple_prefix_frame_leaf(
     span_start: u32,
     span_end: u32,
     handle: |rel|::PageHandle,
-    pos: u64
+    position: u64
 ) -> u8 {
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
         source_id: source_id as u32,
@@ -44,7 +44,7 @@ machine fast_simple_prefix_frame_leaf(
                         arena_index: (expr_slot + 1u64) as u32,
                         generation: handle.generation
                     };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -54,13 +54,13 @@ machine fast_simple_prefix_frame_leaf(
             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let op: |values|::UnaryOperator = match {
+                    let operation: |values|::UnaryOperator = match {
                         tag == 3u8 -> |values|::UnaryOperator::LogicalNot,
                         tag == 4u8 -> |values|::UnaryOperator::BitwiseNot,
                         _ -> |values|::UnaryOperator::Dereference
                     };
                     table.nodes[expr_slot] = |values|::ExpressionNode::Unary {
-                        expression: |values|::TableUnaryExpression { operator: op, operand: handle }
+                        expression: |values|::TableUnaryExpression { operator: operation, operand: handle }
                     };
                     table.spans[expr_slot] = location;
                     table.count = expr_slot + 1u64;
@@ -68,7 +68,7 @@ machine fast_simple_prefix_frame_leaf(
                         arena_index: (expr_slot + 1u64) as u32,
                         generation: handle.generation
                     };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -83,7 +83,7 @@ machine fast_simple_prefix_frame_leaf(
                 |unary|::Applied::Incomplete -> |st|::FAST_LEAF_INCOMPLETE,
                 |unary|::Applied::Value { handle as applied_handle } -> {
                     stack.fast_handle = applied_handle;
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -97,7 +97,7 @@ machine fast_prefix_frame_leaf(
     stack: @mutable |st|::ExpressionStack,
     saved_prefix: |st|::PrefixFrame,
     handle: |rel|::PageHandle,
-    pos: u64
+    position: u64
 ) -> u8 {
     transition saved_prefix.prefix {
         |unary|::Prefix::Borrow { access } -> {
@@ -114,7 +114,7 @@ machine fast_prefix_frame_leaf(
                         arena_index: (expr_slot + 1u64) as u32,
                         generation: handle.generation
                     };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -133,7 +133,7 @@ machine fast_prefix_frame_leaf(
                         arena_index: (expr_slot + 1u64) as u32,
                         generation: handle.generation
                     };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -143,7 +143,7 @@ machine fast_prefix_frame_leaf(
                 true -> |st|::FAST_LEAF_INCOMPLETE,
                 false -> {
                     stack.fast_handle = handle;
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -158,7 +158,7 @@ machine fast_prefix_frame_leaf(
                 |unary|::Applied::Incomplete -> |st|::FAST_LEAF_INCOMPLETE,
                 |unary|::Applied::Value { handle as applied_handle } -> {
                     stack.fast_handle = applied_handle;
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -183,15 +183,15 @@ machine fast_binary_frame_leaf(
     handle: |rel|::PageHandle,
     code: u8,
     next_prec: u8,
-    pos: u64,
+    position: u64,
     depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let is_in_tok: bool8 = match code == |tokens|::KIND_IDENTIFIER && pos < limit {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let is_in_tok: bool8 = match code == |tokens|::KIND_IDENTIFIER && position < limit {
         false -> false,
         true -> {
-            let i_start: u64 = stream.starts[pos] as u64;
-            let i_end: u64 = stream.starts[pos + 1u64] as u64;
+            let i_start: u64 = stream.starts[position] as u64;
+            let i_end: u64 = stream.starts[position + 1u64] as u64;
             match i_start < i_end && i_end <= source.length {
                 false -> false,
                 true -> {
@@ -225,23 +225,23 @@ machine fast_binary_frame_leaf(
                         arena_index: (expr_slot + 1u64) as u32,
                         generation: generation
                     };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
         },
-        next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || pos + 1u64 >= limit || stream.kinds[pos + 1u64] != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
+        next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || position + 1u64 >= limit || stream.kinds[position + 1u64] != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 (infix.precedence == 3u8 || infix.precedence == 4u8) && (next_infix.precedence == 3u8 || next_infix.precedence == 4u8) -> {
-                    let after_op: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let after_op: u64 = |st|::fast_next_pos(stream, position, limit);
                     let is_generic_call: bool8 = (infix.operator in |values|::BinaryOperator::Less) && (next_infix.operator in |values|::BinaryOperator::Greater)
                         && after_op < limit && stream.kinds[after_op] == |input|::PUNCT_LEFT_PAREN;
                     stack.fast_error = match is_generic_call {
                         true -> |st|::ExpressionError::GenericCall,
                         false -> |st|::ExpressionError::ChainedComparison
                     };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_REFUSED
                 },
                 infix.precedence >= next_infix.precedence -> {
@@ -267,27 +267,27 @@ machine fast_binary_frame_leaf(
                                 arena_index: (expr_slot + 1u64) as u32,
                                 generation: generation
                             };
-                            stack.fast_pos = pos;
+                            stack.fast_pos = position;
                             |st|::FAST_LEAF_VALUE_POP
                         }
                     }
                 },
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
-                    let op_start: u32 = stream.starts[pos];
-                    let op_end: u32 = stream.starts[pos + 1u64];
+                    let op_start: u32 = stream.starts[position];
+                    let op_end: u32 = stream.starts[position + 1u64];
                     stack.fast_error = |st|::ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_REFUSED
                 },
-                depth < stack.frames.length && pos < limit -> {
+                depth < stack.frames.length && position < limit -> {
                     stack.frames[depth] = |st|::Frame::Binary {
                         left: handle,
                         infix: next_infix,
                         source_id: source_id,
-                        span_start: stream.starts[pos],
-                        span_end: stream.starts[pos + 1u64]
+                        span_start: stream.starts[position],
+                        span_end: stream.starts[position + 1u64]
                     };
-                    stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                     |st|::FAST_LEAF_OPERAND
                 },
                 _ -> |st|::FAST_LEAF_INCOMPLETE
@@ -308,10 +308,10 @@ machine fast_simple_call_frame_leaf(
     val_base: u64,
     handle: |rel|::PageHandle,
     code: u8,
-    pos: u64,
+    position: u64,
     parent_depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.starts.length {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.starts.length {
     transition {
         code == |input|::PUNCT_COMMA -> {
             let p_idx: u64 = stack.lists.pending_count;
@@ -320,7 +320,7 @@ machine fast_simple_call_frame_leaf(
                 true -> {
                     stack.pending[p_idx] = handle;
                     stack.lists.pending_count = p_idx + 1u64;
-                    let after: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let after: u64 = |st|::fast_next_pos(stream, position, limit);
                     let after_code: u8 = match after < limit {
                         true -> stream.kinds[after],
                         false -> |tokens|::TAG_INVALID
@@ -333,7 +333,7 @@ machine fast_simple_call_frame_leaf(
                 }
             }
         },
-        code == |input|::PUNCT_RIGHT_PAREN && pos < limit -> {
+        code == |input|::PUNCT_RIGHT_PAREN && position < limit -> {
             let p_idx: u64 = stack.lists.pending_count;
             transition p_idx < stack.pending.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
@@ -367,14 +367,14 @@ machine fast_simple_call_frame_leaf(
                                 source_id: source_id as u32,
                                 span: |rel|::SyntaxSpan {
                                     start: stack.starts[parent_depth],
-                                    end: stream.starts[pos + 1u64]
+                                    end: stream.starts[position + 1u64]
                                 }
                             };
                             let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, callee, handles, call_loc);
                             transition {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
                                     stack.fast_error = |st|::ExpressionError::NonCallableDescription { start: call_loc.span.start, end: call_loc.span.end };
-                                    stack.fast_pos = pos;
+                                    stack.fast_pos = position;
                                     |st|::FAST_LEAF_REFUSED
                                 },
                                 built.arena_index == 0u32 -> |st|::FAST_LEAF_INCOMPLETE,
@@ -386,7 +386,7 @@ machine fast_simple_call_frame_leaf(
                                         false -> {}
                                     };
                                     stack.fast_handle = built;
-                                    stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                                     |st|::FAST_LEAF_VALUE_POP
                                 }
                             }
@@ -408,10 +408,10 @@ machine fast_arguments_frame_leaf(
     stack: @mutable |st|::ExpressionStack,
     handle: |rel|::PageHandle,
     code: u8,
-    pos: u64,
+    position: u64,
     parent_depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.frames.length {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.frames.length {
     transition {
         code == |input|::PUNCT_COMMA -> {
             let p_idx: u64 = stack.lists.pending_count;
@@ -420,7 +420,7 @@ machine fast_arguments_frame_leaf(
                 true -> {
                     stack.pending[p_idx] = handle;
                     stack.lists.pending_count = p_idx + 1u64;
-                    let after: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let after: u64 = |st|::fast_next_pos(stream, position, limit);
                     let after_code: u8 = match after < limit {
                         true -> stream.kinds[after],
                         false -> |tokens|::TAG_INVALID
@@ -433,7 +433,7 @@ machine fast_arguments_frame_leaf(
                 }
             }
         },
-        code == |input|::PUNCT_RIGHT_PAREN && pos < limit -> {
+        code == |input|::PUNCT_RIGHT_PAREN && position < limit -> {
             let p_idx: u64 = stack.lists.pending_count;
             transition p_idx < stack.pending.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
@@ -444,9 +444,9 @@ machine fast_arguments_frame_leaf(
                     let call_frame: |st|::CallFrame = stack.call_frames[parent_depth];
                     transition call_frame.purpose {
                         |st|::ArgumentsPurpose::Call { callee } ->
-                            fast_close_call_leaf(source, stream, limit, source_id, table, stack, call_frame, callee, p_end, pos, parent_depth),
+                            fast_close_call_leaf(source, stream, limit, source_id, table, stack, call_frame, callee, p_end, position, parent_depth),
                         _ -> {
-                            stack.fast_pos = pos;
+                            stack.fast_pos = position;
                             |st|::FAST_LEAF_FALLBACK_ARGS
                         }
                     }
@@ -467,10 +467,10 @@ machine fast_close_call_leaf(
     call_frame: |st|::CallFrame,
     callee: |rel|::PageHandle,
     p_end: u64,
-    pos: u64,
+    position: u64,
     parent_depth: u64
 ) -> u8
-    requires pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.starts.length {
+    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.starts.length {
     let val_base: u64 = call_frame.value_base;
     let used_u32: u32 = table.handle_count;
     let used: u64 = used_u32 as u64;
@@ -497,7 +497,7 @@ machine fast_close_call_leaf(
                 source_id: source_id as u32,
                 span: |rel|::SyntaxSpan {
                     start: stack.starts[parent_depth],
-                    end: stream.starts[pos + 1u64]
+                    end: stream.starts[position + 1u64]
                 }
             };
             let built: |rel|::PageHandle = match call_frame.items.arguments.count == 0u32 && call_frame.items.lifetimes.count == 0u32 {
@@ -507,7 +507,7 @@ machine fast_close_call_leaf(
             transition {
                 built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
                     stack.fast_error = |st|::ExpressionError::NonCallableDescription { start: call_loc.span.start, end: call_loc.span.end };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_REFUSED
                 },
                 built.arena_index == 0u32 -> |st|::FAST_LEAF_INCOMPLETE,
@@ -519,7 +519,7 @@ machine fast_close_call_leaf(
                         false -> {}
                     };
                     stack.fast_handle = built;
-                    stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                     |st|::FAST_LEAF_VALUE_POP
                 }
             }
@@ -539,23 +539,23 @@ public machine fast_enclosed_frame_leaf(
     handle: |rel|::PageHandle,
     code: u8,
     next_prec: u8,
-    pos: u64,
+    position: u64,
     depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && depth > 0u64 && depth <= stack.frames.length {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && depth > 0u64 && depth <= stack.frames.length {
     let parent_depth: u64 = depth - 1u64;
     let top_frame: |st|::Frame = stack.frames[parent_depth];
-    transition next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || pos + 1u64 >= limit
-            || stream.kinds[pos + 1u64] != |st|::FAST_GREATER) && !(top_frame in |st|::Frame::Binary) && !(top_frame in |st|::Frame::Prefix) && !(top_frame in |st|::Frame::SimplePrefix)
-            && !(stack.goal in |st|::Goal::ConstInteger) {
+    transition next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER
+            || position + 1u64 >= limit || stream.kinds[position + 1u64] != |st|::FAST_GREATER) && !(top_frame in |st|::Frame::Binary) && !(top_frame in |st|::Frame::Prefix)
+            && !(top_frame in |st|::Frame::SimplePrefix) && !(stack.goal in |st|::Goal::ConstInteger) {
         true -> {
             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
-                    let op_start: u32 = stream.starts[pos];
-                    let op_end: u32 = stream.starts[pos + 1u64];
+                    let op_start: u32 = stream.starts[position];
+                    let op_end: u32 = stream.starts[position + 1u64];
                     stack.fast_error = |st|::ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
-                    stack.fast_pos = pos;
+                    stack.fast_pos = position;
                     |st|::FAST_LEAF_REFUSED
                 },
                 depth >= stack.frames.length -> |st|::FAST_LEAF_INCOMPLETE,
@@ -564,19 +564,19 @@ public machine fast_enclosed_frame_leaf(
                         left: handle,
                         infix: next_infix,
                         source_id: source_id,
-                        span_start: stream.starts[pos],
-                        span_end: stream.starts[pos + 1u64]
+                        span_start: stream.starts[position],
+                        span_end: stream.starts[position + 1u64]
                     };
-                    stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                     |st|::FAST_LEAF_OPERAND
                 }
             }
         },
         false -> {
             transition top_frame {
-                |st|::Frame::Prefix -> fast_prefix_frame_leaf(source, table, stack, stack.prefix_frames[parent_depth], handle, pos),
+                |st|::Frame::Prefix -> fast_prefix_frame_leaf(source, table, stack, stack.prefix_frames[parent_depth], handle, position),
                 |st|::Frame::SimplePrefix { tag, source_id as pf_sid, span_start, span_end } ->
-                    fast_simple_prefix_frame_leaf(source, table, stack, tag, pf_sid, span_start, span_end, handle, pos),
+                    fast_simple_prefix_frame_leaf(source, table, stack, tag, pf_sid, span_start, span_end, handle, position),
                 |st|::Frame::Binary { left, infix, source_id as op_sid, span_start, span_end } ->
                     fast_binary_frame_leaf(
                         source,
@@ -595,7 +595,7 @@ public machine fast_enclosed_frame_leaf(
                         handle,
                         code,
                         next_prec,
-                        pos,
+                        position,
                         depth
                     ),
                 |st|::Frame::Group -> {
@@ -603,17 +603,28 @@ public machine fast_enclosed_frame_leaf(
                         false -> |st|::FAST_LEAF_FALLBACK,
                         true -> {
                             stack.fast_handle = handle;
-                            stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                            stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                             |st|::FAST_LEAF_VALUE_POP
                         }
                     }
                 },
                 |st|::Frame::SimpleCall { callee, value_base } ->
-                    fast_simple_call_frame_leaf(source, stream, limit, source_id, table, stack, callee, value_base, handle, code, pos, parent_depth),
-                |st|::Frame::Arguments -> fast_arguments_frame_leaf(source, stream, limit, source_id, table, stack, handle, code, pos, parent_depth),
+                    fast_simple_call_frame_leaf(source, stream, limit, source_id, table, stack, callee, value_base, handle, code, position, parent_depth),
+                |st|::Frame::Arguments -> fast_arguments_frame_leaf(source, stream, limit, source_id, table, stack, handle, code, position, parent_depth),
                 |st|::Frame::StructLiteral -> {
                     let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[parent_depth];
-                    let s_status: u8 = |fop|::fast_struct_literal_leaf(stream, limit, source_id, generation, table, stack, literal_frame, handle, code, pos);
+                    let s_status: u8 = |fop|::fast_struct_literal_leaf(
+                        stream,
+                        limit,
+                        source_id,
+                        generation,
+                        table,
+                        stack,
+                        literal_frame,
+                        handle,
+                        code,
+                        position
+                    );
                     transition {
                         s_status == |st|::FAST_LEAF_OPERAND -> |st|::FAST_LEAF_OPERAND_SAME,
                         s_status == |st|::FAST_LEAF_VALUE -> |st|::FAST_LEAF_VALUE_POP,
@@ -642,7 +653,7 @@ public machine fast_enclosed_frame_leaf(
                                         arena_index: (expr_slot + 1u64) as u32,
                                         generation: site.collection.generation
                                     };
-                                    stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                                    stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                                     |st|::FAST_LEAF_VALUE_POP
                                 }
                             }
@@ -664,7 +675,7 @@ public machine fast_enclosed_frame_leaf(
                                 parent_depth,
                                 handle,
                                 code,
-                                pos
+                                position
                             );
                             transition {
                                 m_status == |st|::FAST_LEAF_VALUE -> |st|::FAST_LEAF_VALUE_POP,
@@ -680,13 +691,13 @@ public machine fast_enclosed_frame_leaf(
                                 true -> |st|::FAST_LEAF_INCOMPLETE,
                                 false -> {
                                     stack.match_frames[parent_depth].subjects = subjects;
-                                    let arm_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+                                    let arm_pos: u64 = |st|::fast_next_pos(stream, position, limit);
                                     |fop|::fast_match_start_arm_leaf(source, stream, limit, source_id, generation, table, stack, parent_depth, arm_pos)
                                 }
                             }
                         },
                         (m_phase in |arms|::Phase::Condition) && code == |st|::ARROW && stack.match_frames[parent_depth].duplicate.end <= stack.match_frames[parent_depth].duplicate.start -> {
-                            let after_arrow: u64 = |st|::fast_next_pos(stream, pos, limit);
+                            let after_arrow: u64 = |st|::fast_next_pos(stream, position, limit);
                             let after_code: u8 = match after_arrow < limit {
                                 true -> stream.kinds[after_arrow],
                                 false -> |tokens|::TAG_INVALID

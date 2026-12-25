@@ -35,12 +35,12 @@ data LoopState [copy] {
 
 machine is_u8_flag_set(
     flags: @[u8],
-    idx: u32
+    index: u32
 ) -> bool8 {
-    let i: u64 = idx as u64;
-    transition i < flags.length {
+    let entry_index: u64 = index as u64;
+    transition entry_index < flags.length {
         true -> {
-            flags[i] != 0u8
+            flags[entry_index] != 0u8
         },
         false -> false
     }
@@ -48,12 +48,12 @@ machine is_u8_flag_set(
 
 machine is_multi_def_flag(
     flags: @[u8],
-    idx: u32
+    index: u32
 ) -> bool8 {
-    let i: u64 = idx as u64;
-    transition i < flags.length {
+    let entry_index: u64 = index as u64;
+    transition entry_index < flags.length {
         true -> {
-            flags[i] != 0u8
+            flags[entry_index] != 0u8
         },
         false -> true
     }
@@ -65,9 +65,9 @@ machine get_slot_origin_raw(
     offs: @[u32],
     vreg: u32
 ) -> |pm|::SlotOrigin {
-    let i: u64 = vreg as u64;
-    transition i < kinds.length && i < ids.length && i < offs.length {
-        true -> |pm|::SlotOrigin { kind: kinds[i], slot_id: ids[i], offset: offs[i] },
+    let index: u64 = vreg as u64;
+    transition index < kinds.length && index < ids.length && index < offs.length {
+        true -> |pm|::SlotOrigin { kind: kinds[index], slot_id: ids[index], offset: offs[index] },
         false -> |pm|::empty_slot_origin()
     }
 }
@@ -81,15 +81,15 @@ machine set_slot_origin_if(
     slot_id: u32,
     offset: u32
 ) -> u64 {
-    let i: u64 = vreg as u64;
+    let index: u64 = vreg as u64;
     let klen: u64 = kinds.length;
     let ilen: u64 = ids.length;
     let olen: u64 = offs.length;
-    transition i < klen && i < ilen && i < olen {
+    transition index < klen && index < ilen && index < olen {
         true -> {
-            kinds[i] = kind;
-            ids[i] = slot_id;
-            offs[i] = offset;
+            kinds[index] = kind;
+            ids[index] = slot_id;
+            offs[index] = offset;
             1u64
         },
         false -> 0u64
@@ -100,9 +100,9 @@ machine get_escape_idx(
     escape_idxs: @[u64],
     slot_id: u32
 ) -> u64 {
-    let i: u64 = slot_id as u64;
-    transition i < escape_idxs.length {
-        true -> escape_idxs[i],
+    let index: u64 = slot_id as u64;
+    transition index < escape_idxs.length {
+        true -> escape_idxs[index],
         false -> 0u64
     }
 }
@@ -110,14 +110,14 @@ machine get_escape_idx(
 machine lower_escape_idx(
     escape_idxs: @mutable [u64],
     slot_id: u32,
-    idx: u64
+    index: u64
 ) -> u64 {
-    let i: u64 = slot_id as u64;
+    let entry_index: u64 = slot_id as u64;
     let elen: u64 = escape_idxs.length;
-    transition i < elen {
+    transition entry_index < elen {
         true -> {
-            let cur: u64 = escape_idxs[i];
-            escape_idxs[i] = |pm|::min_u64(cur, idx);
+            let current: u64 = escape_idxs[entry_index];
+            escape_idxs[entry_index] = |pm|::min_u64(current, index);
             1u64
         },
         false -> 0u64
@@ -165,35 +165,35 @@ machine record_outgoing_escape_for_op(
 }
 
 machine reset_u8_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     elem_index: u64,
     count: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     requires elem_index <= count
     terminates by count - elem_index {
     transition elem_index >= count {
         true -> 0u64,
         false -> {
-            buf[elem_index] = 0u8;
-            reset_u8_loop(buf, elem_index + 1u64, count)
+            buffer[elem_index] = 0u8;
+            reset_u8_loop(buffer, elem_index + 1u64, count)
         }
     }
 }
 
 machine reset_escape_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     elem_index: u64,
     count: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     requires elem_index <= count
     terminates by count - elem_index {
     transition elem_index >= count {
         true -> 0u64,
         false -> {
-            buf[elem_index] = |pm|::MAX_ESCAPE_IDX;
-            reset_escape_loop(buf, elem_index + 1u64, count)
+            buffer[elem_index] = |pm|::MAX_ESCAPE_IDX;
+            reset_escape_loop(buffer, elem_index + 1u64, count)
         }
     }
 }
@@ -213,15 +213,23 @@ machine track_disjoint_def(
 ) -> u64 {
     transition inst.kind == |pm|::IK_FRAME_ADDRESS && inst.op_count == 1u8 {
         true -> {
-            let dst: u32 = inst.op0;
-            transition !is_multi_def_flag(multi_def, dst) {
+            let destination: u32 = inst.op0;
+            transition !is_multi_def_flag(multi_def, destination) {
                 true -> {
                     transition inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
-                        true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_LOCAL, inst.slot_id, inst.byte_offset),
+                        true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, destination, |pm|::SLOT_LOCAL, inst.slot_id, inst.byte_offset),
                         false -> {
                             transition inst.slot_kind == |pm|::SLOT_OUTGOING {
                                 true -> {
-                                    let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_OUTGOING, inst.slot_id, inst.byte_offset);
+                                    let wrote: u64 = set_slot_origin_if(
+                                        vreg_kind,
+                                        vreg_id,
+                                        vreg_off,
+                                        destination,
+                                        |pm|::SLOT_OUTGOING,
+                                        inst.slot_id,
+                                        inst.byte_offset
+                                    );
                                     transition wrote == 0u64 {
                                         true -> lower_escape_idx(outgoing_escape, inst.slot_id, inst_idx),
                                         false -> wrote
@@ -243,14 +251,14 @@ machine track_disjoint_def(
         false -> {
             transition inst.kind == |pm|::IK_COPY_I64 && inst.op_count == 2u8 {
                 true -> {
-                    let src: u32 = inst.op0;
-                    let dst: u32 = inst.op1;
-                    let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
+                    let source: u32 = inst.op0;
+                    let destination_value: u32 = inst.op1;
+                    let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, source);
                     transition orig.kind != |pm|::SLOT_NONE {
                         true -> {
-                            transition !is_multi_def_flag(multi_def, dst) {
+                            transition !is_multi_def_flag(multi_def, destination_value) {
                                 true -> {
-                                    let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, orig.offset);
+                                    let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, destination_value, orig.kind, orig.slot_id, orig.offset);
                                     transition wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
                                         true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                                         false -> wrote
@@ -270,15 +278,15 @@ machine track_disjoint_def(
                 false -> {
                     transition inst.kind == |pm|::IK_ADDRESS_OFFSET && inst.op_count == 2u8 {
                         true -> {
-                            let src: u32 = inst.op0;
-                            let dst: u32 = inst.op1;
-                            let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
+                            let source_value: u32 = inst.op0;
+                            let destination_bytes: u32 = inst.op1;
+                            let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, source_value);
                             transition orig.kind != |pm|::SLOT_NONE {
                                 true -> {
-                                    transition !is_multi_def_flag(multi_def, dst) && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
+                                    transition !is_multi_def_flag(multi_def, destination_bytes) && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
                                         true -> {
                                             let sum: u32 = |pm|::checked_add_u32_val(orig.offset, inst.byte_offset);
-                                            let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, sum);
+                                            let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, destination_bytes, orig.kind, orig.slot_id, sum);
                                             transition wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
                                                 true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                                                 false -> wrote
@@ -405,11 +413,11 @@ public machine slot_origin_at(
     global_id: @[u32],
     global_off: @[u32],
     outgoing_escape: @[u64],
-    ptr: u32,
+    pointer: u32,
     extra_offset: u32,
     before_idx: u64
 ) -> |pm|::SlotOrigin {
-    let raw: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, ptr);
+    let raw: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, pointer);
     transition raw.kind == |pm|::SLOT_NONE || !|pm|::checked_add_u32_ok(raw.offset, extra_offset) {
         true -> |pm|::empty_slot_origin(),
         false -> {
@@ -484,7 +492,7 @@ public machine is_disjoint_from_ptr_access(
     outgoing_escape: @[u64],
     mid: |pm|::InstRec,
     base: u32,
-    off: u32,
+    offset: u32,
     width: u32,
     before_idx: u64
 ) -> bool8 {
@@ -498,7 +506,7 @@ public machine is_disjoint_from_ptr_access(
         global_off,
         outgoing_escape,
         base,
-        off,
+        offset,
         before_idx
     );
 
@@ -512,7 +520,7 @@ public machine is_disjoint_from_ptr_access(
                 true -> {
                     let mid_base: u32 = mid.op0;
                     let mid_width: u32 = |pm|::inst_pointer_access_width(mid);
-                    transition mid_base == base && |pm|::intervals_disjoint(mid.byte_offset, mid_width, off, width) {
+                    transition mid_base == base && |pm|::intervals_disjoint(mid.byte_offset, mid_width, offset, width) {
                         true -> true,
                         false -> {
                             let mid_slot: |pm|::SlotOrigin = slot_origin_at(
@@ -684,7 +692,7 @@ machine verify_intervening_loop(
     global_id: @[u32],
     global_off: @[u32],
     outgoing_escape: @[u64],
-    k: u64,
+    key: u64,
     i2: u64,
     c1: |pm|::PairCandidate,
     c2: |pm|::PairCandidate,
@@ -692,12 +700,12 @@ machine verify_intervening_loop(
 ) -> bool8
     requires i2 <= insts.length
     requires i2 <= removed.length
-    requires k <= i2
-    terminates by i2 - k {
-    transition k >= i2 {
+    requires key <= i2
+    terminates by i2 - key {
+    transition key >= i2 {
         true -> true,
         false -> {
-            transition removed[k] != 0u8 {
+            transition removed[key] != 0u8 {
                 true ->
                     verify_intervening_loop(
                         insts,
@@ -710,14 +718,14 @@ machine verify_intervening_loop(
                         global_id,
                         global_off,
                         outgoing_escape,
-                        k + 1u64,
+                        key + 1u64,
                         i2,
                         c1,
                         c2,
                         stride
                     ),
                 false -> {
-                    let mid: |pm|::InstRec = insts[k];
+                    let mid: |pm|::InstRec = insts[key];
                     let ok: bool8 = verify_one_intervening(
                         non_escaping_locals,
                         vreg_kind,
@@ -746,7 +754,7 @@ machine verify_intervening_loop(
                                 global_id,
                                 global_off,
                                 outgoing_escape,
-                                k + 1u64,
+                                key + 1u64,
                                 i2,
                                 c1,
                                 c2,
@@ -1051,19 +1059,19 @@ machine count_pairable_loop(
     inst_index: u64,
     inst_count: u64,
     caps: |pm|::PairCapabilities,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires inst_count <= insts.length
     requires inst_index <= inst_count
     terminates by inst_count - inst_index {
-    transition inst_index >= inst_count || acc >= 2u64 {
-        true -> acc,
+    transition inst_index >= inst_count || accumulator >= 2u64 {
+        true -> accumulator,
         false -> {
             let inst: |pm|::InstRec = insts[inst_index];
-            let c: |pm|::PairCandidate = |pm|::classify_candidate(inst);
-            transition inst.is_protected == 0u8 && c.valid != 0u8 && |pm|::pair_kind_is_enabled(c.kind, caps) {
-                true -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, acc + 1u64),
-                false -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, acc)
+            let count: |pm|::PairCandidate = |pm|::classify_candidate(inst);
+            transition inst.is_protected == 0u8 && count.valid != 0u8 && |pm|::pair_kind_is_enabled(count.kind, caps) {
+                true -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, accumulator + 1u64),
+                false -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, accumulator)
             }
         }
     }
@@ -1101,13 +1109,13 @@ machine push_mem_remap(
 
 machine copy_inst_if(
     insts: @mutable [|pm|::InstRec],
-    dst: u64,
-    val: |pm|::InstRec
+    destination: u64,
+    value: |pm|::InstRec
 ) -> u64 {
     let ilen: u64 = insts.length;
-    transition dst < ilen {
+    transition destination < ilen {
         true -> {
-            insts[dst] = val;
+            insts[destination] = value;
             1u64
         },
         false -> 0u64
@@ -1131,8 +1139,8 @@ machine compact_loop(
         false -> {
             transition removed[read_index] == 0u8 {
                 true -> {
-                    let cur: |pm|::InstRec = insts[read_index];
-                    _ = copy_inst_if(insts, write_index, cur);
+                    let current: |pm|::InstRec = insts[read_index];
+                    _ = copy_inst_if(insts, write_index, current);
                     compact_loop(insts, removed, read_index + 1u64, write_index + 1u64, inst_count)
                 },
                 false -> compact_loop(insts, removed, read_index + 1u64, write_index, inst_count)
@@ -1582,17 +1590,17 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
     }
 
     machine zero_u64_prefix(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                buf[idx] = 0u64;
-                zero_u64_prefix(buf, count, idx + 1u64)
+                buffer[index] = 0u64;
+                zero_u64_prefix(buffer, count, index + 1u64)
             }
         }
     }
@@ -1902,10 +1910,10 @@ public machine propagate_local_copy_chain_escapes(
         escaped: @mutable [u8],
         local_slot: u32
     ) {
-        let idx: u64 = local_slot as u64;
-        match idx < escaped.length {
+        let index: u64 = local_slot as u64;
+        match index < escaped.length {
             true -> {
-                escaped[idx] = 1u8;
+                escaped[index] = 1u8;
             },
             false -> {}
         }
@@ -1917,15 +1925,15 @@ public machine propagate_local_copy_chain_escapes(
         has_slot: @mutable [u8],
         slots: @mutable [u32],
         escaped: @mutable [u8],
-        pos: u64,
+        position: u64,
         progress: bool8
     ) -> bool8
-        requires has_slot.length == slots.length && pos <= edges.length
-        terminates by edges.length - pos {
-        transition pos < edges.length {
+        requires has_slot.length == slots.length && position <= edges.length
+        terminates by edges.length - position {
+        transition position < edges.length {
             false -> progress,
             true -> {
-                let edge: PairCopyEdge = edges[pos];
+                let edge: PairCopyEdge = edges[position];
                 let src_idx: u64 = edge.src as u64;
                 let dst_idx: u64 = edge.dst as u64;
                 let did_progress: bool8 = match src_idx < has_slot.length && has_slot[src_idx] != 0u8 {
@@ -1959,7 +1967,7 @@ public machine propagate_local_copy_chain_escapes(
                         }
                     }
                 };
-                relax_once(edges, mdef, has_slot, slots, escaped, pos + 1u64, progress || did_progress)
+                relax_once(edges, mdef, has_slot, slots, escaped, position + 1u64, progress || did_progress)
             }
         }
     }
@@ -2014,15 +2022,15 @@ public machine collect_pair_multi_def_flags(
         multi: @mutable [u8]
     )
         requires seen.length == multi.length {
-        let idx: u64 = vreg as u64;
-        match idx < seen.length {
+        let index: u64 = vreg as u64;
+        match index < seen.length {
             true ->
-                match seen[idx] != 0u8 {
+                match seen[index] != 0u8 {
                     true -> {
-                        multi[idx] = 1u8;
+                        multi[index] = 1u8;
                     },
                     false -> {
-                        seen[idx] = 1u8;
+                        seen[index] = 1u8;
                     }
                 },
             false -> {}
@@ -2033,15 +2041,15 @@ public machine collect_pair_multi_def_flags(
         vregs: @[u32],
         seen: @mutable [u8],
         multi: @mutable [u8],
-        pos: u64
+        position: u64
     )
-        requires seen.length == multi.length && pos <= vregs.length
-        terminates by vregs.length - pos {
-        transition pos < vregs.length {
+        requires seen.length == multi.length && position <= vregs.length
+        terminates by vregs.length - position {
+        transition position < vregs.length {
             false -> {},
             true -> {
-                record_write(vregs[pos], seen, multi);
-                record_entries(vregs, seen, multi, pos + 1u64)
+                record_write(vregs[position], seen, multi);
+                record_entries(vregs, seen, multi, position + 1u64)
             }
         }
     }
@@ -2051,28 +2059,28 @@ public machine collect_pair_multi_def_flags(
         count: u64,
         seen: @mutable [u8],
         multi: @mutable [u8],
-        pos: u64
+        position: u64
     )
-        requires count <= rows.length && seen.length == multi.length && pos <= count
-        terminates by count - pos {
-        transition pos < count {
+        requires count <= rows.length && seen.length == multi.length && position <= count
+        terminates by count - position {
+        transition position < count {
             false -> {},
             true -> {
-                let r: |pm|::InstRec = rows[pos];
-                match r.op_count >= 1u8 && r.op0_writes != 0u8 {
-                    true -> record_write(r.op0, seen, multi),
+                let range_value: |pm|::InstRec = rows[position];
+                match range_value.op_count >= 1u8 && range_value.op0_writes != 0u8 {
+                    true -> record_write(range_value.op0, seen, multi),
                     false -> {}
                 };
-                match r.op_count >= 2u8 && r.op1_writes != 0u8 {
-                    true -> record_write(r.op1, seen, multi),
+                match range_value.op_count >= 2u8 && range_value.op1_writes != 0u8 {
+                    true -> record_write(range_value.op1, seen, multi),
                     false -> {}
                 };
-                let op2_writes: bool8 = r.op_count >= 3u8 && (r.kind == |pm|::IK_LOAD64_PAIR || r.kind == |pm|::IK_PACKED_LOAD128_PAIR);
+                let op2_writes: bool8 = range_value.op_count >= 3u8 && (range_value.kind == |pm|::IK_LOAD64_PAIR || range_value.kind == |pm|::IK_PACKED_LOAD128_PAIR);
                 match op2_writes {
-                    true -> record_write(r.op2, seen, multi),
+                    true -> record_write(range_value.op2, seen, multi),
                     false -> {}
                 };
-                record_inst_slice(rows, count, seen, multi, pos + 1u64)
+                record_inst_slice(rows, count, seen, multi, position + 1u64)
             }
         }
     }

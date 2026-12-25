@@ -55,17 +55,17 @@ machine segments_match(
 machine coords_path_loop(
     left: @[CoordPathSeg],
     right: @[CoordPathSeg],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left.length == right.length
-    requires idx <= left.length
-    terminates by left.length - idx {
-    transition (idx == left.length) {
+    requires index <= left.length
+    terminates by left.length - index {
+    transition (index == left.length) {
         true -> true,
         false -> {
-            transition (!segments_match(left[idx], right[idx])) {
+            transition (!segments_match(left[index], right[index])) {
                 true -> false,
-                false -> coords_path_loop(left, right, idx + 1u64)
+                false -> coords_path_loop(left, right, index + 1u64)
             }
         }
     }
@@ -87,12 +87,12 @@ public machine same_descriptor_coordinate(
 
 public machine check_native_borrow_result(
     frontier: u8,
-    res: NativeBorrowResultSpec
+    outcome: NativeBorrowResultSpec
 ) -> NativeBorrowCheck {
     let req_mult: u8 = |se|::required_result_multiplicity(frontier);
-    transition (!res.has_structural_result || req_mult == |se|::MULT_ANY || res.multiplicity != req_mult || res.qual_count != 0u64 || res.proj_qual_count != 0u64
-            || res.extra_input_qual_count != 0u64 || res.estab_qual_count != 0u64 || res.claim_count != 0u64) {
+    transition (!outcome.has_structural_result || req_mult == |se|::MULT_ANY || outcome.multiplicity != req_mult || outcome.qual_count != 0u64
+            || outcome.proj_qual_count != 0u64 || outcome.extra_input_qual_count != 0u64 || outcome.estab_qual_count != 0u64 || outcome.claim_count != 0u64) {
         true -> NativeBorrowCheck { ok: false, place_id: 0u64 },
-        false -> NativeBorrowCheck { ok: true, place_id: res.place_id }
+        false -> NativeBorrowCheck { ok: true, place_id: outcome.place_id }
     }
 }

@@ -75,18 +75,18 @@ machine find_roster_param_loop(
     roster: @[OwnerParamRosterRow],
     owner: u64,
     position: u64,
-    pos: u64
+    cursor_position: u64
 ) -> FoundRoster
-    requires pos <= roster.length
+    requires cursor_position <= roster.length
     ensures result.found == false || result.index < roster.length
-    terminates by roster.length - pos {
-    match pos == roster.length {
+    terminates by roster.length - cursor_position {
+    match cursor_position == roster.length {
         true -> FoundRoster { found: false, index: 0u64 },
         false -> {
-            let row: OwnerParamRosterRow = roster[pos];
+            let row: OwnerParamRosterRow = roster[cursor_position];
             match row.owner == owner && row.position == position {
-                true -> FoundRoster { found: true, index: pos },
-                false -> find_roster_param_loop(roster, owner, position, pos + 1u64)
+                true -> FoundRoster { found: true, index: cursor_position },
+                false -> find_roster_param_loop(roster, owner, position, cursor_position + 1u64)
             }
         }
     }
@@ -98,21 +98,21 @@ machine check_existing_origin_loop(
     param_symbol: u64,
     kind_signature: u64,
     is_evidence: bool8,
-    pos: u64
+    position: u64
 ) -> bool8
     requires origin_count <= origins.length
-    requires pos <= origin_count
-    terminates by origin_count - pos {
-    match pos == origin_count {
+    requires position <= origin_count
+    terminates by origin_count - position {
+    match position == origin_count {
         true -> true,
         false -> {
-            let row: OriginRow = origins[pos];
+            let row: OriginRow = origins[position];
             match row.param_symbol == param_symbol {
-                false -> check_existing_origin_loop(origins, origin_count, param_symbol, kind_signature, is_evidence, pos + 1u64),
+                false -> check_existing_origin_loop(origins, origin_count, param_symbol, kind_signature, is_evidence, position + 1u64),
                 true ->
                     match row.kind_signature == kind_signature && row.is_evidence == is_evidence {
                         false -> false,
-                        true -> check_existing_origin_loop(origins, origin_count, param_symbol, kind_signature, is_evidence, pos + 1u64)
+                        true -> check_existing_origin_loop(origins, origin_count, param_symbol, kind_signature, is_evidence, position + 1u64)
                     }
             }
         }
@@ -127,18 +127,18 @@ data CollectOriginsOutcome [copy] {
 machine collect_origins_loop(
     reach_params: @[StaticReachParamRow],
     roster: @[OwnerParamRosterRow],
-    pos: u64,
+    position: u64,
     origins: @mutable [OriginRow],
     origin_count: u64
 ) -> CollectOriginsOutcome
-    requires pos <= reach_params.length
+    requires position <= reach_params.length
     requires origin_count <= origins.length
     ensures result.origin_count <= origins.length
-    terminates by reach_params.length - pos {
-    match pos == reach_params.length {
+    terminates by reach_params.length - position {
+    match position == reach_params.length {
         true -> CollectOriginsOutcome { status: STATIC_OK, origin_count: origin_count },
         false -> {
-            let rp: StaticReachParamRow = reach_params[pos];
+            let rp: StaticReachParamRow = reach_params[position];
             let found: FoundRoster = find_roster_param_loop(roster, rp.owner, rp.parameter, 0u64);
             match found.found {
                 false -> CollectOriginsOutcome {
@@ -163,7 +163,7 @@ machine collect_origins_loop(
                                         is_evidence: decl.is_evidence,
                                         requirement: rp.requirement
                                     };
-                                    collect_origins_loop(reach_params, roster, pos + 1u64, origins, origin_count + 1u64)
+                                    collect_origins_loop(reach_params, roster, position + 1u64, origins, origin_count + 1u64)
                                 }
                             }
                     }
@@ -179,18 +179,18 @@ machine published_contains_loop(
     owner: u64,
     parameter: u64,
     requirement: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= published.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos == count {
+    requires position <= count
+    terminates by count - position {
+    match position == count {
         true -> false,
         false -> {
-            let row: StaticReachParamRow = published[pos];
+            let row: StaticReachParamRow = published[position];
             match row.owner == owner && row.parameter == parameter && row.requirement == requirement {
                 true -> true,
-                false -> published_contains_loop(published, count, owner, parameter, requirement, pos + 1u64)
+                false -> published_contains_loop(published, count, owner, parameter, requirement, position + 1u64)
             }
         }
     }
@@ -275,7 +275,7 @@ data PropagateAllOutcome [copy] {
 
 machine propagate_all_roster_loop(
     roster: @[OwnerParamRosterRow],
-    pos: u64,
+    cursor_position: u64,
     origins: @[OriginRow],
     origin_count: u64,
     published_out: @mutable [StaticReachParamRow],
@@ -283,21 +283,21 @@ machine propagate_all_roster_loop(
     positions_out: @mutable [PositionMapRow],
     pos_count: u64
 ) -> PropagateAllOutcome
-    requires pos <= roster.length
+    requires cursor_position <= roster.length
     requires origin_count <= origins.length
     requires pub_count <= published_out.length
     requires pos_count <= positions_out.length
     ensures result.published_count <= published_out.length
     ensures result.positions_count <= positions_out.length
-    terminates by roster.length - pos {
-    match pos == roster.length {
+    terminates by roster.length - cursor_position {
+    match cursor_position == roster.length {
         true -> PropagateAllOutcome {
                 status: STATIC_OK,
                 published_count: pub_count,
                 positions_count: pos_count
             },
         false -> {
-            let entry: OwnerParamRosterRow = roster[pos];
+            let entry: OwnerParamRosterRow = roster[cursor_position];
             let step: PropagateRosterStep = propagate_one_roster_entry_loop(entry, origins, origin_count, 0u64, false, published_out, pub_count);
             match step.status == STATIC_OK {
                 false -> PropagateAllOutcome {
@@ -308,7 +308,16 @@ machine propagate_all_roster_loop(
                 true ->
                     match step.matched_any {
                         false ->
-                            propagate_all_roster_loop(roster, pos + 1u64, origins, origin_count, published_out, step.published_count, positions_out, pos_count),
+                            propagate_all_roster_loop(
+                                roster,
+                                cursor_position + 1u64,
+                                origins,
+                                origin_count,
+                                published_out,
+                                step.published_count,
+                                positions_out,
+                                pos_count
+                            ),
                         true ->
                             match pos_count < positions_out.length {
                                 false -> PropagateAllOutcome {
@@ -324,7 +333,7 @@ machine propagate_all_roster_loop(
                                     };
                                     propagate_all_roster_loop(
                                         roster,
-                                        pos + 1u64,
+                                        cursor_position + 1u64,
                                         origins,
                                         origin_count,
                                         published_out,
@@ -344,17 +353,17 @@ machine source_call_dup_inner_loop(
     calls: @[SourceCallRow],
     machine_id: u64,
     site_id: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= calls.length
-    terminates by calls.length - pos {
-    match pos == calls.length {
+    requires position <= calls.length
+    terminates by calls.length - position {
+    match position == calls.length {
         true -> false,
         false -> {
-            let row: SourceCallRow = calls[pos];
+            let row: SourceCallRow = calls[position];
             match row.machine == machine_id && row.site_id == site_id {
                 true -> true,
-                false -> source_call_dup_inner_loop(calls, machine_id, site_id, pos + 1u64)
+                false -> source_call_dup_inner_loop(calls, machine_id, site_id, position + 1u64)
             }
         }
     }
@@ -362,17 +371,17 @@ machine source_call_dup_inner_loop(
 
 machine has_duplicate_source_call_loop(
     calls: @[SourceCallRow],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= calls.length
-    terminates by calls.length - pos {
-    match pos == calls.length {
+    requires position <= calls.length
+    terminates by calls.length - position {
+    match position == calls.length {
         true -> false,
         false -> {
-            let row: SourceCallRow = calls[pos];
-            match source_call_dup_inner_loop(calls, row.machine, row.site_id, pos + 1u64) {
+            let row: SourceCallRow = calls[position];
+            match source_call_dup_inner_loop(calls, row.machine, row.site_id, position + 1u64) {
                 true -> true,
-                false -> has_duplicate_source_call_loop(calls, pos + 1u64)
+                false -> has_duplicate_source_call_loop(calls, position + 1u64)
             }
         }
     }
@@ -382,18 +391,18 @@ machine find_source_call_loop(
     calls: @[SourceCallRow],
     machine_id: u64,
     site_id: u64,
-    pos: u64
+    position: u64
 ) -> FoundRoster
-    requires pos <= calls.length
+    requires position <= calls.length
     ensures result.found == false || result.index < calls.length
-    terminates by calls.length - pos {
-    match pos == calls.length {
+    terminates by calls.length - position {
+    match position == calls.length {
         true -> FoundRoster { found: false, index: 0u64 },
         false -> {
-            let row: SourceCallRow = calls[pos];
+            let row: SourceCallRow = calls[position];
             match row.machine == machine_id && row.site_id == site_id {
-                true -> FoundRoster { found: true, index: pos },
-                false -> find_source_call_loop(calls, machine_id, site_id, pos + 1u64)
+                true -> FoundRoster { found: true, index: position },
+                false -> find_source_call_loop(calls, machine_id, site_id, position + 1u64)
             }
         }
     }
@@ -402,16 +411,16 @@ machine find_source_call_loop(
 machine requirement_present_loop(
     reach_params: @[StaticReachParamRow],
     callee: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= reach_params.length
-    terminates by reach_params.length - pos {
-    match pos == reach_params.length {
+    requires position <= reach_params.length
+    terminates by reach_params.length - position {
+    match position == reach_params.length {
         true -> false,
         false ->
-            match reach_params[pos].requirement == callee {
+            match reach_params[position].requirement == callee {
                 true -> true,
-                false -> requirement_present_loop(reach_params, callee, pos + 1u64)
+                false -> requirement_present_loop(reach_params, callee, position + 1u64)
             }
     }
 }
@@ -421,17 +430,17 @@ machine reach_param_present_loop(
     owner: u64,
     parameter: u64,
     requirement: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= reach_params.length
-    terminates by reach_params.length - pos {
-    match pos == reach_params.length {
+    requires position <= reach_params.length
+    terminates by reach_params.length - position {
+    match position == reach_params.length {
         true -> false,
         false -> {
-            let row: StaticReachParamRow = reach_params[pos];
+            let row: StaticReachParamRow = reach_params[position];
             match row.owner == owner && row.parameter == parameter && row.requirement == requirement {
                 true -> true,
-                false -> reach_param_present_loop(reach_params, owner, parameter, requirement, pos + 1u64)
+                false -> reach_param_present_loop(reach_params, owner, parameter, requirement, position + 1u64)
             }
         }
     }
@@ -442,19 +451,19 @@ machine find_position_map_loop(
     pos_count: u64,
     owner: u64,
     param_symbol: u64,
-    pos: u64
+    position: u64
 ) -> FoundRoster
     requires pos_count <= positions.length
-    requires pos <= pos_count
+    requires position <= pos_count
     ensures result.found == false || result.index < positions.length
-    terminates by pos_count - pos {
-    match pos == pos_count {
+    terminates by pos_count - position {
+    match position == pos_count {
         true -> FoundRoster { found: false, index: 0u64 },
         false -> {
-            let row: PositionMapRow = positions[pos];
+            let row: PositionMapRow = positions[position];
             match row.owner == owner && row.param_symbol == param_symbol {
-                true -> FoundRoster { found: true, index: pos },
-                false -> find_position_map_loop(positions, pos_count, owner, param_symbol, pos + 1u64)
+                true -> FoundRoster { found: true, index: position },
+                false -> find_position_map_loop(positions, pos_count, owner, param_symbol, position + 1u64)
             }
         }
     }
@@ -462,7 +471,7 @@ machine find_position_map_loop(
 
 machine normalize_call_sites_loop(
     call_sites: @mutable [CallSiteBindingRow],
-    pos: u64,
+    cursor_position: u64,
     source_calls: @[SourceCallRow],
     reach_params: @[StaticReachParamRow],
     roster: @[OwnerParamRosterRow],
@@ -471,10 +480,10 @@ machine normalize_call_sites_loop(
     published_count: u64,
     normalized_count: u64
 ) -> StaticReachContextsOutcome
-    requires pos <= call_sites.length
+    requires cursor_position <= call_sites.length
     requires pos_count <= positions.length
-    terminates by call_sites.length - pos {
-    match pos == call_sites.length {
+    terminates by call_sites.length - cursor_position {
+    match cursor_position == call_sites.length {
         true -> StaticReachContextsOutcome {
                 status: STATIC_OK,
                 published_count: published_count,
@@ -485,12 +494,12 @@ machine normalize_call_sites_loop(
                 true -> normalized_count + 1u64,
                 false -> normalized_count
             };
-            let site: CallSiteBindingRow = call_sites[pos];
+            let site: CallSiteBindingRow = call_sites[cursor_position];
             match site.has_binding {
                 false ->
                     normalize_call_sites_loop(
                         call_sites,
-                        pos + 1u64,
+                        cursor_position + 1u64,
                         source_calls,
                         reach_params,
                         roster,
@@ -515,7 +524,7 @@ machine normalize_call_sites_loop(
                                 false ->
                                     normalize_call_sites_loop(
                                         call_sites,
-                                        pos + 1u64,
+                                        cursor_position + 1u64,
                                         source_calls,
                                         reach_params,
                                         roster,
@@ -576,7 +585,7 @@ machine normalize_call_sites_loop(
                                                                     },
                                                                 true -> {
                                                                     let new_binding: u64 = positions[pos_lookup.index].position;
-                                                                    call_sites[pos] = CallSiteBindingRow {
+                                                                    call_sites[cursor_position] = CallSiteBindingRow {
                                                                         machine: site.machine,
                                                                         site_id: site.site_id,
                                                                         callee: site.callee,
@@ -586,7 +595,7 @@ machine normalize_call_sites_loop(
                                                                     };
                                                                     normalize_call_sites_loop(
                                                                         call_sites,
-                                                                        pos + 1u64,
+                                                                        cursor_position + 1u64,
                                                                         source_calls,
                                                                         reach_params,
                                                                         roster,
@@ -720,8 +729,8 @@ machine bsearch_binding_pos(
         true -> low,
         false -> {
             let mid: u64 = low + (high - low) / 2u64;
-            let cur: RetainedBindingEntry = entries[mid];
-            match binding_key_lt(cur.arena_index, cur.generation, arena_index, generation) {
+            let current: RetainedBindingEntry = entries[mid];
+            match binding_key_lt(current.arena_index, current.generation, arena_index, generation) {
                 true -> {
                     let next_low: u64 = mid + 1u64;
                     match high - next_low < high - low {
@@ -741,17 +750,17 @@ machine bsearch_binding_pos(
 
 machine shift_bindings_right(
     entries: @mutable [RetainedBindingEntry],
-    pos: u64,
+    position: u64,
     cursor: u64
 ) -> bool8
-    requires pos <= cursor
+    requires position <= cursor
     requires cursor < entries.length
-    terminates by cursor - pos {
-    match cursor == pos {
+    terminates by cursor - position {
+    match cursor == position {
         true -> true,
         false -> {
             entries[cursor] = entries[cursor - 1u64];
-            shift_bindings_right(entries, pos, cursor - 1u64)
+            shift_bindings_right(entries, position, cursor - 1u64)
         }
     }
 }
@@ -813,11 +822,11 @@ public machine insert_retained_binding(
                             }
                         },
                         false -> {
-                            let pos: u64 = bsearch_binding_pos(@entries[..], arena_index, generation, 0u64, count);
-                            match pos < count && entries[pos].arena_index == arena_index && entries[pos].generation == generation {
+                            let position: u64 = bsearch_binding_pos(@entries[..], arena_index, generation, 0u64, count);
+                            match position < count && entries[position].arena_index == arena_index && entries[position].generation == generation {
                                 true -> {
-                                    let prev_id: u64 = entries[pos].binding_id;
-                                    entries[pos] = RetainedBindingEntry {
+                                    let prev_id: u64 = entries[position].binding_id;
+                                    entries[position] = RetainedBindingEntry {
                                         arena_index: arena_index,
                                         generation: generation,
                                         binding_id: binding_id
@@ -829,10 +838,10 @@ public machine insert_retained_binding(
                                     }
                                 },
                                 false ->
-                                    match count < entries.length && pos <= count {
+                                    match count < entries.length && position <= count {
                                         true -> {
-                                            _ = shift_bindings_right(entries, pos, count);
-                                            entries[pos] = RetainedBindingEntry {
+                                            _ = shift_bindings_right(entries, position, count);
+                                            entries[position] = RetainedBindingEntry {
                                                 arena_index: arena_index,
                                                 generation: generation,
                                                 binding_id: binding_id
@@ -860,39 +869,39 @@ public data CallSiteTargetRow [copy] {
 }
 
 machine target_key_lt(
-    a: CallSiteTargetRow,
-    b: CallSiteTargetRow
+    left: CallSiteTargetRow,
+    right: CallSiteTargetRow
 ) -> bool8 {
-    match a.machine_id < b.machine_id {
+    match left.machine_id < right.machine_id {
         true -> true,
-        false -> a.machine_id == b.machine_id && a.site_id < b.site_id
+        false -> left.machine_id == right.machine_id && left.site_id < right.site_id
     }
 }
 
 machine target_key_eq(
-    a: CallSiteTargetRow,
-    b: CallSiteTargetRow
+    left: CallSiteTargetRow,
+    right: CallSiteTargetRow
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.site_id == b.site_id
+    left.machine_id == right.machine_id && left.site_id == right.site_id
 }
 
 machine targets_sorted_loop(
     rows: @[CallSiteTargetRow],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= rows.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> true,
         false ->
-            match pos == 0u64 {
+            match position == 0u64 {
                 true -> targets_sorted_loop(rows, count, 1u64),
                 false ->
-                    match target_key_lt(rows[pos], rows[pos - 1u64]) {
+                    match target_key_lt(rows[position], rows[position - 1u64]) {
                         true -> false,
-                        false -> targets_sorted_loop(rows, count, pos + 1u64)
+                        false -> targets_sorted_loop(rows, count, position + 1u64)
                     }
             }
     }
@@ -913,17 +922,17 @@ machine compact_keep_last_loop(
     match read_pos == count {
         true -> write_pos,
         false -> {
-            let cur: CallSiteTargetRow = rows[read_pos];
+            let current: CallSiteTargetRow = rows[read_pos];
             let prev: CallSiteTargetRow = rows[write_pos - 1u64];
-            match target_key_eq(cur, prev) {
+            match target_key_eq(current, prev) {
                 true -> {
-                    rows[write_pos - 1u64] = cur;
+                    rows[write_pos - 1u64] = current;
                     compact_keep_last_loop(rows, count, read_pos + 1u64, write_pos)
                 },
                 false ->
                     match write_pos < count {
                         true -> {
-                            rows[write_pos] = cur;
+                            rows[write_pos] = current;
                             compact_keep_last_loop(rows, count, read_pos + 1u64, write_pos + 1u64)
                         },
                         false -> write_pos
@@ -934,32 +943,32 @@ machine compact_keep_last_loop(
 }
 
 machine copy_targets_range(
-    src: @[CallSiteTargetRow],
-    dst: @mutable [CallSiteTargetRow],
-    pos: u64,
+    source: @[CallSiteTargetRow],
+    destination: @mutable [CallSiteTargetRow],
+    position: u64,
     end: u64
 )
-    requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos {
-    transition pos < end {
+    requires position <= end && end <= source.length && end <= destination.length
+    terminates by end - position {
+    transition position < end {
         false -> {},
         true -> {
-            dst[pos] = src[pos];
-            copy_targets_range(src, dst, pos + 1u64, end)
+            destination[position] = source[position];
+            copy_targets_range(source, destination, position + 1u64, end)
         }
     }
 }
 
 machine merge_targets_run(
-    src: @[CallSiteTargetRow],
-    dst: @mutable [CallSiteTargetRow],
+    source: @[CallSiteTargetRow],
+    destination: @mutable [CallSiteTargetRow],
     mid: u64,
     right: u64,
     li: u64,
     ri: u64,
     out: u64
 )
-    requires mid <= right && right <= src.length && right <= dst.length
+    requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     terminates by right - out {
     transition out < right {
@@ -967,27 +976,27 @@ machine merge_targets_run(
         true ->
             match li < mid && ri < right {
                 true ->
-                    match target_key_lt(src[ri], src[li]) {
+                    match target_key_lt(source[ri], source[li]) {
                         true -> {
-                            dst[out] = src[ri];
-                            merge_targets_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                            destination[out] = source[ri];
+                            merge_targets_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                         },
                         false -> {
-                            dst[out] = src[li];
-                            merge_targets_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_targets_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         }
                     },
                 false ->
                     match li < mid {
                         true -> {
-                            dst[out] = src[li];
-                            merge_targets_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_targets_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         },
                         false ->
                             match ri < right {
                                 true -> {
-                                    dst[out] = src[ri];
-                                    merge_targets_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                                    destination[out] = source[ri];
+                                    merge_targets_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                                 },
                                 false -> {}
                             }
@@ -997,35 +1006,35 @@ machine merge_targets_run(
 }
 
 machine merge_targets_pass(
-    src: @[CallSiteTargetRow],
-    dst: @mutable [CallSiteTargetRow],
-    len: u64,
+    source: @[CallSiteTargetRow],
+    destination: @mutable [CallSiteTargetRow],
+    byte_length: u64,
     width: u64,
-    pos: u64
+    position: u64
 )
-    requires len <= src.length && len <= dst.length
-    requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos {
-    let remaining_after_pos: u64 = len - pos;
+    requires byte_length <= source.length && byte_length <= destination.length
+    requires width > 0u64 && width <= byte_length && position <= byte_length
+    terminates by byte_length - position {
+    let remaining_after_pos: u64 = byte_length - position;
     transition remaining_after_pos <= width {
-        true -> copy_targets_range(src, dst, pos, len),
+        true -> copy_targets_range(source, destination, position, byte_length),
         false -> {
             let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid: u64 = len - tail_after_mid;
+            let mid: u64 = byte_length - tail_after_mid;
             transition tail_after_mid <= width {
                 true -> {
-                    transition pos <= mid && mid <= len {
-                        true -> merge_targets_run(src, dst, mid, len, pos, mid, pos),
+                    transition position <= mid && mid <= byte_length {
+                        true -> merge_targets_run(source, destination, mid, byte_length, position, mid, position),
                         false -> {}
                     }
                 },
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
-                    let right: u64 = len - tail_after_right;
-                    transition pos <= mid && mid <= right && right <= len && len - right < len - pos {
+                    let right: u64 = byte_length - tail_after_right;
+                    transition position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
-                            merge_targets_run(src, dst, mid, right, pos, mid, pos);
-                            merge_targets_pass(src, dst, len, width, right)
+                            merge_targets_run(source, destination, mid, right, position, mid, position);
+                            merge_targets_pass(source, destination, byte_length, width, right)
                         },
                         false -> {}
                     }
@@ -1036,33 +1045,33 @@ machine merge_targets_pass(
 }
 
 machine mergesort_targets_rounds(
-    a: @mutable [CallSiteTargetRow],
-    b: @mutable [CallSiteTargetRow],
-    len: u64,
+    left_slice: @mutable [CallSiteTargetRow],
+    bytes: @mutable [CallSiteTargetRow],
+    byte_length: u64,
     width: u64,
     in_b: bool8
 )
-    requires len <= a.length && len <= b.length
-    requires width > 0u64 && width <= len
-    terminates by len - width {
-    transition width >= len {
+    requires byte_length <= left_slice.length && byte_length <= bytes.length
+    requires width > 0u64 && width <= byte_length
+    terminates by byte_length - width {
+    transition width >= byte_length {
         true ->
             match in_b {
-                true -> copy_targets_range(@b[..], a, 0u64, len),
+                true -> copy_targets_range(@bytes[..], left_slice, 0u64, byte_length),
                 false -> {}
             },
         false -> {
             match in_b {
-                true -> merge_targets_pass(@b[..], a, len, width, 0u64),
-                false -> merge_targets_pass(@a[..], b, len, width, 0u64)
+                true -> merge_targets_pass(@bytes[..], left_slice, byte_length, width, 0u64),
+                false -> merge_targets_pass(@left_slice[..], bytes, byte_length, width, 0u64)
             };
-            let remaining_width: u64 = len - width;
+            let remaining_width: u64 = byte_length - width;
             let next_width: u64 = match width <= remaining_width {
-                true -> len - (remaining_width - width),
-                false -> len
+                true -> byte_length - (remaining_width - width),
+                false -> byte_length
             };
-            transition next_width > 0u64 && next_width <= len && len - next_width < len - width {
-                true -> mergesort_targets_rounds(a, b, len, next_width, !in_b),
+            transition next_width > 0u64 && next_width <= byte_length && byte_length - next_width < byte_length - width {
+                true -> mergesort_targets_rounds(left_slice, bytes, byte_length, next_width, !in_b),
                 false -> {}
             }
         }

@@ -106,10 +106,10 @@ public data BindPlanResult [copy] {
 }
 
 public machine default_member_eq(
-    a: DefaultMember,
-    b: DefaultMember
+    left: DefaultMember,
+    right: DefaultMember
 ) -> bool8 {
-    a.machine_sym == b.machine_sym && a.declaring_sym == b.declaring_sym && a.requirement_sym == b.requirement_sym
+    left.machine_sym == right.machine_sym && left.declaring_sym == right.declaring_sym && left.requirement_sym == right.requirement_sym
 }
 
 // Binary search over a sorted slice of `u32` symbol handles.
@@ -134,11 +134,11 @@ public machine contains_sorted_sym(
             true -> false,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
-                let val: u32 = syms[mid];
+                let value: u32 = syms[mid];
                 transition {
-                    val == target -> true,
-                    val < target && hi - (mid + 1u64) < hi - lo -> search(syms, target, mid + 1u64, hi),
-                    val > target && mid - lo < hi - lo -> search(syms, target, lo, mid),
+                    value == target -> true,
+                    value < target && hi - (mid + 1u64) < hi - lo -> search(syms, target, mid + 1u64, hi),
+                    value > target && mid - lo < hi - lo -> search(syms, target, lo, mid),
                     _ -> false
                 }
             }
@@ -165,20 +165,20 @@ public machine select_default_roots(
         use_demanded: bool8,
         demanded: @[u32],
         out_roots: @mutable [u32],
-        i: u64,
+        index: u64,
         count: u64
     ) -> u64
         requires rows.length <= 1048576u64
         requires demanded.length <= 1048576u64
         requires out_roots.length <= 1048576u64
-        requires i <= rows.length
+        requires index <= rows.length
         requires count <= out_roots.length
         ensures result <= out_roots.length
-        terminates by rows.length - i {
-        transition i == rows.length {
+        terminates by rows.length - index {
+        transition index == rows.length {
             true -> count,
             false -> {
-                let row: ConformanceRowEntry = rows[i];
+                let row: ConformanceRowEntry = rows[index];
                 let keep: bool8 = row.source_kind == CONFORMANCE_SOURCE_TRAIT_DEFAULT && (!use_demanded || contains_sorted_sym(
                     demanded,
                     row.realization_machine
@@ -186,9 +186,9 @@ public machine select_default_roots(
                 transition keep && count < out_roots.length {
                     true -> {
                         out_roots[count] = row.realization_machine;
-                        walk(rows, use_demanded, demanded, out_roots, i + 1u64, count + 1u64)
+                        walk(rows, use_demanded, demanded, out_roots, index + 1u64, count + 1u64)
                     },
-                    false -> walk(rows, use_demanded, demanded, out_roots, i + 1u64, count)
+                    false -> walk(rows, use_demanded, demanded, out_roots, index + 1u64, count)
                 }
             }
         }
@@ -240,23 +240,23 @@ public machine expand_declaration_closure(
 
     machine bfs(
         declarations: @mutable [u32],
-        pos: u64,
+        position: u64,
         count: u64,
         child_starts: @[u32],
         child_lens: @[u32],
         children: @[u32]
     ) -> u64
         requires declarations.length <= 1048576u64
-        requires pos <= count
+        requires position <= count
         requires count <= declarations.length
         requires child_starts.length <= 1048576u64
         requires child_lens.length == child_starts.length
         requires children.length <= 1048576u64
         ensures result <= declarations.length
-        terminates by declarations.length - pos {
-        transition pos < count && pos < declarations.length {
+        terminates by declarations.length - position {
+        transition position < count && position < declarations.length {
             true -> {
-                let owner: u64 = declarations[pos] as u64;
+                let owner: u64 = declarations[position] as u64;
                 let next_count: u64 = match owner < child_starts.length {
                     true -> {
                         let st: u64 = child_starts[owner] as u64;
@@ -274,7 +274,7 @@ public machine expand_declaration_closure(
                     },
                     false -> count
                 };
-                bfs(declarations, pos + 1u64, next_count, child_starts, child_lens, children)
+                bfs(declarations, position + 1u64, next_count, child_starts, child_lens, children)
             },
             false -> count
         }
@@ -315,11 +315,11 @@ public machine find_enclosing_default(
         symbols: @[SymbolInfo],
         node: u32
     ) -> u32 {
-        let idx: u64 = node as u64;
-        match node > 0u32 && idx < symbols.length {
+        let index: u64 = node as u64;
+        match node > 0u32 && index < symbols.length {
             false -> 0u32,
             true -> {
-                let info: SymbolInfo = symbols[idx];
+                let info: SymbolInfo = symbols[index];
                 match info.has_owned_row {
                     true -> 0u32,
                     false -> info.parent
@@ -331,7 +331,7 @@ public machine find_enclosing_default(
     machine walk(
         symbols: @[SymbolInfo],
         rows: @[ConformanceRowEntry],
-        cur: u32,
+        current: u32,
         hare: u32,
         hare_active: bool8,
         declaring: u32,
@@ -340,11 +340,11 @@ public machine find_enclosing_default(
         requires symbols.length <= 1048576u64
         requires rows.length <= 1048576u64
         terminates by remaining_steps {
-        let idx: u64 = cur as u64;
-        transition remaining_steps > 0u64 && cur > 0u32 && idx < symbols.length {
+        let index: u64 = current as u64;
+        transition remaining_steps > 0u64 && current > 0u32 && index < symbols.length {
             false -> not_found(),
             true -> {
-                let info: SymbolInfo = symbols[idx];
+                let info: SymbolInfo = symbols[index];
                 transition info.has_owned_row {
                     true -> {
                         let ridx: u64 = info.owned_row_index as u64;
@@ -357,7 +357,7 @@ public machine find_enclosing_default(
                                         EnclosingLookup {
                                             found: true,
                                             member: DefaultMember {
-                                                machine_sym: cur,
+                                                machine_sym: current,
                                                 declaring_sym: declaring,
                                                 requirement_sym: row.requirement
                                             }
@@ -386,45 +386,45 @@ public machine find_enclosing_default(
 }
 
 machine read_expr_lt(
-    a: DefaultRead,
-    b: DefaultRead
+    left: DefaultRead,
+    right: DefaultRead
 ) -> bool8 {
-    a.expr_id < b.expr_id || (a.expr_id == b.expr_id && a.expr_gen < b.expr_gen)
+    left.expr_id < right.expr_id || (left.expr_id == right.expr_id && left.expr_gen < right.expr_gen)
 }
 
 machine read_expr_eq(
-    a: DefaultRead,
-    b: DefaultRead
+    left: DefaultRead,
+    right: DefaultRead
 ) -> bool8 {
-    a.expr_id == b.expr_id && a.expr_gen == b.expr_gen
+    left.expr_id == right.expr_id && left.expr_gen == right.expr_gen
 }
 
 machine read_group_lt(
-    a: DefaultRead,
-    b: DefaultRead
+    left: DefaultRead,
+    right: DefaultRead
 ) -> bool8 {
-    a.member.machine_sym < b.member.machine_sym || (a.member.machine_sym == b.member.machine_sym && a.binder_sym < b.binder_sym)
+    left.member.machine_sym < right.member.machine_sym || (left.member.machine_sym == right.member.machine_sym && left.binder_sym < right.binder_sym)
 }
 
 machine read_expr_full_lt(
-    a: DefaultRead,
-    b: DefaultRead
+    left: DefaultRead,
+    right: DefaultRead
 ) -> bool8 {
-    match a.expr_id != b.expr_id {
-        true -> a.expr_id < b.expr_id,
+    match left.expr_id != right.expr_id {
+        true -> left.expr_id < right.expr_id,
         false ->
-            match a.expr_gen != b.expr_gen {
-                true -> a.expr_gen < b.expr_gen,
+            match left.expr_gen != right.expr_gen {
+                true -> left.expr_gen < right.expr_gen,
                 false ->
-                    match a.member.machine_sym != b.member.machine_sym {
-                        true -> a.member.machine_sym < b.member.machine_sym,
+                    match left.member.machine_sym != right.member.machine_sym {
+                        true -> left.member.machine_sym < right.member.machine_sym,
                         false ->
-                            match a.member.declaring_sym != b.member.declaring_sym {
-                                true -> a.member.declaring_sym < b.member.declaring_sym,
+                            match left.member.declaring_sym != right.member.declaring_sym {
+                                true -> left.member.declaring_sym < right.member.declaring_sym,
                                 false ->
-                                    match a.member.requirement_sym != b.member.requirement_sym {
-                                        true -> a.member.requirement_sym < b.member.requirement_sym,
-                                        false -> a.binder_sym < b.binder_sym
+                                    match left.member.requirement_sym != right.member.requirement_sym {
+                                        true -> left.member.requirement_sym < right.member.requirement_sym,
+                                        false -> left.binder_sym < right.binder_sym
                                     }
                             }
                     }
@@ -433,40 +433,40 @@ machine read_expr_full_lt(
 }
 
 machine read_group_full_lt(
-    a: DefaultRead,
-    b: DefaultRead
+    left: DefaultRead,
+    right: DefaultRead
 ) -> bool8 {
-    match a.member.machine_sym != b.member.machine_sym {
-        true -> a.member.machine_sym < b.member.machine_sym,
+    match left.member.machine_sym != right.member.machine_sym {
+        true -> left.member.machine_sym < right.member.machine_sym,
         false ->
-            match a.binder_sym != b.binder_sym {
-                true -> a.binder_sym < b.binder_sym,
-                false -> read_expr_lt(a, b)
+            match left.binder_sym != right.binder_sym {
+                true -> left.binder_sym < right.binder_sym,
+                false -> read_expr_lt(left, right)
             }
     }
 }
 
 machine sort_reads_by_expr(
-    buf: @mutable [DefaultRead],
+    buffer: @mutable [DefaultRead],
     count: u64
 )
-    requires buf.length <= 1048576u64
-    requires count <= buf.length {
+    requires buffer.length <= 1048576u64
+    requires count <= buffer.length {
     match count > 1u64 {
         true -> {
-            heapify(buf, count / 2u64, count);
-            extract(buf, count);
+            heapify(buffer, count / 2u64, count);
+            extract(buffer, count);
         },
         false -> {}
     }
 
     machine sift_down(
-        buf: @mutable [DefaultRead],
+        buffer: @mutable [DefaultRead],
         root_index: u64,
         heap_len: u64
     )
-        requires buf.length <= 1048576u64
-        requires heap_len <= buf.length && root_index < heap_len
+        requires buffer.length <= 1048576u64
+        requires heap_len <= buffer.length && root_index < heap_len
         terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
@@ -476,19 +476,19 @@ machine sort_reads_by_expr(
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
                         let right_child: u64 = heap_len - (tail_count - 1u64);
-                        match read_expr_full_lt(buf[left_child], buf[right_child]) {
+                        match read_expr_full_lt(buffer[left_child], buffer[right_child]) {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && read_expr_full_lt(buf[root_index], buf[largest_child]) {
+                transition heap_len - largest_child < heap_len - root_index && read_expr_full_lt(buffer[root_index], buffer[largest_child]) {
                     true -> {
-                        let saved_root: DefaultRead = buf[root_index];
-                        buf[root_index] = buf[largest_child];
-                        buf[largest_child] = saved_root;
-                        sift_down(buf, largest_child, heap_len)
+                        let saved_root: DefaultRead = buffer[root_index];
+                        buffer[root_index] = buffer[largest_child];
+                        buffer[largest_child] = saved_root;
+                        sift_down(buffer, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -498,38 +498,38 @@ machine sort_reads_by_expr(
     }
 
     machine heapify(
-        buf: @mutable [DefaultRead],
-        idx: u64,
+        buffer: @mutable [DefaultRead],
+        index: u64,
         count: u64
     )
-        requires buf.length <= 1048576u64
-        requires count <= buf.length && idx <= count
-        terminates by idx {
-        transition idx > 0u64 {
+        requires buffer.length <= 1048576u64
+        requires count <= buffer.length && index <= count
+        terminates by index {
+        transition index > 0u64 {
             true -> {
-                let parent: u64 = idx - 1u64;
-                sift_down(buf, parent, count);
-                heapify(buf, parent, count)
+                let parent: u64 = index - 1u64;
+                sift_down(buffer, parent, count);
+                heapify(buffer, parent, count)
             },
             false -> {}
         }
     }
 
     machine extract(
-        buf: @mutable [DefaultRead],
+        buffer: @mutable [DefaultRead],
         end: u64
     )
-        requires buf.length <= 1048576u64
-        requires end <= buf.length
+        requires buffer.length <= 1048576u64
+        requires end <= buffer.length
         terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: DefaultRead = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = tmp;
-                sift_down(buf, 0u64, last);
-                extract(buf, last)
+                let temporary: DefaultRead = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = temporary;
+                sift_down(buffer, 0u64, last);
+                extract(buffer, last)
             },
             false -> {}
         }
@@ -537,26 +537,26 @@ machine sort_reads_by_expr(
 }
 
 machine sort_reads_by_member_binder(
-    buf: @mutable [DefaultRead],
+    buffer: @mutable [DefaultRead],
     count: u64
 )
-    requires buf.length <= 1048576u64
-    requires count <= buf.length {
+    requires buffer.length <= 1048576u64
+    requires count <= buffer.length {
     match count > 1u64 {
         true -> {
-            heapify(buf, count / 2u64, count);
-            extract(buf, count);
+            heapify(buffer, count / 2u64, count);
+            extract(buffer, count);
         },
         false -> {}
     }
 
     machine sift_down(
-        buf: @mutable [DefaultRead],
+        buffer: @mutable [DefaultRead],
         root_index: u64,
         heap_len: u64
     )
-        requires buf.length <= 1048576u64
-        requires heap_len <= buf.length && root_index < heap_len
+        requires buffer.length <= 1048576u64
+        requires heap_len <= buffer.length && root_index < heap_len
         terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
@@ -566,19 +566,19 @@ machine sort_reads_by_member_binder(
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
                         let right_child: u64 = heap_len - (tail_count - 1u64);
-                        match read_group_full_lt(buf[left_child], buf[right_child]) {
+                        match read_group_full_lt(buffer[left_child], buffer[right_child]) {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && read_group_full_lt(buf[root_index], buf[largest_child]) {
+                transition heap_len - largest_child < heap_len - root_index && read_group_full_lt(buffer[root_index], buffer[largest_child]) {
                     true -> {
-                        let saved_root: DefaultRead = buf[root_index];
-                        buf[root_index] = buf[largest_child];
-                        buf[largest_child] = saved_root;
-                        sift_down(buf, largest_child, heap_len)
+                        let saved_root: DefaultRead = buffer[root_index];
+                        buffer[root_index] = buffer[largest_child];
+                        buffer[largest_child] = saved_root;
+                        sift_down(buffer, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -588,38 +588,38 @@ machine sort_reads_by_member_binder(
     }
 
     machine heapify(
-        buf: @mutable [DefaultRead],
-        idx: u64,
+        buffer: @mutable [DefaultRead],
+        index: u64,
         count: u64
     )
-        requires buf.length <= 1048576u64
-        requires count <= buf.length && idx <= count
-        terminates by idx {
-        transition idx > 0u64 {
+        requires buffer.length <= 1048576u64
+        requires count <= buffer.length && index <= count
+        terminates by index {
+        transition index > 0u64 {
             true -> {
-                let parent: u64 = idx - 1u64;
-                sift_down(buf, parent, count);
-                heapify(buf, parent, count)
+                let parent: u64 = index - 1u64;
+                sift_down(buffer, parent, count);
+                heapify(buffer, parent, count)
             },
             false -> {}
         }
     }
 
     machine extract(
-        buf: @mutable [DefaultRead],
+        buffer: @mutable [DefaultRead],
         end: u64
     )
-        requires buf.length <= 1048576u64
-        requires end <= buf.length
+        requires buffer.length <= 1048576u64
+        requires end <= buffer.length
         terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: DefaultRead = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = tmp;
-                sift_down(buf, 0u64, last);
-                extract(buf, last)
+                let temporary: DefaultRead = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = temporary;
+                sift_down(buffer, 0u64, last);
+                extract(buffer, last)
             },
             false -> {}
         }
@@ -627,18 +627,18 @@ machine sort_reads_by_member_binder(
 }
 
 machine check_strictly_ascending_exprs(
-    buf: @[DefaultRead],
+    buffer: @[DefaultRead],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires buf.length <= 1048576u64
-    requires count <= buf.length
-    requires i <= count
-    terminates by count - i {
-    transition i + 1u64 < count {
+    requires buffer.length <= 1048576u64
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    transition index + 1u64 < count {
         true ->
-            match read_expr_lt(buf[i], buf[i + 1u64]) {
-                true -> check_strictly_ascending_exprs(buf, count, i + 1u64),
+            match read_expr_lt(buffer[index], buffer[index + 1u64]) {
+                true -> check_strictly_ascending_exprs(buffer, count, index + 1u64),
                 false -> false
             },
         false -> true
@@ -646,44 +646,44 @@ machine check_strictly_ascending_exprs(
 }
 
 machine has_conflicting_shared_expr(
-    buf: @[DefaultRead],
+    buffer: @[DefaultRead],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires buf.length <= 1048576u64
-    requires count <= buf.length
-    requires i <= count
-    terminates by count - i {
-    transition i + 1u64 < count {
+    requires buffer.length <= 1048576u64
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    transition index + 1u64 < count {
         true ->
-            match read_expr_eq(buf[i], buf[i + 1u64]) && !default_member_eq(buf[i].member, buf[i + 1u64].member) {
+            match read_expr_eq(buffer[index], buffer[index + 1u64]) && !default_member_eq(buffer[index].member, buffer[index + 1u64].member) {
                 true -> true,
-                false -> has_conflicting_shared_expr(buf, count, i + 1u64)
+                false -> has_conflicting_shared_expr(buffer, count, index + 1u64)
             },
         false -> false
     }
 }
 
 machine dedup_sorted_exprs(
-    buf: @mutable [DefaultRead],
+    buffer: @mutable [DefaultRead],
     count: u64
 ) -> u64
-    requires buf.length <= 1048576u64
-    requires count <= buf.length
+    requires buffer.length <= 1048576u64
+    requires count <= buffer.length
     ensures result <= count {
     transition count <= 1u64 {
         true -> count,
-        false -> walk(buf, count, 1u64, 1u64)
+        false -> walk(buffer, count, 1u64, 1u64)
     }
 
     machine walk(
-        buf: @mutable [DefaultRead],
+        buffer: @mutable [DefaultRead],
         count: u64,
         read_i: u64,
         write_i: u64
     ) -> u64
-        requires buf.length <= 1048576u64
-        requires count <= buf.length
+        requires buffer.length <= 1048576u64
+        requires count <= buffer.length
         requires write_i >= 1u64
         requires write_i <= read_i
         requires read_i <= count
@@ -692,13 +692,13 @@ machine dedup_sorted_exprs(
         transition read_i < count {
             false -> write_i,
             true -> {
-                let cur: DefaultRead = buf[read_i];
-                let prev: DefaultRead = buf[write_i - 1u64];
-                transition read_expr_eq(prev, cur) {
-                    true -> walk(buf, count, read_i + 1u64, write_i),
+                let current: DefaultRead = buffer[read_i];
+                let prev: DefaultRead = buffer[write_i - 1u64];
+                transition read_expr_eq(prev, current) {
+                    true -> walk(buffer, count, read_i + 1u64, write_i),
                     false -> {
-                        buf[write_i] = cur;
-                        walk(buf, count, read_i + 1u64, write_i + 1u64)
+                        buffer[write_i] = current;
+                        walk(buffer, count, read_i + 1u64, write_i + 1u64)
                     }
                 }
             }
@@ -707,19 +707,19 @@ machine dedup_sorted_exprs(
 }
 
 machine check_sorted_member_binder(
-    buf: @[DefaultRead],
+    buffer: @[DefaultRead],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires buf.length <= 1048576u64
-    requires count <= buf.length
-    requires i <= count
-    terminates by count - i {
-    transition i + 1u64 < count {
+    requires buffer.length <= 1048576u64
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    transition index + 1u64 < count {
         true ->
-            match read_group_lt(buf[i + 1u64], buf[i]) {
+            match read_group_lt(buffer[index + 1u64], buffer[index]) {
                 true -> false,
-                false -> check_sorted_member_binder(buf, count, i + 1u64)
+                false -> check_sorted_member_binder(buffer, count, index + 1u64)
             },
         false -> true
     }
@@ -786,7 +786,7 @@ public machine collect_default_reads(
         rows: @[ConformanceRowEntry],
         sorted_roots: @[u32],
         out_reads: @mutable [DefaultRead],
-        i: u64,
+        index: u64,
         count: u64,
         cache_valid: bool8,
         cache_owner: u32,
@@ -798,25 +798,26 @@ public machine collect_default_reads(
         requires rows.length <= 1048576u64
         requires sorted_roots.length <= 1048576u64
         requires out_reads.length <= 1048576u64
-        requires i <= occurrences.length
+        requires index <= occurrences.length
         requires count <= out_reads.length
         ensures result.count <= out_reads.length
-        terminates by occurrences.length - i {
-        transition i == occurrences.length {
+        terminates by occurrences.length - index {
+        transition index == occurrences.length {
             true -> ReadCollectResult { status: DEFAULT_ARG_OK, count: count },
             false -> {
-                let occ: ExprOccurrence = occurrences[i];
+                let occ: ExprOccurrence = occurrences[index];
                 let binder_idx: u64 = occ.binder_sym as u64;
                 let eligible_path: bool8 = occ.is_name_path && occ.member_count == 1u32 && !occ.has_static_app && occ.binder_sym > 0u32 && binder_idx < symbols.length;
                 transition !eligible_path {
-                    true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
+                    true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, index + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
                     false -> {
                         let bsym: SymbolInfo = symbols[binder_idx];
                         let parent_idx: u64 = bsym.parent as u64;
                         let is_trait_val_param: bool8 = bsym.kind == SYM_KIND_TYPE_PARAMETER && parent_idx < symbols.length && symbols[parent_idx].is_trait
                             && (bsym.type_param_kind == TYPE_PARAM_CONST || bsym.type_param_kind == TYPE_PARAM_VALUE);
                         transition !is_trait_val_param {
-                            true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
+                            true ->
+                                scan(occurrences, symbols, rows, sorted_roots, out_reads, index + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
                             false -> {
                                 let hit: bool8 = cache_valid && cache_owner == occ.owner_sym && cache_decl == bsym.parent;
                                 let enc: EnclosingLookup = match hit {
@@ -839,7 +840,7 @@ public machine collect_default_reads(
                                                     rows,
                                                     sorted_roots,
                                                     out_reads,
-                                                    i + 1u64,
+                                                    index + 1u64,
                                                     count + 1u64,
                                                     true,
                                                     occ.owner_sym,
@@ -850,7 +851,8 @@ public machine collect_default_reads(
                                             false -> ReadCollectResult { status: DEFAULT_ARG_ERR_CAPACITY, count: count }
                                         }
                                     },
-                                    false -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, true, occ.owner_sym, bsym.parent, enc)
+                                    false ->
+                                        scan(occurrences, symbols, rows, sorted_roots, out_reads, index + 1u64, count, true, occ.owner_sym, bsym.parent, enc)
                                 }
                             }
                         }
@@ -923,17 +925,17 @@ public machine plan_member_bindings(
     machine find_binder_arg(
         trait_binders: @[TraitBinderEntry],
         target_binder: u32,
-        idx: u64
+        index: u64
     ) -> u64
         requires trait_binders.length <= 1048576u64
-        requires idx <= trait_binders.length
-        terminates by trait_binders.length - idx {
-        transition idx == trait_binders.length {
+        requires index <= trait_binders.length
+        terminates by trait_binders.length - index {
+        transition index == trait_binders.length {
             true -> trait_binders.length,
             false ->
-                match trait_binders[idx].binder_sym == target_binder {
-                    true -> idx,
-                    false -> find_binder_arg(trait_binders, target_binder, idx + 1u64)
+                match trait_binders[index].binder_sym == target_binder {
+                    true -> index,
+                    false -> find_binder_arg(trait_binders, target_binder, index + 1u64)
                 }
         }
     }
@@ -978,11 +980,11 @@ public machine plan_member_bindings(
             false -> {
                 transition action_count < out_actions.length {
                     true -> {
-                        let r: DefaultRead = reads[cursor];
+                        let range_value: DefaultRead = reads[cursor];
                         out_actions[action_count] = RewriteAction {
                             action_kind: action_kind,
-                            expr_id: r.expr_id,
-                            expr_gen: r.expr_gen,
+                            expr_id: range_value.expr_id,
+                            expr_gen: range_value.expr_gen,
                             from_sym: from_sym,
                             target_id: target_id
                         };
@@ -1031,19 +1033,19 @@ public machine plan_member_bindings(
                                     action_count: action_count
                                 },
                             true -> {
-                                let op: OperandResolution = arg_resolutions[aidx];
+                                let operation: OperandResolution = arg_resolutions[aidx];
                                 transition {
-                                    op.kind == OPERAND_UNSERVED || op.kind == OPERAND_NOOP ->
+                                    operation.kind == OPERAND_UNSERVED || operation.kind == OPERAND_NOOP ->
                                         walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, action_count),
-                                    op.kind == OPERAND_REJECTED -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count },
-                                    op.kind == OPERAND_CLOSED_VALUE -> {
+                                    operation.kind == OPERAND_REJECTED -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count },
+                                    operation.kind == OPERAND_CLOSED_VALUE -> {
                                         let step: BindPlanResult = emit_chunk(
                                             reads,
                                             chunk_end,
                                             cursor,
                                             BIND_ACTION_REPLACE_CLOSED,
                                             target_binder,
-                                            op.closed_value_id,
+                                            operation.closed_value_id,
                                             out_actions,
                                             action_count
                                         );
@@ -1052,14 +1054,14 @@ public machine plan_member_bindings(
                                             false -> step
                                         }
                                     },
-                                    op.kind == OPERAND_FORWARDED_DECL || op.kind == OPERAND_FORWARDED_CALLABLE -> {
+                                    operation.kind == OPERAND_FORWARDED_DECL || operation.kind == OPERAND_FORWARDED_CALLABLE -> {
                                         let step: BindPlanResult = emit_chunk(
                                             reads,
                                             chunk_end,
                                             cursor,
                                             BIND_ACTION_REBIND_SYMBOL,
                                             target_binder,
-                                            op.forwarded_sym,
+                                            operation.forwarded_sym,
                                             out_actions,
                                             action_count
                                         );

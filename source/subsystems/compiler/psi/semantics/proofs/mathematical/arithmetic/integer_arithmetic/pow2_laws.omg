@@ -45,12 +45,12 @@ machine prove_nat_pow2(
 
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, integer);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply1);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
@@ -94,9 +94,9 @@ machine prove_nat_pow2_nonneg(
 ) -> u32 {
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
     let pk: u32 = |ico|::term_apply1(arena, terms, prior.nat_pow2, bound_0);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, pk);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, pk);
     let statement: u32 = |ico|::term_pi(arena, terms, natural, apply2);
 
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -105,7 +105,7 @@ machine prove_nat_pow2_nonneg(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
     let one_n: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, constant_zero);
     let one: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, one);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, one);
     let refl: u32 = |ico|::term_refl(arena, terms, integer, one);
     let pair: u32 = |ico|::term_pair(arena, terms, one_n, refl);
     let z_case: u32 = |ico|::term_ascribe(arena, terms, apply2_2, pair);
@@ -114,16 +114,16 @@ machine prove_nat_pow2_nonneg(
     let pk_pk: u32 = |ico|::term_apply2(arena, terms, core.int_add, pk_2, pk_2);
     let dpk: u32 = |ico|::term_apply1(arena, terms, core.int_double, pk_2);
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_monotone_both);
-    let applied: u32 = |ico|::term_apply(arena, terms, constant_zero_2, z);
+    let applied: u32 = |ico|::term_apply(arena, terms, constant_zero_2, third_value);
     let applied_2: u32 = |ico|::term_apply(arena, terms, applied, pk_2);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, z);
+    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, third_value);
     let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, pk_2);
     let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
     let raw: u32 = |ico|::term_apply(arena, terms, applied_5, bound_0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, order.int_double_eq_add, pk_2);
     let equality: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, dpk, pk_pk, apply1);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_right);
-    let applied_6: u32 = |ico|::term_apply(arena, terms, constant_zero_3, z);
+    let applied_6: u32 = |ico|::term_apply(arena, terms, constant_zero_3, third_value);
     let applied_7: u32 = |ico|::term_apply(arena, terms, applied_6, pk_pk);
     let applied_8: u32 = |ico|::term_apply(arena, terms, applied_7, dpk);
     let applied_9: u32 = |ico|::term_apply(arena, terms, applied_8, equality);
@@ -155,7 +155,7 @@ machine prove_nat_pow2_le_double(
     let statement: u32 = |ico|::term_pi(arena, terms, natural, apply2);
 
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
     let pk_pk: u32 = |ico|::term_apply2(arena, terms, core.int_add, pk, pk);
     let dpk: u32 = |ico|::term_apply1(arena, terms, core.int_double, pk);
     let refl_pk: u32 = |ico|::term_apply1(arena, terms, order.int_le_refl, pk);
@@ -163,7 +163,7 @@ machine prove_nat_pow2_le_double(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_monotone_both);
     let applied: u32 = |ico|::term_apply(arena, terms, constant_zero, pk);
     let applied_2: u32 = |ico|::term_apply(arena, terms, applied, pk);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, z);
+    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, third_value);
     let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, pk);
     let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, refl_pk);
     let raw: u32 = |ico|::term_apply(arena, terms, applied_5, z_le_pk);
@@ -286,9 +286,9 @@ machine prove_int_pow2_zero(
     prior: @|ico|::IntegerPow2Laws
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
     let one: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let pz: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, z);
+    let pz: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, third_value);
     let statement: u32 = |ico|::term_id(arena, terms, integer, pz, one);
 
     let evidence: u32 = |ico|::term_refl(arena, terms, integer, one);
@@ -318,8 +318,8 @@ machine prove_int_pow2_add(
     let py: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_0);
     let rhs: u32 = |ico|::term_apply2(arena, terms, core.int_mul, pa, py);
     let concl: u32 = |ico|::term_id(arena, terms, integer, lhs, rhs);
-    let r: u32 = |ico|::term_arrow(arena, terms, memo, work, hy, concl);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, ha, r);
+    let range_value: u32 = |ico|::term_arrow(arena, terms, memo, work, hy, concl);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, ha, range_value);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
@@ -408,8 +408,8 @@ machine prove_int_pow2_succ(
     let zero_term: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
     let one: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
     let ha: u32 = |ico|::term_apply2(arena, terms, core.int_le, zero_term, bound_0);
-    let a1: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_0, one);
-    let lhs: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, a1);
+    let second_arg: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_0, one);
+    let lhs: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, second_arg);
     let pa: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_0);
     let rhs: u32 = |ico|::term_apply1(arena, terms, core.int_double, pa);
     let concl: u32 = |ico|::term_id(arena, terms, integer, lhs, rhs);
@@ -427,9 +427,9 @@ machine prove_int_pow2_succ(
     let one_a: u32 = |ico|::term_apply2(arena, terms, core.int_add, one, bound_1);
     let lhs_2: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, a1_2);
     let m1: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, one_a);
-    let p1: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, one);
+    let second_param: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, one);
     let pa_2: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_1);
-    let m2: u32 = |ico|::term_apply2(arena, terms, core.int_mul, p1, pa_2);
+    let m2: u32 = |ico|::term_apply2(arena, terms, core.int_mul, second_param, pa_2);
     let one_pa: u32 = |ico|::term_apply2(arena, terms, core.int_mul, one, pa_2);
     let m3: u32 = |ico|::term_apply1(arena, terms, core.int_double, one_pa);
     let rhs_2: u32 = |ico|::term_apply1(arena, terms, core.int_double, pa_2);
@@ -581,8 +581,8 @@ machine prove_int_pow2_mono(
     let pa: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_1);
     let py: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_0);
     let concl: u32 = |ico|::term_apply2(arena, terms, core.int_le, pa, py);
-    let r: u32 = |ico|::term_arrow(arena, terms, memo, work, hay, concl);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, ha, r);
+    let range_value: u32 = |ico|::term_arrow(arena, terms, memo, work, hay, concl);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, ha, range_value);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
@@ -591,22 +591,22 @@ machine prove_int_pow2_mono(
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let ka: u32 = |ico|::term_fst(arena, terms, bound_1);
     let ea: u32 = |ico|::term_snd(arena, terms, bound_1);
-    let d: u32 = |ico|::term_fst(arena, terms, bound_0);
+    let depth: u32 = |ico|::term_fst(arena, terms, bound_0);
     let ed: u32 = |ico|::term_snd(arena, terms, bound_0);
     let nka: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, ka);
-    let nd: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, d);
+    let nd: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, depth);
     let z_nka: u32 = |ico|::term_apply2(arena, terms, core.int_add, zero_term, nka);
     let apply1: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, nka);
     let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, z_nka, nka, apply1);
     let nka_eq_a: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, nka, z_nka, bound_3, sym, ea);
-    let d_ka: u32 = |ico|::term_apply2(arena, terms, core.nat_add, d, ka);
+    let d_ka: u32 = |ico|::term_apply2(arena, terms, core.nat_add, depth, ka);
     let ndka: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, d_ka);
     let nd_nka: u32 = |ico|::term_apply2(arena, terms, core.int_add, nd, nka);
     let nka_nd: u32 = |ico|::term_apply2(arena, terms, core.int_add, nka, nd);
     let a_nd: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_3, nd);
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_0, nka);
     let add_nd: u32 = |ico|::term_lambda(arena, terms, integer, apply2);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, order.int_add_nonneg_add, d, ka);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, order.int_add_nonneg_add, depth, ka);
     let sym_2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, nd_nka, ndka, apply2_2);
     let apply2_3: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, nd, nka);
     let cong: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_nd, nka, bound_3, nka_eq_a);
@@ -618,7 +618,7 @@ machine prove_int_pow2_mono(
     let pa_2: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_3);
     let pdka: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, ndka);
     let py_2: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, bound_2);
-    let base_term: u32 = |ico|::term_apply2(arena, terms, prior.nat_pow2_mono, d, ka);
+    let base_term: u32 = |ico|::term_apply2(arena, terms, prior.nat_pow2_mono, depth, ka);
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_left);
     let cong_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, pow_fn, nka, bound_3, nka_eq_a);
     let applied: u32 = |ico|::term_apply(arena, terms, constant_zero, pka);
@@ -663,8 +663,8 @@ machine prove_int_pow2_double_step(
     let da: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_2);
     let p2da: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, da);
     let concl: u32 = |ico|::term_id(arena, terms, integer, p2da, bound_0);
-    let r1: u32 = |ico|::term_arrow(arena, terms, memo, work, emul, concl);
-    let r2: u32 = |ico|::term_arrow(arena, terms, memo, work, ih, r1);
+    let second_value: u32 = |ico|::term_arrow(arena, terms, memo, work, emul, concl);
+    let r2: u32 = |ico|::term_arrow(arena, terms, memo, work, ih, second_value);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, ha, r2);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);
@@ -728,8 +728,8 @@ machine prove_int_pow2_odd_step(
     let p2oa: u32 = |ico|::term_apply1(arena, terms, prior.int_pow2, oa);
     let dsq: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
     let concl: u32 = |ico|::term_id(arena, terms, integer, p2oa, dsq);
-    let r1: u32 = |ico|::term_arrow(arena, terms, memo, work, emul, concl);
-    let r2: u32 = |ico|::term_arrow(arena, terms, memo, work, ih, r1);
+    let second_value: u32 = |ico|::term_arrow(arena, terms, memo, work, emul, concl);
+    let r2: u32 = |ico|::term_arrow(arena, terms, memo, work, ih, second_value);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, ha, r2);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);

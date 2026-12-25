@@ -76,27 +76,27 @@ public machine is_valid_scalar_storage_codec_word(
 
 // SplitMix64-style domain mixing step for fixed-size contract commitments.
 machine mix_u64(
-    acc: u64,
+    accumulator: u64,
     value: u64
 ) -> u64 {
-    let x: u64 = (acc ^ value) *% 0x9E3779B97F4A7C15u64;
-    let y: u64 = (x ^ (x >> 30u64)) *% 0xBF58476D1CE4E5B9u64;
-    let z: u64 = (y ^ (y >> 27u64)) *% 0x94D049BB133111EBu64;
-    z ^ (z >> 31u64)
+    let first_value: u64 = (accumulator ^ value) *% 0x9E3779B97F4A7C15u64;
+    let second_value: u64 = (first_value ^ (first_value >> 30u64)) *% 0xBF58476D1CE4E5B9u64;
+    let third_value: u64 = (second_value ^ (second_value >> 27u64)) *% 0x94D049BB133111EBu64;
+    third_value ^ (third_value >> 31u64)
 }
 
 machine check_entry_param_codecs_slice(
     params: @[EntryParamContract],
     param_start: u64,
     param_count: u64,
-    i: u64
+    index: u64
 ) -> bool8
     requires param_start <= params.length && param_count <= params.length - param_start
-    requires i <= param_count
-    terminates by param_count - i {
-    transition i < param_count {
+    requires index <= param_count
+    terminates by param_count - index {
+    transition index < param_count {
         true -> {
-            let param: EntryParamContract = params[param_start + i];
+            let param: EntryParamContract = params[param_start + index];
             let valid: bool8 = match param.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
                 true -> !param.has_codec || is_valid_scalar_storage_codec_word(param.codec_word),
                 false ->
@@ -107,7 +107,7 @@ machine check_entry_param_codecs_slice(
             };
             transition valid {
                 false -> false,
-                true -> check_entry_param_codecs_slice(params, param_start, param_count, i + 1u64)
+                true -> check_entry_param_codecs_slice(params, param_start, param_count, index + 1u64)
             }
         },
         false -> true
@@ -187,20 +187,20 @@ public machine contracts_record_inlined_callee_slice(
     count: @mutable u64,
     record: InlinedCalleeRecord
 ) -> bool8 {
-    let cur: u64 = $count;
-    match cur <= inlined_callees.length {
+    let current: u64 = $count;
+    match current <= inlined_callees.length {
         false -> false,
         true -> {
-            let position: u64 = inlined_callee_lower_bound(@inlined_callees[..], 0u64, cur, cur, record);
-            match position < cur && inlined_record_eq(inlined_callees[position], record) {
+            let position: u64 = inlined_callee_lower_bound(@inlined_callees[..], 0u64, current, current, record);
+            match position < current && inlined_record_eq(inlined_callees[position], record) {
                 true -> true,
                 false ->
-                    match cur < inlined_callees.length {
+                    match current < inlined_callees.length {
                         false -> false,
                         true -> {
-                            shift_inlined_callees_right(inlined_callees, cur, position);
+                            shift_inlined_callees_right(inlined_callees, current, position);
                             inlined_callees[position] = record;
-                            $count = cur + 1u64;
+                            $count = current + 1u64;
                             true
                         }
                     }
@@ -257,17 +257,17 @@ public data FunctionAbiContractRowCsr [copy] {
 
 machine check_strictly_ordered_abis_csr(
     abis: @[FunctionAbiContractRowCsr],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= abis.length
-    terminates by abis.length - i {
-    transition abis.length >= 2u64 && i < abis.length - 1u64 {
+    requires index <= abis.length
+    terminates by abis.length - index {
+    transition abis.length >= 2u64 && index < abis.length - 1u64 {
         true -> {
-            let cur: u64 = abis[i].machine_id;
-            let next: u64 = abis[i + 1u64].machine_id;
-            transition cur >= next {
+            let current: u64 = abis[index].machine_id;
+            let next: u64 = abis[index + 1u64].machine_id;
+            transition current >= next {
                 true -> false,
-                false -> check_strictly_ordered_abis_csr(abis, i + 1u64)
+                false -> check_strictly_ordered_abis_csr(abis, index + 1u64)
             }
         },
         false -> true
@@ -277,16 +277,16 @@ machine check_strictly_ordered_abis_csr(
 machine check_publication_roster_csr(
     abis: @[FunctionAbiContractRowCsr],
     publication_machines: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
     requires publication_machines.length == abis.length
-    requires i <= abis.length
-    terminates by abis.length - i {
-    transition i < abis.length {
+    requires index <= abis.length
+    terminates by abis.length - index {
+    transition index < abis.length {
         true ->
-            match publication_machines[i] != abis[i].machine_id {
+            match publication_machines[index] != abis[index].machine_id {
                 true -> false,
-                false -> check_publication_roster_csr(abis, publication_machines, i + 1u64)
+                false -> check_publication_roster_csr(abis, publication_machines, index + 1u64)
             },
         false -> true
     }
@@ -295,15 +295,15 @@ machine check_publication_roster_csr(
 machine validate_abi_rows_and_hash_csr(
     abis: @[FunctionAbiContractRowCsr],
     params: @[EntryParamContract],
-    i: u64,
+    index: u64,
     digest: u64
 ) -> AbiValidationResult
-    requires i <= abis.length
-    terminates by abis.length - i {
-    transition i < abis.length {
+    requires index <= abis.length
+    terminates by abis.length - index {
+    transition index < abis.length {
         false -> AbiValidationResult { status: CONTRACT_OK, digest: digest },
         true -> {
-            let row: FunctionAbiContractRowCsr = abis[i];
+            let row: FunctionAbiContractRowCsr = abis[index];
             match row.codec_count == row.param_count && row.param_start <= params.length && row.param_count <= params.length - row.param_start {
                 false -> AbiValidationResult {
                         status: CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH,
@@ -318,7 +318,7 @@ machine validate_abi_rows_and_hash_csr(
                                 false -> {
                                     let d1: u64 = mix_u64(digest, row.machine_id);
                                     let d2: u64 = mix_u64(d1, row.row_digest);
-                                    validate_abi_rows_and_hash_csr(abis, params, i + 1u64, d2)
+                                    validate_abi_rows_and_hash_csr(abis, params, index + 1u64, d2)
                                 }
                             }
                     }
@@ -343,11 +343,11 @@ machine bsearch_abi_csr_range(
                 false -> abis.length,
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let m: u64 = abis[mid].machine_id;
-                    match m == target_machine {
+                    let mask: u64 = abis[mid].machine_id;
+                    match mask == target_machine {
                         true -> mid,
                         false ->
-                            match m < target_machine {
+                            match mask < target_machine {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
@@ -367,17 +367,17 @@ machine bsearch_abi_csr_range(
 }
 
 machine copy_abi_rows_csr(
-    src: @[FunctionAbiContractRowCsr],
-    dst: @mutable [FunctionAbiContractRowCsr],
-    i: u64,
+    source: @[FunctionAbiContractRowCsr],
+    destination: @mutable [FunctionAbiContractRowCsr],
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= src.length && count <= dst.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_abi_rows_csr(src, dst, i + 1u64, count)
+            destination[index] = source[index];
+            copy_abi_rows_csr(source, destination, index + 1u64, count)
         },
         false -> {}
     }

@@ -217,32 +217,32 @@ machine zero_slot_id(
 }
 
 machine slot_ids_equal(
-    a: SelectedLocalSlotId,
-    b: SelectedLocalSlotId
+    left: SelectedLocalSlotId,
+    right: SelectedLocalSlotId
 ) -> bool8 {
-    let same_kind: bool8 = match a.kind {
+    let same_kind: bool8 = match left.kind {
         LocalSlotKind::StructuralLocal ->
-            match b.kind {
+            match right.kind {
                 LocalSlotKind::StructuralLocal -> true,
                 _ -> false
             },
         LocalSlotKind::Boundary ->
-            match b.kind {
+            match right.kind {
                 LocalSlotKind::Boundary -> true,
                 _ -> false
             },
         LocalSlotKind::StructuralCallArgument ->
-            match b.kind {
+            match right.kind {
                 LocalSlotKind::StructuralCallArgument -> true,
                 _ -> false
             },
         LocalSlotKind::InvocationArgument ->
-            match b.kind {
+            match right.kind {
                 LocalSlotKind::InvocationArgument -> true,
                 _ -> false
             }
     };
-    same_kind && a.site_id == b.site_id && a.place_or_arg == b.place_or_arg
+    same_kind && left.site_id == right.site_id && left.place_or_arg == right.place_or_arg
 }
 
 machine alloc_vreg(
@@ -265,12 +265,12 @@ machine push_slot(
     byte_size: u32,
     alignment: u16
 ) -> u8 {
-    let idx: u64 = st.slot_len;
-    transition idx >= slots.length {
+    let index: u64 = st.slot_len;
+    transition index >= slots.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            slots[idx] = SelectedLocalSlot { id: id, byte_size: byte_size, alignment: alignment };
-            st.slot_len = idx + 1u64;
+            slots[index] = SelectedLocalSlot { id: id, byte_size: byte_size, alignment: alignment };
+            st.slot_len = index + 1u64;
             ST_OK
         }
     }
@@ -281,12 +281,12 @@ machine push_inst(
     insts: @mutable [StorageEmittedInst],
     inst: StorageEmittedInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             ST_OK
         }
     }
@@ -302,11 +302,11 @@ machine push_fp(
     byte_count: u32,
     has_runtime_indices: bool8
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    transition idx >= fps.length {
+    let index: u64 = st.fp_len;
+    transition index >= fps.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            fps[idx] = StorageFootprint {
+            fps[index] = StorageFootprint {
                 role: role,
                 place: place,
                 slot: slot,
@@ -314,7 +314,7 @@ machine push_fp(
                 byte_count: byte_count,
                 has_runtime_indices: has_runtime_indices
             };
-            st.fp_len = idx + 1u64;
+            st.fp_len = index + 1u64;
             ST_OK
         }
     }
@@ -326,12 +326,12 @@ machine push_ptr(
     place: u64,
     vreg: u32
 ) -> u8 {
-    let idx: u64 = st.ptr_len;
-    transition idx >= ptrs.length {
+    let index: u64 = st.ptr_len;
+    transition index >= ptrs.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            ptrs[idx] = StoragePointerEntry { place: place, vreg: vreg };
-            st.ptr_len = idx + 1u64;
+            ptrs[index] = StoragePointerEntry { place: place, vreg: vreg };
+            st.ptr_len = index + 1u64;
             ST_OK
         }
     }
@@ -343,12 +343,12 @@ machine push_pending(
     operation: u64,
     work_count: u32
 ) -> u8 {
-    let idx: u64 = st.pending_len;
-    transition idx >= pending.length {
+    let index: u64 = st.pending_len;
+    transition index >= pending.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            pending[idx] = PendingProvenanceEntry { operation: operation, work_count: work_count };
-            st.pending_len = idx + 1u64;
+            pending[index] = PendingProvenanceEntry { operation: operation, work_count: work_count };
+            st.pending_len = index + 1u64;
             ST_OK
         }
     }
@@ -358,17 +358,17 @@ machine find_slot_loop(
     slots: @[SelectedLocalSlot],
     count: u64,
     target: SelectedLocalSlotId,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= slots.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> false,
         false -> {
-            transition slot_ids_equal(slots[idx].id, target) {
+            transition slot_ids_equal(slots[index].id, target) {
                 true -> true,
-                false -> find_slot_loop(slots, count, target, idx + 1u64)
+                false -> find_slot_loop(slots, count, target, index + 1u64)
             }
         }
     }
@@ -381,19 +381,19 @@ data PtrLookup [copy] {
 
 machine find_ptr_rev_loop(
     ptrs: @[StoragePointerEntry],
-    rem: u64,
+    remaining: u64,
     place: u64
 ) -> PtrLookup
-    requires rem <= ptrs.length
-    terminates by rem {
-    transition rem == 0u64 {
+    requires remaining <= ptrs.length
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> PtrLookup { found: false, vreg: 0u32 },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let entry: StoragePointerEntry = ptrs[idx];
+            let index: u64 = remaining - 1u64;
+            let entry: StoragePointerEntry = ptrs[index];
             transition entry.place == place {
                 true -> PtrLookup { found: true, vreg: entry.vreg },
-                false -> find_ptr_rev_loop(ptrs, idx, place)
+                false -> find_ptr_rev_loop(ptrs, index, place)
             }
         }
     }
@@ -516,7 +516,7 @@ public machine emit_local_address(
     transition !origin.found || k_fa == 0u32 {
         true -> VregEmitResult { status: ST_ERR_INVALID, vreg: 0u32 },
         false -> {
-            let reg: u32 = alloc_vreg(st);
+            let register: u32 = alloc_vreg(st);
             let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::AddressLocal, origin.place, slot, byte_offset, byte_count, false);
             transition s_fp != ST_OK {
                 true -> VregEmitResult { status: s_fp, vreg: 0u32 },
@@ -531,13 +531,13 @@ public machine emit_local_address(
                             imm_u64: 0u64,
                             byte_offset: byte_offset,
                             byte_width: 0u8,
-                            op0: reg,
+                            op0: register,
                             op1: 0u32,
                             op2: 0u32,
                             settles_work: settles_work
                         }
                     );
-                    VregEmitResult { status: s_i, vreg: reg }
+                    VregEmitResult { status: s_i, vreg: register }
                 }
             }
         }
@@ -584,7 +584,7 @@ public machine emit_boundary_scratch(
                             transition s_sl != ST_OK {
                                 true -> BoundaryScratchResult { status: s_sl, slot: slot, pointer_vreg: 0u32 },
                                 false -> {
-                                    let ptr: u32 = alloc_vreg(st);
+                                    let pointer: u32 = alloc_vreg(st);
                                     let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::AddressLocal, anchor_place, slot, 0u32, byte_size, false);
                                     transition s_fp != ST_OK {
                                         true -> BoundaryScratchResult { status: s_fp, slot: slot, pointer_vreg: 0u32 },
@@ -599,13 +599,13 @@ public machine emit_boundary_scratch(
                                                     imm_u64: 0u64,
                                                     byte_offset: 0u32,
                                                     byte_width: 0u8,
-                                                    op0: ptr,
+                                                    op0: pointer,
                                                     op1: 0u32,
                                                     op2: 0u32,
                                                     settles_work: false
                                                 }
                                             );
-                                            BoundaryScratchResult { status: s_i, slot: slot, pointer_vreg: ptr }
+                                            BoundaryScratchResult { status: s_i, slot: slot, pointer_vreg: pointer }
                                         }
                                     }
                                 }
@@ -923,8 +923,8 @@ machine emit_inline_zero_chunks_loop(
     transition offset == total {
         true -> ST_OK,
         false -> {
-            let rem: u32 = total - offset;
-            transition use_simd && rem >= 16u32 {
+            let remaining: u32 = total - offset;
+            transition use_simd && remaining >= 16u32 {
                 true -> {
                     let s16: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 16u8);
                     transition s16 != ST_OK {
@@ -933,7 +933,7 @@ machine emit_inline_zero_chunks_loop(
                     }
                 },
                 false -> {
-                    transition rem >= 8u32 {
+                    transition remaining >= 8u32 {
                         true -> {
                             let s8: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 8u8);
                             transition s8 != ST_OK {
@@ -942,7 +942,7 @@ machine emit_inline_zero_chunks_loop(
                             }
                         },
                         false -> {
-                            transition rem >= 4u32 {
+                            transition remaining >= 4u32 {
                                 true -> {
                                     let s4: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 4u8);
                                     transition s4 != ST_OK {
@@ -952,7 +952,7 @@ machine emit_inline_zero_chunks_loop(
                                     }
                                 },
                                 false -> {
-                                    transition rem >= 2u32 {
+                                    transition remaining >= 2u32 {
                                         true -> {
                                             let s2: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 2u8);
                                             transition s2 != ST_OK {
@@ -1403,22 +1403,22 @@ machine emit_division_fields_loop(
     operation: u64,
     field_offsets: @[u32],
     count: u64,
-    idx: u64,
+    index: u64,
     parent_ptr: u32,
     parent_len: u32
 ) -> u8
     requires count <= field_offsets.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> ST_OK,
         false -> {
-            let off: u32 = field_offsets[idx];
-            transition off > 4294967287u32 {
+            let offset: u32 = field_offsets[index];
+            transition offset > 4294967287u32 {
                 true -> ST_ERR_INVALID,
                 false -> {
                     mutable empty_args: [u64; 1] = [0u64];
-                    let s0: u8 = emit_local_store(st, insts, fps, slot, InvocationSiteKind::Operation, operation, @empty_args[..], off, parent_ptr);
+                    let s0: u8 = emit_local_store(st, insts, fps, slot, InvocationSiteKind::Operation, operation, @empty_args[..], offset, parent_ptr);
                     transition s0 != ST_OK {
                         true -> s0,
                         false -> {
@@ -1430,12 +1430,12 @@ machine emit_division_fields_loop(
                                 InvocationSiteKind::Operation,
                                 operation,
                                 @empty_args[..],
-                                off + 8u32,
+                                offset + 8u32,
                                 parent_len
                             );
                             transition s1 != ST_OK {
                                 true -> s1,
-                                false -> emit_division_fields_loop(st, insts, fps, slot, operation, field_offsets, count, idx + 1u64, parent_ptr, parent_len)
+                                false -> emit_division_fields_loop(st, insts, fps, slot, operation, field_offsets, count, index + 1u64, parent_ptr, parent_len)
                             }
                         }
                     }

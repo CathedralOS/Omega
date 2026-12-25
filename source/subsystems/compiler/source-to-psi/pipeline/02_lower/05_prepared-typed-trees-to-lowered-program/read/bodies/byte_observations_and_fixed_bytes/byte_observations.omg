@@ -93,17 +93,17 @@ public data DeclLookup [copy] {
 machine find_decl_loop(
     decls: @[ByteObservationDecl],
     target_symbol: u64,
-    idx: u64
+    entry_index: u64
 ) -> DeclLookup
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    requires entry_index <= decls.length
+    terminates by decls.length - entry_index {
+    match entry_index < decls.length {
         false -> DeclLookup { found: false, index: 0u64 },
         true -> {
-            let row: ByteObservationDecl = decls[idx];
+            let row: ByteObservationDecl = decls[entry_index];
             match row.target_symbol == target_symbol {
-                true -> DeclLookup { found: true, index: idx },
-                false -> find_decl_loop(decls, target_symbol, idx + 1u64)
+                true -> DeclLookup { found: true, index: entry_index },
+                false -> find_decl_loop(decls, target_symbol, entry_index + 1u64)
             }
         }
     }

@@ -77,10 +77,10 @@ public machine opt_selections_is_empty(
 }
 
 public machine opt_selections_eq(
-    a: OptimizationSelections,
-    b: OptimizationSelections
+    left: OptimizationSelections,
+    right: OptimizationSelections
 ) -> bool8 {
-    a.mask == b.mask
+    left.mask == right.mask
 }
 
 public machine opt_selections_contains(
@@ -118,14 +118,14 @@ public machine opt_selections_count(
     machine count_loop(
         mask: u128,
         step_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires step_index <= 77u64 && acc <= step_index
+        requires step_index <= 77u64 && accumulator <= step_index
         ensures result <= 77u64
         terminates by 77u64 - step_index {
         transition mask != 0u128 && step_index < 77u64 {
-            true -> count_loop(mask & (mask - 1u128), step_index + 1u64, acc + 1u64),
-            false -> acc
+            true -> count_loop(mask & (mask - 1u128), step_index + 1u64, accumulator + 1u64),
+            false -> accumulator
         }
     }
 }
@@ -208,10 +208,10 @@ public machine opt_selections_to_tags(
         mask: u128,
         tag: u8,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> u64
         requires tag >= 1u8 && tag <= 78u8
-        requires pos <= (tag - 1u8) as u64
+        requires position <= (tag - 1u8) as u64
         requires out.length >= 77u64
         ensures result <= 77u64
         terminates by 78u8 - tag {
@@ -219,12 +219,12 @@ public machine opt_selections_to_tags(
             true ->
                 match (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> {
-                        out[pos] = tag;
-                        emit(mask, tag + 1u8, out, pos + 1u64)
+                        out[position] = tag;
+                        emit(mask, tag + 1u8, out, position + 1u64)
                     },
-                    false -> emit(mask, tag + 1u8, out, pos)
+                    false -> emit(mask, tag + 1u8, out, position)
                 },
-            false -> pos
+            false -> position
         }
     }
 }

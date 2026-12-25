@@ -59,17 +59,17 @@ machine describe(
 machine scalar(
     value: u8
 ) -> Scalar {
-    let t: |emit|::ScalarValTypeMapping = |emit|::classify_scalar_type_for_wasm32(value);
-    let width: u16 = t.bit_width;
+    let type_entry: |emit|::ScalarValTypeMapping = |emit|::classify_scalar_type_for_wasm32(value);
+    let width: u16 = type_entry.bit_width;
     transition {
-        !t.ok || t.is_unit -> Scalar { .. },
-        t.scalar_kind == |layout|::SCALAR_KIND_BOOL -> Scalar {
+        !type_entry.ok || type_entry.is_unit -> Scalar { .. },
+        type_entry.scalar_kind == |layout|::SCALAR_KIND_BOOL -> Scalar {
                 primitive: |model|::COMP_PRIM_BOOL,
                 kind: |wit|::WIT_KIND_BOOL
             },
         width != 8 && width != 16 && width != 32 && width != 64 -> Scalar { .. },
         _ -> {
-            let kind: u8 = |wit|::scalar_to_wit_kind(t.scalar_kind, width as u32, t.is_signed, false);
+            let kind: u8 = |wit|::scalar_to_wit_kind(type_entry.scalar_kind, width as u32, type_entry.is_signed, false);
             let primitive: u8 = match kind {
                 |wit|::WIT_KIND_S8 -> |model|::COMP_PRIM_S8,
                 |wit|::WIT_KIND_U8 -> |model|::COMP_PRIM_U8,
@@ -89,28 +89,28 @@ machine scalar(
 machine describe_params(
     params: @[u8],
     signature: @mutable Signature,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= params.length
-    terminates by params.length - i {
+    requires index <= params.length
+    terminates by params.length - index {
     transition {
-        i == params.length -> true,
-        i >= signature.params.length || i >= 100 -> false,
+        index == params.length -> true,
+        index >= signature.params.length || index >= 100 -> false,
         _ -> {
-            let ty: Scalar = scalar(params[i]);
-            let last: u8 = (48 + i % 10) as u8;
+            let ty: Scalar = scalar(params[index]);
+            let last: u8 = (48 + index % 10) as u8;
             // Canonical ABI flat signatures have at most sixteen parameters.
-            signature.params[i] = match i < 10 {
+            signature.params[index] = match index < 10 {
                 true -> Parameter { name: [0x70, last, 0], length: 2, scalar: ty },
                 false -> Parameter {
-                        name: [0x70, (48 + i / 10) as u8, last],
+                        name: [0x70, (48 + index / 10) as u8, last],
                         length: 3,
                         scalar: ty
                     }
             };
             transition ty.primitive == 0 {
                 true -> false,
-                false -> describe_params(params, signature, i + 1)
+                false -> describe_params(params, signature, index + 1)
             }
         }
     }
@@ -171,28 +171,28 @@ machine write_type(
 
 machine write_params(
     signature: @Signature,
-    i: u64,
+    index: u64,
     out: @mutable [u8],
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
-    requires i <= signature.params.length
-    terminates by signature.params.length - i {
+    requires index <= signature.params.length
+    terminates by signature.params.length - index {
     transition {
-        cursor.status != |leb|::CODEC_OK || i == signature.count -> cursor,
-        i >= signature.params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+        cursor.status != |leb|::CODEC_OK || index == signature.count -> cursor,
+        index >= signature.params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
         _ -> {
-            let p: Parameter = signature.params[i];
-            transition p.length <= p.name.length {
+            let parameter: Parameter = signature.params[index];
+            transition parameter.length <= parameter.name.length {
                 false -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
                 true -> {
-                    let sep: |leb|::EncodeResult = match i == 0 {
+                    let sep: |leb|::EncodeResult = match index == 0 {
                         true -> cursor,
                         false -> append(out, cursor, ", ")
                     };
-                    let named: |leb|::EncodeResult = append(out, sep, @p.name[..p.length]);
+                    let named: |leb|::EncodeResult = append(out, sep, @parameter.name[..parameter.length]);
                     let colon: |leb|::EncodeResult = append(out, named, ": ");
-                    let end: |leb|::EncodeResult = write_type(out, colon, p.scalar);
-                    write_params(signature, i + 1, out, end)
+                    let end: |leb|::EncodeResult = write_type(out, colon, parameter.scalar);
+                    write_params(signature, index + 1, out, end)
                 }
             }
         }

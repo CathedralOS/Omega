@@ -28,19 +28,19 @@ public machine ehk_is_valid(
 }
 
 public machine ehk_lt(
-    a: ExprHandleKey,
-    b: ExprHandleKey
+    left: ExprHandleKey,
+    right: ExprHandleKey
 ) -> bool8
     reaches none {
-    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
 public machine ehk_eq(
-    a: ExprHandleKey,
-    b: ExprHandleKey
+    left: ExprHandleKey,
+    right: ExprHandleKey
 ) -> bool8
     reaches none {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 public machine seh_reset(
@@ -57,11 +57,11 @@ public machine seh_push_raw(
     reaches none {
     transition ehk_is_valid(key) {
         true -> {
-            let len: u64 = set.len;
-            transition len < SEH_MAX_KEYS {
+            let length: u64 = set.len;
+            transition length < SEH_MAX_KEYS {
                 true -> {
-                    set.keys[len] = key;
-                    set.len = len + 1u64;
+                    set.keys[length] = key;
+                    set.len = length + 1u64;
                     true
                 },
                 _ -> false
@@ -73,17 +73,17 @@ public machine seh_push_raw(
 
 machine seh_is_strictly_sorted(
     set: @SortedExpressionHandles,
-    i: u64,
-    len: u64
+    index: u64,
+    length: u64
 ) -> bool8
-    requires len <= SEH_MAX_KEYS && i <= len
+    requires length <= SEH_MAX_KEYS && index <= length
     reaches none
-    terminates by len - i {
-    transition i + 1u64 < len {
+    terminates by length - index {
+    transition index + 1u64 < length {
         true -> {
-            let ordered: bool8 = ehk_lt(set.keys[i], set.keys[i + 1u64]);
+            let ordered: bool8 = ehk_lt(set.keys[index], set.keys[index + 1u64]);
             transition ordered {
-                true -> seh_is_strictly_sorted(set, i + 1u64, len),
+                true -> seh_is_strictly_sorted(set, index + 1u64, length),
                 _ -> false
             }
         },
@@ -116,9 +116,9 @@ machine seh_sift_down(
             };
             transition heap_len - largest_child < heap_len - root_index && ehk_lt(set.keys[root_index], set.keys[largest_child]) {
                 true -> {
-                    let tmp: ExprHandleKey = set.keys[root_index];
+                    let temporary: ExprHandleKey = set.keys[root_index];
                     set.keys[root_index] = set.keys[largest_child];
-                    set.keys[largest_child] = tmp;
+                    set.keys[largest_child] = temporary;
                     seh_sift_down(set, heap_len, largest_child)
                 },
                 false -> {}
@@ -130,17 +130,17 @@ machine seh_sift_down(
 
 machine seh_build_heap(
     set: @mutable SortedExpressionHandles,
-    len: u64,
+    length: u64,
     remaining: u64
 )
-    requires len <= SEH_MAX_KEYS && remaining <= len
+    requires length <= SEH_MAX_KEYS && remaining <= length
     reaches none
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            seh_sift_down(set, len, node_index);
-            seh_build_heap(set, len, node_index)
+            seh_sift_down(set, length, node_index);
+            seh_build_heap(set, length, node_index)
         },
         false -> {}
     }
@@ -168,15 +168,15 @@ machine seh_extract_heap(
 
 machine seh_heapsort(
     set: @mutable SortedExpressionHandles,
-    len: u64
+    length: u64
 )
-    requires len <= SEH_MAX_KEYS
+    requires length <= SEH_MAX_KEYS
     reaches none {
-    transition len <= 1u64 {
+    transition length <= 1u64 {
         true -> {},
         _ -> {
-            seh_build_heap(set, len, len / 2u64);
-            seh_extract_heap(set, len)
+            seh_build_heap(set, length, length / 2u64);
+            seh_extract_heap(set, length)
         }
     }
 }
@@ -185,21 +185,21 @@ machine seh_dedup_sorted(
     set: @mutable SortedExpressionHandles,
     read_idx: u64,
     write_idx: u64,
-    len: u64
+    length: u64
 ) -> u64
-    requires len <= SEH_MAX_KEYS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
-    ensures result <= len
+    requires length <= SEH_MAX_KEYS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= length
+    ensures result <= length
     reaches none
-    terminates by len - read_idx {
-    transition read_idx < len {
+    terminates by length - read_idx {
+    transition read_idx < length {
         true -> {
-            let cur: ExprHandleKey = set.keys[read_idx];
+            let current: ExprHandleKey = set.keys[read_idx];
             let prev: ExprHandleKey = set.keys[write_idx - 1u64];
-            transition ehk_eq(prev, cur) {
-                true -> seh_dedup_sorted(set, read_idx + 1u64, write_idx, len),
+            transition ehk_eq(prev, current) {
+                true -> seh_dedup_sorted(set, read_idx + 1u64, write_idx, length),
                 _ -> {
-                    set.keys[write_idx] = cur;
-                    seh_dedup_sorted(set, read_idx + 1u64, write_idx + 1u64, len)
+                    set.keys[write_idx] = current;
+                    seh_dedup_sorted(set, read_idx + 1u64, write_idx + 1u64, length)
                 }
             }
         },
@@ -213,14 +213,14 @@ public machine seh_finalize(
     set: @mutable SortedExpressionHandles
 )
     reaches none {
-    let len: u64 = set.len;
-    transition len > 1u64 && len <= SEH_MAX_KEYS {
+    let length: u64 = set.len;
+    transition length > 1u64 && length <= SEH_MAX_KEYS {
         true -> {
-            transition seh_is_strictly_sorted(set, 0u64, len) {
+            transition seh_is_strictly_sorted(set, 0u64, length) {
                 true -> {},
                 _ -> {
-                    seh_heapsort(set, len);
-                    let unique_len: u64 = seh_dedup_sorted(set, 1u64, 1u64, len);
+                    seh_heapsort(set, length);
+                    let unique_len: u64 = seh_dedup_sorted(set, 1u64, 1u64, length);
                     set.len = unique_len;
                 }
             }
@@ -247,11 +247,11 @@ machine seh_bsearch(
                 false -> false,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let cur: ExprHandleKey = set.keys[mid_index];
-                    transition ehk_eq(cur, key) {
+                    let current: ExprHandleKey = set.keys[mid_index];
+                    transition ehk_eq(current, key) {
                         true -> true,
                         _ -> {
-                            transition ehk_lt(cur, key) {
+                            transition ehk_lt(current, key) {
                                 true -> seh_bsearch(set, limit, mid_index + 1u64, (remaining_span - half_span) - 1u64, key),
                                 _ -> seh_bsearch(set, limit, low_index, half_span, key)
                             }
@@ -268,9 +268,9 @@ public machine seh_contains(
     key: ExprHandleKey
 ) -> bool8
     reaches none {
-    let len: u64 = set.len;
-    transition len > 0u64 && len <= SEH_MAX_KEYS && ehk_is_valid(key) {
-        true -> seh_bsearch(set, len, 0u64, len, key),
+    let length: u64 = set.len;
+    transition length > 0u64 && length <= SEH_MAX_KEYS && ehk_is_valid(key) {
+        true -> seh_bsearch(set, length, 0u64, length, key),
         _ -> false
     }
 }

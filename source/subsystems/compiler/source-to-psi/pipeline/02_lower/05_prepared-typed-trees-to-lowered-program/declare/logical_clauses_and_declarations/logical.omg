@@ -137,38 +137,38 @@ public data LogicalTypeNode [copy] {
 machine count_non_exact_loop(
     policies: @[u64],
     count: u64,
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> u64
-    requires pos <= policies.length
-    terminates by policies.length - pos {
-    match (pos < count) && (pos < policies.length) && (acc < 1000u64) {
-        false -> acc,
+    requires position <= policies.length
+    terminates by policies.length - position {
+    match (position < count) && (position < policies.length) && (accumulator < 1000u64) {
+        false -> accumulator,
         true -> {
-            let p: u64 = policies[pos];
-            let add: u64 = match (p == policy_wrapping()) || (p == policy_saturating()) || (p == policy_trapping()) {
+            let pointer: u64 = policies[position];
+            let add: u64 = match (pointer == policy_wrapping()) || (pointer == policy_saturating()) || (pointer == policy_trapping()) {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_non_exact_loop(policies, count, pos + 1u64, acc + add)
+            count_non_exact_loop(policies, count, position + 1u64, accumulator + add)
         }
     }
 }
 
 machine expanding_contains(
     expanding: @[u64],
-    len: u64,
+    byte_length: u64,
     sym: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= expanding.length
-    terminates by expanding.length - pos {
-    match (pos < len) && (pos < expanding.length) {
+    requires position <= expanding.length
+    terminates by expanding.length - position {
+    match (position < byte_length) && (position < expanding.length) {
         false -> false,
         true ->
-            match expanding[pos] == sym {
+            match expanding[position] == sym {
                 true -> true,
-                false -> expanding_contains(expanding, len, sym, pos + 1u64)
+                false -> expanding_contains(expanding, byte_length, sym, position + 1u64)
             }
     }
 }
@@ -417,17 +417,17 @@ machine find_leaf_loop(
     leaf_count: u64,
     root_sym: u64,
     field_sym: u64,
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= leaves.length
-    terminates by leaves.length - pos {
-    match (pos < leaf_count) && (pos < leaves.length) {
+    requires position <= leaves.length
+    terminates by leaves.length - position {
+    match (position < leaf_count) && (position < leaves.length) {
         false -> leaves.length,
         true -> {
-            let leaf: LogicalLeaf = leaves[pos];
+            let leaf: LogicalLeaf = leaves[position];
             match (leaf.root_sym == root_sym) && (leaf.field_sym == field_sym) {
-                true -> pos,
-                false -> find_leaf_loop(leaves, leaf_count, root_sym, field_sym, pos + 1u64)
+                true -> position,
+                false -> find_leaf_loop(leaves, leaf_count, root_sym, field_sym, position + 1u64)
             }
         }
     }
@@ -441,11 +441,11 @@ public machine resolve_logical_input(
     root_sym: u64,
     field_sym: u64
 ) -> LogicalInputLookup {
-    let idx: u64 = find_leaf_loop(leaves, leaf_count, root_sym, field_sym, 0u64);
-    match idx < leaves.length {
+    let index: u64 = find_leaf_loop(leaves, leaf_count, root_sym, field_sym, 0u64);
+    match index < leaves.length {
         false -> LogicalInputLookup { status: input_absent(), value_id: 0u64, scalar_type: 0u64 },
         true -> {
-            let leaf: LogicalLeaf = leaves[idx];
+            let leaf: LogicalLeaf = leaves[index];
             match !explicit_old && (observation == obs_current()) && leaf.mutable_reference {
                 true -> LogicalInputLookup {
                         status: input_refuse_mutable_poststate(),
@@ -454,7 +454,7 @@ public machine resolve_logical_input(
                     },
                 false -> LogicalInputLookup {
                         status: input_found(),
-                        value_id: idx + 1u64,
+                        value_id: index + 1u64,
                         scalar_type: leaf.scalar_type
                     }
             }
@@ -464,35 +464,35 @@ public machine resolve_logical_input(
 
 machine has_dup_in_slice_loop(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= items.length
-    terminates by items.length - pos {
-    match (pos < len) && (pos < items.length) {
+    requires position <= items.length
+    terminates by items.length - position {
+    match (position < byte_length) && (position < items.length) {
         false -> false,
         true ->
-            match items[pos] == target {
+            match items[position] == target {
                 true -> true,
-                false -> has_dup_in_slice_loop(items, len, target, pos + 1u64)
+                false -> has_dup_in_slice_loop(items, byte_length, target, position + 1u64)
             }
     }
 }
 
 machine check_pairwise_dups_loop(
     items: @[u64],
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> bool8
-    requires pos <= items.length
-    terminates by items.length - pos {
-    match (pos < len) && (pos < items.length) {
+    requires position <= items.length
+    terminates by items.length - position {
+    match (position < byte_length) && (position < items.length) {
         false -> false,
         true ->
-            match has_dup_in_slice_loop(items, pos, items[pos], 0u64) {
+            match has_dup_in_slice_loop(items, position, items[position], 0u64) {
                 true -> true,
-                false -> check_pairwise_dups_loop(items, len, pos + 1u64)
+                false -> check_pairwise_dups_loop(items, byte_length, position + 1u64)
             }
     }
 }
@@ -502,16 +502,16 @@ machine check_cross_dups_loop(
     left_len: u64,
     right: @[u64],
     right_len: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= left.length
-    terminates by left.length - pos {
-    match (pos < left_len) && (pos < left.length) {
+    requires position <= left.length
+    terminates by left.length - position {
+    match (position < left_len) && (position < left.length) {
         false -> false,
         true ->
-            match has_dup_in_slice_loop(right, right_len, left[pos], 0u64) {
+            match has_dup_in_slice_loop(right, right_len, left[position], 0u64) {
                 true -> true,
-                false -> check_cross_dups_loop(left, left_len, right, right_len, pos + 1u64)
+                false -> check_cross_dups_loop(left, left_len, right, right_len, position + 1u64)
             }
     }
 }

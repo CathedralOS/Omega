@@ -104,17 +104,17 @@ public machine ha_pick_best_consecutive_view_into(
 }
 
 public machine ha_point_lt(
-    a: |dm|::LiveRangePoint,
-    b: |dm|::LiveRangePoint
+    left: |dm|::LiveRangePoint,
+    right: |dm|::LiveRangePoint
 ) -> bool8 {
-    |dm|::point_lt(a, b)
+    |dm|::point_lt(left, right)
 }
 
 public machine ha_point_min(
-    a: |dm|::LiveRangePoint,
-    b: |dm|::LiveRangePoint
+    left: |dm|::LiveRangePoint,
+    right: |dm|::LiveRangePoint
 ) -> |dm|::LiveRangePoint {
-    |dm|::point_min(a, b)
+    |dm|::point_min(left, right)
 }
 
 public machine ha_views_interfere(

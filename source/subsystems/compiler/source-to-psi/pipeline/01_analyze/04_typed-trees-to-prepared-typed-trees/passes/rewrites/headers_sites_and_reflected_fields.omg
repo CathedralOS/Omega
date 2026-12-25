@@ -437,10 +437,10 @@ public machine entered_machine(
     symbols: @[SymbolEntry],
     target: u32
 ) -> EnteredMachine {
-    let idx: u64 = target as u64;
-    match idx < symbols.length {
+    let index: u64 = target as u64;
+    match index < symbols.length {
         true -> {
-            let sym: SymbolEntry = symbols[idx];
+            let sym: SymbolEntry = symbols[index];
             match sym.kind == SYM_KIND_MACHINE {
                 true -> EnteredMachine { valid: true, machine_symbol: target, names_state: false },
                 _ ->
@@ -632,10 +632,10 @@ machine scan_clause_sites_pass(
                 let eidx: u64 = cl.expr_handle as u64;
                 let next_len: |output|::OutputCounts = match eidx < exprs.length {
                     true -> {
-                        let e: ExprNodeRow = exprs[eidx];
-                        match e.kind == EXPR_KIND_CALL {
+                        let expression: ExprNodeRow = exprs[eidx];
+                        match expression.kind == EXPR_KIND_CALL {
                             true -> {
-                                let ent: EnteredMachine = entered_machine(symbols, e.target_symbol);
+                                let ent: EnteredMachine = entered_machine(symbols, expression.target_symbol);
                                 let midx: u64 = ent.machine_symbol as u64;
                                 match ent.valid && midx < machine_summaries.length {
                                     true -> {
@@ -647,10 +647,10 @@ machine scan_clause_sites_pass(
                                                         out[out_len.written_count] = DiscoveredSite {
                                                             kind: SITE_KIND_EXPRESSION,
                                                             handle: cl.expr_handle,
-                                                            target_symbol: e.target_symbol,
-                                                            application: e.application,
-                                                            has_application: e.has_application,
-                                                            selected_otherwise: e.dispatch_elsewhere
+                                                            target_symbol: expression.target_symbol,
+                                                            application: expression.application,
+                                                            has_application: expression.has_application,
+                                                            selected_otherwise: expression.dispatch_elsewhere
                                                         };
                                                     },
                                                     false -> {}
@@ -917,16 +917,16 @@ public machine lookup_reflection_target(
 
     machine scan(
         targets: @[ReflectionTargetEntry],
-        idx: u64,
+        index: u64,
         symbol: u32
     ) -> u8
-        requires idx <= targets.length
-        terminates by targets.length - idx {
-        transition idx < targets.length {
+        requires index <= targets.length
+        terminates by targets.length - index {
+        transition index < targets.length {
             true ->
-                match targets[idx].symbol == symbol {
-                    true -> targets[idx].operation,
-                    false -> scan(targets, idx + 1u64, symbol)
+                match targets[index].symbol == symbol {
+                    true -> targets[index].operation,
+                    false -> scan(targets, index + 1u64, symbol)
                 },
             false -> REFLECT_NONE
         }
@@ -946,22 +946,22 @@ public machine find_reflection_site(
     machine scan(
         stmts: @[StmtNodeRow],
         targets: @[ReflectionTargetEntry],
-        idx: u64
+        index: u64
     ) -> ReflectionSiteMatch
-        requires idx <= stmts.length
-        terminates by stmts.length - idx {
-        transition idx < stmts.length {
+        requires index <= stmts.length
+        terminates by stmts.length - index {
+        transition index < stmts.length {
             true -> {
-                let st: StmtNodeRow = stmts[idx];
+                let st: StmtNodeRow = stmts[index];
                 match st.kind == STMT_KIND_CALL {
                     true -> {
-                        let op: u8 = lookup_reflection_target(targets, st.target_symbol);
-                        match op != REFLECT_NONE {
-                            true -> ReflectionSiteMatch { found: true, stmt_index: idx, operation: op },
-                            _ -> scan(stmts, targets, idx + 1u64)
+                        let op_entry: u8 = lookup_reflection_target(targets, st.target_symbol);
+                        match op_entry != REFLECT_NONE {
+                            true -> ReflectionSiteMatch { found: true, stmt_index: index, operation: op_entry },
+                            _ -> scan(stmts, targets, index + 1u64)
                         }
                     },
-                    _ -> scan(stmts, targets, idx + 1u64)
+                    _ -> scan(stmts, targets, index + 1u64)
                 }
             },
             _ -> ReflectionSiteMatch { found: false, stmt_index: 0u64, operation: REFLECT_NONE }
@@ -1044,32 +1044,32 @@ public machine plan_record_field_expansion(
         operation: u8,
         resolved_ctx: u32,
         members: @[ReflectedFieldSpec],
-        idx: u64,
+        index: u64,
         included_fields_out: @mutable [u32],
         out_len: u64
     ) -> RecordExpansionPlan
-        requires idx <= members.length && out_len <= included_fields_out.length
+        requires index <= members.length && out_len <= included_fields_out.length
         ensures result.included_field_count <= included_fields_out.length
-        terminates by members.length - idx {
-        transition idx < members.length {
+        terminates by members.length - index {
+        transition index < members.length {
             true -> {
-                let m: ReflectedFieldSpec = members[idx];
-                match m.is_variant {
+                let mask: ReflectedFieldSpec = members[index];
+                match mask.is_variant {
                     true -> RecordExpansionPlan {
                             err_kind: REFLECT_ERR_SUM_NEEDS_ACTIVE_CASES,
                             resolved_context_identity: 0u32,
                             included_field_count: 0u64
                         },
                     _ -> {
-                        let include: bool8 = operation == REFLECT_INSPECT || !m.is_erased;
+                        let include: bool8 = operation == REFLECT_INSPECT || !mask.is_erased;
                         let next_len: u64 = match include && out_len < included_fields_out.length {
                             true -> {
-                                included_fields_out[out_len] = m.field_symbol;
+                                included_fields_out[out_len] = mask.field_symbol;
                                 out_len + 1u64
                             },
                             _ -> out_len
                         };
-                        scan_members(operation, resolved_ctx, members, idx + 1u64, included_fields_out, next_len)
+                        scan_members(operation, resolved_ctx, members, index + 1u64, included_fields_out, next_len)
                     }
                 }
             },

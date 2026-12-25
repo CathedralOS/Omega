@@ -111,18 +111,18 @@ public machine tmpl_closed(
 }
 
 machine find_pos_u64_loop(
-    arr: @[u64],
+    array: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     target: u64
 ) -> u64
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    match idx < count && idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    match index < count && index < array.length {
         true ->
-            match arr[idx] == target {
-                true -> idx + 1u64,
-                false -> find_pos_u64_loop(arr, count, idx + 1u64, target)
+            match array[index] == target {
+                true -> index + 1u64,
+                false -> find_pos_u64_loop(array, count, index + 1u64, target)
             },
         false -> 0u64
     }
@@ -200,18 +200,18 @@ public machine classify_data_field(
 }
 
 machine zero_bool_prefix_dt(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     limit: u64
 )
-    requires idx <= limit
-    requires limit <= buf.length
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit
+    requires limit <= buffer.length
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_prefix_dt(buf, idx + 1u64, limit)
+            buffer[index] = false;
+            zero_bool_prefix_dt(buffer, index + 1u64, limit)
         }
     }
 }
@@ -220,35 +220,35 @@ machine push_edges_into_loop(
     graph: @[RecordGraphNode],
     edges: @[u64],
     edge_count: u64,
-    idx: u64,
+    index: u64,
     visited: @mutable [bool8],
     out_reached: @mutable [u64],
     reached_count: @mutable u64
 ) -> bool8
     requires graph.length <= visited.length
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    match idx < edge_count && idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    match index < edge_count && index < edges.length {
         true -> {
-            let dst: u64 = edges[idx];
-            let self_cont: bool8 = match dst < graph.length {
-                true -> graph[dst].self_containing,
+            let destination: u64 = edges[index];
+            let self_cont: bool8 = match destination < graph.length {
+                true -> graph[destination].self_containing,
                 false -> false
             };
-            match self_cont && dst < graph.length && !visited[dst] {
+            match self_cont && destination < graph.length && !visited[destination] {
                 true -> {
-                    let cur: u64 = $reached_count;
-                    match cur < out_reached.length {
+                    let current: u64 = $reached_count;
+                    match current < out_reached.length {
                         false -> false,
                         true -> {
-                            visited[dst] = true;
-                            out_reached[cur] = dst;
-                            $reached_count = cur + 1u64;
-                            push_edges_into_loop(graph, edges, edge_count, idx + 1u64, visited, out_reached, reached_count)
+                            visited[destination] = true;
+                            out_reached[current] = destination;
+                            $reached_count = current + 1u64;
+                            push_edges_into_loop(graph, edges, edge_count, index + 1u64, visited, out_reached, reached_count)
                         }
                     }
                 },
-                false -> push_edges_into_loop(graph, edges, edge_count, idx + 1u64, visited, out_reached, reached_count)
+                false -> push_edges_into_loop(graph, edges, edge_count, index + 1u64, visited, out_reached, reached_count)
             }
         },
         false -> true
@@ -307,22 +307,22 @@ public machine reached_records_into(
                 },
                 false -> {}
             };
-            mutable cnt: u64 = 1u64;
-            let ok: bool8 = bfs_reached_into_loop(graph, 0u64, visited, out_reached, @mutable cnt);
+            mutable item_count: u64 = 1u64;
+            let ok: bool8 = bfs_reached_into_loop(graph, 0u64, visited, out_reached, @mutable item_count);
             match ok {
                 false -> BlockSliceResult { ok: false, count: 0u64 },
-                true -> BlockSliceResult { ok: true, count: cnt }
+                true -> BlockSliceResult { ok: true, count: item_count }
             }
         }
     }
 }
 
 machine sift_down_u64_dt(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= arr.length && root_index < heap_count
+    requires heap_count <= array.length && root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -332,19 +332,19 @@ machine sift_down_u64_dt(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_count - (tail_count - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && arr[root_index] < arr[largest_child] {
+            transition heap_count - largest_child < heap_count - root_index && array[root_index] < array[largest_child] {
                 true -> {
-                    let saved_root: u64 = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_u64_dt(arr, heap_count, largest_child)
+                    let saved_root: u64 = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_u64_dt(array, heap_count, largest_child)
                 },
                 false -> {}
             }
@@ -354,36 +354,36 @@ machine sift_down_u64_dt(
 }
 
 machine build_heap_u64_dt(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_count: u64,
     cursor: u64
 )
-    requires heap_count <= arr.length && cursor <= heap_count
+    requires heap_count <= array.length && cursor <= heap_count
     terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
-            sift_down_u64_dt(arr, heap_count, next_root);
-            build_heap_u64_dt(arr, heap_count, next_root)
+            sift_down_u64_dt(array, heap_count, next_root);
+            build_heap_u64_dt(array, heap_count, next_root)
         },
         false -> {}
     }
 }
 
 machine drain_heap_u64_dt(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     remaining: u64
 )
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
-            let top: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_u64_dt(arr, last, 0u64);
-            drain_heap_u64_dt(arr, last)
+            let top: u64 = array[0u64];
+            array[0u64] = array[last];
+            array[last] = top;
+            sift_down_u64_dt(array, last, 0u64);
+            drain_heap_u64_dt(array, last)
         },
         false -> {}
     }
@@ -394,28 +394,28 @@ machine filter_mutual_block_into_loop(
     record: u64,
     reached: @[u64],
     reached_count: u64,
-    idx: u64,
+    index: u64,
     visited_back: @mutable [bool8],
     back_buf: @mutable [u64],
     out_block: @mutable [u64],
     block_count: @mutable u64
 ) -> bool8
     requires graph.length <= visited_back.length
-    requires idx <= reached.length
-    terminates by reached.length - idx {
-    match idx < reached_count && idx < reached.length {
+    requires index <= reached.length
+    terminates by reached.length - index {
+    match index < reached_count && index < reached.length {
         false -> true,
         true -> {
-            let other: u64 = reached[idx];
+            let other: u64 = reached[index];
             match other == record {
                 true -> {
-                    let cur: u64 = $block_count;
-                    match cur < out_block.length {
+                    let current: u64 = $block_count;
+                    match current < out_block.length {
                         false -> false,
                         true -> {
-                            out_block[cur] = other;
-                            $block_count = cur + 1u64;
-                            filter_mutual_block_into_loop(graph, record, reached, reached_count, idx + 1u64, visited_back, back_buf, out_block, block_count)
+                            out_block[current] = other;
+                            $block_count = current + 1u64;
+                            filter_mutual_block_into_loop(graph, record, reached, reached_count, index + 1u64, visited_back, back_buf, out_block, block_count)
                         }
                     }
                 },
@@ -432,25 +432,25 @@ machine filter_mutual_block_into_loop(
                                         record,
                                         reached,
                                         reached_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         visited_back,
                                         back_buf,
                                         out_block,
                                         block_count
                                     ),
                                 true -> {
-                                    let cur: u64 = $block_count;
-                                    match cur < out_block.length {
+                                    let current_index: u64 = $block_count;
+                                    match current_index < out_block.length {
                                         false -> false,
                                         true -> {
-                                            out_block[cur] = other;
-                                            $block_count = cur + 1u64;
+                                            out_block[current_index] = other;
+                                            $block_count = current_index + 1u64;
                                             filter_mutual_block_into_loop(
                                                 graph,
                                                 record,
                                                 reached,
                                                 reached_count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 visited_back,
                                                 back_buf,
                                                 out_block,
@@ -536,40 +536,40 @@ machine check_generic_fields_slice_loop(
     fields: @[GenericAppField],
     field_count: u64,
     record_id: u64,
-    idx: u64,
+    index: u64,
     bound_present: @mutable [bool8],
     bound_type: @mutable [u64]
 ) -> u64
     requires field_count <= fields.length
-    requires idx <= field_count
-    terminates by field_count - idx {
-    match idx < field_count {
+    requires index <= field_count
+    terminates by field_count - index {
+    match index < field_count {
         true -> {
-            let f: GenericAppField = fields[idx];
-            match f.template_kind == tmpl_recursive() {
+            let field: GenericAppField = fields[index];
+            match field.template_kind == tmpl_recursive() {
                 true ->
-                    match !f.actual_is_record || f.actual_record != record_id {
+                    match !field.actual_is_record || field.actual_record != record_id {
                         true -> err_recursive_field(),
-                        false -> check_generic_fields_slice_loop(fields, field_count, record_id, idx + 1u64, bound_present, bound_type)
+                        false -> check_generic_fields_slice_loop(fields, field_count, record_id, index + 1u64, bound_present, bound_type)
                     },
                 false ->
-                    match f.template_kind == tmpl_param() {
+                    match field.template_kind == tmpl_param() {
                         true -> {
-                            let p: u64 = f.template_param_pos;
-                            match p < bound_present.length && p < bound_type.length {
+                            let position: u64 = field.template_param_pos;
+                            match position < bound_present.length && position < bound_type.length {
                                 true ->
-                                    match bound_present[p] && bound_type[p] != f.actual_type_id {
+                                    match bound_present[position] && bound_type[position] != field.actual_type_id {
                                         true -> err_param_conflict(),
                                         false -> {
-                                            bound_present[p] = true;
-                                            bound_type[p] = f.actual_type_id;
-                                            check_generic_fields_slice_loop(fields, field_count, record_id, idx + 1u64, bound_present, bound_type)
+                                            bound_present[position] = true;
+                                            bound_type[position] = field.actual_type_id;
+                                            check_generic_fields_slice_loop(fields, field_count, record_id, index + 1u64, bound_present, bound_type)
                                         }
                                     },
                                 false -> err_unbound_param()
                             }
                         },
-                        false -> check_generic_fields_slice_loop(fields, field_count, record_id, idx + 1u64, bound_present, bound_type)
+                        false -> check_generic_fields_slice_loop(fields, field_count, record_id, index + 1u64, bound_present, bound_type)
                     }
             }
         },
@@ -580,17 +580,17 @@ machine check_generic_fields_slice_loop(
 machine all_params_bound_loop(
     bound_present: @[bool8],
     param_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bound_present.length
-    terminates by bound_present.length - idx {
-    match idx < param_count && idx < bound_present.length {
+    requires index <= bound_present.length
+    terminates by bound_present.length - index {
+    match index < param_count && index < bound_present.length {
         true ->
-            match !bound_present[idx] {
+            match !bound_present[index] {
                 true -> false,
-                false -> all_params_bound_loop(bound_present, param_count, idx + 1u64)
+                false -> all_params_bound_loop(bound_present, param_count, index + 1u64)
             },
-        false -> idx >= param_count
+        false -> index >= param_count
     }
 }
 

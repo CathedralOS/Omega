@@ -97,16 +97,16 @@ public data QuotientCallPlan [copy] {
 machine find_quotient_loop(
     table: @[QuotientEntry],
     record_id: u64,
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= table.length
-    terminates by table.length - pos {
-    match pos >= table.length {
+    requires position <= table.length
+    terminates by table.length - position {
+    match position >= table.length {
         true -> NOT_FOUND,
         false ->
-            match table[pos].record_id == record_id {
-                true -> pos,
-                false -> find_quotient_loop(table, record_id, pos + 1u64)
+            match table[position].record_id == record_id {
+                true -> position,
+                false -> find_quotient_loop(table, record_id, position + 1u64)
             }
     }
 }
@@ -128,19 +128,19 @@ public machine lookup_executable_quotient(
 machine all_children_ok_loop(
     ok_flags: @[bool8],
     start: u64,
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> bool8
-    requires pos <= len
+    requires position <= byte_length
     requires start <= ok_flags.length
-    requires len <= ok_flags.length - start
-    terminates by len - pos {
-    match pos >= len {
+    requires byte_length <= ok_flags.length - start
+    terminates by byte_length - position {
+    match position >= byte_length {
         true -> true,
         false ->
-            match ok_flags[start + pos] {
+            match ok_flags[start + position] {
                 false -> false,
-                true -> all_children_ok_loop(ok_flags, start, len, pos + 1u64)
+                true -> all_children_ok_loop(ok_flags, start, byte_length, position + 1u64)
             }
     }
 }
@@ -149,13 +149,13 @@ machine all_children_ok_loop(
 // storage-shape arena (children precede parents, root at `nodes.length - 1`).
 machine check_carrier_arena_loop(
     nodes: @[CarrierShapeNode],
-    pos: u64,
+    position: u64,
     out_ok: @mutable [bool8]
 ) -> u64
-    requires pos <= nodes.length
+    requires position <= nodes.length
     requires nodes.length <= out_ok.length
-    terminates by nodes.length - pos {
-    match pos >= nodes.length {
+    terminates by nodes.length - position {
+    match position >= nodes.length {
         true ->
             match nodes.length > 0u64 {
                 true ->
@@ -166,25 +166,26 @@ machine check_carrier_arena_loop(
                 false -> STATUS_FOREIGN_IDENTITY
             },
         false -> {
-            let n: CarrierShapeNode = nodes[pos];
-            let node_ok: bool8 = match n.kind == SHAPE_SCALAR {
-                true -> !n.has_domains,
+            let count: CarrierShapeNode = nodes[position];
+            let node_ok: bool8 = match count.kind == SHAPE_SCALAR {
+                true -> !count.has_domains,
                 false ->
-                    match n.kind == SHAPE_RECORD || n.kind == SHAPE_SUM || n.kind == SHAPE_FIXED_ARRAY {
+                    match count.kind == SHAPE_RECORD || count.kind == SHAPE_SUM || count.kind == SHAPE_FIXED_ARRAY {
                         true ->
-                            match !n.has_domains && !n.has_borrows && n.is_unrestricted && !n.has_cleanup {
+                            match !count.has_domains && !count.has_borrows && count.is_unrestricted && !count.has_cleanup {
                                 false -> false,
                                 true ->
-                                    match n.child_start <= pos && n.child_len <= pos - n.child_start && n.child_start <= out_ok.length && n.child_len <= out_ok.length - n.child_start {
-                                        true -> all_children_ok_loop(out_ok, n.child_start, n.child_len, 0u64),
+                                    match count.child_start <= position && count.child_len <= position - count.child_start && count.child_start <= out_ok.length
+                                            && count.child_len <= out_ok.length - count.child_start {
+                                        true -> all_children_ok_loop(out_ok, count.child_start, count.child_len, 0u64),
                                         false -> false
                                     }
                             },
                         false -> false
                     }
             };
-            out_ok[pos] = node_ok;
-            check_carrier_arena_loop(nodes, pos + 1u64, out_ok)
+            out_ok[position] = node_ok;
+            check_carrier_arena_loop(nodes, position + 1u64, out_ok)
         }
     }
 }
@@ -217,21 +218,21 @@ public machine is_pure_terminating(
 
 machine count_true_loop(
     flags: @[bool8],
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> u64
-    requires pos <= flags.length
-    requires acc <= pos
+    requires position <= flags.length
+    requires accumulator <= position
     ensures result <= flags.length
-    terminates by flags.length - pos {
-    match pos >= flags.length {
-        true -> acc,
+    terminates by flags.length - position {
+    match position >= flags.length {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match flags[pos] {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match flags[position] {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_true_loop(flags, pos + 1u64, next_acc)
+            count_true_loop(flags, position + 1u64, next_acc)
         }
     }
 }

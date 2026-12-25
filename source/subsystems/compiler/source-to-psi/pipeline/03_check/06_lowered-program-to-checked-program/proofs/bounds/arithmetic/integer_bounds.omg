@@ -101,7 +101,7 @@ machine difference(
 }
 
 machine exact_wide_nonnegative(
-    op: u8,
+    operation: u8,
     first: |checks|::Interval,
     second: |checks|::Interval,
     order: |branch_bounds|::Order
@@ -111,13 +111,13 @@ machine exact_wide_nonnegative(
         false -> |checks|::Interval { .. },
         true ->
             match {
-                op == |ir|::OP_ADD && first.maximum <= max_i128 -% second.maximum ->
+                operation == |ir|::OP_ADD && first.maximum <= max_i128 -% second.maximum ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum +% second.minimum,
                         maximum: first.maximum +% second.maximum
                     },
-                op == |ir|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
+                operation == |ir|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
                     let lo: i128 = match {
                         first.minimum >= second.maximum -> first.minimum -% second.maximum,
                         order.equal -> 0i128,
@@ -132,7 +132,7 @@ machine exact_wide_nonnegative(
                         false -> |checks|::Interval { .. }
                     }
                 },
-                op == |ir|::OP_MUL && (first.maximum == 0i128 || second.maximum <= max_i128 / first.maximum) ->
+                operation == |ir|::OP_MUL && (first.maximum == 0i128 || second.maximum <= max_i128 / first.maximum) ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum *% second.minimum,
@@ -144,7 +144,7 @@ machine exact_wide_nonnegative(
 }
 
 public machine exact(
-    op: u8,
+    operation: u8,
     first: |checks|::Interval,
     second: |checks|::Interval,
     order: |branch_bounds|::Order,
@@ -152,7 +152,7 @@ public machine exact(
     signed: bool8
 ) -> |checks|::Interval {
     transition width == 128u32 {
-        true -> exact_wide_nonnegative(op, first, second, order),
+        true -> exact_wide_nonnegative(operation, first, second, order),
         false -> {
             let carrier: |proof|::IntegerCarrierSpec = match signed {
                 true -> |proof|::carrier_signed(width as u64),
@@ -164,9 +164,9 @@ public machine exact(
                 false -> |checks|::Interval { .. },
                 true -> {
                     let image: |proof|::ExactInterval = match {
-                        op == |ir|::OP_SUB -> difference(left, right, order),
-                        op == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
-                        op == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                        operation == |ir|::OP_SUB -> difference(left, right, order),
+                        operation == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
+                        operation == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
                         _ -> |proof|::interval_empty()
                     };
                     transition |proof|::carrier_admits_interval(carrier, image) && image.lower.high_word == 0 && image.upper.high_word == 0 {
@@ -184,7 +184,7 @@ public machine exact(
 }
 
 public machine policy_arithmetic(
-    op: u8,
+    operation: u8,
     policy: u64,
     first: |checks|::Interval,
     second: |checks|::Interval,
@@ -205,18 +205,18 @@ public machine policy_arithmetic(
         false -> |checks|::Interval { .. },
         true -> {
             let image: |proof|::ExactInterval = match {
-                policy == 1u64 && op == |ir|::OP_ADD -> |proof|::image_wrapping_add(left, right, carrier),
-                policy == 1u64 && op == |ir|::OP_SUB -> {
+                policy == 1u64 && operation == |ir|::OP_ADD -> |proof|::image_wrapping_add(left, right, carrier),
+                policy == 1u64 && operation == |ir|::OP_SUB -> {
                     let correlated: |proof|::ExactInterval = difference(left, right, order);
                     match |proof|::carrier_admits_interval(carrier, correlated) {
                         true -> correlated,
                         false -> |proof|::image_wrapping_sub(left, right, carrier)
                     }
                 },
-                policy == 1u64 && op == |ir|::OP_MUL -> |proof|::image_wrapping_mul(left, right, carrier),
-                policy == 2u64 && op == |ir|::OP_ADD -> |proof|::image_saturating_add(left, right, carrier),
-                policy == 2u64 && op == |ir|::OP_SUB -> |proof|::image_saturating_sub(left, right, carrier),
-                policy == 2u64 && op == |ir|::OP_MUL -> |proof|::image_saturating_mul(left, right, carrier),
+                policy == 1u64 && operation == |ir|::OP_MUL -> |proof|::image_wrapping_mul(left, right, carrier),
+                policy == 2u64 && operation == |ir|::OP_ADD -> |proof|::image_saturating_add(left, right, carrier),
+                policy == 2u64 && operation == |ir|::OP_SUB -> |proof|::image_saturating_sub(left, right, carrier),
+                policy == 2u64 && operation == |ir|::OP_MUL -> |proof|::image_saturating_mul(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
             transition image.valid && image.lower.high_word == 0 && image.upper.high_word == 0 {
@@ -232,7 +232,7 @@ public machine policy_arithmetic(
 }
 
 public machine shift_image(
-    op: u8,
+    operation: u8,
     first: |checks|::Interval,
     count: |checks|::Interval,
     width: u32,
@@ -248,11 +248,11 @@ public machine shift_image(
         false -> |checks|::Interval { .. },
         true -> {
             let image: |proof|::ExactInterval = match {
-                op == |ir|::OP_SHL -> |proof|::image_shift_left(left, right, carrier),
-                op == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
+                operation == |ir|::OP_SHL -> |proof|::image_shift_left(left, right, carrier),
+                operation == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
-            let fits: bool8 = match op == |ir|::OP_SHL {
+            let fits: bool8 = match operation == |ir|::OP_SHL {
                 true -> |proof|::carrier_admits_interval(carrier, image),
                 false -> image.valid
             };
@@ -269,7 +269,7 @@ public machine shift_image(
 }
 
 public machine policy_shift_image(
-    op: u8,
+    operation: u8,
     policy: u64,
     first: |checks|::Interval,
     count: |checks|::Interval,
@@ -286,9 +286,9 @@ public machine policy_shift_image(
         false -> |checks|::Interval { .. },
         true -> {
             let image: |proof|::ExactInterval = match {
-                op == |ir|::OP_SHL && policy == 1u64 -> |proof|::image_wrapping_shift_left(left, right, carrier),
-                op == |ir|::OP_SHL && policy == 2u64 -> |proof|::image_saturating_shift_left(left, right, carrier),
-                op == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
+                operation == |ir|::OP_SHL && policy == 1u64 -> |proof|::image_wrapping_shift_left(left, right, carrier),
+                operation == |ir|::OP_SHL && policy == 2u64 -> |proof|::image_saturating_shift_left(left, right, carrier),
+                operation == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
             transition image.valid && image.lower.high_word == 0 && image.upper.high_word == 0 {
@@ -306,7 +306,7 @@ public machine policy_shift_image(
 // On the normal continuation of a covered trapping arithmetic operation, the
 // value did not trap and therefore lies within `exact_image ∩ carrier`.
 public machine trapping_normal_arithmetic(
-    op: u8,
+    operation: u8,
     first: |checks|::Interval,
     second: |checks|::Interval,
     order: |branch_bounds|::Order,
@@ -323,9 +323,9 @@ public machine trapping_normal_arithmetic(
         false -> |checks|::Interval { .. },
         true -> {
             let exact_image: |proof|::ExactInterval = match {
-                op == |ir|::OP_SUB -> difference(left, right, order),
-                op == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
-                op == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                operation == |ir|::OP_SUB -> difference(left, right, order),
+                operation == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
+                operation == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
                 _ -> |proof|::interval_empty()
             };
             let clipped: |proof|::ExactInterval = |proof|::interval_intersect(exact_image, |proof|::carrier_interval(carrier));

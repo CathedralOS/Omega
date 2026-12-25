@@ -95,22 +95,22 @@ public data MemRemap [copy] {
 
 public machine select_u16(
     cond: bool8,
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
     transition cond {
-        true -> a,
-        false -> b
+        true -> left,
+        false -> right
     }
 }
 
 public machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a < b {
-        true -> a,
-        false -> b
+    transition left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -382,18 +382,18 @@ public machine intervals_disjoint(
 }
 
 public machine checked_add_u32_ok(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> bool8 {
-    let sum: u64 = (a as u64) + (b as u64);
+    let sum: u64 = (left as u64) + (right as u64);
     sum <= 4294967295u64
 }
 
 public machine checked_add_u32_val(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let sum: u64 = (a as u64) + (b as u64);
+    let sum: u64 = (left as u64) + (right as u64);
     transition sum <= 4294967295u64 {
         true -> sum as u32,
         false -> 0u32

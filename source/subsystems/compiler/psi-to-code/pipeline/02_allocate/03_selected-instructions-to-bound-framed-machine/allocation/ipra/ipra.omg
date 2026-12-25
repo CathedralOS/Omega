@@ -49,27 +49,27 @@ public machine unit_mask_contains(
 }
 
 public machine unit_mask_union(
-    a: UnitMask128,
-    b: UnitMask128
+    left: UnitMask128,
+    right: UnitMask128
 ) -> UnitMask128 {
-    UnitMask128 { lo: a.lo | b.lo, hi: a.hi | b.hi }
+    UnitMask128 { lo: left.lo | right.lo, hi: left.hi | right.hi }
 }
 
 public machine unit_mask_subtract(
-    a: UnitMask128,
-    b: UnitMask128
+    left: UnitMask128,
+    right: UnitMask128
 ) -> UnitMask128 {
     UnitMask128 {
-        lo: a.lo & (b.lo ^ 18446744073709551615u64),
-        hi: a.hi & (b.hi ^ 18446744073709551615u64)
+        lo: left.lo & (right.lo ^ 18446744073709551615u64),
+        hi: left.hi & (right.hi ^ 18446744073709551615u64)
     }
 }
 
 public machine unit_mask_disjoint(
-    a: UnitMask128,
-    b: UnitMask128
+    left: UnitMask128,
+    right: UnitMask128
 ) -> bool8 {
-    (a.lo & b.lo) == 0u64 && (a.hi & b.hi) == 0u64
+    (left.lo & right.lo) == 0u64 && (left.hi & right.hi) == 0u64
 }
 
 // =========================================================================
@@ -96,27 +96,27 @@ public data TarjanFrame [copy] {
 machine mark_graph_flags_loop(
     node_count: u64,
     edges: @[CallEdge],
-    idx: u64,
+    index: u64,
     has_self_loop: @mutable [bool8],
     has_direct_caller: @mutable [bool8]
 )
-    requires idx <= edges.length && node_count <= has_self_loop.length && node_count <= has_direct_caller.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    requires index <= edges.length && node_count <= has_self_loop.length && node_count <= has_direct_caller.length
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
-            let e: CallEdge = edges[idx];
-            let u: u64 = e.caller as u64;
-            let v: u64 = e.callee as u64;
-            match u < node_count && v < node_count {
+            let edge: CallEdge = edges[index];
+            let unit_value: u64 = edge.caller as u64;
+            let value: u64 = edge.callee as u64;
+            match unit_value < node_count && value < node_count {
                 true -> {
-                    match u == v {
+                    match unit_value == value {
                         true -> {
-                            has_self_loop[u] = true;
+                            has_self_loop[unit_value] = true;
                         },
                         false -> {
-                            match !e.is_tail {
+                            match !edge.is_tail {
                                 true -> {
-                                    has_direct_caller[v] = true;
+                                    has_direct_caller[value] = true;
                                 },
                                 false -> {}
                             }
@@ -125,7 +125,7 @@ machine mark_graph_flags_loop(
                 },
                 false -> {}
             };
-            mark_graph_flags_loop(node_count, edges, idx + 1u64, has_self_loop, has_direct_caller)
+            mark_graph_flags_loop(node_count, edges, index + 1u64, has_self_loop, has_direct_caller)
         },
         false -> {}
     }
@@ -133,7 +133,7 @@ machine mark_graph_flags_loop(
 
 machine find_next_edge(
     edges: @[CallEdge],
-    u: u32,
+    unit_value: u32,
     scan: u64
 ) -> u64
     requires scan <= edges.length
@@ -141,10 +141,10 @@ machine find_next_edge(
     terminates by edges.length - scan {
     transition scan < edges.length {
         true -> {
-            let e: CallEdge = edges[scan];
-            match e.caller == u && e.callee != u {
+            let edge: CallEdge = edges[scan];
+            match edge.caller == unit_value && edge.callee != unit_value {
                 true -> scan,
-                false -> find_next_edge(edges, u, scan + 1u64)
+                false -> find_next_edge(edges, unit_value, scan + 1u64)
             }
         },
         false -> edges.length
@@ -165,8 +165,8 @@ machine pop_scc_loop(
     transition tarjan_len > 0u64 {
         true -> {
             let next_len: u64 = tarjan_len - 1u64;
-            let w: u32 = tarjan_stack[next_len];
-            let w64: u64 = w as u64;
+            let width: u32 = tarjan_stack[next_len];
+            let w64: u64 = width as u64;
             match w64 < on_stack.length {
                 true -> {
                     on_stack[w64] = false;
@@ -175,14 +175,14 @@ machine pop_scc_loop(
             };
             match scc_len < scc_buf.length {
                 true -> {
-                    scc_buf[scc_len] = w;
-                    match w == root {
+                    scc_buf[scc_len] = width;
+                    match width == root {
                         true -> next_len,
                         false -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len + 1u64)
                     }
                 },
                 false ->
-                    match w == root {
+                    match width == root {
                         true -> next_len,
                         false -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len)
                     }
@@ -281,23 +281,23 @@ machine sort_u32_slice_heapsort(
 machine emit_cycle_scc_loop(
     scc_buf: @[u32],
     scc_len: u64,
-    idx: u64,
+    entry_index: u64,
     out: @mutable [CallGraphOrderEntry],
     out_len: u64
 ) -> u64
-    requires scc_len <= scc_buf.length && idx <= scc_len && out_len <= out.length
+    requires scc_len <= scc_buf.length && entry_index <= scc_len && out_len <= out.length
     ensures result <= out.length
-    terminates by scc_len - idx {
-    transition idx < scc_len {
+    terminates by scc_len - entry_index {
+    transition entry_index < scc_len {
         true -> {
             match out_len < out.length {
                 true -> {
                     out[out_len] = CallGraphOrderEntry {
-                        index: scc_buf[idx],
+                        index: scc_buf[entry_index],
                         ipra_eligible: false,
                         preserve_arg_regs: false
                     };
-                    emit_cycle_scc_loop(scc_buf, scc_len, idx + 1u64, out, out_len + 1u64)
+                    emit_cycle_scc_loop(scc_buf, scc_len, entry_index + 1u64, out, out_len + 1u64)
                 },
                 false -> out_len
             }
@@ -340,18 +340,18 @@ machine tarjan_dfs_loop(
         true -> {
             let top_idx: u64 = call_len - 1u64;
             let frame: TarjanFrame = call_stack[top_idx];
-            let u: u32 = frame.node;
-            let u64_idx: u64 = u as u64;
+            let unit_value: u32 = frame.node;
+            let u64_idx: u64 = unit_value as u64;
             let scan_start: u64 = match frame.edge_scan <= edges.length {
                 true -> frame.edge_scan,
                 false -> edges.length
             };
-            let found: u64 = find_next_edge(edges, u, scan_start);
+            let found: u64 = find_next_edge(edges, unit_value, scan_start);
             match found < edges.length {
                 true -> {
-                    let v: u32 = edges[found].callee;
-                    let v64: u64 = v as u64;
-                    call_stack[top_idx] = TarjanFrame { node: u, edge_scan: found + 1u64 };
+                    let value: u32 = edges[found].callee;
+                    let v64: u64 = value as u64;
+                    call_stack[top_idx] = TarjanFrame { node: unit_value, edge_scan: found + 1u64 };
                     match v64 < node_count && v64 < indices.length && v64 < lowlink.length && v64 < on_stack.length {
                         true -> {
                             match indices[v64] == UNVISITED {
@@ -362,9 +362,9 @@ machine tarjan_dfs_loop(
                                             indices[v64] = ni;
                                             lowlink[v64] = ni;
                                             $next_index = ni + 1u32;
-                                            tarjan_stack[tarjan_len] = v;
+                                            tarjan_stack[tarjan_len] = value;
                                             on_stack[v64] = true;
-                                            call_stack[call_len] = TarjanFrame { node: v, edge_scan: 0u64 };
+                                            call_stack[call_len] = TarjanFrame { node: value, edge_scan: 0u64 };
                                             tarjan_dfs_loop(
                                                 node_count,
                                                 edges,
@@ -467,7 +467,7 @@ machine tarjan_dfs_loop(
                     };
                     match u64_idx < node_count && lowlink[u64_idx] == indices[u64_idx] {
                         true -> {
-                            let new_tarjan_len: u64 = pop_scc_loop(u, tarjan_stack, tarjan_len, on_stack, scc_buf, 0u64);
+                            let new_tarjan_len: u64 = pop_scc_loop(unit_value, tarjan_stack, tarjan_len, on_stack, scc_buf, 0u64);
                             let scc_count: u64 = tarjan_len - new_tarjan_len;
                             match scc_count == 1u64 {
                                 true -> {
@@ -475,7 +475,7 @@ machine tarjan_dfs_loop(
                                         true -> {
                                             let eligible: bool8 = !has_self_loop[u64_idx] && !functions[u64_idx].is_hw_entry;
                                             out[out_len] = CallGraphOrderEntry {
-                                                index: u,
+                                                index: unit_value,
                                                 ipra_eligible: eligible,
                                                 preserve_arg_regs: eligible && has_direct_caller[u64_idx] && !functions[u64_idx].has_any_call
                                                     && functions[u64_idx].virtual_register_count <= 16u64
@@ -665,32 +665,32 @@ machine tarjan_roots_loop(
 }
 
 machine init_bool_false(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            buf[idx] = false;
-            init_bool_false(buf, len, idx + 1u64)
+            buffer[index] = false;
+            init_bool_false(buffer, byte_length, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine init_u32_unvisited(
-    buf: @mutable [u32],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u32],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            buf[idx] = UNVISITED;
-            init_u32_unvisited(buf, len, idx + 1u64)
+            buffer[index] = UNVISITED;
+            init_u32_unvisited(buffer, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -705,16 +705,16 @@ public data FunctionCallFacts [copy] {
 machine call_edges_in_bounds(
     node_count: u64,
     edges: @[CallEdge],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
-            let e: CallEdge = edges[idx];
-            match (e.caller as u64) < node_count && (e.callee as u64) < node_count {
+            let edge: CallEdge = edges[index];
+            match (edge.caller as u64) < node_count && (edge.callee as u64) < node_count {
                 false -> false,
-                true -> call_edges_in_bounds(node_count, edges, idx + 1u64)
+                true -> call_edges_in_bounds(node_count, edges, index + 1u64)
             }
         },
         false -> true
@@ -796,17 +796,17 @@ public data CalleeClobberRow [copy] {
 
 machine callee_table_strictly_increasing(
     table: @[CalleeClobberRow],
-    idx: u64,
+    index: u64,
     prev_id: u32
 ) -> bool8
-    requires idx <= table.length
-    terminates by table.length - idx {
-    transition idx < table.length {
+    requires index <= table.length
+    terminates by table.length - index {
+    transition index < table.length {
         false -> true,
         true -> {
-            let id: u32 = table[idx].callee_id;
-            match idx == 0u64 || id > prev_id {
-                true -> callee_table_strictly_increasing(table, idx + 1u64, id),
+            let id: u32 = table[index].callee_id;
+            match index == 0u64 || id > prev_id {
+                true -> callee_table_strictly_increasing(table, index + 1u64, id),
                 false -> false
             }
         }
@@ -852,16 +852,16 @@ machine lookup_sorted_callee_clobbers(
 machine lookup_callee_clobbers(
     table: @[CalleeClobberRow],
     callee_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= table.length
+    requires index <= table.length
     ensures result <= table.length
-    terminates by table.length - idx {
-    transition idx < table.length {
+    terminates by table.length - index {
+    transition index < table.length {
         true -> {
-            match table[idx].callee_id == callee_id {
-                true -> idx,
-                false -> lookup_callee_clobbers(table, callee_id, idx + 1u64)
+            match table[index].callee_id == callee_id {
+                true -> index,
+                false -> lookup_callee_clobbers(table, callee_id, index + 1u64)
             }
         },
         false -> table.length
@@ -877,9 +877,9 @@ machine lookup_unique_callee_clobbers(
     transition sorted_unique {
         true -> lookup_sorted_callee_clobbers(table, callee_id),
         false -> {
-            let pos: u64 = lookup_callee_clobbers(table, callee_id, 0u64);
-            transition pos < table.length && lookup_callee_clobbers(table, callee_id, pos + 1u64) == table.length {
-                true -> pos,
+            let position: u64 = lookup_callee_clobbers(table, callee_id, 0u64);
+            transition position < table.length && lookup_callee_clobbers(table, callee_id, position + 1u64) == table.length {
+                true -> position,
                 false -> table.length
             }
         }
@@ -888,34 +888,34 @@ machine lookup_unique_callee_clobbers(
 
 machine accumulate_inst_clobbers_loop(
     insts: @[InstClobberDesc],
-    idx: u64,
+    index: u64,
     callee_table: @[CalleeClobberRow],
     sorted_unique: bool8,
     allocatable_units: UnitMask128,
-    acc: UnitMask128
+    accumulator: UnitMask128
 ) -> UnitMask128
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    transition index < insts.length {
         true -> {
-            let inst: InstClobberDesc = insts[idx];
-            let base: UnitMask128 = unit_mask_union(acc, unit_mask_union(inst.operand_write_units, inst.implicit_def_units));
+            let inst: InstClobberDesc = insts[index];
+            let base: UnitMask128 = unit_mask_union(accumulator, unit_mask_union(inst.operand_write_units, inst.implicit_def_units));
             let with_clobbers: UnitMask128 = match inst.direct_callee != NO_CALLEE {
                 true -> {
-                    let pos: u64 = lookup_unique_callee_clobbers(callee_table, sorted_unique, inst.direct_callee);
-                    match pos < callee_table.length {
+                    let position: u64 = lookup_unique_callee_clobbers(callee_table, sorted_unique, inst.direct_callee);
+                    match position < callee_table.length {
                         true -> {
                             let non_alloc: UnitMask128 = unit_mask_subtract(inst.raw_clobber_units, allocatable_units);
-                            unit_mask_union(base, unit_mask_union(callee_table[pos].clobbers, non_alloc))
+                            unit_mask_union(base, unit_mask_union(callee_table[position].clobbers, non_alloc))
                         },
                         false -> unit_mask_union(base, inst.raw_clobber_units)
                     }
                 },
                 false -> unit_mask_union(base, inst.raw_clobber_units)
             };
-            accumulate_inst_clobbers_loop(insts, idx + 1u64, callee_table, sorted_unique, allocatable_units, with_clobbers)
+            accumulate_inst_clobbers_loop(insts, index + 1u64, callee_table, sorted_unique, allocatable_units, with_clobbers)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -975,29 +975,29 @@ machine filter_views_loop(
     base_views: @[ViewUnitDesc],
     blocked: UnitMask128,
     is_write: bool8,
-    idx: u64,
+    index: u64,
     out: @mutable [u16],
     written: u64
 ) -> FilterViewsResult
-    requires idx <= base_views.length && written <= out.length
+    requires index <= base_views.length && written <= out.length
     ensures result.count <= out.length
-    terminates by base_views.length - idx {
-    transition idx < base_views.length {
+    terminates by base_views.length - index {
+    transition index < base_views.length {
         true -> {
-            let v: ViewUnitDesc = base_views[idx];
-            let read_ok: bool8 = unit_mask_disjoint(v.read_units, blocked);
-            let write_ok: bool8 = !is_write || unit_mask_disjoint(v.write_units, blocked);
+            let value: ViewUnitDesc = base_views[index];
+            let read_ok: bool8 = unit_mask_disjoint(value.read_units, blocked);
+            let write_ok: bool8 = !is_write || unit_mask_disjoint(value.write_units, blocked);
             match read_ok && write_ok {
                 true -> {
                     match written < out.length {
                         true -> {
-                            out[written] = v.view_id;
-                            filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written + 1u64)
+                            out[written] = value.view_id;
+                            filter_views_loop(base_views, blocked, is_write, index + 1u64, out, written + 1u64)
                         },
                         false -> FilterViewsResult { ok: false, count: 0u64 }
                     }
                 },
-                false -> filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written)
+                false -> filter_views_loop(base_views, blocked, is_write, index + 1u64, out, written)
             }
         },
         false -> FilterViewsResult { ok: true, count: written }
@@ -1005,19 +1005,19 @@ machine filter_views_loop(
 }
 
 machine copy_u16_slice_loop(
-    src: @[u16],
-    idx: u64,
+    source: @[u16],
+    index: u64,
     out: @mutable [u16]
 ) -> u64
-    requires idx <= src.length && src.length <= out.length
+    requires index <= source.length && source.length <= out.length
     ensures result <= out.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            out[idx] = src[idx];
-            copy_u16_slice_loop(src, idx + 1u64, out)
+            out[index] = source[index];
+            copy_u16_slice_loop(source, index + 1u64, out)
         },
-        false -> idx
+        false -> index
     }
 }
 
@@ -1261,15 +1261,15 @@ public machine compute_csr_sccs_with_scratch(
         count: u64,
         offsets: @[u64],
         target_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count < offsets.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count < offsets.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> offsets[count] <= target_len,
             true ->
-                match offsets[idx] <= offsets[idx + 1u64] && offsets[idx + 1u64] <= target_len {
-                    true -> csr_offsets_valid(count, offsets, target_len, idx + 1u64),
+                match offsets[index] <= offsets[index + 1u64] && offsets[index + 1u64] <= target_len {
+                    true -> csr_offsets_valid(count, offsets, target_len, index + 1u64),
                     false -> false
                 }
         }
@@ -1278,15 +1278,15 @@ public machine compute_csr_sccs_with_scratch(
     machine csr_targets_valid(
         count: u64,
         targets: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= targets.length
-        terminates by targets.length - idx {
-        transition idx < targets.length {
+        requires index <= targets.length
+        terminates by targets.length - index {
+        transition index < targets.length {
             false -> true,
             true ->
-                match (targets[idx] as u64) < count {
-                    true -> csr_targets_valid(count, targets, idx + 1u64),
+                match (targets[index] as u64) < count {
+                    true -> csr_targets_valid(count, targets, index + 1u64),
                     false -> false
                 }
         }
@@ -1296,15 +1296,15 @@ public machine compute_csr_sccs_with_scratch(
         count: u64,
         roots: @mutable [u32],
         sizes: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires count <= roots.length && count <= sizes.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= roots.length && count <= sizes.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                roots[idx] = 0u32;
-                sizes[idx] = 0u32;
-                zero_outputs(count, roots, sizes, idx + 1u64)
+                roots[index] = 0u32;
+                sizes[index] = 0u32;
+                zero_outputs(count, roots, sizes, index + 1u64)
             },
             false -> {}
         }
@@ -1421,19 +1421,19 @@ public machine compute_csr_sccs_with_scratch(
             remaining == 0u64 || fcount > frames.length -> false,
             _ -> {
                 let top: u64 = fcount - 1u64;
-                let cur: TarjanFrame = frames[top];
-                let node_idx: u64 = cur.node as u64;
+                let current: TarjanFrame = frames[top];
+                let node_idx: u64 = current.node as u64;
                 match node_idx < node_count && node_idx + 1u64 < adj_offsets.length && node_idx < indices.length && node_idx < lowlink.length {
                     false -> false,
                     true -> {
                         let edge_end: u64 = adj_offsets[node_idx + 1u64];
-                        match edge_end <= adj_targets.length && cur.edge_scan <= edge_end {
+                        match edge_end <= adj_targets.length && current.edge_scan <= edge_end {
                             false -> false,
                             true -> {
-                                let step_ok: bool8 = match cur.edge_scan < edge_end && cur.edge_scan < adj_targets.length {
+                                let step_ok: bool8 = match current.edge_scan < edge_end && current.edge_scan < adj_targets.length {
                                     true -> {
-                                        frames[top] = TarjanFrame { node: cur.node, edge_scan: cur.edge_scan + 1u64 };
-                                        let target_idx: u64 = adj_targets[cur.edge_scan] as u64;
+                                        frames[top] = TarjanFrame { node: current.node, edge_scan: current.edge_scan + 1u64 };
+                                        let target_idx: u64 = adj_targets[current.edge_scan] as u64;
                                         match target_idx < node_count && target_idx <= 4294967294u64 && target_idx < adj_offsets.length && target_idx < indices.length
                                                 && target_idx < lowlink.length && target_idx < on_stack.length {
                                             false -> false,
@@ -1471,7 +1471,7 @@ public machine compute_csr_sccs_with_scratch(
                                         let popped_ok: bool8 = match node_low == indices[node_idx] {
                                             true ->
                                                 pop_component(
-                                                    cur.node,
+                                                    current.node,
                                                     node_count,
                                                     @tarjan_stack[..],
                                                     tarjan_len,

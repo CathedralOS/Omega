@@ -13,10 +13,11 @@ public data QuotientRepCheck [copy] {
 }
 
 public machine validate_quotient_rep_row(
-    r: QuotientRepCheck
+    range_value: QuotientRepCheck
 ) -> bool8 {
-    r.quotient_id != r.carrier_id && r.quotient_declared_carrier == r.carrier_id && r.has_formation_decl && r.has_formation_relation && r.same_shape
-        && r.same_scalar_restriction && r.same_descriptor_cleanup && r.same_owns_linear_claim && r.same_no_code_affine_cleanup
+    range_value.quotient_id != range_value.carrier_id && range_value.quotient_declared_carrier == range_value.carrier_id && range_value.has_formation_decl
+        && range_value.has_formation_relation && range_value.same_shape && range_value.same_scalar_restriction && range_value.same_descriptor_cleanup
+        && range_value.same_owns_linear_claim && range_value.same_no_code_affine_cleanup
 }
 
 // CarrierKind:

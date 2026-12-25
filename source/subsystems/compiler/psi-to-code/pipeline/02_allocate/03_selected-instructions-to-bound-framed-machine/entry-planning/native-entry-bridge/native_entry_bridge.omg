@@ -193,8 +193,8 @@ machine alloc_home_cursor(
     byte_size: u32,
     alignment: u16
 ) -> |pr|::CheckedU32 {
-    let res: HomeAlloc = alloc_home(cursor, byte_size, alignment);
-    |pr|::CheckedU32 { ok: res.ok, value: res.next_cursor }
+    let outcome: HomeAlloc = alloc_home(cursor, byte_size, alignment);
+    |pr|::CheckedU32 { ok: outcome.ok, value: outcome.next_cursor }
 }
 
 machine alloc_word(
@@ -276,9 +276,9 @@ machine scan_params_step(
                                 has_indirect: has_indirect
                             },
                         false -> {
-                            let src: |pr|::ValuePlacementSpec = inbound_params[ord];
-                            let dst: |pr|::ValuePlacementSpec = internal_params[cursor_idx];
-                            let tv: |pr|::TransportValidationResult = |pr|::validate_value_transport(src, dst, join.scalar_codec);
+                            let source: |pr|::ValuePlacementSpec = inbound_params[ord];
+                            let destination: |pr|::ValuePlacementSpec = internal_params[cursor_idx];
+                            let tv: |pr|::TransportValidationResult = |pr|::validate_value_transport(source, destination, join.scalar_codec);
                             match tv.status == |pr|::NEB_OK {
                                 false ->
                                     ParamScanResult {
@@ -290,7 +290,8 @@ machine scan_params_step(
                                         has_indirect: has_indirect
                                     },
                                 true -> {
-                                    let bad_overalign: bool8 = dst.is_indirect && dst.has_copy_offset && tv.alignment > 16u16 && (dst.copy_offset & 15u32) != 0u32;
+                                    let bad_overalign: bool8 = destination.is_indirect && destination.has_copy_offset && tv.alignment > 16u16
+                                        && (destination.copy_offset & 15u32) != 0u32;
                                     match bad_overalign {
                                         true ->
                                             ParamScanResult {
@@ -302,10 +303,10 @@ machine scan_params_step(
                                                 has_indirect: has_indirect
                                             },
                                         false -> {
-                                            let copy_end: |pr|::CheckedU32 = match dst.is_indirect && dst.has_copy_offset {
+                                            let copy_end: |pr|::CheckedU32 = match destination.is_indirect && destination.has_copy_offset {
                                                 false -> |pr|::CheckedU32 { ok: true, value: frame_cursor },
                                                 true -> {
-                                                    let e1: |pr|::CheckedU32 = |pr|::checked_add_u32(dst.copy_offset, tv.byte_size);
+                                                    let e1: |pr|::CheckedU32 = |pr|::checked_add_u32(destination.copy_offset, tv.byte_size);
                                                     match e1.ok {
                                                         false -> e1,
                                                         true -> {
@@ -333,8 +334,8 @@ machine scan_params_step(
                                                         true -> copy_end.value,
                                                         false -> frame_cursor
                                                     };
-                                                    let c2: u32 = match dst.has_stack_piece && dst.max_stack_end > c1 {
-                                                        true -> dst.max_stack_end,
+                                                    let c2: u32 = match destination.has_stack_piece && destination.max_stack_end > c1 {
+                                                        true -> destination.max_stack_end,
                                                         false -> c1
                                                     };
                                                     scan_params_step(
@@ -345,10 +346,10 @@ machine scan_params_step(
                                                         end,
                                                         used_mask | bit,
                                                         c2,
-                                                        occupied_mask | src.reg_mask | dst.reg_mask,
-                                                        internal_reg_mask | dst.reg_mask,
-                                                        source_reg_mask | src.reg_mask,
-                                                        has_indirect || src.is_indirect || dst.is_indirect
+                                                        occupied_mask | source.reg_mask | destination.reg_mask,
+                                                        internal_reg_mask | destination.reg_mask,
+                                                        source_reg_mask | source.reg_mask,
+                                                        has_indirect || source.is_indirect || destination.is_indirect
                                                     )
                                                 }
                                             }
@@ -395,17 +396,17 @@ machine alloc_snapshots_step(
                         descriptor_count: desc_count
                     },
                 true -> {
-                    let src: |pr|::ValuePlacementSpec = inbound_params[ord];
-                    let dst: |pr|::ValuePlacementSpec = internal_params[cursor_idx];
-                    let byte_size: u32 = match |pr|::is_borrowed_class(dst.class_kind) {
+                    let source: |pr|::ValuePlacementSpec = inbound_params[ord];
+                    let destination: |pr|::ValuePlacementSpec = internal_params[cursor_idx];
+                    let byte_size: u32 = match |pr|::is_borrowed_class(destination.class_kind) {
                         true -> 8u32,
-                        false -> src.byte_size
+                        false -> source.byte_size
                     };
-                    let raw_align: u16 = match |pr|::is_borrowed_class(dst.class_kind) {
+                    let raw_align: u16 = match |pr|::is_borrowed_class(destination.class_kind) {
                         true -> 8u16,
-                        false -> dst.alignment
+                        false -> destination.alignment
                     };
-                    let snap_align: u16 = match src.is_indirect || dst.is_indirect {
+                    let snap_align: u16 = match source.is_indirect || destination.is_indirect {
                         true -> {
                             match raw_align < 16u16 {
                                 true -> 16u16,
@@ -422,7 +423,7 @@ machine alloc_snapshots_step(
                                 descriptor_count: desc_count
                             },
                         true -> {
-                            let c2: |pr|::CheckedU32 = match src.is_indirect {
+                            let c2: |pr|::CheckedU32 = match source.is_indirect {
                                 true -> alloc_word_cursor(c1.value),
                                 false -> c1
                             };
@@ -580,7 +581,7 @@ machine emit_preserved_saves_step(
         false -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         true -> {
             let slot: PreservedSlot = preserved[cursor];
-            let r: EmitOpResult = push_op(
+            let range_value: EmitOpResult = push_op(
                 ops,
                 op_count,
                 BridgeOpRow {
@@ -592,9 +593,9 @@ machine emit_preserved_saves_step(
                     const_val: 0u64
                 }
             );
-            match r.status == |pr|::NEB_OK {
-                false -> r,
-                true -> emit_preserved_saves_step(preserved, cursor + 1u64, end, ops, r.op_count)
+            match range_value.status == |pr|::NEB_OK {
+                false -> range_value,
+                true -> emit_preserved_saves_step(preserved, cursor + 1u64, end, ops, range_value.op_count)
             }
         }
     }
@@ -611,9 +612,9 @@ machine emit_preserved_restores_step(
     match remaining == 0u64 {
         true -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let slot: PreservedSlot = preserved[idx];
-            let r: EmitOpResult = push_op(
+            let index: u64 = remaining - 1u64;
+            let slot: PreservedSlot = preserved[index];
+            let range_value: EmitOpResult = push_op(
                 ops,
                 op_count,
                 BridgeOpRow {
@@ -625,9 +626,9 @@ machine emit_preserved_restores_step(
                     const_val: 0u64
                 }
             );
-            match r.status == |pr|::NEB_OK {
-                false -> r,
-                true -> emit_preserved_restores_step(preserved, idx, ops, r.op_count)
+            match range_value.status == |pr|::NEB_OK {
+                false -> range_value,
+                true -> emit_preserved_restores_step(preserved, index, ops, range_value.op_count)
             }
         }
     }
@@ -1057,7 +1058,7 @@ machine emit_push_saved_gprs_step(
     match cursor < 15u64 {
         false -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         true -> {
-            let r: EmitOpResult = push_op(
+            let range_value: EmitOpResult = push_op(
                 ops,
                 op_count,
                 BridgeOpRow {
@@ -1069,9 +1070,9 @@ machine emit_push_saved_gprs_step(
                     const_val: 0u64
                 }
             );
-            match r.status == |pr|::NEB_OK {
-                false -> r,
-                true -> emit_push_saved_gprs_step(cursor + 1u64, ops, r.op_count)
+            match range_value.status == |pr|::NEB_OK {
+                false -> range_value,
+                true -> emit_push_saved_gprs_step(cursor + 1u64, ops, range_value.op_count)
             }
         }
     }
@@ -1087,22 +1088,22 @@ machine emit_pop_saved_gprs_step(
     match remaining == 0u64 {
         true -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let r: EmitOpResult = push_op(
+            let index: u64 = remaining - 1u64;
+            let range_value: EmitOpResult = push_op(
                 ops,
                 op_count,
                 BridgeOpRow {
                     op_kind: |pr|::OP_X86_PUSH_POP,
-                    reg_id: |pr|::saved_gpr_hw_id(idx),
+                    reg_id: |pr|::saved_gpr_hw_id(index),
                     offset: 0u32,
                     size_or_val: 0u32,
                     flag: true,
                     const_val: 0u64
                 }
             );
-            match r.status == |pr|::NEB_OK {
-                false -> r,
-                true -> emit_pop_saved_gprs_step(idx, ops, r.op_count)
+            match range_value.status == |pr|::NEB_OK {
+                false -> range_value,
+                true -> emit_pop_saved_gprs_step(index, ops, range_value.op_count)
             }
         }
     }
@@ -1126,7 +1127,7 @@ machine emit_arrival_gprs_step(
             match saved_off.ok && dest_off.ok {
                 false -> EmitOpResult { status: |pr|::NEB_FRAME_OVERFLOW, op_count: op_count },
                 true -> {
-                    let r0: EmitOpResult = push_op(
+                    let first_value: EmitOpResult = push_op(
                         ops,
                         op_count,
                         BridgeOpRow {
@@ -1138,12 +1139,12 @@ machine emit_arrival_gprs_step(
                             const_val: 0u64
                         }
                     );
-                    match r0.status == |pr|::NEB_OK {
-                        false -> r0,
+                    match first_value.status == |pr|::NEB_OK {
+                        false -> first_value,
                         true -> {
-                            let r1: EmitOpResult = push_op(
+                            let second_value: EmitOpResult = push_op(
                                 ops,
-                                r0.op_count,
+                                first_value.op_count,
                                 BridgeOpRow {
                                     op_kind: |pr|::OP_MEMORY,
                                     reg_id: scratch,
@@ -1153,9 +1154,9 @@ machine emit_arrival_gprs_step(
                                     const_val: 0u64
                                 }
                             );
-                            match r1.status == |pr|::NEB_OK {
-                                false -> r1,
-                                true -> emit_arrival_gprs_step(frame_idx + 1u64, local_bytes, arrival_frame, scratch, ops, r1.op_count)
+                            match second_value.status == |pr|::NEB_OK {
+                                false -> second_value,
+                                true -> emit_arrival_gprs_step(frame_idx + 1u64, local_bytes, arrival_frame, scratch, ops, second_value.op_count)
                             }
                         }
                     }
@@ -1183,7 +1184,7 @@ machine emit_arrival_hw_words_step(
             match hw_off.ok && dest_off.ok {
                 false -> EmitOpResult { status: |pr|::NEB_FRAME_OVERFLOW, op_count: op_count },
                 true -> {
-                    let r0: EmitOpResult = push_op(
+                    let first_value: EmitOpResult = push_op(
                         ops,
                         op_count,
                         BridgeOpRow {
@@ -1195,12 +1196,12 @@ machine emit_arrival_hw_words_step(
                             const_val: 0u64
                         }
                     );
-                    match r0.status == |pr|::NEB_OK {
-                        false -> r0,
+                    match first_value.status == |pr|::NEB_OK {
+                        false -> first_value,
                         true -> {
-                            let r1: EmitOpResult = push_op(
+                            let second_value: EmitOpResult = push_op(
                                 ops,
-                                r0.op_count,
+                                first_value.op_count,
                                 BridgeOpRow {
                                     op_kind: |pr|::OP_MEMORY,
                                     reg_id: scratch,
@@ -1210,9 +1211,9 @@ machine emit_arrival_hw_words_step(
                                     const_val: 0u64
                                 }
                             );
-                            match r1.status == |pr|::NEB_OK {
-                                false -> r1,
-                                true -> emit_arrival_hw_words_step(word_idx + 1u64, root_offset, arrival_frame, scratch, ops, r1.op_count)
+                            match second_value.status == |pr|::NEB_OK {
+                                false -> second_value,
+                                true -> emit_arrival_hw_words_step(word_idx + 1u64, root_offset, arrival_frame, scratch, ops, second_value.op_count)
                             }
                         }
                     }

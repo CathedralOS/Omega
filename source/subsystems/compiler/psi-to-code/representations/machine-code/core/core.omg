@@ -48,10 +48,10 @@ public machine mcc_image_address_fields_shifted(
 }
 
 public machine mcc_digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    |imp|::digest32_eq(a, b)
+    |imp|::digest32_eq(left_slice, bytes)
 }
 
 public machine mcc_exit_instruction_encoding_from_row(
@@ -75,10 +75,10 @@ public machine mcc_fragment_plan_function(
 }
 
 public machine mcc_range_valid(
-    r: |lay|::SliceRange,
+    range_value: |lay|::SliceRange,
     pool_len: u64
 ) -> bool8 {
-    |lay|::range_valid(r, pool_len)
+    |lay|::range_valid(range_value, pool_len)
 }
 
 public machine mcc_layout_row_machine_callee(
@@ -90,10 +90,10 @@ public machine mcc_layout_row_machine_callee(
 public machine mcc_select_layout_rules(
     phase: u8,
     opts: @[u16],
-    len: u64,
+    length: u64,
     arch: u8
 ) -> |rp|::SelectedLayoutRules {
-    |rp|::select_layout_rules(phase, opts, len, arch)
+    |rp|::select_layout_rules(phase, opts, length, arch)
 }
 
 public machine mcc_text_section_function(

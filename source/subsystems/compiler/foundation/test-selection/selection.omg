@@ -39,28 +39,28 @@ machine valid(
 
 machine same(
     text: @[u8],
-    a: Text,
-    b: Text
+    left: Text,
+    right: Text
 ) -> bool8 {
-    match a.start < a.end && a.end <= text.length && b.start < b.end && b.end <= text.length {
+    match left.start < left.end && left.end <= text.length && right.start < right.end && right.end <= text.length {
         false -> false,
-        true -> |views|::view_bytes_equal(text, |views|::FieldSpan { offset: a.start, length: a.end - a.start }, @text[b.start..b.end])
+        true -> |views|::view_bytes_equal(text, |views|::FieldSpan { offset: left.start, length: left.end - left.start }, @text[right.start..right.end])
     }
 }
 
 machine valid_tags(
     text: @[u8],
     tags: @[Text],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= tags.length
-    terminates by tags.length - i {
-    match i < tags.length {
+    requires index <= tags.length
+    terminates by tags.length - index {
+    match index < tags.length {
         false -> true,
         true ->
-            match valid(text, tags[i]) {
+            match valid(text, tags[index]) {
                 false -> false,
-                true -> valid_tags(text, tags, i + 1)
+                true -> valid_tags(text, tags, index + 1)
             }
     }
 }
@@ -69,20 +69,20 @@ machine valid_groups(
     text: @[u8],
     groups: @[Group],
     tags: @[Text],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= groups.length
-    terminates by groups.length - i {
-    match i < groups.length {
+    requires index <= groups.length
+    terminates by groups.length - index {
+    match index < groups.length {
         false -> true,
         true -> {
-            let g: Group = groups[i];
-            match g.first_tag <= g.tag_end && g.tag_end <= tags.length {
+            let group: Group = groups[index];
+            match group.first_tag <= group.tag_end && group.tag_end <= tags.length {
                 false -> false,
                 true ->
-                    match valid(text, g.name) && valid_tags(text, @tags[g.first_tag..g.tag_end], 0) {
+                    match valid(text, group.name) && valid_tags(text, @tags[group.first_tag..group.tag_end], 0) {
                         false -> false,
-                        true -> valid_groups(text, groups, tags, i + 1)
+                        true -> valid_groups(text, groups, tags, index + 1)
                     }
             }
         }
@@ -93,33 +93,33 @@ machine has_tag(
     text: @[u8],
     tags: @[Text],
     operand: Text,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= tags.length
-    terminates by tags.length - i {
-    match i < tags.length {
+    requires index <= tags.length
+    terminates by tags.length - index {
+    match index < tags.length {
         false -> false,
         true ->
-            match same(text, tags[i], operand) {
+            match same(text, tags[index], operand) {
                 true -> true,
-                false -> has_tag(text, tags, operand, i + 1)
+                false -> has_tag(text, tags, operand, index + 1)
             }
     }
 }
 
 machine matches_group(
     text: @[u8],
-    g: Group,
+    group: Group,
     tags: @[Text],
     filter: Selector
 ) -> bool8 {
-    match g.first_tag <= g.tag_end && g.tag_end <= tags.length {
+    match group.first_tag <= group.tag_end && group.tag_end <= tags.length {
         false -> false,
         true ->
             match filter {
-                Selector::GroupName { value } -> same(text, g.name, value),
-                Selector::Tag { value } -> has_tag(text, @tags[g.first_tag..g.tag_end], value, 0),
-                Selector::ExcludeTag { value } -> has_tag(text, @tags[g.first_tag..g.tag_end], value, 0)
+                Selector::GroupName { value } -> same(text, group.name, value),
+                Selector::Tag { value } -> has_tag(text, @tags[group.first_tag..group.tag_end], value, 0),
+                Selector::ExcludeTag { value } -> has_tag(text, @tags[group.first_tag..group.tag_end], value, 0)
             }
     }
 }
@@ -129,16 +129,16 @@ machine registered(
     groups: @[Group],
     tags: @[Text],
     filter: Selector,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= groups.length
-    terminates by groups.length - i {
-    match i < groups.length {
+    requires index <= groups.length
+    terminates by groups.length - index {
+    match index < groups.length {
         false -> false,
         true ->
-            match matches_group(text, groups[i], tags, filter) {
+            match matches_group(text, groups[index], tags, filter) {
                 true -> true,
-                false -> registered(text, groups, tags, filter, i + 1)
+                false -> registered(text, groups, tags, filter, index + 1)
             }
     }
 }
@@ -226,16 +226,16 @@ machine first_unknown(
     groups: @[Group],
     tags: @[Text],
     selectors: @[Selector],
-    i: u64
+    index: u64
 ) -> u64
-    requires i <=
+    requires index <=
     selectors.length
     terminates by
-    selectors.length - i {
+    selectors.length - index {
     transition {
-        i >= selectors.length -> i,
-        !is_registered(text, groups, tags, selectors[i]) -> i,
-        _ -> first_unknown(text, groups, tags, selectors, i + 1)
+        index >= selectors.length -> index,
+        !is_registered(text, groups, tags, selectors[index]) -> index,
+        _ -> first_unknown(text, groups, tags, selectors, index + 1)
     }
 }
 
@@ -252,28 +252,28 @@ machine includes(
         group: Group,
         tags: @[Text],
         selectors: @[Selector],
-        i: u64,
+        index: u64,
         names: bool8,
         name_match: bool8,
         includes_tags: bool8,
         tag_match: bool8
     ) -> bool8
-        requires i <=
+        requires index <=
         selectors.length
         terminates by
-        selectors.length - i {
-        transition i >= selectors.length {
+        selectors.length - index {
+        transition index >= selectors.length {
             true -> (!names || name_match) && (!includes_tags || tag_match),
             false -> {
-                let filter: Selector = selectors[i];
+                let filter: Selector = selectors[index];
                 let hit: bool8 = matches_group(text, group, tags, filter);
                 transition filter {
-                    Selector::GroupName { .. } -> scan(text, group, tags, selectors, i + 1, true, name_match || hit, includes_tags, tag_match),
-                    Selector::Tag { .. } -> scan(text, group, tags, selectors, i + 1, names, name_match, true, tag_match || hit),
+                    Selector::GroupName { .. } -> scan(text, group, tags, selectors, index + 1, true, name_match || hit, includes_tags, tag_match),
+                    Selector::Tag { .. } -> scan(text, group, tags, selectors, index + 1, names, name_match, true, tag_match || hit),
                     Selector::ExcludeTag { .. } -> {
                         transition hit {
                             true -> false,
-                            false -> scan(text, group, tags, selectors, i + 1, names, name_match, includes_tags, tag_match)
+                            false -> scan(text, group, tags, selectors, index + 1, names, name_match, includes_tags, tag_match)
                         }
                     }
                 }

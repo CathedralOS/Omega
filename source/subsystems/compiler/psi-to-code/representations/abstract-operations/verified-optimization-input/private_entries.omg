@@ -57,29 +57,29 @@ public data CallableInvocationRootSlice [copy] {
 }
 
 machine contains_sorted_u64_loop(
-    arr: @[u64],
-    len: u64,
+    array: @[u64],
+    byte_length: u64,
     target: u64,
     lo: u64,
     hi: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    requires len <= arr.length && lo <= hi && hi <= len
-    terminates by rem {
-    match rem > 0u64 && lo < hi {
+    requires byte_length <= array.length && lo <= hi && hi <= byte_length
+    terminates by remaining {
+    match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < arr.length {
+            match mid < array.length {
                 false -> false,
                 true -> {
-                    let cur: u64 = arr[mid];
-                    match cur == target {
+                    let current: u64 = array[mid];
+                    match current == target {
                         true -> true,
                         false ->
-                            match cur < target {
-                                true -> contains_sorted_u64_loop(arr, len, target, mid + 1u64, hi, rem - 1u64),
-                                false -> contains_sorted_u64_loop(arr, len, target, lo, mid, rem - 1u64)
+                            match current < target {
+                                true -> contains_sorted_u64_loop(array, byte_length, target, mid + 1u64, hi, remaining - 1u64),
+                                false -> contains_sorted_u64_loop(array, byte_length, target, lo, mid, remaining - 1u64)
                             }
                     }
                 }
@@ -89,11 +89,11 @@ machine contains_sorted_u64_loop(
 }
 
 machine u64_sift_down(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     requires root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
@@ -105,19 +105,19 @@ machine u64_sift_down(
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_len - best_child < heap_len - root_index && arr[root_index] < arr[best_child] {
+            transition best_child > root_index && heap_len - best_child < heap_len - root_index && array[root_index] < array[best_child] {
                 true -> {
-                    let saved: u64 = arr[root_index];
-                    arr[root_index] = arr[best_child];
-                    arr[best_child] = saved;
-                    u64_sift_down(arr, heap_len, best_child)
+                    let saved: u64 = array[root_index];
+                    array[root_index] = array[best_child];
+                    array[best_child] = saved;
+                    u64_sift_down(array, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -126,59 +126,59 @@ machine u64_sift_down(
 }
 
 machine u64_build_heap(
-    arr: @mutable [u64],
-    len: u64,
+    array: @mutable [u64],
+    byte_length: u64,
     cursor: u64
 )
-    requires len <= arr.length && cursor <= len
+    requires byte_length <= array.length && cursor <= byte_length
     terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
             let parent_index: u64 = cursor - 1u64;
-            u64_sift_down(arr, len, parent_index);
-            u64_build_heap(arr, len, parent_index)
+            u64_sift_down(array, byte_length, parent_index);
+            u64_build_heap(array, byte_length, parent_index)
         }
     }
 }
 
 machine u64_drain_heap(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     remaining: u64
 )
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     match remaining > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = remaining - 1u64;
-            let top_val: u64 = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_val;
-            u64_sift_down(arr, last_index, 0u64);
-            u64_drain_heap(arr, last_index)
+            let top_val: u64 = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_val;
+            u64_sift_down(array, last_index, 0u64);
+            u64_drain_heap(array, last_index)
         }
     }
 }
 
 machine u64_compact_sorted(
-    arr: @mutable [u64],
-    len: u64,
+    array: @mutable [u64],
+    byte_length: u64,
     read_index: u64,
     write_len: u64
 ) -> u64
-    requires len <= arr.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
-    ensures result <= len
-    terminates by len - read_index {
-    transition read_index < len {
+    requires byte_length <= array.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - read_index {
+    transition read_index < byte_length {
         false -> write_len,
         true -> {
-            let current_val: u64 = arr[read_index];
-            match arr[write_len - 1u64] == current_val {
-                true -> u64_compact_sorted(arr, len, read_index + 1u64, write_len),
+            let current_val: u64 = array[read_index];
+            match array[write_len - 1u64] == current_val {
+                true -> u64_compact_sorted(array, byte_length, read_index + 1u64, write_len),
                 false -> {
-                    arr[write_len] = current_val;
-                    u64_compact_sorted(arr, len, read_index + 1u64, write_len + 1u64)
+                    array[write_len] = current_val;
+                    u64_compact_sorted(array, byte_length, read_index + 1u64, write_len + 1u64)
                 }
             }
         }
@@ -186,47 +186,47 @@ machine u64_compact_sorted(
 }
 
 machine sort_dedup_u64(
-    arr: @mutable [u64],
-    len: u64
+    array: @mutable [u64],
+    byte_length: u64
 ) -> u64
-    requires len <= arr.length
-    ensures result <= len {
-    match len <= 1u64 {
-        true -> len,
+    requires byte_length <= array.length
+    ensures result <= byte_length {
+    match byte_length <= 1u64 {
+        true -> byte_length,
         false -> {
-            u64_build_heap(arr, len, len / 2u64);
-            u64_drain_heap(arr, len);
-            u64_compact_sorted(arr, len, 1u64, 1u64)
+            u64_build_heap(array, byte_length, byte_length / 2u64);
+            u64_drain_heap(array, byte_length);
+            u64_compact_sorted(array, byte_length, 1u64, 1u64)
         }
     }
 }
 
 machine append_u64_compacting(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: @mutable u64,
-    val: u64
+    value: u64
 ) -> u8 {
-    let n: u64 = $count;
-    transition n > arr.length {
+    let total_count: u64 = $count;
+    transition total_count > array.length {
         true -> PE_ERR_CAPACITY,
         false ->
-            match n < arr.length {
+            match total_count < array.length {
                 true -> {
-                    arr[n] = val;
-                    $count = n + 1u64;
+                    array[total_count] = value;
+                    $count = total_count + 1u64;
                     PE_OK
                 },
                 false -> {
-                    let compacted: u64 = sort_dedup_u64(arr, n);
+                    let compacted: u64 = sort_dedup_u64(array, total_count);
                     $count = compacted;
-                    match compacted < arr.length {
+                    match compacted < array.length {
                         true -> {
-                            arr[compacted] = val;
+                            array[compacted] = value;
                             $count = compacted + 1u64;
                             PE_OK
                         },
                         false ->
-                            match contains_sorted_u64_loop(arr, compacted, val, 0u64, compacted, compacted) {
+                            match contains_sorted_u64_loop(array, compacted, value, 0u64, compacted, compacted) {
                                 true -> PE_OK,
                                 false -> PE_ERR_CAPACITY
                             }
@@ -238,18 +238,18 @@ machine append_u64_compacting(
 
 machine collect_unique_ids_loop(
     requested: @[u64],
-    i: u64,
+    index: u64,
     out_ids: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
-    requires i <= requested.length
-    terminates by requested.length - i {
-    transition i < requested.length {
+    requires index <= requested.length
+    terminates by requested.length - index {
+    transition index < requested.length {
         true -> {
-            let st: u8 = append_u64_compacting(out_ids, out_count, requested[i]);
+            let st: u8 = append_u64_compacting(out_ids, out_count, requested[index]);
             transition st != PE_OK {
                 true -> st,
-                false -> collect_unique_ids_loop(requested, i + 1u64, out_ids, out_count)
+                false -> collect_unique_ids_loop(requested, index + 1u64, out_ids, out_count)
             }
         },
         false -> PE_OK
@@ -280,16 +280,16 @@ machine find_machine_lower_bound(
 machine find_machine_loop(
     machines: @[ModuleMachineEntry],
     id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= machines.length
+    requires index <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - i {
-    transition i < machines.length {
+    terminates by machines.length - index {
+    transition index < machines.length {
         true -> {
-            transition machines[i].machine_id == id {
-                true -> i,
-                false -> find_machine_loop(machines, id, i + 1u64)
+            transition machines[index].machine_id == id {
+                true -> index,
+                false -> find_machine_loop(machines, id, index + 1u64)
             }
         },
         false -> machines.length
@@ -304,9 +304,9 @@ machine find_machine(
     transition id > 0u64 && (id - 1u64) < machines.length && machines[id - 1u64].machine_id == id {
         true -> id - 1u64,
         false -> {
-            let pos: u64 = find_machine_lower_bound(machines, id, 0u64, machines.length);
-            transition pos < machines.length && machines[pos].machine_id == id {
-                true -> pos,
+            let position: u64 = find_machine_lower_bound(machines, id, 0u64, machines.length);
+            transition position < machines.length && machines[position].machine_id == id {
+                true -> position,
                 false -> find_machine_loop(machines, id, 0u64)
             }
         }
@@ -317,19 +317,19 @@ machine resolve_selected_machines_loop(
     machines: @[ModuleMachineEntry],
     ids: @[u64],
     id_count: u64,
-    i: u64,
+    index: u64,
     out_indices: @mutable [u64]
 ) -> u8
-    requires id_count <= ids.length && id_count <= out_indices.length && i <= id_count
-    terminates by id_count - i {
-    transition i < id_count {
+    requires id_count <= ids.length && id_count <= out_indices.length && index <= id_count
+    terminates by id_count - index {
+    transition index < id_count {
         true -> {
-            let midx: u64 = find_machine(machines, ids[i]);
+            let midx: u64 = find_machine(machines, ids[index]);
             transition midx >= machines.length {
                 true -> PE_ERR_ABSENT_CALLER,
                 false -> {
-                    out_indices[i] = midx;
-                    resolve_selected_machines_loop(machines, ids, id_count, i + 1u64, out_indices)
+                    out_indices[index] = midx;
+                    resolve_selected_machines_loop(machines, ids, id_count, index + 1u64, out_indices)
                 }
             }
         },
@@ -353,11 +353,11 @@ public machine select_root_machines(
             transition raw_count > out_ids.length {
                 true -> PE_ERR_CAPACITY,
                 false -> {
-                    let n: u64 = sort_dedup_u64(out_ids, raw_count);
-                    $out_count = n;
-                    transition n > out_ids.length || n > out_indices.length {
+                    let count: u64 = sort_dedup_u64(out_ids, raw_count);
+                    $out_count = count;
+                    transition count > out_ids.length || count > out_indices.length {
                         true -> PE_ERR_CAPACITY,
-                        false -> resolve_selected_machines_loop(machines, out_ids, n, 0u64, out_indices)
+                        false -> resolve_selected_machines_loop(machines, out_ids, count, 0u64, out_indices)
                     }
                 }
             }
@@ -368,15 +368,15 @@ public machine select_root_machines(
 machine find_worker_loop(
     workers: @[PreparedWorkerSpec],
     boundary_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= workers.length
-    terminates by workers.length - i {
-    transition i < workers.length {
+    requires index <= workers.length
+    terminates by workers.length - index {
+    transition index < workers.length {
         true -> {
-            transition workers[i].boundary_id == boundary_id {
-                true -> i,
-                false -> find_worker_loop(workers, boundary_id, i + 1u64)
+            transition workers[index].boundary_id == boundary_id {
+                true -> index,
+                false -> find_worker_loop(workers, boundary_id, index + 1u64)
             }
         },
         false -> workers.length
@@ -387,16 +387,16 @@ machine has_admitted_helper_loop(
     helpers: @[AdmittedInterruptHelperSpec],
     machine_id: u64,
     op_id: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= helpers.length
-    terminates by helpers.length - i {
-    transition i < helpers.length {
+    requires index <= helpers.length
+    terminates by helpers.length - index {
+    transition index < helpers.length {
         true -> {
-            let h: AdmittedInterruptHelperSpec = helpers[i];
-            transition h.installation_machine_id == machine_id && h.installation_operation_id == op_id {
+            let handle: AdmittedInterruptHelperSpec = helpers[index];
+            transition handle.installation_machine_id == machine_id && handle.installation_operation_id == op_id {
                 true -> true,
-                false -> has_admitted_helper_loop(helpers, machine_id, op_id, i + 1u64)
+                false -> has_admitted_helper_loop(helpers, machine_id, op_id, index + 1u64)
             }
         },
         false -> false
@@ -407,16 +407,16 @@ machine find_installed_helper_group_loop(
     groups: @[InstalledHelperRootGroup],
     machine_id: u64,
     op_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= groups.length
-    terminates by groups.length - i {
-    transition i < groups.length {
+    requires index <= groups.length
+    terminates by groups.length - index {
+    transition index < groups.length {
         true -> {
-            let g: InstalledHelperRootGroup = groups[i];
-            transition g.machine_id == machine_id && g.operation_id == op_id {
-                true -> i,
-                false -> find_installed_helper_group_loop(groups, machine_id, op_id, i + 1u64)
+            let group: InstalledHelperRootGroup = groups[index];
+            transition group.machine_id == machine_id && group.operation_id == op_id {
+                true -> index,
+                false -> find_installed_helper_group_loop(groups, machine_id, op_id, index + 1u64)
             }
         },
         false -> groups.length
@@ -424,21 +424,21 @@ machine find_installed_helper_group_loop(
 }
 
 machine append_u64_slice_loop(
-    src: @[u64],
+    source: @[u64],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     out_arr: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
-    requires start <= src.length && len <= src.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= source.length && byte_length <= source.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let st: u8 = append_u64_compacting(out_arr, out_count, src[start + i]);
+            let st: u8 = append_u64_compacting(out_arr, out_count, source[start + index]);
             transition st != PE_OK {
                 true -> st,
-                false -> append_u64_slice_loop(src, start, len, i + 1u64, out_arr, out_count)
+                false -> append_u64_slice_loop(source, start, byte_length, index + 1u64, out_arr, out_count)
             }
         },
         false -> PE_OK
@@ -449,24 +449,24 @@ machine collect_matching_callbacks_loop(
     callbacks: @[AdmittedCallbackEntrySpec],
     machine_id: u64,
     op_id: u64,
-    i: u64,
+    index: u64,
     out_entries: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
-    requires i <= callbacks.length
-    terminates by callbacks.length - i {
-    transition i < callbacks.length {
+    requires index <= callbacks.length
+    terminates by callbacks.length - index {
+    transition index < callbacks.length {
         true -> {
-            let cb: AdmittedCallbackEntrySpec = callbacks[i];
+            let cb: AdmittedCallbackEntrySpec = callbacks[index];
             transition cb.registrar_machine_id == machine_id && cb.terminal_operation_id == op_id {
                 true -> {
                     let st: u8 = append_u64_compacting(out_entries, out_count, cb.entry_machine_id);
                     transition st != PE_OK {
                         true -> st,
-                        false -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, i + 1u64, out_entries, out_count)
+                        false -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, index + 1u64, out_entries, out_count)
                     }
                 },
-                false -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, i + 1u64, out_entries, out_count)
+                false -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, index + 1u64, out_entries, out_count)
             }
         },
         false -> PE_OK
@@ -477,24 +477,24 @@ machine collect_matching_interrupt_entries_loop(
     entries: @[AdmittedInterruptEntrySpec],
     machine_id: u64,
     op_id: u64,
-    i: u64,
+    index: u64,
     out_entries: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
-    requires i <= entries.length
-    terminates by entries.length - i {
-    transition i < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
         true -> {
-            let e: AdmittedInterruptEntrySpec = entries[i];
-            transition e.machine_id == machine_id && e.operation_id == op_id {
+            let entry: AdmittedInterruptEntrySpec = entries[index];
+            transition entry.machine_id == machine_id && entry.operation_id == op_id {
                 true -> {
-                    let st: u8 = append_u64_compacting(out_entries, out_count, e.entry_machine_id);
+                    let st: u8 = append_u64_compacting(out_entries, out_count, entry.entry_machine_id);
                     transition st != PE_OK {
                         true -> st,
-                        false -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, i + 1u64, out_entries, out_count)
+                        false -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, index + 1u64, out_entries, out_count)
                     }
                 },
-                false -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, i + 1u64, out_entries, out_count)
+                false -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, index + 1u64, out_entries, out_count)
             }
         },
         false -> PE_OK
@@ -502,23 +502,23 @@ machine collect_matching_interrupt_entries_loop(
 }
 
 machine copy_entries_to_flat_loop(
-    src: @[u64],
-    len: u64,
-    i: u64,
-    dst: @mutable [u64],
+    source: @[u64],
+    byte_length: u64,
+    index: u64,
+    destination: @mutable [u64],
     dst_count: @mutable u64
 ) -> u8
-    requires len <= src.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= source.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let n: u64 = $dst_count;
-            transition n >= dst.length {
+            let count: u64 = $dst_count;
+            transition count >= destination.length {
                 true -> PE_ERR_CAPACITY,
                 false -> {
-                    dst[n] = src[i];
-                    $dst_count = n + 1u64;
-                    copy_entries_to_flat_loop(src, len, i + 1u64, dst, dst_count)
+                    destination[count] = source[index];
+                    $dst_count = count + 1u64;
+                    copy_entries_to_flat_loop(source, byte_length, index + 1u64, destination, dst_count)
                 }
             }
         },
@@ -527,12 +527,12 @@ machine copy_entries_to_flat_loop(
 }
 
 machine root_lt(
-    a: CallableInvocationRootSlice,
-    b: CallableInvocationRootSlice
+    left: CallableInvocationRootSlice,
+    right: CallableInvocationRootSlice
 ) -> bool8 {
-    match a.caller_machine_id != b.caller_machine_id {
-        true -> a.caller_machine_id < b.caller_machine_id,
-        false -> a.operation_id < b.operation_id
+    match left.caller_machine_id != right.caller_machine_id {
+        true -> left.caller_machine_id < right.caller_machine_id,
+        false -> left.operation_id < right.operation_id
     }
 }
 
@@ -544,16 +544,16 @@ machine root_eq(
 }
 
 machine append_root(
-    arr: @mutable [CallableInvocationRootSlice],
+    array: @mutable [CallableInvocationRootSlice],
     count: @mutable u64,
     item: CallableInvocationRootSlice
 ) -> u8 {
-    let n: u64 = $count;
-    transition n >= arr.length {
+    let total_count: u64 = $count;
+    transition total_count >= array.length {
         true -> PE_ERR_CAPACITY,
         false -> {
-            arr[n] = item;
-            $count = n + 1u64;
+            array[total_count] = item;
+            $count = total_count + 1u64;
             PE_OK
         }
     }
@@ -564,22 +564,22 @@ const ROOT_ORDER_UNSORTED: u8 = 1u8;
 const ROOT_ORDER_DUPLICATE: u8 = 2u8;
 
 machine scan_roots_order_loop(
-    arr: @[CallableInvocationRootSlice],
-    len: u64,
-    idx: u64
+    array: @[CallableInvocationRootSlice],
+    byte_length: u64,
+    index: u64
 ) -> u8
-    requires len <= arr.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= array.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> ROOT_ORDER_STRICTLY_SORTED,
         true -> {
-            let prev: CallableInvocationRootSlice = arr[idx - 1u64];
-            let cur: CallableInvocationRootSlice = arr[idx];
-            match root_eq(prev, cur) {
+            let prev: CallableInvocationRootSlice = array[index - 1u64];
+            let current: CallableInvocationRootSlice = array[index];
+            match root_eq(prev, current) {
                 true -> ROOT_ORDER_DUPLICATE,
                 false ->
-                    match root_lt(prev, cur) {
-                        true -> scan_roots_order_loop(arr, len, idx + 1u64),
+                    match root_lt(prev, current) {
+                        true -> scan_roots_order_loop(array, byte_length, index + 1u64),
                         false -> ROOT_ORDER_UNSORTED
                     }
             }
@@ -588,11 +588,11 @@ machine scan_roots_order_loop(
 }
 
 machine root_sift_down(
-    arr: @mutable [CallableInvocationRootSlice],
+    array: @mutable [CallableInvocationRootSlice],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
@@ -603,19 +603,19 @@ machine root_sift_down(
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match root_lt(arr[left_child], arr[right_child]) {
+                    match root_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_len - best_child < heap_len - root_index && root_lt(arr[root_index], arr[best_child]) {
+            transition best_child > root_index && heap_len - best_child < heap_len - root_index && root_lt(array[root_index], array[best_child]) {
                 true -> {
-                    let saved: CallableInvocationRootSlice = arr[root_index];
-                    arr[root_index] = arr[best_child];
-                    arr[best_child] = saved;
-                    root_sift_down(arr, heap_len, best_child)
+                    let saved: CallableInvocationRootSlice = array[root_index];
+                    array[root_index] = array[best_child];
+                    array[best_child] = saved;
+                    root_sift_down(array, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -624,57 +624,57 @@ machine root_sift_down(
 }
 
 machine root_build_heap(
-    arr: @mutable [CallableInvocationRootSlice],
-    len: u64,
+    array: @mutable [CallableInvocationRootSlice],
+    byte_length: u64,
     cursor: u64
 )
-    requires len <= arr.length && cursor <= len
+    requires byte_length <= array.length && cursor <= byte_length
     terminates by cursor {
     transition cursor > 0u64 {
         false -> {},
         true -> {
             let parent_index: u64 = cursor - 1u64;
-            root_sift_down(arr, len, parent_index);
-            root_build_heap(arr, len, parent_index)
+            root_sift_down(array, byte_length, parent_index);
+            root_build_heap(array, byte_length, parent_index)
         }
     }
 }
 
 machine root_drain_heap(
-    arr: @mutable [CallableInvocationRootSlice],
+    array: @mutable [CallableInvocationRootSlice],
     remaining: u64
 )
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = remaining - 1u64;
-            let top_val: CallableInvocationRootSlice = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_val;
-            root_sift_down(arr, last_index, 0u64);
-            root_drain_heap(arr, last_index)
+            let top_val: CallableInvocationRootSlice = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_val;
+            root_sift_down(array, last_index, 0u64);
+            root_drain_heap(array, last_index)
         }
     }
 }
 
 machine sort_roots_and_reject_dups(
-    arr: @mutable [CallableInvocationRootSlice],
-    len: u64
+    array: @mutable [CallableInvocationRootSlice],
+    byte_length: u64
 ) -> u8
-    requires len <= arr.length {
-    transition len <= 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length <= 1u64 {
         true -> PE_OK,
         false -> {
-            let initial: u8 = scan_roots_order_loop(@arr[..], len, 1u64);
+            let initial: u8 = scan_roots_order_loop(@array[..], byte_length, 1u64);
             transition {
                 initial == ROOT_ORDER_STRICTLY_SORTED -> PE_OK,
                 initial == ROOT_ORDER_DUPLICATE -> PE_ERR_AMBIGUOUS_REGISTRAR,
                 _ -> {
-                    root_build_heap(arr, len, len / 2u64);
-                    root_drain_heap(arr, len);
-                    match scan_roots_order_loop(@arr[..], len, 1u64) == ROOT_ORDER_STRICTLY_SORTED {
+                    root_build_heap(array, byte_length, byte_length / 2u64);
+                    root_drain_heap(array, byte_length);
+                    match scan_roots_order_loop(@array[..], byte_length, 1u64) == ROOT_ORDER_STRICTLY_SORTED {
                         true -> PE_OK,
                         false -> PE_ERR_AMBIGUOUS_REGISTRAR
                     }
@@ -706,18 +706,18 @@ machine collect_machine_op_roots_loop(
     terminates by bc_len - bi {
     transition bi < bc_len {
         true -> {
-            let op: BoundaryCallOpSpec = boundary_calls[bc_start + bi];
+            let operation: BoundaryCallOpSpec = boundary_calls[bc_start + bi];
             mutable ec: u64 = 0u64;
-            let widx: u64 = find_worker_loop(workers, op.boundary_id, 0u64);
+            let widx: u64 = find_worker_loop(workers, operation.boundary_id, 0u64);
             let w_st: u8 = maybe_insert_worker(workers, widx, op_entries_buf, @mutable ec);
             transition w_st != PE_OK {
                 true -> w_st,
                 false -> {
-                    let has_h: bool8 = has_admitted_helper_loop(admitted_helpers, machine_id, op.operation_id, 0u64);
+                    let has_h: bool8 = has_admitted_helper_loop(admitted_helpers, machine_id, operation.operation_id, 0u64);
                     let h_st: u8 = maybe_collect_helper_roots(
                         has_h,
                         machine_id,
-                        op.operation_id,
+                        operation.operation_id,
                         installed_helper_groups,
                         installed_helper_entries,
                         op_entries_buf,
@@ -726,14 +726,14 @@ machine collect_machine_op_roots_loop(
                     transition h_st != PE_OK {
                         true -> h_st,
                         false -> {
-                            let cb_st: u8 = collect_matching_callbacks_loop(callbacks, machine_id, op.operation_id, 0u64, op_entries_buf, @mutable ec);
+                            let cb_st: u8 = collect_matching_callbacks_loop(callbacks, machine_id, operation.operation_id, 0u64, op_entries_buf, @mutable ec);
                             transition cb_st != PE_OK {
                                 true -> cb_st,
                                 false -> {
                                     let ie_st: u8 = collect_matching_interrupt_entries_loop(
                                         interrupt_entries,
                                         machine_id,
-                                        op.operation_id,
+                                        operation.operation_id,
                                         0u64,
                                         op_entries_buf,
                                         @mutable ec
@@ -779,7 +779,7 @@ machine collect_machine_op_roots_loop(
                                                                 false -> {
                                                                     let root_item: CallableInvocationRootSlice = CallableInvocationRootSlice {
                                                                         caller_machine_id: machine_id,
-                                                                        operation_id: op.operation_id,
+                                                                        operation_id: operation.operation_id,
                                                                         entries_start: f_start,
                                                                         entries_len: sorted_ec
                                                                     };
@@ -853,12 +853,12 @@ machine maybe_collect_helper_roots(
             transition gidx >= groups.length {
                 true -> PE_ERR_MISSING_HELPER_DECL,
                 false -> {
-                    let g: InstalledHelperRootGroup = groups[gidx];
-                    transition !g.ok {
+                    let group: InstalledHelperRootGroup = groups[gidx];
+                    transition !group.ok {
                         true -> PE_ERR_HELPER_DECL_ERROR,
                         false -> {
-                            let gs: u64 = g.entries_start;
-                            let gl: u64 = g.entries_len;
+                            let gs: u64 = group.entries_start;
+                            let gl: u64 = group.entries_len;
                             transition gs > entries.length {
                                 true -> PE_ERR_CAPACITY,
                                 false -> {
@@ -902,9 +902,9 @@ machine collect_selected_machines_roots_loop(
             transition midx >= machines.length {
                 true -> PE_ERR_ABSENT_CALLER,
                 false -> {
-                    let m: ModuleMachineEntry = machines[midx];
-                    let bcs: u64 = m.boundary_calls_start;
-                    let bcl: u64 = m.boundary_calls_len;
+                    let machine_entry: ModuleMachineEntry = machines[midx];
+                    let bcs: u64 = machine_entry.boundary_calls_start;
+                    let bcl: u64 = machine_entry.boundary_calls_len;
                     transition bcs > boundary_calls.length {
                         true -> PE_ERR_CAPACITY,
                         false -> {
@@ -912,7 +912,7 @@ machine collect_selected_machines_roots_loop(
                                 true -> PE_ERR_CAPACITY,
                                 false -> {
                                     let st: u8 = collect_machine_op_roots_loop(
-                                        m.machine_id,
+                                        machine_entry.machine_id,
                                         boundary_calls,
                                         bcs,
                                         bcl,

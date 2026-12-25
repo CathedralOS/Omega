@@ -155,16 +155,16 @@ public machine catalogue_has_overlap(
 
 machine strictly_increasing_u32_step(
     ids: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx < ids.length
-    terminates by ids.length - idx {
-    transition idx + 1u64 == ids.length {
+    requires index < ids.length
+    terminates by ids.length - index {
+    transition index + 1u64 == ids.length {
         true -> true,
         false -> {
-            transition ids[idx] < ids[idx + 1u64] {
+            transition ids[index] < ids[index + 1u64] {
                 false -> false,
-                true -> strictly_increasing_u32_step(ids, idx + 1u64)
+                true -> strictly_increasing_u32_step(ids, index + 1u64)
             }
         }
     }

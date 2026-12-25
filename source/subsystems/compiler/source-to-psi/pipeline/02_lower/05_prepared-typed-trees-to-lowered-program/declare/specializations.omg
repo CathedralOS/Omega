@@ -50,19 +50,19 @@ machine eval_forwarded_calls_step(
     has_declared_reach: bool8,
     forwarded_calls: @[ForwardedCallSpec],
     rows: @[StagedDependencyRow],
-    acc: StagedDependencyRow
+    accumulator: StagedDependencyRow
 ) -> StagedDependencyRow
     requires forwarded_end <= forwarded_calls.length
     requires forwarded_index <= forwarded_end
     requires owner_count <= rows.length
     terminates by forwarded_end - forwarded_index {
     transition forwarded_index == forwarded_end {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let call: ForwardedCallSpec = forwarded_calls[forwarded_index];
             let callee_index: u64 = call.callee_index as u64;
             match callee_index < owner_count && callee_index < rows.length {
-                false -> eval_forwarded_calls_step(forwarded_index + 1u64, forwarded_end, owner_count, has_declared_reach, forwarded_calls, rows, acc),
+                false -> eval_forwarded_calls_step(forwarded_index + 1u64, forwarded_end, owner_count, has_declared_reach, forwarded_calls, rows, accumulator),
                 true -> {
                     let callee_row: StagedDependencyRow = rows[callee_index];
                     let mapped_reach_params: u64 = callee_row.reach_param_mask & call.mapped_callee_binders_mask;
@@ -94,10 +94,10 @@ machine eval_forwarded_calls_step(
                         false -> 0u64
                     };
                     let next_acc: StagedDependencyRow = StagedDependencyRow {
-                        reach_concrete_mask: acc.reach_concrete_mask | added_reach_concrete,
-                        reach_param_mask: acc.reach_param_mask | added_reach_params,
-                        ops_concrete_mask: acc.ops_concrete_mask | added_ops_concrete,
-                        ops_param_mask: acc.ops_param_mask | added_ops_params
+                        reach_concrete_mask: accumulator.reach_concrete_mask | added_reach_concrete,
+                        reach_param_mask: accumulator.reach_param_mask | added_reach_params,
+                        ops_concrete_mask: accumulator.ops_concrete_mask | added_ops_concrete,
+                        ops_param_mask: accumulator.ops_param_mask | added_ops_params
                     };
                     eval_forwarded_calls_step(forwarded_index + 1u64, forwarded_end, owner_count, has_declared_reach, forwarded_calls, rows, next_acc)
                 }

@@ -59,18 +59,18 @@ public machine loop_depth_weight(
     }
 
     machine pow8(
-        rem: u32,
-        acc: u64
+        remaining: u32,
+        accumulator: u64
     ) -> u64
-        requires rem <= 16u32 && acc <= 281474976710656u64
-        terminates by rem {
-        transition rem > 0u32 {
+        requires remaining <= 16u32 && accumulator <= 281474976710656u64
+        terminates by remaining {
+        transition remaining > 0u32 {
             true ->
-                match acc <= 35184372088832u64 {
-                    true -> pow8(rem - 1u32, acc * 8u64),
+                match accumulator <= 35184372088832u64 {
+                    true -> pow8(remaining - 1u32, accumulator * 8u64),
                     false -> 281474976710656u64
                 },
-            false -> acc
+            false -> accumulator
         }
     }
 }
@@ -116,12 +116,12 @@ public machine is_zero_relief_range(
 }
 
 public machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match b > 18446744073709551615u64 - a {
+    match right > 18446744073709551615u64 - left {
         true -> 18446744073709551615u64,
-        false -> a + b
+        false -> left + right
     }
 }
 
@@ -166,11 +166,11 @@ public machine score_loop_uses(
                     false -> 0u64,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        let d: LoopDomain = loop_domains[mid_index];
-                        match point >= d.start && point < d.end {
-                            true -> d.weight,
+                        let depth: LoopDomain = loop_domains[mid_index];
+                        match point >= depth.start && point < depth.end {
+                            true -> depth.weight,
                             false ->
-                                match point >= d.end {
+                                match point >= depth.end {
                                     true -> lookup_weight(loop_domains, mid_index + 1u64, (remaining_span - half_span) - 1u64, point),
                                     false -> lookup_weight(loop_domains, low_index, half_span, point)
                                 }
@@ -185,21 +185,21 @@ public machine score_loop_uses(
         loop_domains: @[LoopDomain],
         domain_count: u64,
         occurrences: @[RegOccurrence],
-        i: u64,
+        index: u64,
         occ_count: u64,
         total: u64
     ) -> u64
-        requires domain_count <= loop_domains.length && occ_count <= occurrences.length && i <= occ_count
-        terminates by occ_count - i {
-        transition i < occ_count {
+        requires domain_count <= loop_domains.length && occ_count <= occurrences.length && index <= occ_count
+        terminates by occ_count - index {
+        transition index < occ_count {
             true -> {
-                let occ: RegOccurrence = occurrences[i];
-                let w: u64 = lookup_weight(loop_domains, 0u64, domain_count, occ.point);
-                let next_total: u64 = match w > 0u64 {
-                    true -> saturating_add_u64(total, saturating_mul_access(w, occ.access)),
+                let occ: RegOccurrence = occurrences[index];
+                let width: u64 = lookup_weight(loop_domains, 0u64, domain_count, occ.point);
+                let next_total: u64 = match width > 0u64 {
+                    true -> saturating_add_u64(total, saturating_mul_access(width, occ.access)),
                     false -> total
                 };
-                scan_occs(loop_domains, domain_count, occurrences, i + 1u64, occ_count, next_total)
+                scan_occs(loop_domains, domain_count, occurrences, index + 1u64, occ_count, next_total)
             },
             false -> total
         }
@@ -215,9 +215,9 @@ public machine is_indexed_reg(
     match !has_bitmap {
         true -> true,
         false -> {
-            let idx: u64 = reg_id as u64;
-            let word_idx: u64 = idx / 64u64;
-            let bit_idx: u64 = idx % 64u64;
+            let index: u64 = reg_id as u64;
+            let word_idx: u64 = index / 64u64;
+            let bit_idx: u64 = index % 64u64;
             match word_idx < indexed_bits.length {
                 true -> ((indexed_bits[word_idx] >> bit_idx) & 1u64) != 0u64,
                 false -> false
@@ -246,16 +246,16 @@ public machine collect_sorted_neighbors(
     }
 
     machine is_strictly_sorted_u32(
-        buf: @[u32],
-        len: u64,
-        idx: u64
+        buffer: @[u32],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match buf[idx - 1u64] < buf[idx] {
-                    true -> is_strictly_sorted_u32(buf, len, idx + 1u64),
+                match buffer[index - 1u64] < buffer[index] {
+                    true -> is_strictly_sorted_u32(buffer, byte_length, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -263,11 +263,11 @@ public machine collect_sorted_neighbors(
     }
 
     machine sift_down_u32(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         root_index: u64,
         heap_len: u64
     )
-        requires heap_len <= buf.length && root_index < heap_len
+        requires heap_len <= buffer.length && root_index < heap_len
         terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
@@ -277,19 +277,19 @@ public machine collect_sorted_neighbors(
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
                         let right_child: u64 = heap_len - (tail_count - 1u64);
-                        match buf[right_child] > buf[left_child] {
+                        match buffer[right_child] > buffer[left_child] {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+                transition heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index] {
                     true -> {
-                        let tmp: u32 = buf[root_index];
-                        buf[root_index] = buf[largest_child];
-                        buf[largest_child] = tmp;
-                        sift_down_u32(buf, largest_child, heap_len)
+                        let temporary: u32 = buffer[root_index];
+                        buffer[root_index] = buffer[largest_child];
+                        buffer[largest_child] = temporary;
+                        sift_down_u32(buffer, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -299,59 +299,59 @@ public machine collect_sorted_neighbors(
     }
 
     machine heapify_u32(
-        buf: @mutable [u32],
-        len: u64,
+        buffer: @mutable [u32],
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= buf.length && remaining <= len
+        requires byte_length <= buffer.length && remaining <= byte_length
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_u32(buf, root, len);
-                heapify_u32(buf, len, root)
+                sift_down_u32(buffer, root, byte_length);
+                heapify_u32(buffer, byte_length, root)
             }
         }
     }
 
     machine drain_heap_u32(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         heap_len: u64
     )
-        requires heap_len <= buf.length
+        requires heap_len <= buffer.length
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             false -> {
                 let last: u64 = heap_len - 1u64;
-                let max_elem: u32 = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = max_elem;
-                sift_down_u32(buf, 0u64, last);
-                drain_heap_u32(buf, last)
+                let max_elem: u32 = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = max_elem;
+                sift_down_u32(buffer, 0u64, last);
+                drain_heap_u32(buffer, last)
             }
         }
     }
 
     machine dedup_sorted_u32(
-        buf: @mutable [u32],
-        len: u64,
+        buffer: @mutable [u32],
+        byte_length: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
-        ensures result <= len
-        terminates by len - read_idx {
-        transition read_idx < len {
+        requires byte_length <= buffer.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= byte_length
+        ensures result <= byte_length
+        terminates by byte_length - read_idx {
+        transition read_idx < byte_length {
             true -> {
-                let cur: u32 = buf[read_idx];
-                match cur != buf[write_idx - 1u64] {
+                let current: u32 = buffer[read_idx];
+                match current != buffer[write_idx - 1u64] {
                     true -> {
-                        buf[write_idx] = cur;
-                        dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_idx] = current;
+                        dedup_sorted_u32(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                     },
-                    false -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_u32(buffer, byte_length, read_idx + 1u64, write_idx)
                 }
             },
             false -> write_idx
@@ -359,48 +359,48 @@ public machine collect_sorted_neighbors(
     }
 
     machine sort_and_dedup_u32(
-        buf: @mutable [u32],
-        len: u64
+        buffer: @mutable [u32],
+        byte_length: u64
     ) -> u64
-        requires len <= buf.length
-        ensures result <= len {
-        transition len <= 1u64 {
-            true -> len,
+        requires byte_length <= buffer.length
+        ensures result <= byte_length {
+        transition byte_length <= 1u64 {
+            true -> byte_length,
             false ->
-                match is_strictly_sorted_u32(@buf[..], len, 1u64) {
-                    true -> len,
+                match is_strictly_sorted_u32(@buffer[..], byte_length, 1u64) {
+                    true -> byte_length,
                     false -> {
-                        heapify_u32(buf, len, len / 2u64);
-                        drain_heap_u32(buf, len);
-                        dedup_sorted_u32(buf, len, 1u64, 1u64)
+                        heapify_u32(buffer, byte_length, byte_length / 2u64);
+                        drain_heap_u32(buffer, byte_length);
+                        dedup_sorted_u32(buffer, byte_length, 1u64, 1u64)
                     }
                 }
         }
     }
 
     machine contains_u32_sorted(
-        buf: @[u32],
+        buffer: @[u32],
         low_index: u64,
         remaining_span: u64,
         target: u32
     ) -> bool8
-        requires low_index <= buf.length && remaining_span <= buf.length - low_index
+        requires low_index <= buffer.length && remaining_span <= buffer.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= buf.length - low_index {
+                transition half_span < remaining_span && half_span <= buffer.length - low_index {
                     false -> false,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        let v: u32 = buf[mid_index];
-                        match v == target {
+                        let value: u32 = buffer[mid_index];
+                        match value == target {
                             true -> true,
                             false ->
-                                match v < target {
-                                    true -> contains_u32_sorted(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                    false -> contains_u32_sorted(buf, low_index, half_span, target)
+                                match value < target {
+                                    true -> contains_u32_sorted(buffer, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                    false -> contains_u32_sorted(buffer, low_index, half_span, target)
                                 }
                         }
                     }
@@ -411,48 +411,48 @@ public machine collect_sorted_neighbors(
 
     machine scan_pairs(
         interference: @[InterferencePair],
-        i: u64,
+        index: u64,
         pair_count: u64,
         reg_id: u32,
         out_neighbors: @mutable [u32],
         written: u64
     ) -> |cb|::OptU64
-        requires pair_count <= interference.length && i <= pair_count && written <= out_neighbors.length
+        requires pair_count <= interference.length && index <= pair_count && written <= out_neighbors.length
         ensures result.value <= out_neighbors.length
-        terminates by pair_count - i {
-        transition i < pair_count {
+        terminates by pair_count - index {
+        transition index < pair_count {
             true -> {
-                let p: InterferencePair = interference[i];
-                let hit_lower: bool8 = p.lower == reg_id && p.higher != reg_id;
-                let hit_higher: bool8 = p.higher == reg_id && p.lower != reg_id;
+                let position: InterferencePair = interference[index];
+                let hit_lower: bool8 = position.lower == reg_id && position.higher != reg_id;
+                let hit_higher: bool8 = position.higher == reg_id && position.lower != reg_id;
                 match hit_lower || hit_higher {
                     true -> {
                         let neighbor: u32 = match hit_lower {
-                            true -> p.higher,
-                            false -> p.lower
+                            true -> position.higher,
+                            false -> position.lower
                         };
                         match written < out_neighbors.length {
                             true -> {
                                 out_neighbors[written] = neighbor;
-                                scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
+                                scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
                             },
                             false -> {
                                 let compacted: u64 = sort_and_dedup_u32(out_neighbors, written);
                                 match compacted < out_neighbors.length {
                                     true -> {
                                         out_neighbors[compacted] = neighbor;
-                                        scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, compacted + 1u64)
+                                        scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, compacted + 1u64)
                                     },
                                     false ->
                                         match contains_u32_sorted(@out_neighbors[..], 0u64, compacted, neighbor) {
-                                            true -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, compacted),
+                                            true -> scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, compacted),
                                             false -> |cb|::OptU64 { some: false, value: compacted }
                                         }
                                 }
                             }
                         }
                     },
-                    false -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written)
+                    false -> scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, written)
                 }
             },
             false -> |cb|::OptU64 { some: true, value: written }
@@ -640,19 +640,19 @@ public machine discount_conditional_cold_call_depths_euler(
         latches: @[u32],
         latch_count: u64,
         dom_tin: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires latch_count <= latches.length && block_count <= dom_tin.length && idx <= latch_count
-        terminates by latch_count - idx {
-        transition idx < latch_count {
+        requires latch_count <= latches.length && block_count <= dom_tin.length && index <= latch_count
+        terminates by latch_count - index {
+        transition index < latch_count {
             false -> true,
             true -> {
-                let latch_blk: u64 = latches[idx] as u64;
+                let latch_blk: u64 = latches[index] as u64;
                 match latch_blk < block_count {
                     false -> false,
                     true ->
                         match dom_tin[latch_blk] != DOM_UNREACHED {
-                            true -> latches_valid(block_count, latches, latch_count, dom_tin, idx + 1u64),
+                            true -> latches_valid(block_count, latches, latch_count, dom_tin, index + 1u64),
                             false -> false
                         }
                 }
@@ -667,25 +667,25 @@ public machine discount_conditional_cold_call_depths_euler(
         latch_count: u64,
         dom_tin: @[u32],
         dom_tout: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
         requires candidate_block < block_count
             && latch_count <= latches.length
             && block_count <= dom_tin.length
             && block_count <= dom_tout.length
-            && idx <= latch_count
-        terminates by latch_count - idx {
-        transition idx < latch_count {
+            && index <= latch_count
+        terminates by latch_count - index {
+        transition index < latch_count {
             false -> false,
             true -> {
-                let latch_blk: u64 = latches[idx] as u64;
+                let latch_blk: u64 = latches[index] as u64;
                 let doms: bool8 = match latch_blk < block_count {
                     true -> euler_dominates(dom_tin, dom_tout, candidate_block, latch_blk),
                     false -> false
                 };
                 match doms {
                     true -> true,
-                    false -> dominates_any_latch_euler(block_count, candidate_block, latches, latch_count, dom_tin, dom_tout, idx + 1u64)
+                    false -> dominates_any_latch_euler(block_count, candidate_block, latches, latch_count, dom_tin, dom_tout, index + 1u64)
                 }
             }
         }

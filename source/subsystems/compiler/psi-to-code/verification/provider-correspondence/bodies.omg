@@ -35,9 +35,9 @@ public data CheckedBodySelectionOutcome [copy] {
 
 machine opt_u32_eq(
     has_a: bool8,
-    a: u32,
+    left: u32,
     has_b: bool8,
-    b: u32
+    right: u32
 ) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
@@ -45,7 +45,7 @@ machine opt_u32_eq(
             transition (!has_a) {
                 true -> true,
                 false -> {
-                    a == b
+                    left == right
                 }
             }
         }
@@ -60,13 +60,13 @@ machine find_checked_body_iter(
     has_package: bool8,
     package_id: u32,
     target_id: u32,
-    idx: u64,
+    index: u64,
     found_count: u64,
     first_idx: u64
 ) -> CheckedBodySelectionOutcome
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    transition (idx >= candidates.length) {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition (index >= candidates.length) {
         true -> {
             transition (found_count == 1u64) {
                 true -> CheckedBodySelectionOutcome { status: BODY_OK, candidate_index: first_idx },
@@ -74,7 +74,7 @@ machine find_checked_body_iter(
             }
         },
         false -> {
-            let cand: BoundaryApplicationCandidate = candidates[idx];
+            let cand: BoundaryApplicationCandidate = candidates[index];
             let target_ok: bool8 = !cand.has_target || cand.target_id == target_id;
             let matched: bool8 = cand.body_machine_id != 0u32 && cand.requirement_id == requirement_id && cand.application_id == application_id
                 && cand.selection_identity_id == callable_id && opt_u32_eq(cand.has_selection_package, cand.selection_package_id, has_package, package_id)
@@ -89,7 +89,7 @@ machine find_checked_body_iter(
                         has_package,
                         package_id,
                         target_id,
-                        idx + 1u64,
+                        index + 1u64,
                         found_count,
                         first_idx
                     ),
@@ -104,9 +104,9 @@ machine find_checked_body_iter(
                                 has_package,
                                 package_id,
                                 target_id,
-                                idx + 1u64,
+                                index + 1u64,
                                 1u64,
-                                idx
+                                index
                             ),
                         false -> CheckedBodySelectionOutcome { status: BODY_ERR_NO_UNIQUE_CANDIDATE, candidate_index: 0u64 }
                     }

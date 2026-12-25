@@ -136,7 +136,7 @@ public machine encode_schema_field(
         2u8 -> FIELD_KIND_REPEATED,
         _ -> FIELD_KIND_SCALAR
     };
-    let src: u8 = match entry.layout_source {
+    let source: u8 = match entry.layout_source {
         1u8 -> LAYOUT_SOURCE_SCALAR,
         2u8 -> LAYOUT_SOURCE_EXPLICIT,
         _ -> LAYOUT_SOURCE_DEFAULT
@@ -151,43 +151,43 @@ public machine encode_schema_field(
             false -> 0u64
         },
         kind: kind,
-        layout_source: src
+        layout_source: source
     }
 }
 
 machine fill_field_list_loop(
-    src: @[InputSchemaField],
+    source: @[InputSchemaField],
     src_start: u64,
     src_len: u64,
-    dst: @mutable [CheckedSchemaField],
+    destination: @mutable [CheckedSchemaField],
     dst_start: u64,
     capacity: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires src_start <= src.length && src_len <= src.length - src_start
-    requires dst_start <= dst.length && capacity <= dst.length - dst_start
-    requires idx <= capacity
+    requires src_start <= source.length && src_len <= source.length - src_start
+    requires dst_start <= destination.length && capacity <= destination.length - dst_start
+    requires index <= capacity
     requires src_len <= capacity
-    terminates by capacity - idx {
-    match idx < capacity {
+    terminates by capacity - index {
+    match index < capacity {
         false -> SCHEMA_OK,
         true -> {
-            let dst_idx: u64 = dst_start + idx;
-            match idx < src_len {
+            let dst_idx: u64 = dst_start + index;
+            match index < src_len {
                 true -> {
-                    let src_idx: u64 = src_start + idx;
-                    let entry: InputSchemaField = src[src_idx];
+                    let src_idx: u64 = src_start + index;
+                    let entry: InputSchemaField = source[src_idx];
                     match entry.kind <= FIELD_KIND_REPEATED && entry.layout_source <= LAYOUT_SOURCE_EXPLICIT {
                         false -> SCHEMA_ERR_INVALID_TAG,
                         true -> {
-                            dst[dst_idx] = encode_schema_field(entry);
-                            fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                            destination[dst_idx] = encode_schema_field(entry);
+                            fill_field_list_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                         }
                     }
                 },
                 false -> {
-                    dst[dst_idx] = placeholder_schema_field();
-                    fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                    destination[dst_idx] = placeholder_schema_field();
+                    fill_field_list_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                 }
             }
         }
@@ -195,51 +195,51 @@ machine fill_field_list_loop(
 }
 
 machine fill_field_list(
-    src: @[InputSchemaField],
+    source: @[InputSchemaField],
     src_start: u64,
     src_len: u64,
-    dst: @mutable [CheckedSchemaField],
+    destination: @mutable [CheckedSchemaField],
     dst_start: u64,
     capacity: u64
 ) -> u8
     requires src_len <= capacity {
-    match dst_start <= dst.length && capacity <= dst.length - dst_start {
+    match dst_start <= destination.length && capacity <= destination.length - dst_start {
         false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
         true ->
-            match src_start <= src.length && src_len <= src.length - src_start {
+            match src_start <= source.length && src_len <= source.length - src_start {
                 false -> SCHEMA_ERR_RANGE,
-                true -> fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, 0u64)
+                true -> fill_field_list_loop(source, src_start, src_len, destination, dst_start, capacity, 0u64)
             }
     }
 }
 
 machine fill_retirements_loop(
-    src: @[u64],
+    source: @[u64],
     src_start: u64,
     src_len: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_start: u64,
     capacity: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires src_start <= src.length && src_len <= src.length - src_start
-    requires dst_start <= dst.length && capacity <= dst.length - dst_start
-    requires idx <= capacity
+    requires src_start <= source.length && src_len <= source.length - src_start
+    requires dst_start <= destination.length && capacity <= destination.length - dst_start
+    requires index <= capacity
     requires src_len <= capacity
-    terminates by capacity - idx {
-    match idx < capacity {
+    terminates by capacity - index {
+    match index < capacity {
         false -> SCHEMA_OK,
         true -> {
-            let dst_idx: u64 = dst_start + idx;
-            match idx < src_len {
+            let dst_idx: u64 = dst_start + index;
+            match index < src_len {
                 true -> {
-                    let src_idx: u64 = src_start + idx;
-                    dst[dst_idx] = src[src_idx];
-                    fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                    let src_idx: u64 = src_start + index;
+                    destination[dst_idx] = source[src_idx];
+                    fill_retirements_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                 },
                 false -> {
-                    dst[dst_idx] = 0u64;
-                    fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                    destination[dst_idx] = 0u64;
+                    fill_retirements_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                 }
             }
         }
@@ -247,20 +247,20 @@ machine fill_retirements_loop(
 }
 
 machine fill_retirements(
-    src: @[u64],
+    source: @[u64],
     src_start: u64,
     src_len: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_start: u64,
     capacity: u64
 ) -> u8
     requires src_len <= capacity {
-    match dst_start <= dst.length && capacity <= dst.length - dst_start {
+    match dst_start <= destination.length && capacity <= destination.length - dst_start {
         false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
         true ->
-            match src_start <= src.length && src_len <= src.length - src_start {
+            match src_start <= source.length && src_len <= source.length - src_start {
                 false -> SCHEMA_ERR_RANGE,
-                true -> fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, 0u64)
+                true -> fill_retirements_loop(source, src_start, src_len, destination, dst_start, capacity, 0u64)
             }
     }
 }
@@ -272,41 +272,41 @@ machine fill_cases_loop(
     out_case_headers: @mutable [CheckedSchemaCaseHeader],
     out_case_payload_fields: @mutable [CheckedSchemaField],
     out_case_retirements: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= CASE_CAPACITY
+    requires index <= CASE_CAPACITY
     requires cases.length <= CASE_CAPACITY
-    terminates by CASE_CAPACITY - idx {
-    match idx < CASE_CAPACITY {
+    terminates by CASE_CAPACITY - index {
+    match index < CASE_CAPACITY {
         false -> SCHEMA_OK,
         true -> {
-            match idx < out_case_headers.length {
+            match index < out_case_headers.length {
                 false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
                 true -> {
-                    let payload_base: u64 = idx * CASE_PAYLOAD_CAPACITY;
-                    match idx < cases.length {
+                    let payload_base: u64 = index * CASE_PAYLOAD_CAPACITY;
+                    match index < cases.length {
                         true -> {
-                            let c: InputSchemaCase = cases[idx];
-                            match c.fields_len > CASE_PAYLOAD_CAPACITY {
+                            let count: InputSchemaCase = cases[index];
+                            match count.fields_len > CASE_PAYLOAD_CAPACITY {
                                 true -> SCHEMA_ERR_CASE_PAYLOAD_CAPACITY,
                                 false ->
-                                    match c.retired_len > CASE_PAYLOAD_CAPACITY {
+                                    match count.retired_len > CASE_PAYLOAD_CAPACITY {
                                         true -> SCHEMA_ERR_RETIREMENT_CAPACITY,
                                         false -> {
-                                            out_case_headers[idx] = CheckedSchemaCaseHeader {
-                                                key: c.key,
-                                                has_identity: c.has_identity,
-                                                identity: match c.has_identity {
-                                                    true -> c.identity,
+                                            out_case_headers[index] = CheckedSchemaCaseHeader {
+                                                key: count.key,
+                                                has_identity: count.has_identity,
+                                                identity: match count.has_identity {
+                                                    true -> count.identity,
                                                     false -> 0u64
                                                 },
-                                                payload_field_count: c.fields_len,
-                                                retired_payload_identity_count: c.retired_len
+                                                payload_field_count: count.fields_len,
+                                                retired_payload_identity_count: count.retired_len
                                             };
                                             let pf_status: u8 = fill_field_list(
                                                 case_payload_fields_in,
-                                                c.fields_start,
-                                                c.fields_len,
+                                                count.fields_start,
+                                                count.fields_len,
                                                 out_case_payload_fields,
                                                 payload_base,
                                                 CASE_PAYLOAD_CAPACITY
@@ -316,8 +316,8 @@ machine fill_cases_loop(
                                                 true -> {
                                                     let pr_status: u8 = fill_retirements(
                                                         case_retired_in,
-                                                        c.retired_start,
-                                                        c.retired_len,
+                                                        count.retired_start,
+                                                        count.retired_len,
                                                         out_case_retirements,
                                                         payload_base,
                                                         CASE_PAYLOAD_CAPACITY
@@ -332,7 +332,7 @@ machine fill_cases_loop(
                                                                 out_case_headers,
                                                                 out_case_payload_fields,
                                                                 out_case_retirements,
-                                                                idx + 1u64
+                                                                index + 1u64
                                                             )
                                                     }
                                                 }
@@ -342,7 +342,7 @@ machine fill_cases_loop(
                             }
                         },
                         false -> {
-                            out_case_headers[idx] = placeholder_schema_case_header();
+                            out_case_headers[index] = placeholder_schema_case_header();
                             let pf_status: u8 = fill_field_list(
                                 case_payload_fields_in,
                                 0u64,
@@ -365,7 +365,7 @@ machine fill_cases_loop(
                                                 out_case_headers,
                                                 out_case_payload_fields,
                                                 out_case_retirements,
-                                                idx + 1u64
+                                                index + 1u64
                                             )
                                     }
                                 }
@@ -529,18 +529,18 @@ machine visited_contains_loop(
     visited_len: u64,
     arena_index: u32,
     generation: u32,
-    idx: u64
+    index: u64
 ) -> bool8
     requires visited_len <= visited.length
-    requires idx <= visited_len
-    terminates by visited_len - idx {
-    match idx < visited_len {
+    requires index <= visited_len
+    terminates by visited_len - index {
+    match index < visited_len {
         false -> false,
         true -> {
-            let k: VisitedTypeKey = visited[idx];
-            match k.arena_index == arena_index && k.generation == generation {
+            let key: VisitedTypeKey = visited[index];
+            match key.arena_index == arena_index && key.generation == generation {
                 true -> true,
-                false -> visited_contains_loop(visited, visited_len, arena_index, generation, idx + 1u64)
+                false -> visited_contains_loop(visited, visited_len, arena_index, generation, index + 1u64)
             }
         }
     }
@@ -560,16 +560,16 @@ const MAX_RECAST_STEP_BUDGET: u64 = 16777216u64;
 
 machine compute_recast_step_budget(
     nodes: @[TypeRefNode],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> RecastStepBudget
-    requires idx <= nodes.length && acc <= MAX_RECAST_STEP_BUDGET
+    requires index <= nodes.length && accumulator <= MAX_RECAST_STEP_BUDGET
     ensures !result.ok || result.max_pops <= MAX_RECAST_STEP_BUDGET
-    terminates by nodes.length - idx {
-    transition idx < nodes.length {
-        false -> RecastStepBudget { ok: true, max_pops: acc },
+    terminates by nodes.length - index {
+    transition index < nodes.length {
+        false -> RecastStepBudget { ok: true, max_pops: accumulator },
         true -> {
-            let node: TypeRefNode = nodes[idx];
+            let node: TypeRefNode = nodes[index];
             let add: u64 = match node.kind == TYPE_REF_NAMED_OR_GENERIC && node.has_closed_data {
                 true -> node.members_len,
                 false ->
@@ -578,9 +578,9 @@ machine compute_recast_step_budget(
                         false -> 0u64
                     }
             };
-            match add <= MAX_RECAST_STEP_BUDGET - acc {
+            match add <= MAX_RECAST_STEP_BUDGET - accumulator {
                 false -> RecastStepBudget { ok: false, max_pops: 0u64 },
-                true -> compute_recast_step_budget(nodes, idx + 1u64, acc + add)
+                true -> compute_recast_step_budget(nodes, index + 1u64, accumulator + add)
             }
         }
     }
@@ -588,16 +588,16 @@ machine compute_recast_step_budget(
 
 machine clear_visited_flags_loop(
     flags: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= flags.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= flags.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            flags[idx] = false;
-            clear_visited_flags_loop(flags, idx + 1u64, count)
+            flags[index] = false;
+            clear_visited_flags_loop(flags, index + 1u64, count)
         }
     }
 }
@@ -605,30 +605,30 @@ machine clear_visited_flags_loop(
 machine push_non_erased_members_loop(
     members: @[DataMemberRef],
     start: u64,
-    len: u64,
+    byte_length: u64,
     rel: u64,
     pending: @mutable [u64],
     pending_len: u64
 ) -> PushMembersOutcome
     requires start <= members.length
-    requires len <= members.length - start
-    requires rel <= len
+    requires byte_length <= members.length - start
+    requires rel <= byte_length
     requires pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by len - rel {
-    transition rel < len {
+    terminates by byte_length - rel {
+    transition rel < byte_length {
         false -> PushMembersOutcome { ok: true, pending_len: pending_len },
         true -> {
             let abs_idx: u64 = start + rel;
-            let m: DataMemberRef = members[abs_idx];
-            match m.is_erased {
-                true -> push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len),
+            let mask: DataMemberRef = members[abs_idx];
+            match mask.is_erased {
+                true -> push_non_erased_members_loop(members, start, byte_length, rel + 1u64, pending, pending_len),
                 false ->
                     match pending_len < pending.length {
                         false -> PushMembersOutcome { ok: false, pending_len: pending_len },
                         true -> {
-                            pending[pending_len] = m.type_ref;
-                            push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len + 1u64)
+                            pending[pending_len] = mask.type_ref;
+                            push_non_erased_members_loop(members, start, byte_length, rel + 1u64, pending, pending_len + 1u64)
                         }
                     }
             }
@@ -813,11 +813,11 @@ machine hash_visited_key_slot(
 ) -> u64
     reaches none
     ensures result <= mask {
-    let a0: u64 = (arena_index as u64) & 65535u64;
-    let a1: u64 = ((arena_index as u64) >> 16u64) & 65535u64;
+    let first_arg: u64 = (arena_index as u64) & 65535u64;
+    let second_arg: u64 = ((arena_index as u64) >> 16u64) & 65535u64;
     let g0: u64 = (generation as u64) & 65535u64;
     let g1: u64 = ((generation as u64) >> 16u64) & 65535u64;
-    let folded: u64 = (a0 + (a1 * 37u64) + (g0 * 131u64) + (g1 * 257u64)) & 65535u64;
+    let folded: u64 = (first_arg + (second_arg * 37u64) + (g0 * 131u64) + (g1 * 257u64)) & 65535u64;
     let mixed: u64 = folded * 40503u64;
     (mixed ^ (mixed >> 16u64)) & mask
 }
@@ -867,19 +867,19 @@ machine visited_probe_contains(
 
 machine visited_probe_insert(
     visited: @[VisitedTypeKey],
-    idx: u64,
+    index: u64,
     arena_index: u32,
     generation: u32,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < visited.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires index < visited.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
     let start: u64 = hash_visited_key_slot(arena_index, generation, mask);
-    step(visited, idx, arena_index, generation, slots, mask, start, 0u64);
+    step(visited, index, arena_index, generation, slots, mask, start, 0u64);
 
     machine step(
         visited: @[VisitedTypeKey],
-        idx: u64,
+        index: u64,
         arena_index: u32,
         generation: u32,
         slots: @mutable [u16],
@@ -887,20 +887,25 @@ machine visited_probe_insert(
         slot: u64,
         probes: u64
     )
-        requires idx < visited.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        requires index < visited.length
+            && index < 2048u64
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
         terminates by slots.length - probes {
         transition probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && visited[stored].arena_index == arena_index && visited[stored].generation == generation {
+                        match stored < index && visited[stored].arena_index == arena_index && visited[stored].generation == generation {
                             true -> {},
-                            false -> step(visited, idx, arena_index, generation, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(visited, index, arena_index, generation, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }

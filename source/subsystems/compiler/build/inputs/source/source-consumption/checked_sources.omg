@@ -109,24 +109,24 @@ public machine custody_find_semantic_binding(
     machine walk(
         bindings: @[SemanticBindingRow],
         role: u8,
-        idx: u64,
+        index: u64,
         matched: bool8,
         matched_binding_id: u64
     ) -> SemanticBindingLookup
-        requires idx <= bindings.length
-        terminates by bindings.length - idx {
-        transition idx == bindings.length {
+        requires index <= bindings.length
+        terminates by bindings.length - index {
+        transition index == bindings.length {
             true -> SemanticBindingLookup { found: matched, binding_id: matched_binding_id },
             false -> {
-                let row: SemanticBindingRow = bindings[idx];
+                let row: SemanticBindingRow = bindings[index];
                 transition row.role == role {
                     true -> {
                         transition matched {
                             true -> SemanticBindingLookup { found: false, binding_id: 0u64 },
-                            false -> walk(bindings, role, idx + 1u64, true, row.binding_id)
+                            false -> walk(bindings, role, index + 1u64, true, row.binding_id)
                         }
                     },
-                    false -> walk(bindings, role, idx + 1u64, matched, matched_binding_id)
+                    false -> walk(bindings, role, index + 1u64, matched, matched_binding_id)
                 }
             }
         }

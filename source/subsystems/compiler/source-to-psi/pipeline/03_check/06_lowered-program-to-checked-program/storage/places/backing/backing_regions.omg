@@ -48,21 +48,21 @@ machine segments_equal_at(
     pool: @[PathSegment],
     a_off: u64,
     b_off: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires a_off <= pool.length && len <= pool.length - a_off
-    requires b_off <= pool.length && len <= pool.length - b_off
-    requires i <= len
-    terminates by len - i {
-    match i < len {
+    requires a_off <= pool.length && byte_length <= pool.length - a_off
+    requires b_off <= pool.length && byte_length <= pool.length - b_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let a: PathSegment = pool[a_off + i];
-            let b: PathSegment = pool[b_off + i];
-            match a.kind == b.kind && a.payload == b.payload {
+            let left: PathSegment = pool[a_off + index];
+            let right: PathSegment = pool[b_off + index];
+            match left.kind == right.kind && left.payload == right.payload {
                 false -> false,
-                true -> segments_equal_at(pool, a_off, b_off, len, i + 1u64)
+                true -> segments_equal_at(pool, a_off, b_off, byte_length, index + 1u64)
             }
         }
     }
@@ -84,31 +84,31 @@ public machine segments_starts_with(
 
 public machine segments_contains_kind(
     pool: @[PathSegment],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     kind: u64
 ) -> bool8 {
-    match off <= pool.length && len <= pool.length - off {
+    match offset <= pool.length && byte_length <= pool.length - offset {
         false -> false,
-        true -> segments_contains_kind_step(pool, off, len, kind, 0u64)
+        true -> segments_contains_kind_step(pool, offset, byte_length, kind, 0u64)
     }
 }
 
 machine segments_contains_kind_step(
     pool: @[PathSegment],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     kind: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires off <= pool.length && len <= pool.length - off && i <= len
-    terminates by len - i {
-    match i < len {
+    requires offset <= pool.length && byte_length <= pool.length - offset && index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match pool[off + i].kind == kind {
+            match pool[offset + index].kind == kind {
                 true -> true,
-                false -> segments_contains_kind_step(pool, off, len, kind, i + 1u64)
+                false -> segments_contains_kind_step(pool, offset, byte_length, kind, index + 1u64)
             }
     }
 }
@@ -116,34 +116,34 @@ machine segments_contains_kind_step(
 // Mirrors `backing.rs::Backing::enclosing_allocation` truncation point.
 public machine enclosing_allocation_len(
     pool: @[PathSegment],
-    off: u64,
-    len: u64
+    offset: u64,
+    byte_length: u64
 ) -> u64 {
-    match off <= pool.length && len <= pool.length - off {
+    match offset <= pool.length && byte_length <= pool.length - offset {
         false -> 0u64,
-        true -> last_referent_boundary(pool, off, len)
+        true -> last_referent_boundary(pool, offset, byte_length)
     }
 }
 
 machine last_referent_boundary(
     pool: @[PathSegment],
-    off: u64,
+    offset: u64,
     remaining: u64
 ) -> u64
-    requires off <= pool.length
-    requires remaining <= pool.length - off
+    requires offset <= pool.length
+    requires remaining <= pool.length - offset
     terminates by remaining {
     match remaining == 0u64 {
         true -> 0u64,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let pos: u64 = off + idx;
-            match pos < pool.length {
+            let index: u64 = remaining - 1u64;
+            let position: u64 = offset + index;
+            match position < pool.length {
                 false -> 0u64,
                 true ->
-                    match pool[pos].kind == SEG_REFERENT {
+                    match pool[position].kind == SEG_REFERENT {
                         true -> remaining,
-                        false -> last_referent_boundary(pool, off, idx)
+                        false -> last_referent_boundary(pool, offset, index)
                     }
             }
         }
@@ -153,12 +153,17 @@ machine last_referent_boundary(
 // Mirrors `backing.rs::Backing::single_inline_pair`.
 public machine single_inline_pair_matches(
     pool: @[PathSegment],
-    a: CapturedRegion,
-    b: CapturedRegion
+    left: CapturedRegion,
+    right: CapturedRegion
 ) -> bool8 {
-    a.place_is_exact && b.place_is_exact && a.root == b.root && a.has_origin == b.has_origin && (!a.has_origin || a.origin_id == b.origin_id)
-        && a.seg_offset <= pool.length && a.seg_len <= pool.length - a.seg_offset && b.seg_offset <= pool.length && b.seg_len <= pool.length - b.seg_offset
-        && !segments_contains_kind(pool, a.seg_offset, a.seg_len, SEG_REFERENT) && !segments_contains_kind(pool, b.seg_offset, b.seg_len, SEG_REFERENT)
+    left.place_is_exact && right.place_is_exact && left.root == right.root && left.has_origin == right.has_origin && (!left.has_origin || left.origin_id == right.origin_id)
+        && left.seg_offset <= pool.length && left.seg_len <= pool.length - left.seg_offset && right.seg_offset <= pool.length && right.seg_len <= pool.length - right.seg_offset
+        && !segments_contains_kind(pool, left.seg_offset, left.seg_len, SEG_REFERENT) && !segments_contains_kind(
+        pool,
+        right.seg_offset,
+        right.seg_len,
+        SEG_REFERENT
+    )
 }
 
 machine is_index_selector(
@@ -172,20 +177,20 @@ machine first_diff_pos(
     a_off: u64,
     b_off: u64,
     min_len: u64,
-    i: u64
+    index: u64
 ) -> u64
     requires a_off <= pool.length && min_len <= pool.length - a_off
     requires b_off <= pool.length && min_len <= pool.length - b_off
-    requires i <= min_len
-    terminates by min_len - i {
-    match i < min_len {
+    requires index <= min_len
+    terminates by min_len - index {
+    match index < min_len {
         false -> NOT_FOUND,
         true -> {
-            let a: PathSegment = pool[a_off + i];
-            let b: PathSegment = pool[b_off + i];
-            match a.kind != b.kind || a.payload != b.payload {
-                true -> i,
-                false -> first_diff_pos(pool, a_off, b_off, min_len, i + 1u64)
+            let left: PathSegment = pool[a_off + index];
+            let right: PathSegment = pool[b_off + index];
+            match left.kind != right.kind || left.payload != right.payload {
+                true -> index,
+                false -> first_diff_pos(pool, a_off, b_off, min_len, index + 1u64)
             }
         }
     }
@@ -193,19 +198,19 @@ machine first_diff_pos(
 
 machine all_inline_prefix(
     pool: @[PathSegment],
-    off: u64,
-    len: u64,
-    i: u64
+    offset: u64,
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires off <= pool.length && len <= pool.length - off && i <= len
-    terminates by len - i {
-    match i < len {
+    requires offset <= pool.length && byte_length <= pool.length - offset && index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let k: u64 = pool[off + i].kind;
-            match k == SEG_FIELD || k == SEG_FIXED_INDEX {
+            let key: u64 = pool[offset + index].kind;
+            match key == SEG_FIELD || key == SEG_FIXED_INDEX {
                 false -> false,
-                true -> all_inline_prefix(pool, off, len, i + 1u64)
+                true -> all_inline_prefix(pool, offset, byte_length, index + 1u64)
             }
         }
     }
@@ -213,18 +218,18 @@ machine all_inline_prefix(
 
 machine all_fields_suffix(
     pool: @[PathSegment],
-    off: u64,
+    offset: u64,
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires off <= pool.length && len <= pool.length - off && start <= len
-    terminates by len - start {
-    match start < len {
+    requires offset <= pool.length && byte_length <= pool.length - offset && start <= byte_length
+    terminates by byte_length - start {
+    match start < byte_length {
         false -> true,
         true ->
-            match pool[off + start].kind == SEG_FIELD {
+            match pool[offset + start].kind == SEG_FIELD {
                 false -> false,
-                true -> all_fields_suffix(pool, off, start + 1u64, len)
+                true -> all_fields_suffix(pool, offset, start + 1u64, byte_length)
             }
     }
 }
@@ -232,14 +237,14 @@ machine all_fields_suffix(
 // Mirrors `backing.rs::Backing::competing_indices`.
 public machine competing_indices_pair(
     pool: @[PathSegment],
-    a: CapturedRegion,
-    b: CapturedRegion,
+    left: CapturedRegion,
+    right: CapturedRegion,
     has_native_operand: bool8
 ) -> CompetingIndicesResult {
     let empty: PathSegment = PathSegment { kind: 0u64, payload: 0u64 };
-    let basic_ok: bool8 = a.place_is_exact && b.place_is_exact && !a.native_storage && !b.native_storage && !a.index_can_change_on_reentry && !b.index_can_change_on_reentry
-        && a.root == b.root && !has_native_operand && a.seg_offset <= pool.length && a.seg_len <= pool.length - a.seg_offset && b.seg_offset <= pool.length
-        && b.seg_len <= pool.length - b.seg_offset;
+    let basic_ok: bool8 = left.place_is_exact && right.place_is_exact && !left.native_storage && !right.native_storage && !left.index_can_change_on_reentry
+        && !right.index_can_change_on_reentry && left.root == right.root && !has_native_operand && left.seg_offset <= pool.length && left.seg_len <= pool.length - left.seg_offset
+        && right.seg_offset <= pool.length && right.seg_len <= pool.length - right.seg_offset;
     match basic_ok {
         false -> CompetingIndicesResult {
                 found: false,
@@ -248,11 +253,11 @@ public machine competing_indices_pair(
                 right_seg: empty
             },
         true -> {
-            let min_len: u64 = match a.seg_len <= b.seg_len {
-                true -> a.seg_len,
-                false -> b.seg_len
+            let min_len: u64 = match left.seg_len <= right.seg_len {
+                true -> left.seg_len,
+                false -> right.seg_len
             };
-            match min_len <= pool.length - a.seg_offset && min_len <= pool.length - b.seg_offset {
+            match min_len <= pool.length - left.seg_offset && min_len <= pool.length - right.seg_offset {
                 false -> CompetingIndicesResult {
                         found: false,
                         diff_pos: 0u64,
@@ -260,8 +265,8 @@ public machine competing_indices_pair(
                         right_seg: empty
                     },
                 true -> {
-                    let diff: u64 = first_diff_pos(pool, a.seg_offset, b.seg_offset, min_len, 0u64);
-                    match diff < min_len && diff <= pool.length - a.seg_offset && diff < a.seg_len && diff < b.seg_len {
+                    let diff: u64 = first_diff_pos(pool, left.seg_offset, right.seg_offset, min_len, 0u64);
+                    match diff < min_len && diff <= pool.length - left.seg_offset && diff < left.seg_len && diff < right.seg_len {
                         false -> CompetingIndicesResult {
                                 found: false,
                                 diff_pos: 0u64,
@@ -269,14 +274,14 @@ public machine competing_indices_pair(
                                 right_seg: empty
                             },
                         true -> {
-                            let ls: PathSegment = pool[a.seg_offset + diff];
-                            let rs: PathSegment = pool[b.seg_offset + diff];
-                            let valid: bool8 = is_index_selector(ls.kind) && is_index_selector(rs.kind) && all_inline_prefix(pool, a.seg_offset, diff, 0u64)
-                                && all_fields_suffix(pool, a.seg_offset, diff + 1u64, a.seg_len) && all_fields_suffix(
+                            let ls: PathSegment = pool[left.seg_offset + diff];
+                            let rs: PathSegment = pool[right.seg_offset + diff];
+                            let valid: bool8 = is_index_selector(ls.kind) && is_index_selector(rs.kind) && all_inline_prefix(pool, left.seg_offset, diff, 0u64)
+                                && all_fields_suffix(pool, left.seg_offset, diff + 1u64, left.seg_len) && all_fields_suffix(
                                 pool,
-                                b.seg_offset,
+                                right.seg_offset,
                                 diff + 1u64,
-                                b.seg_len
+                                right.seg_len
                             );
                             match valid {
                                 false -> CompetingIndicesResult {
@@ -297,19 +302,19 @@ public machine competing_indices_pair(
 
 machine no_runtime_or_referent_from(
     pool: @[PathSegment],
-    off: u64,
+    offset: u64,
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires off <= pool.length && len <= pool.length - off && start <= len
-    terminates by len - start {
-    match start < len {
+    requires offset <= pool.length && byte_length <= pool.length - offset && start <= byte_length
+    terminates by byte_length - start {
+    match start < byte_length {
         false -> true,
         true -> {
-            let k: u64 = pool[off + start].kind;
-            match k == SEG_RUNTIME_INDEX || k == SEG_REFERENT {
+            let key: u64 = pool[offset + start].kind;
+            match key == SEG_RUNTIME_INDEX || key == SEG_REFERENT {
                 true -> false,
-                false -> no_runtime_or_referent_from(pool, off, start + 1u64, len)
+                false -> no_runtime_or_referent_from(pool, offset, start + 1u64, byte_length)
             }
         }
     }
@@ -421,9 +426,9 @@ machine covers_whole_parents_step(
     match p_idx < parents.length {
         false -> true,
         true -> {
-            let p: CapturedRegion = parents[p_idx];
-            let p_ok: bool8 = p.place_is_exact && !p.native_storage && p.seg_offset <= pool.length && p.seg_len <= pool.length - p.seg_offset
-                && no_runtime_or_referent_from(pool, p.seg_offset, 0u64, p.seg_len) && covers_whole_children_step(pool, p, children, 0u64);
+            let position: CapturedRegion = parents[p_idx];
+            let p_ok: bool8 = position.place_is_exact && !position.native_storage && position.seg_offset <= pool.length && position.seg_len <= pool.length - position.seg_offset
+                && no_runtime_or_referent_from(pool, position.seg_offset, 0u64, position.seg_len) && covers_whole_children_step(pool, position, children, 0u64);
             match p_ok {
                 false -> false,
                 true -> covers_whole_parents_step(pool, parents, children, p_idx + 1u64)
@@ -443,8 +448,14 @@ machine covers_whole_children_step(
     match c_idx < children.length {
         false -> true,
         true -> {
-            let c: CapturedRegion = children[c_idx];
-            let ok: bool8 = !c.native_storage && c.root == parent.root && segments_starts_with(pool, c.seg_offset, c.seg_len, parent.seg_offset, parent.seg_len);
+            let count: CapturedRegion = children[c_idx];
+            let ok: bool8 = !count.native_storage && count.root == parent.root && segments_starts_with(
+                pool,
+                count.seg_offset,
+                count.seg_len,
+                parent.seg_offset,
+                parent.seg_len
+            );
             match ok {
                 false -> false,
                 true -> covers_whole_children_step(pool, parent, children, c_idx + 1u64)
@@ -482,10 +493,10 @@ machine expanded_children_step(
     match c_idx < children.length {
         false -> true,
         true -> {
-            let c: CapturedRegion = children[c_idx];
-            let ok: bool8 = c.native_storage == parent.native_storage && c.root == parent.root && c.seg_len >= parent.seg_len && parent.seg_offset <= pool.length
-                && parent.seg_len <= pool.length - parent.seg_offset && c.seg_offset <= pool.length && c.seg_len <= pool.length - c.seg_offset
-                && parent.seg_len <= pool.length - c.seg_offset && expanded_seg_match_step(pool, parent.seg_offset, c.seg_offset, parent.seg_len, 0u64);
+            let count: CapturedRegion = children[c_idx];
+            let ok: bool8 = count.native_storage == parent.native_storage && count.root == parent.root && count.seg_len >= parent.seg_len && parent.seg_offset <= pool.length
+                && parent.seg_len <= pool.length - parent.seg_offset && count.seg_offset <= pool.length && count.seg_len <= pool.length - count.seg_offset
+                && parent.seg_len <= pool.length - count.seg_offset && expanded_seg_match_step(pool, parent.seg_offset, count.seg_offset, parent.seg_len, 0u64);
             match ok {
                 false -> false,
                 true -> expanded_children_step(pool, parent, children, c_idx + 1u64)
@@ -498,24 +509,24 @@ machine expanded_seg_match_step(
     pool: @[PathSegment],
     p_off: u64,
     c_off: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires p_off <= pool.length && len <= pool.length - p_off
-    requires c_off <= pool.length && len <= pool.length - c_off
-    requires i <= len
-    terminates by len - i {
-    match i < len {
+    requires p_off <= pool.length && byte_length <= pool.length - p_off
+    requires c_off <= pool.length && byte_length <= pool.length - c_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let ps: PathSegment = pool[p_off + i];
-            let cs: PathSegment = pool[c_off + i];
+            let ps: PathSegment = pool[p_off + index];
+            let cs: PathSegment = pool[c_off + index];
             let exact: bool8 = ps.kind == cs.kind && ps.payload == cs.payload;
             let refined_rt: bool8 = ps.kind == SEG_RUNTIME_INDEX && (cs.kind == SEG_FIXED_INDEX || cs.kind == SEG_ANY_ELEMENT);
             let refined_any: bool8 = ps.kind == SEG_ANY_ELEMENT && (cs.kind == SEG_RUNTIME_INDEX || cs.kind == SEG_FIXED_INDEX);
             match exact || refined_rt || refined_any {
                 false -> false,
-                true -> expanded_seg_match_step(pool, p_off, c_off, len, i + 1u64)
+                true -> expanded_seg_match_step(pool, p_off, c_off, byte_length, index + 1u64)
             }
         }
     }
@@ -561,14 +572,20 @@ machine collect_fixed_array_mask(
     match p_idx < parents.length {
         false -> mask,
         true -> {
-            let p: CapturedRegion = parents[p_idx];
-            let matches_prefix: bool8 = p.place_is_exact && p.native_storage == child.native_storage && p.root == child.root && p.seg_len > 0u64
-                && p.seg_len - 1u64 == child.seg_len && p.seg_offset <= pool.length && p.seg_len <= pool.length - p.seg_offset && child.seg_len < pool.length - p.seg_offset
-                && segments_starts_with(pool, p.seg_offset, p.seg_len, child.seg_offset, child.seg_len);
+            let position: CapturedRegion = parents[p_idx];
+            let matches_prefix: bool8 = position.place_is_exact && position.native_storage == child.native_storage && position.root == child.root
+                && position.seg_len > 0u64 && position.seg_len - 1u64 == child.seg_len && position.seg_offset <= pool.length && position.seg_len <= pool.length - position.seg_offset
+                && child.seg_len < pool.length - position.seg_offset && segments_starts_with(
+                pool,
+                position.seg_offset,
+                position.seg_len,
+                child.seg_offset,
+                child.seg_len
+            );
             let next_mask: u64 = match matches_prefix {
                 false -> mask,
                 true -> {
-                    let tail: PathSegment = pool[p.seg_offset + child.seg_len];
+                    let tail: PathSegment = pool[position.seg_offset + child.seg_len];
                     match tail.kind == SEG_FIXED_INDEX && tail.payload < array_len {
                         true -> mask | (1u64 << tail.payload),
                         false -> mask
@@ -633,14 +650,20 @@ public machine covers_fixed_array_elements_with_scratch(
         transition p_idx < parents.length {
             false -> covered,
             true -> {
-                let p: CapturedRegion = parents[p_idx];
-                let matches_prefix: bool8 = p.place_is_exact && p.native_storage == child.native_storage && p.root == child.root && p.seg_len > 0u64
-                    && p.seg_len - 1u64 == child.seg_len && p.seg_offset <= pool.length && p.seg_len <= pool.length - p.seg_offset && child.seg_len < pool.length - p.seg_offset
-                    && segments_starts_with(pool, p.seg_offset, p.seg_len, child.seg_offset, child.seg_len);
+                let position: CapturedRegion = parents[p_idx];
+                let matches_prefix: bool8 = position.place_is_exact && position.native_storage == child.native_storage && position.root == child.root
+                    && position.seg_len > 0u64 && position.seg_len - 1u64 == child.seg_len && position.seg_offset <= pool.length && position.seg_len <= pool.length - position.seg_offset
+                    && child.seg_len < pool.length - position.seg_offset && segments_starts_with(
+                    pool,
+                    position.seg_offset,
+                    position.seg_len,
+                    child.seg_offset,
+                    child.seg_len
+                );
                 let next_covered: u64 = match matches_prefix {
                     false -> covered,
                     true -> {
-                        let tail: PathSegment = pool[p.seg_offset + child.seg_len];
+                        let tail: PathSegment = pool[position.seg_offset + child.seg_len];
                         match tail.kind == SEG_FIXED_INDEX && tail.payload < array_len {
                             true -> {
                                 let already: bool8 = seen[tail.payload];

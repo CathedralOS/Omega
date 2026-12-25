@@ -305,9 +305,9 @@ machine claim_transfers_match_loop(
     match index >= transfers.length {
         true -> true,
         false -> {
-            let t: ClaimTransferRow = transfers[index];
-            let r: CompletionReceiptRow = receipts[index];
-            match t.claim_id == r.claim_id && t.argument_index == r.argument_index && t.segments_hash == r.segments_hash {
+            let target: ClaimTransferRow = transfers[index];
+            let row: CompletionReceiptRow = receipts[index];
+            match target.claim_id == row.claim_id && target.argument_index == row.argument_index && target.segments_hash == row.segments_hash {
                 false -> false,
                 true -> claim_transfers_match_loop(transfers, receipts, index + 1u64)
             }
@@ -433,7 +433,7 @@ public machine fragment_callback_materialization_rejoin(
 }
 
 public machine validate_import_field_resolution(
-    res: ImportFieldResolution,
+    outcome: ImportFieldResolution,
     caller: u64,
     owner_kind: u64,
     owner_id: u64,
@@ -446,11 +446,11 @@ public machine validate_import_field_resolution(
     ordinal: u64,
     foreign_text_offset: u64
 ) -> bool8 {
-    is_valid_non_cleanup_site(owner_kind) && res.caller == caller && res.owner_kind == owner_kind && res.owner_id == owner_id && res.call_function_offset == call_fn_offset
-        && res.call_section_offset == call_sec_offset && res.call_byte_count == call_byte_count && res.call_byte_count > 0u64 && res.boundary == boundary
-        && res.instruction_id == instruction_id && res.block_id == block_id && res.ordinal == ordinal && res.field_section_offset == foreign_text_offset
-        && res.field_section_offset >= res.call_section_offset && res.field_section_offset - res.call_section_offset < res.call_byte_count && res.state == RES_STATE_UNRESOLVED_IMPORT_V1
-        && res.symbol_id != 0u64
+    is_valid_non_cleanup_site(owner_kind) && outcome.caller == caller && outcome.owner_kind == owner_kind && outcome.owner_id == owner_id && outcome.call_function_offset == call_fn_offset
+        && outcome.call_section_offset == call_sec_offset && outcome.call_byte_count == call_byte_count && outcome.call_byte_count > 0u64 && outcome.boundary == boundary
+        && outcome.instruction_id == instruction_id && outcome.block_id == block_id && outcome.ordinal == ordinal && outcome.field_section_offset == foreign_text_offset
+        && outcome.field_section_offset >= outcome.call_section_offset && outcome.field_section_offset - outcome.call_section_offset < outcome.call_byte_count
+        && outcome.state == RES_STATE_UNRESOLVED_IMPORT_V1 && outcome.symbol_id != 0u64
 }
 
 public machine validate_fixed_activation_field(

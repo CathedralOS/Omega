@@ -52,33 +52,33 @@ public data CallingVocabCollectOutcome [copy] {
 }
 
 machine cv_merge_slot(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32
     reaches none {
-    match a == CV_INVALID_SLOT {
-        true -> b,
+    match left == CV_INVALID_SLOT {
+        true -> right,
         false ->
-            match b == CV_INVALID_SLOT {
-                true -> a,
+            match right == CV_INVALID_SLOT {
+                true -> left,
                 false ->
-                    match a >= b {
-                        true -> a,
-                        false -> b
+                    match left >= right {
+                        true -> left,
+                        false -> right
                     }
             }
     }
 }
 
 machine cv_merge_pair(
-    a: CallingFilePair,
-    b: CallingFilePair
+    left: CallingFilePair,
+    right: CallingFilePair
 ) -> CallingFilePair
     reaches none {
     CallingFilePair {
-        source_id: a.source_id,
-        calling_slot: cv_merge_slot(a.calling_slot, b.calling_slot),
-        policy_slot: cv_merge_slot(a.policy_slot, b.policy_slot)
+        source_id: left.source_id,
+        calling_slot: cv_merge_slot(left.calling_slot, right.calling_slot),
+        policy_slot: cv_merge_slot(left.policy_slot, right.policy_slot)
     }
 }
 
@@ -161,26 +161,26 @@ machine cv_dedup_sorted_pairs(
     pairs: @mutable [CallingFilePair],
     read_idx: u64,
     write_idx: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= pairs.length && len > 0u64 && read_idx <= len && write_idx < read_idx
-    ensures result <= len
+    requires byte_length <= pairs.length && byte_length > 0u64 && read_idx <= byte_length && write_idx < read_idx
+    ensures result <= byte_length
     reaches none
-    terminates by len - read_idx {
-    transition read_idx < len {
+    terminates by byte_length - read_idx {
+    transition read_idx < byte_length {
         false -> write_idx + 1u64,
         true -> {
-            let cur: CallingFilePair = pairs[read_idx];
+            let current: CallingFilePair = pairs[read_idx];
             let prev: CallingFilePair = pairs[write_idx];
-            transition cur.source_id == prev.source_id {
+            transition current.source_id == prev.source_id {
                 true -> {
-                    pairs[write_idx] = cv_merge_pair(prev, cur);
-                    cv_dedup_sorted_pairs(pairs, read_idx + 1u64, write_idx, len)
+                    pairs[write_idx] = cv_merge_pair(prev, current);
+                    cv_dedup_sorted_pairs(pairs, read_idx + 1u64, write_idx, byte_length)
                 },
                 false -> {
                     let next_w: u64 = write_idx + 1u64;
-                    pairs[next_w] = cur;
-                    cv_dedup_sorted_pairs(pairs, read_idx + 1u64, next_w, len)
+                    pairs[next_w] = current;
+                    cv_dedup_sorted_pairs(pairs, read_idx + 1u64, next_w, byte_length)
                 }
             }
         }
@@ -189,17 +189,17 @@ machine cv_dedup_sorted_pairs(
 
 machine cv_compact_pairs_slice(
     pairs: @mutable [CallingFilePair],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= pairs.length
-    ensures result <= len
+    requires byte_length <= pairs.length
+    ensures result <= byte_length
     reaches none {
-    transition len <= 1u64 {
-        true -> len,
+    transition byte_length <= 1u64 {
+        true -> byte_length,
         false -> {
-            cv_heapify(pairs, len / 2u64, len);
-            cv_drain_heap(pairs, len);
-            cv_dedup_sorted_pairs(pairs, 1u64, 0u64, len)
+            cv_heapify(pairs, byte_length / 2u64, byte_length);
+            cv_drain_heap(pairs, byte_length);
+            cv_dedup_sorted_pairs(pairs, 1u64, 0u64, byte_length)
         }
     }
 }
@@ -227,9 +227,9 @@ machine cv_bsearch_source_id(
                     transition pairs[mid].source_id < source_id {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            transition next_lo <= pairs.length && rem <= pairs.length - next_lo {
-                                true -> cv_bsearch_source_id(pairs, next_lo, rem, source_id),
+                            let remaining: u64 = span_m1 - half;
+                            transition next_lo <= pairs.length && remaining <= pairs.length - next_lo {
+                                true -> cv_bsearch_source_id(pairs, next_lo, remaining, source_id),
                                 _ -> lo
                             }
                         },
@@ -277,40 +277,40 @@ machine cv_scan_traits_slice(
     traits: @[CallingTraitRow],
     per_file: @mutable [CallingFilePair],
     per_file_len: u64,
-    i: u64,
+    index: u64,
     ok_out: @mutable bool8
 ) -> u64
-    requires per_file_len <= per_file.length && i <= traits.length
+    requires per_file_len <= per_file.length && index <= traits.length
     ensures result <= per_file.length
     reaches none
-    terminates by traits.length - i {
-    transition i < traits.length {
+    terminates by traits.length - index {
+    transition index < traits.length {
         false -> per_file_len,
         true -> {
-            let row: CallingTraitRow = traits[i];
+            let row: CallingTraitRow = traits[index];
             let relevant: bool8 = !row.is_boundary && !row.has_refines && (row.name_kind == CV_NAME_CALLING || row.name_kind == CV_NAME_CALLING_POLICY);
-            transition relevant && i < 4294967295u64 {
-                false -> cv_scan_traits_slice(traits, per_file, per_file_len, i + 1u64, ok_out),
+            transition relevant && index < 4294967295u64 {
+                false -> cv_scan_traits_slice(traits, per_file, per_file_len, index + 1u64, ok_out),
                 true -> {
-                    let entry: CallingFilePair = cv_make_entry(row.source_id, row.name_kind, i as u32);
+                    let entry: CallingFilePair = cv_make_entry(row.source_id, row.name_kind, index as u32);
                     transition per_file_len < per_file.length {
                         true -> {
                             per_file[per_file_len] = entry;
-                            cv_scan_traits_slice(traits, per_file, per_file_len + 1u64, i + 1u64, ok_out)
+                            cv_scan_traits_slice(traits, per_file, per_file_len + 1u64, index + 1u64, ok_out)
                         },
                         false -> {
                             let compacted: u64 = cv_compact_pairs_slice(per_file, per_file_len);
                             transition compacted < per_file.length {
                                 true -> {
                                     per_file[compacted] = entry;
-                                    cv_scan_traits_slice(traits, per_file, compacted + 1u64, i + 1u64, ok_out)
+                                    cv_scan_traits_slice(traits, per_file, compacted + 1u64, index + 1u64, ok_out)
                                 },
                                 false -> {
-                                    let pos: u64 = cv_bsearch_source_id(per_file, 0u64, compacted, row.source_id);
-                                    transition pos < compacted && per_file[pos].source_id == row.source_id {
+                                    let position: u64 = cv_bsearch_source_id(per_file, 0u64, compacted, row.source_id);
+                                    transition position < compacted && per_file[position].source_id == row.source_id {
                                         true -> {
-                                            per_file[pos] = cv_merge_pair(per_file[pos], entry);
-                                            cv_scan_traits_slice(traits, per_file, compacted, i + 1u64, ok_out)
+                                            per_file[position] = cv_merge_pair(per_file[position], entry);
+                                            cv_scan_traits_slice(traits, per_file, compacted, index + 1u64, ok_out)
                                         },
                                         false -> {
                                             $ok_out = false;
@@ -332,18 +332,18 @@ machine cv_emit_pairs_slice(
     per_file: @[CallingFilePair],
     out: @mutable [CallingVocabPair],
     out_len: u64,
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     ok_out: @mutable bool8
 ) -> u64
-    requires n <= per_file.length && i <= n && out_len <= out.length
+    requires count <= per_file.length && index <= count && out_len <= out.length
     ensures result <= out.length
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         false -> out_len,
         true -> {
-            let fp: CallingFilePair = per_file[i];
+            let fp: CallingFilePair = per_file[index];
             let ci: u64 = fp.calling_slot as u64;
             let pi: u64 = fp.policy_slot as u64;
             transition fp.calling_slot != CV_INVALID_SLOT && fp.policy_slot != CV_INVALID_SLOT && ci < traits.length && pi < traits.length {
@@ -355,7 +355,7 @@ machine cv_emit_pairs_slice(
                             transition out_len < out.length {
                                 true -> {
                                     out[out_len] = CallingVocabPair { calling_symbol: c_row.symbol, policy_symbol: p_row.symbol };
-                                    cv_emit_pairs_slice(traits, per_file, out, out_len + 1u64, i + 1u64, n, ok_out)
+                                    cv_emit_pairs_slice(traits, per_file, out, out_len + 1u64, index + 1u64, count, ok_out)
                                 },
                                 false -> {
                                     $ok_out = false;
@@ -363,10 +363,10 @@ machine cv_emit_pairs_slice(
                                 }
                             }
                         },
-                        _ -> cv_emit_pairs_slice(traits, per_file, out, out_len, i + 1u64, n, ok_out)
+                        _ -> cv_emit_pairs_slice(traits, per_file, out, out_len, index + 1u64, count, ok_out)
                     }
                 },
-                _ -> cv_emit_pairs_slice(traits, per_file, out, out_len, i + 1u64, n, ok_out)
+                _ -> cv_emit_pairs_slice(traits, per_file, out, out_len, index + 1u64, count, ok_out)
             }
         }
     }
@@ -382,7 +382,7 @@ public machine cv_collect_standard_vocabularies_slices(
     reaches none {
     mutable ok: bool8 = true;
     let raw_len: u64 = cv_scan_traits_slice(traits, per_file, 0u64, 0u64, @mutable ok);
-    let n: u64 = cv_compact_pairs_slice(per_file, raw_len);
-    let emitted: u64 = cv_emit_pairs_slice(traits, per_file, out, 0u64, 0u64, n, @mutable ok);
-    CallingVocabCollectOutcome { ok: ok, per_file_len: n, out_len: emitted }
+    let count: u64 = cv_compact_pairs_slice(per_file, raw_len);
+    let emitted: u64 = cv_emit_pairs_slice(traits, per_file, out, 0u64, 0u64, count, @mutable ok);
+    CallingVocabCollectOutcome { ok: ok, per_file_len: count, out_len: emitted }
 }

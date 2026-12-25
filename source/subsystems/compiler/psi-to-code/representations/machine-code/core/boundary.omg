@@ -119,7 +119,7 @@ public machine provider_execution_record_new(
     root_id: u64,
     contract_fp: u64
 ) -> OptProviderExecutionRecord {
-    let rec: ProviderExecutionRecord = ProviderExecutionRecord {
+    let record: ProviderExecutionRecord = ProviderExecutionRecord {
         provider_plan_report_identity: plan_id,
         provider_execution_report_identity: exec_id,
         provider_execution_report_fingerprint: exec_fp,
@@ -127,8 +127,8 @@ public machine provider_execution_record_new(
         boundary_contract_report_fingerprint: contract_fp
     };
     match plan_id != 0u64 && exec_id != 0u64 && exec_fp != 0u64 && root_id != 0u64 && contract_fp != 0u64 {
-        true -> OptProviderExecutionRecord { found: true, value: rec },
-        false -> OptProviderExecutionRecord { found: false, value: rec }
+        true -> OptProviderExecutionRecord { found: true, value: record },
+        false -> OptProviderExecutionRecord { found: false, value: record }
     }
 }
 
@@ -278,21 +278,21 @@ public machine cpu_origins_find_unique_function(
     machine scan(
         functions: @[PhysicalFunctionCpuOrigins],
         machine: u64,
-        i: u64,
+        entry_index: u64,
         found_one: bool8,
         found_idx: u64
     ) -> |lay|::OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
+                match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
                             true -> |lay|::OptIndex { found: false, index: 0u64 },
-                            false -> scan(functions, machine, i + 1u64, true, i)
+                            false -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                    false -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
                 },
             false -> |lay|::OptIndex { found: found_one, index: found_idx }
         }
@@ -309,21 +309,21 @@ public machine boundary_settlements_find_unique_function(
     machine scan(
         functions: @[PhysicalBoundarySettlementFunction],
         machine: u64,
-        i: u64,
+        entry_index: u64,
         found_one: bool8,
         found_idx: u64
     ) -> |cl|::UniqueFunctionResult
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
+                match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
                             true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_DUPLICATE, index: 0u64 },
-                            false -> scan(functions, machine, i + 1u64, true, i)
+                            false -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                    false -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
                 },
             false ->
                 match found_one {

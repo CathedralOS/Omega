@@ -23,18 +23,18 @@ public data VerifiedDirectProviderReceipt [copy] {
 }
 
 machine u64_in_slice_loop(
-    arr: @[u64],
-    len: u64,
-    val: u64,
-    i: u64
+    array: @[u64],
+    byte_length: u64,
+    value: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[i] == val {
+            transition array[index] == value {
                 true -> true,
-                false -> u64_in_slice_loop(arr, len, val, i + 1u64)
+                false -> u64_in_slice_loop(array, byte_length, value, index + 1u64)
             }
         },
         false -> false
@@ -90,10 +90,10 @@ machine collect_unbound_boundaries_loop(
     terminates by boundaries.length - bi {
     transition bi < boundaries.length {
         true -> {
-            let b: |sch|::BoundaryDeclInput = boundaries[bi];
+            let right: |sch|::BoundaryDeclInput = boundaries[bi];
             let reached: bool8 = match reached_sorted {
-                true -> |sch|::binary_search_u64_loop(reached_boundary_ids, 0u64, reached_boundary_ids.length, b.id),
-                false -> u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, b.id, 0u64)
+                true -> |sch|::binary_search_u64_loop(reached_boundary_ids, 0u64, reached_boundary_ids.length, right.id),
+                false -> u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, right.id, 0u64)
             };
             transition !reached {
                 true ->
@@ -108,12 +108,12 @@ machine collect_unbound_boundaries_loop(
                         out_count
                     ),
                 false -> {
-                    transition b.id == 0u64 || b.identity_id == 0u64 {
+                    transition right.id == 0u64 || right.identity_id == 0u64 {
                         true -> SCOPED_ERR_EMPTY_BOUNDARY_ID,
                         false -> {
                             let authored: bool8 = match authored_sorted {
-                                true -> |sch|::binary_search_u64_loop(authored_req_ids, 0u64, authored_req_ids.length, b.identity_id),
-                                false -> u64_in_slice_loop(authored_req_ids, authored_req_ids.length, b.identity_id, 0u64)
+                                true -> |sch|::binary_search_u64_loop(authored_req_ids, 0u64, authored_req_ids.length, right.identity_id),
+                                false -> u64_in_slice_loop(authored_req_ids, authored_req_ids.length, right.identity_id, 0u64)
                             };
                             transition authored {
                                 true ->
@@ -128,7 +128,7 @@ machine collect_unbound_boundaries_loop(
                                         out_count
                                     ),
                                 false -> {
-                                    let st: u8 = |sch|::append_unique_u64_buffered(out_unbound, out_count, b.identity_id);
+                                    let st: u8 = |sch|::append_unique_u64_buffered(out_unbound, out_count, right.identity_id);
                                     transition st != |sch|::SCH_OK {
                                         true -> SCOPED_ERR_CAPACITY,
                                         false ->
@@ -158,16 +158,16 @@ machine compute_leaf_matches_loop(
     leaves: @[|bnd|::DirectBoundaryLeafSpec],
     sorted_unbound: @[u64],
     unbound_len: u64,
-    i: u64,
+    index: u64,
     out_matches: @mutable [bool8]
 )
-    requires unbound_len <= sorted_unbound.length && leaves.length <= out_matches.length && i <= leaves.length
-    terminates by leaves.length - i {
-    transition i < leaves.length {
+    requires unbound_len <= sorted_unbound.length && leaves.length <= out_matches.length && index <= leaves.length
+    terminates by leaves.length - index {
+    transition index < leaves.length {
         true -> {
-            let matched: bool8 = |bnd|::leaf_matches_any_sorted_requirement(leaves[i], sorted_unbound, unbound_len);
-            out_matches[i] = matched;
-            compute_leaf_matches_loop(leaves, sorted_unbound, unbound_len, i + 1u64, out_matches)
+            let matched: bool8 = |bnd|::leaf_matches_any_sorted_requirement(leaves[index], sorted_unbound, unbound_len);
+            out_matches[index] = matched;
+            compute_leaf_matches_loop(leaves, sorted_unbound, unbound_len, index + 1u64, out_matches)
         },
         false -> {}
     }
@@ -195,12 +195,12 @@ machine validate_nominated_leaves_loop(
     terminates by nominees.length - ni {
     transition ni < nominees.length {
         true -> {
-            let idx: u64 = nominees[ni];
-            transition idx >= leaves.length {
+            let index: u64 = nominees[ni];
+            transition index >= leaves.length {
                 true -> SCOPED_ERR_NOMINEES_EXTRA,
                 false -> {
                     let bres: |bnd|::LookupResult = |bnd|::bound_calling_declaration(
-                        leaves[idx],
+                        leaves[index],
                         boundaries,
                         services,
                         param_types,

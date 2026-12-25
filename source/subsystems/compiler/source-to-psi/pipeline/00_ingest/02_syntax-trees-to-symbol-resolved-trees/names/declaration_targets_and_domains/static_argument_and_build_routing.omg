@@ -256,19 +256,19 @@ machine binder_matches_role(
 
 machine find_role_binder(
     binders: @[RoleBinderEntry],
-    idx: u64,
+    index: u64,
     name_hash: u64,
     role: u8
 ) -> u32
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx < binders.length {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match index < binders.length {
         false -> CALL_SYM_INVALID,
         true -> {
-            let entry: RoleBinderEntry = binders[idx];
+            let entry: RoleBinderEntry = binders[index];
             match entry.name_hash == name_hash && binder_matches_role(entry, role) {
                 true -> entry.symbol,
-                false -> find_role_binder(binders, idx + 1u64, name_hash, role)
+                false -> find_role_binder(binders, index + 1u64, name_hash, role)
             }
         }
     }

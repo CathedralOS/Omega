@@ -130,20 +130,20 @@ machine find_type_slot_unique(
 
 machine types_sorted_by_id_loop(
     types: @[CallingTypeRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> true,
         false -> {
-            let ordered: bool8 = match idx == 0u64 {
+            let ordered: bool8 = match index == 0u64 {
                 true -> true,
-                false -> types[idx - 1u64].type_id < types[idx].type_id
+                false -> types[index - 1u64].type_id < types[index].type_id
             };
             transition (ordered) {
                 false -> false,
-                true -> types_sorted_by_id_loop(types, idx + 1u64)
+                true -> types_sorted_by_id_loop(types, index + 1u64)
             }
         }
     }

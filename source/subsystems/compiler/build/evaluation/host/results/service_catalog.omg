@@ -245,20 +245,20 @@ machine insert_id_index_slot(
     index_slots: @mutable [u64],
     entry_index: u64,
     service: u64,
-    pos: u64,
+    position: u64,
     probes_left: u64
 ) -> bool8
     requires entry_index < ids.length && entry_index < MAX_U64
     requires index_slots.length > 0u64
-    requires pos < index_slots.length
+    requires position < index_slots.length
     terminates by probes_left {
     transition {
         probes_left == 0u64 -> false,
         _ -> {
-            let raw: u64 = index_slots[pos];
+            let raw: u64 = index_slots[position];
             match raw == 0u64 {
                 true -> {
-                    index_slots[pos] = entry_index + 1u64;
+                    index_slots[position] = entry_index + 1u64;
                     true
                 },
                 false -> {
@@ -266,9 +266,9 @@ machine insert_id_index_slot(
                     match existing >= ids.length || ids[existing] == service {
                         true -> false,
                         false -> {
-                            let next_pos: u64 = match pos + 1u64 == index_slots.length {
+                            let next_pos: u64 = match position + 1u64 == index_slots.length {
                                 true -> 0u64,
-                                false -> pos + 1u64
+                                false -> position + 1u64
                             };
                             insert_id_index_slot(ids, index_slots, entry_index, service, next_pos, probes_left - 1u64)
                         }
@@ -330,16 +330,16 @@ machine probe_slot_indexed(
     ids: @[u64],
     index_slots: @[u64],
     service: u64,
-    pos: u64,
+    position: u64,
     probes_left: u64
 ) -> u64
     requires index_slots.length > 0u64
-    requires pos < index_slots.length
+    requires position < index_slots.length
     terminates by probes_left {
     transition {
         probes_left == 0u64 -> ids.length,
         _ -> {
-            let raw: u64 = index_slots[pos];
+            let raw: u64 = index_slots[position];
             match raw == 0u64 {
                 true -> ids.length,
                 false -> {
@@ -350,9 +350,9 @@ machine probe_slot_indexed(
                             match ids[entry_index] == service {
                                 true -> entry_index,
                                 false -> {
-                                    let next_pos: u64 = match pos + 1u64 == index_slots.length {
+                                    let next_pos: u64 = match position + 1u64 == index_slots.length {
                                         true -> 0u64,
-                                        false -> pos + 1u64
+                                        false -> position + 1u64
                                     };
                                     probe_slot_indexed(ids, index_slots, service, next_pos, probes_left - 1u64)
                                 }
@@ -444,17 +444,17 @@ machine validate_and_copy_rows(
 machine swap_service_entries(
     ids: @mutable [u64],
     services: @mutable [|options|::ServiceNode],
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 )
-    requires a < ids.length && b < ids.length
-    requires a < services.length && b < services.length {
-    let tmp_id: u64 = ids[a];
-    ids[a] = ids[b];
-    ids[b] = tmp_id;
-    let tmp_svc: |options|::ServiceNode = services[a];
-    services[a] = services[b];
-    services[b] = tmp_svc;
+    requires left < ids.length && right < ids.length
+    requires left < services.length && right < services.length {
+    let tmp_id: u64 = ids[left];
+    ids[left] = ids[right];
+    ids[right] = tmp_id;
+    let tmp_svc: |options|::ServiceNode = services[left];
+    services[left] = services[right];
+    services[right] = tmp_svc;
 }
 
 machine sift_down_services(
@@ -533,14 +533,14 @@ machine extract_heap_services(
 machine heapsort_services(
     ids: @mutable [u64],
     services: @mutable [|options|::ServiceNode],
-    len: u64
+    byte_length: u64
 )
-    requires len <= ids.length && len <= services.length {
-    match len <= 1u64 {
+    requires byte_length <= ids.length && byte_length <= services.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            heapify_services(ids, services, len, len / 2u64);
-            extract_heap_services(ids, services, len)
+            heapify_services(ids, services, byte_length, byte_length / 2u64);
+            extract_heap_services(ids, services, byte_length)
         }
     }
 }

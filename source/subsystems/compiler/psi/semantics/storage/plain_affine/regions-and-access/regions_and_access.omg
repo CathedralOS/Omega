@@ -33,27 +33,27 @@ public machine raa_region_header_new(
 }
 
 public machine raa_region_available_child_slice(
-    h: |reg|::RegionHeader,
+    handle: |reg|::RegionHeader,
     children: @[|reg|::ChildSlot],
     seg: u64
 ) -> bool8 {
-    |reg|::region_available_child_slice(h, children, seg)
+    |reg|::region_available_child_slice(handle, children, seg)
 }
 
 public machine raa_region_set_child_slice(
-    h: @mutable |reg|::RegionHeader,
+    handle: @mutable |reg|::RegionHeader,
     children: @mutable [|reg|::ChildSlot],
     seg: u64,
     available: bool8
 ) -> u64
-    ensures h.child_len <= children.length || result == |reg|::REGION_ERR_CORRUPT_LEN {
-    |reg|::region_set_child_slice(h, children, seg, available)
+    ensures handle.child_len <= children.length || result == |reg|::REGION_ERR_CORRUPT_LEN {
+    |reg|::region_set_child_slice(handle, children, seg, available)
 }
 
 public machine raa_region_partition_root_slice(
-    h: @mutable |reg|::RegionHeader
+    handle: @mutable |reg|::RegionHeader
 ) -> u64 {
-    |reg|::region_partition_root_slice(h)
+    |reg|::region_partition_root_slice(handle)
 }
 
 public machine raa_region_intersection_slice(
@@ -204,67 +204,67 @@ public machine raa_reference_backing_lookup_slice(
 
 // 4. resident_contents.omg
 public machine raa_slot_same_location(
-    a: |rc|::ResidentSlot,
-    b: |rc|::ResidentSlot
+    left: |rc|::ResidentSlot,
+    right: |rc|::ResidentSlot
 ) -> bool8 {
-    |rc|::slot_same_location(a, b)
+    |rc|::slot_same_location(left, right)
 }
 
 public machine raa_rc_get_slice(
     entries: @[|rc|::ResidentEntry],
-    len: u64,
+    byte_length: u64,
     slot: |rc|::ResidentSlot
 ) -> u64
     reaches none
     ensures result <= entries.length {
-    |rc|::rc_get_slice(entries, len, slot)
+    |rc|::rc_get_slice(entries, byte_length, slot)
 }
 
 public machine raa_rc_insert_slice(
     entries: @mutable [|rc|::ResidentEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     entry: |rc|::ResidentEntry
 ) -> bool8
     reaches none {
-    |rc|::rc_insert_slice(entries, len, entry)
+    |rc|::rc_insert_slice(entries, length, entry)
 }
 
 public machine raa_rc_remove_slice(
     entries: @mutable [|rc|::ResidentEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     slot: |rc|::ResidentSlot
 ) -> bool8
     reaches none {
-    |rc|::rc_remove_slice(entries, len, slot)
+    |rc|::rc_remove_slice(entries, length, slot)
 }
 
 public machine raa_rc_vacant_owner_slice(
     entries: @[|rc|::ResidentEntry],
-    len: u64
+    length: u64
 ) -> |rc|::VacantOwnerResult
     reaches none {
-    |rc|::rc_vacant_owner_slice(entries, len)
+    |rc|::rc_vacant_owner_slice(entries, length)
 }
 
 public machine raa_rc_meet_agrees_slice(
-    a: @[|rc|::ResidentEntry],
+    left_slice: @[|rc|::ResidentEntry],
     a_len: u64,
-    b: @[|rc|::ResidentEntry],
+    bytes: @[|rc|::ResidentEntry],
     b_len: u64,
     claims: @[u64]
 ) -> u8
     reaches none {
-    |rc|::rc_meet_agrees_slice(a, a_len, b, b_len, claims)
+    |rc|::rc_meet_agrees_slice(left_slice, a_len, bytes, b_len, claims)
 }
 
 public machine raa_rc_expose_owner_slice(
     entries: @mutable [|rc|::ResidentEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     may_replace: bool8,
     place: u64,
     has_seg: bool8,
     seg: u64
 ) -> u8
     reaches none {
-    |rc|::rc_expose_owner_slice(entries, len, may_replace, place, has_seg, seg)
+    |rc|::rc_expose_owner_slice(entries, length, may_replace, place, has_seg, seg)
 }

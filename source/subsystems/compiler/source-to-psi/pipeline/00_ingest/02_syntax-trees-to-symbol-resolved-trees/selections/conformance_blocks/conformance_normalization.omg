@@ -322,45 +322,45 @@ machine closure_contains_trait_step(
 
 machine any_qualifier_in_closure_step(
     qualifiers: @[u32],
-    len: u64,
+    byte_length: u64,
     closure_traits: @[u32],
     index: u64
 ) -> bool8
-    requires len <= qualifiers.length
-    requires index <= len
-    terminates by len - index {
-    match index >= len {
+    requires byte_length <= qualifiers.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
             match closure_contains_trait_step(closure_traits, qualifiers[index], 0u64) {
                 true -> true,
-                false -> any_qualifier_in_closure_step(qualifiers, len, closure_traits, index + 1u64)
+                false -> any_qualifier_in_closure_step(qualifiers, byte_length, closure_traits, index + 1u64)
             }
     }
 }
 
 machine compact_inherited_qualifiers_step(
     qualifiers: @mutable [u32],
-    len: u64,
+    byte_length: u64,
     closure_traits: @[u32],
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= qualifiers.length
-    requires read_idx <= len
+    requires byte_length <= qualifiers.length
+    requires read_idx <= byte_length
     requires write_idx <= read_idx
-    ensures result <= len
-    terminates by len - read_idx {
-    match read_idx >= len {
+    ensures result <= byte_length
+    terminates by byte_length - read_idx {
+    match read_idx >= byte_length {
         true -> write_idx,
         false -> {
             let candidate: u32 = qualifiers[read_idx];
             match closure_contains_trait_step(closure_traits, candidate, 0u64) {
                 true -> {
                     qualifiers[write_idx] = candidate;
-                    compact_inherited_qualifiers_step(qualifiers, len, closure_traits, read_idx + 1u64, write_idx + 1u64)
+                    compact_inherited_qualifiers_step(qualifiers, byte_length, closure_traits, read_idx + 1u64, write_idx + 1u64)
                 },
-                false -> compact_inherited_qualifiers_step(qualifiers, len, closure_traits, read_idx + 1u64, write_idx)
+                false -> compact_inherited_qualifiers_step(qualifiers, byte_length, closure_traits, read_idx + 1u64, write_idx)
             }
         }
     }
@@ -373,17 +373,17 @@ machine compact_inherited_qualifiers_step(
 //   it remains non-empty and never silently degrades to an unqualified match.
 public machine filter_inherited_qualifiers_in_place(
     qualifiers: @mutable [u32],
-    len: u64,
+    byte_length: u64,
     closure_traits: @[u32]
 ) -> u64
-    requires len <= qualifiers.length
-    ensures result <= len {
-    match len == 0u64 {
+    requires byte_length <= qualifiers.length
+    ensures result <= byte_length {
+    match byte_length == 0u64 {
         true -> 0u64,
         false ->
-            match any_qualifier_in_closure_step(qualifiers, len, closure_traits, 0u64) {
-                false -> len,
-                true -> compact_inherited_qualifiers_step(qualifiers, len, closure_traits, 0u64, 0u64)
+            match any_qualifier_in_closure_step(qualifiers, byte_length, closure_traits, 0u64) {
+                false -> byte_length,
+                true -> compact_inherited_qualifiers_step(qualifiers, byte_length, closure_traits, 0u64, 0u64)
             }
     }
 }
@@ -393,21 +393,21 @@ machine overload_param_meta_step(
     expected_relevance: @[u8],
     supplied_is_const: @[bool8],
     supplied_relevance: @[u8],
-    len: u64,
+    byte_length: u64,
     index: u64
 ) -> bool8
-    requires len <= expected_is_const.length
-    requires len <= expected_relevance.length
-    requires len <= supplied_is_const.length
-    requires len <= supplied_relevance.length
-    requires index <= len
-    terminates by len - index {
-    match index >= len {
+    requires byte_length <= expected_is_const.length
+    requires byte_length <= expected_relevance.length
+    requires byte_length <= supplied_is_const.length
+    requires byte_length <= supplied_relevance.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> true,
         false ->
             match expected_is_const[index] == supplied_is_const[index] && expected_relevance[index] == supplied_relevance[index] {
                 false -> false,
-                true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, len, index + 1u64)
+                true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, byte_length, index + 1u64)
             }
     }
 }
@@ -420,9 +420,9 @@ public machine signature_overload_precheck_matches(
     supplied_is_const: @[bool8],
     supplied_relevance: @[u8]
 ) -> bool8 {
-    let len: u64 = expected_is_const.length;
-    match len == expected_relevance.length && len == supplied_is_const.length && len == supplied_relevance.length {
+    let byte_length: u64 = expected_is_const.length;
+    match byte_length == expected_relevance.length && byte_length == supplied_is_const.length && byte_length == supplied_relevance.length {
         false -> false,
-        true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, len, 0u64)
+        true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, byte_length, 0u64)
     }
 }

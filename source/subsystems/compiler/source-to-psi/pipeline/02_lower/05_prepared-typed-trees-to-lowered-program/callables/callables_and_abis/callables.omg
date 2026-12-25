@@ -106,18 +106,18 @@ machine find_contract_by_identity_loop(
     contracts: @[CallableContractRow],
     count: u64,
     identity_hash: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= contracts.length
-    requires idx <= count
+    requires index <= count
     ensures result <= count
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> count,
         true ->
-            match contracts[idx].identity_hash == identity_hash {
-                true -> idx,
-                false -> find_contract_by_identity_loop(contracts, count, identity_hash, idx + 1u64)
+            match contracts[index].identity_hash == identity_hash {
+                true -> index,
+                false -> find_contract_by_identity_loop(contracts, count, identity_hash, index + 1u64)
             }
     }
 }
@@ -248,22 +248,22 @@ machine find_selection_loop(
     descriptors: @[MachineSelectionRow],
     count: u64,
     target: MachineSelectionRow,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= descriptors.length
-    requires idx <= count
+    requires index <= count
     ensures result <= count
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            let row: MachineSelectionRow = descriptors[idx];
+            let row: MachineSelectionRow = descriptors[index];
             let eq: bool8 = row.contract_id == target.contract_id && row.machine_id == target.machine_id && row.application_hash == target.application_hash
                 && row.has_conformance == target.has_conformance && (!row.has_conformance || row.conformance_hash == target.conformance_hash)
                 && row.has_requirement == target.has_requirement && (!row.has_requirement || row.requirement_hash == target.requirement_hash);
             match eq {
-                true -> idx,
-                false -> find_selection_loop(descriptors, count, target, idx + 1u64)
+                true -> index,
+                false -> find_selection_loop(descriptors, count, target, index + 1u64)
             }
         }
     }

@@ -68,32 +68,32 @@ public machine lookup_width_type(
         haystack: @[u64],
         needle: u64,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> u64
         requires lo <= haystack.length
-        requires len <= haystack.length - lo
+        requires byte_length <= haystack.length - lo
         reaches none
-        terminates by len {
-        match len == 0u64 {
+        terminates by byte_length {
+        match byte_length == 0u64 {
             true -> haystack.length,
             false -> {
-                let half: u64 = len / 2u64;
-                let rem: u64 = len - half;
-                match half < len && half <= haystack.length - lo {
+                let half: u64 = byte_length / 2u64;
+                let remaining: u64 = byte_length - half;
+                match half < byte_length && half <= haystack.length - lo {
                     false -> haystack.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let val: u64 = haystack[mid];
-                        match val == needle {
+                        let value: u64 = haystack[mid];
+                        match value == needle {
                             true -> mid,
                             false ->
-                                match val < needle {
+                                match value < needle {
                                     true ->
-                                        match rem >= 1u64 {
+                                        match remaining >= 1u64 {
                                             false -> haystack.length,
                                             true -> {
                                                 let right_lo: u64 = mid + 1u64;
-                                                let right_len: u64 = rem - 1u64;
+                                                let right_len: u64 = remaining - 1u64;
                                                 match right_lo <= haystack.length && right_len <= haystack.length - right_lo {
                                                     true -> binary_search_u64(haystack, needle, right_lo, right_len),
                                                     false -> haystack.length
@@ -115,9 +115,9 @@ public machine lookup_width_type(
         refs: @[u64]
     ) -> CatalogLookup
         reaches none {
-        let pos: u64 = binary_search_u64(cat, id, 0u64, cat.length);
-        match pos < cat.length {
-            true -> CatalogLookup { kind: LOOKUP_CATALOG, index: pos },
+        let position: u64 = binary_search_u64(cat, id, 0u64, cat.length);
+        match position < cat.length {
+            true -> CatalogLookup { kind: LOOKUP_CATALOG, index: position },
             false -> {
                 let ref_pos: u64 = binary_search_u64(refs, id, 0u64, refs.length);
                 match ref_pos < refs.length {
@@ -151,22 +151,22 @@ public machine propagate_symbolic_reachability(
     machine mark_seeds(
         ss: @[WidthSeed],
         sym: @mutable [bool8],
-        idx: u64,
+        index: u64,
         any_marked: bool8
     ) -> bool8
-        requires idx <= ss.length
+        requires index <= ss.length
         reaches none
-        terminates by ss.length - idx {
-        match idx < ss.length {
+        terminates by ss.length - index {
+        match index < ss.length {
             false -> any_marked,
             true -> {
-                let ti: u64 = ss[idx].type_index;
+                let ti: u64 = ss[index].type_index;
                 match ti < sym.length {
                     true -> {
                         sym[ti] = true;
-                        mark_seeds(ss, sym, idx + 1u64, true)
+                        mark_seeds(ss, sym, index + 1u64, true)
                     },
-                    false -> mark_seeds(ss, sym, idx + 1u64, any_marked)
+                    false -> mark_seeds(ss, sym, index + 1u64, any_marked)
                 }
             }
         }
@@ -175,22 +175,22 @@ public machine propagate_symbolic_reachability(
     machine one_reverse_pass(
         es: @[TypeEdge],
         sym: @mutable [bool8],
-        idx: u64,
+        index: u64,
         changed: bool8
     ) -> bool8
-        requires idx <= es.length
+        requires index <= es.length
         reaches none
-        terminates by es.length - idx {
-        match idx < es.length {
+        terminates by es.length - index {
+        match index < es.length {
             false -> changed,
             true -> {
-                let edge: TypeEdge = es[idx];
+                let edge: TypeEdge = es[index];
                 match edge.parent < sym.length && edge.child < sym.length && sym[edge.child] && !sym[edge.parent] {
                     true -> {
                         sym[edge.parent] = true;
-                        one_reverse_pass(es, sym, idx + 1u64, true)
+                        one_reverse_pass(es, sym, index + 1u64, true)
                     },
-                    false -> one_reverse_pass(es, sym, idx + 1u64, changed)
+                    false -> one_reverse_pass(es, sym, index + 1u64, changed)
                 }
             }
         }
@@ -251,17 +251,17 @@ public machine verify_machine_width_inputs(
         sym: @[bool8],
         vis: @mutable [u64],
         ep: u64,
-        idx: u64
+        entry_index: u64
     ) -> bool8
         requires cat.length == sym.length
         requires cat.length == vis.length
-        requires idx <= rs.length
+        requires entry_index <= rs.length
         reaches none
-        terminates by rs.length - idx {
-        match idx < rs.length {
+        terminates by rs.length - entry_index {
+        match entry_index < rs.length {
             false -> true,
             true -> {
-                let found: CatalogLookup = lookup_width_type(rs[idx], cat, refs);
+                let found: CatalogLookup = lookup_width_type(rs[entry_index], cat, refs);
                 match found.kind == LOOKUP_MISSING {
                     true -> false,
                     false -> {
@@ -271,7 +271,7 @@ public machine verify_machine_width_inputs(
                             },
                             false -> {}
                         };
-                        mark_roots(rs, cat, refs, sym, vis, ep, idx + 1u64)
+                        mark_roots(rs, cat, refs, sym, vis, ep, entry_index + 1u64)
                     }
                 }
             }
@@ -283,23 +283,23 @@ public machine verify_machine_width_inputs(
         sym: @[bool8],
         vis: @mutable [u64],
         ep: u64,
-        idx: u64,
+        index: u64,
         changed: bool8
     ) -> bool8
         requires sym.length == vis.length
-        requires idx <= es.length
+        requires index <= es.length
         reaches none
-        terminates by es.length - idx {
-        match idx < es.length {
+        terminates by es.length - index {
+        match index < es.length {
             false -> changed,
             true -> {
-                let e: TypeEdge = es[idx];
-                match e.parent < vis.length && e.child < vis.length && vis[e.parent] == ep && sym[e.child] && vis[e.child] != ep {
+                let edge: TypeEdge = es[index];
+                match edge.parent < vis.length && edge.child < vis.length && vis[edge.parent] == ep && sym[edge.child] && vis[edge.child] != ep {
                     true -> {
-                        vis[e.child] = ep;
-                        expand_pass(es, sym, vis, ep, idx + 1u64, true)
+                        vis[edge.child] = ep;
+                        expand_pass(es, sym, vis, ep, index + 1u64, true)
                     },
-                    false -> expand_pass(es, sym, vis, ep, idx + 1u64, changed)
+                    false -> expand_pass(es, sym, vis, ep, index + 1u64, changed)
                 }
             }
         }
@@ -328,17 +328,17 @@ public machine verify_machine_width_inputs(
     machine find_input(
         ins: @[ScalarInputCarrier],
         target_id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ins.length
+        requires index <= ins.length
         reaches none
-        terminates by ins.length - idx {
-        match idx < ins.length {
+        terminates by ins.length - index {
+        match index < ins.length {
             false -> ins.length,
             true ->
-                match ins[idx].value_id == target_id {
-                    true -> idx,
-                    false -> find_input(ins, target_id, idx + 1u64)
+                match ins[index].value_id == target_id {
+                    true -> index,
+                    false -> find_input(ins, target_id, index + 1u64)
                 }
         }
     }
@@ -350,35 +350,35 @@ public machine verify_machine_width_inputs(
         owner: u64,
         is_extents: bool8,
         ins: @[ScalarInputCarrier],
-        idx: u64,
+        index: u64,
         count: u64
     ) -> MachineInventoryResult
-        requires idx <= ss.length
-        requires count <= idx
+        requires index <= ss.length
+        requires count <= index
         reaches none
-        terminates by ss.length - idx {
-        match idx < ss.length {
+        terminates by ss.length - index {
+        match index < ss.length {
             false -> MachineInventoryResult { status: INVENTORY_OK, collected_count: count },
             true -> {
-                let seed: WidthSeed = ss[idx];
+                let seed: WidthSeed = ss[index];
                 match seed.type_index < vis.length && vis[seed.type_index] == ep {
-                    false -> check_seeds(ss, vis, ep, owner, is_extents, ins, idx + 1u64, count),
+                    false -> check_seeds(ss, vis, ep, owner, is_extents, ins, index + 1u64, count),
                     true ->
                         match seed.owner_machine == owner {
                             false -> MachineInventoryResult { status: INVENTORY_FOREIGN_OWNER, collected_count: 0u64 },
                             true -> {
-                                let pos: u64 = find_input(ins, seed.value_id, 0u64);
-                                match pos < ins.length {
+                                let position: u64 = find_input(ins, seed.value_id, 0u64);
+                                match position < ins.length {
                                     false -> MachineInventoryResult { status: INVENTORY_UNDECLARED_INPUT, collected_count: 0u64 },
                                     true -> {
-                                        let carrier: ScalarInputCarrier = ins[pos];
+                                        let carrier: ScalarInputCarrier = ins[position];
                                         let valid: bool8 = match is_extents {
                                             true -> !carrier.is_address && carrier.is_unsigned && carrier.bits <= 64u16,
                                             false -> !carrier.is_address && carrier.is_unsigned && carrier.bits == 64u16
                                         };
                                         match valid {
                                             false -> MachineInventoryResult { status: INVENTORY_INVALID_CARRIER, collected_count: 0u64 },
-                                            true -> check_seeds(ss, vis, ep, owner, is_extents, ins, idx + 1u64, count + 1u64)
+                                            true -> check_seeds(ss, vis, ep, owner, is_extents, ins, index + 1u64, count + 1u64)
                                         }
                                     }
                                 }

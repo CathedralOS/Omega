@@ -87,9 +87,9 @@ machine is_valid_word_kind(
 }
 
 machine is_valid_bin_op(
-    op: u64
+    operation: u64
 ) -> bool8 {
-    op >= BIN_ADD && op <= BIN_AT_MOST
+    operation >= BIN_ADD && operation <= BIN_AT_MOST
 }
 
 machine is_valid_root_boundary(
@@ -109,15 +109,15 @@ machine push_node_slice(
     count: @mutable u64,
     node: ExprNode
 ) -> ExprRef {
-    let n: u64 = $count;
-    match n > nodes.length {
+    let total_count: u64 = $count;
+    match total_count > nodes.length {
         true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         false ->
-            match n < nodes.length {
+            match total_count < nodes.length {
                 true -> {
-                    nodes[n] = node;
-                    $count = n + 1;
-                    ExprRef { status: EXPR_OK, node_id: n }
+                    nodes[total_count] = node;
+                    $count = total_count + 1;
+                    ExprRef { status: EXPR_OK, node_id: total_count }
                 },
                 false -> ExprRef { status: ERR_ARENA_FULL, node_id: 0 }
             }
@@ -143,10 +143,10 @@ public machine expr_constant_slice(
     count: @mutable u64,
     value: u64
 ) -> ExprRef {
-    mutable n: ExprNode;
-    n.kind = WORD_CONSTANT;
-    n.imm_or_id = value;
-    push_node_slice(nodes, count, n)
+    mutable total_count: ExprNode;
+    total_count.kind = WORD_CONSTANT;
+    total_count.imm_or_id = value;
+    push_node_slice(nodes, count, total_count)
 }
 
 public machine expr_parameter_slice(
@@ -154,10 +154,10 @@ public machine expr_parameter_slice(
     count: @mutable u64,
     place_id: u64
 ) -> ExprRef {
-    mutable n: ExprNode;
-    n.kind = WORD_PARAMETER;
-    n.imm_or_id = place_id;
-    push_node_slice(nodes, count, n)
+    mutable total_count: ExprNode;
+    total_count.kind = WORD_PARAMETER;
+    total_count.imm_or_id = place_id;
+    push_node_slice(nodes, count, total_count)
 }
 
 public machine expr_root_boundary_slice(
@@ -169,11 +169,11 @@ public machine expr_root_boundary_slice(
     match !is_valid_root_boundary(boundary_kind) {
         true -> ExprRef { status: ERR_INVALID_BOUNDARY, node_id: 0 },
         false -> {
-            mutable n: ExprNode;
-            n.kind = WORD_ROOT_BOUNDARY;
-            n.imm_or_id = boundary_kind;
-            n.provenance_instr = provenance_instr;
-            push_node_slice(nodes, count, n)
+            mutable total_count: ExprNode;
+            total_count.kind = WORD_ROOT_BOUNDARY;
+            total_count.imm_or_id = boundary_kind;
+            total_count.provenance_instr = provenance_instr;
+            push_node_slice(nodes, count, total_count)
         }
     }
 }
@@ -185,41 +185,41 @@ public machine expr_load_slice(
     bytes: u64,
     provenance_instr: u64
 ) -> ExprRef {
-    let cnt: u64 = $count;
-    match cnt > nodes.length {
+    let item_count: u64 = $count;
+    match item_count > nodes.length {
         true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         false ->
-            match address_id >= cnt {
+            match address_id >= item_count {
                 true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
                 false -> {
-                    mutable n: ExprNode;
-                    n.kind = WORD_LOAD;
-                    n.left = address_id;
-                    n.aux_bytes = bytes;
-                    n.provenance_instr = provenance_instr;
-                    push_node_slice(nodes, count, n)
+                    mutable total_count: ExprNode;
+                    total_count.kind = WORD_LOAD;
+                    total_count.left = address_id;
+                    total_count.aux_bytes = bytes;
+                    total_count.provenance_instr = provenance_instr;
+                    push_node_slice(nodes, count, total_count)
                 }
             }
     }
 }
 
 machine is_pow2_ge2(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v >= 2 && ((v & (v - 1)) == 0)
+    value >= 2 && ((value & (value - 1)) == 0)
 }
 
 machine trailing_zeros_clamped63(
-    v: u64
+    value: u64
 ) -> u64
     ensures result <= 63 {
-    match (v & 0x7fffffffffffffffu64) == 0u64 {
+    match (value & 0x7fffffffffffffffu64) == 0u64 {
         true -> 63u64,
         false -> {
-            let z32: bool8 = (v & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> v >> 32u64,
-                false -> v
+                true -> value >> 32u64,
+                false -> value
             };
             let b1: u64 = match z32 {
                 true -> 32u64,
@@ -279,31 +279,31 @@ machine bool_to_u64(
 }
 
 machine fold_binary_constants(
-    op: u64,
+    operation: u64,
     left_value: u64,
     right_value: u64
 ) -> ExprRef {
     match {
-        op == BIN_ADD -> ExprRef { status: EXPR_OK, node_id: left_value +% right_value },
-        op == BIN_SUB -> ExprRef { status: EXPR_OK, node_id: left_value -% right_value },
-        op == BIN_MUL -> ExprRef { status: EXPR_OK, node_id: left_value *% right_value },
-        op == BIN_AND -> ExprRef { status: EXPR_OK, node_id: left_value & right_value },
-        op == BIN_OR -> ExprRef { status: EXPR_OK, node_id: left_value | right_value },
-        op == BIN_XOR -> ExprRef { status: EXPR_OK, node_id: left_value ^ right_value },
-        op == BIN_LEFT -> ExprRef {
+        operation == BIN_ADD -> ExprRef { status: EXPR_OK, node_id: left_value +% right_value },
+        operation == BIN_SUB -> ExprRef { status: EXPR_OK, node_id: left_value -% right_value },
+        operation == BIN_MUL -> ExprRef { status: EXPR_OK, node_id: left_value *% right_value },
+        operation == BIN_AND -> ExprRef { status: EXPR_OK, node_id: left_value & right_value },
+        operation == BIN_OR -> ExprRef { status: EXPR_OK, node_id: left_value | right_value },
+        operation == BIN_XOR -> ExprRef { status: EXPR_OK, node_id: left_value ^ right_value },
+        operation == BIN_LEFT -> ExprRef {
                 status: EXPR_OK,
                 node_id: left_value <<% (right_value & 63u64)
             },
-        op == BIN_RIGHT -> ExprRef { status: EXPR_OK, node_id: left_value >>(right_value & 63u64) },
-        op == BIN_EQUAL -> ExprRef {
+        operation == BIN_RIGHT -> ExprRef { status: EXPR_OK, node_id: left_value >>(right_value & 63u64) },
+        operation == BIN_EQUAL -> ExprRef {
                 status: EXPR_OK,
                 node_id: bool_to_u64(left_value == right_value)
             },
-        op == BIN_LESS -> ExprRef {
+        operation == BIN_LESS -> ExprRef {
                 status: EXPR_OK,
                 node_id: bool_to_u64(left_value < right_value)
             },
-        op == BIN_AT_MOST -> ExprRef {
+        operation == BIN_AT_MOST -> ExprRef {
                 status: EXPR_OK,
                 node_id: bool_to_u64(left_value <= right_value)
             },
@@ -314,13 +314,13 @@ machine fold_binary_constants(
 machine push_binary_raw_slice(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
-    op: u64,
+    operation: u64,
     left_id: u64,
     right_id: u64
 ) -> ExprRef {
     mutable node: ExprNode;
     node.kind = WORD_BINARY;
-    node.op = op;
+    node.op = operation;
     node.left = left_id;
     node.right = right_id;
     push_node_slice(nodes, count, node)
@@ -353,39 +353,39 @@ machine push_mul_pow2_shift_slice(
 machine expr_binary_inner_slice(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
-    op: u64,
+    operation: u64,
     left_id: u64,
     right_id: u64
 ) -> ExprRef
     terminates by left_id {
     let node_count: u64 = $count;
     match {
-        !is_valid_bin_op(op) -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
+        !is_valid_bin_op(operation) -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
         node_count > nodes.length -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         left_id >= node_count || right_id >= node_count -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
         _ -> {
             let left_node: ExprNode = nodes[left_id];
             let right_node: ExprNode = nodes[right_id];
-            let zero_identity_op: bool8 = op == BIN_ADD || op == BIN_OR || op == BIN_XOR;
+            let zero_identity_op: bool8 = operation == BIN_ADD || operation == BIN_OR || operation == BIN_XOR;
             match {
                 // 1. Constant folding.
                 left_node.kind == WORD_CONSTANT && right_node.kind == WORD_CONSTANT -> {
-                    let folded: ExprRef = fold_binary_constants(op, left_node.imm_or_id, right_node.imm_or_id);
+                    let folded: ExprRef = fold_binary_constants(operation, left_node.imm_or_id, right_node.imm_or_id);
                     match folded.status == EXPR_OK {
                         true -> expr_constant_slice(nodes, count, folded.node_id),
-                        false -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
+                        false -> push_binary_raw_slice(nodes, count, operation, left_id, right_id)
                     }
                 },
                 // 2. Identity elimination (zero throwaway allocations).
                 zero_identity_op && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == 0 -> ExprRef { status: EXPR_OK, node_id: left_id },
                 zero_identity_op && left_node.kind == WORD_CONSTANT && left_node.imm_or_id == 0 -> ExprRef { status: EXPR_OK, node_id: right_id },
-                op == BIN_MUL && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == 1 -> ExprRef { status: EXPR_OK, node_id: left_id },
-                op == BIN_AND && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == U64_MAX_VAL -> ExprRef { status: EXPR_OK, node_id: left_id },
+                operation == BIN_MUL && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == 1 -> ExprRef { status: EXPR_OK, node_id: left_id },
+                operation == BIN_AND && right_node.kind == WORD_CONSTANT && right_node.imm_or_id == U64_MAX_VAL -> ExprRef { status: EXPR_OK, node_id: left_id },
                 // 3. Multiply by power-of-two -> left shift.
-                op == BIN_MUL && right_node.kind == WORD_CONSTANT && is_pow2_ge2(right_node.imm_or_id) ->
+                operation == BIN_MUL && right_node.kind == WORD_CONSTANT && is_pow2_ge2(right_node.imm_or_id) ->
                     push_mul_pow2_shift_slice(nodes, count, left_id, right_node.imm_or_id),
                 // 4. Add associative canonicalization: (a + c1) + c2 -> a + (c1 + c2).
-                op == BIN_ADD && left_node.kind == WORD_BINARY && left_node.op == BIN_ADD && right_node.kind == WORD_CONSTANT && left_node.left < left_id && left_node.right < node_count && nodes[left_node.right].kind == WORD_CONSTANT -> {
+                operation == BIN_ADD && left_node.kind == WORD_BINARY && left_node.op == BIN_ADD && right_node.kind == WORD_CONSTANT && left_node.left < left_id && left_node.right < node_count && nodes[left_node.right].kind == WORD_CONSTANT -> {
                     let sum: u64 = nodes[left_node.right].imm_or_id +% right_node.imm_or_id;
                     match sum == 0u64 {
                         true -> ExprRef { status: EXPR_OK, node_id: left_node.left },
@@ -398,7 +398,7 @@ machine expr_binary_inner_slice(
                         }
                     }
                 },
-                _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
+                _ -> push_binary_raw_slice(nodes, count, operation, left_id, right_id)
             }
         }
     }
@@ -407,20 +407,20 @@ machine expr_binary_inner_slice(
 public machine expr_binary_slice(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
-    op: u64,
+    operation: u64,
     left_id: u64,
     right_id: u64
 ) -> ExprRef {
     let node_count: u64 = $count;
     match {
-        !is_valid_bin_op(op) -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
+        !is_valid_bin_op(operation) -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
         node_count > nodes.length -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         left_id >= node_count || right_id >= node_count -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
         _ -> {
-            let swap: bool8 = op == BIN_ADD && nodes[left_id].kind == WORD_CONSTANT && nodes[right_id].kind != WORD_CONSTANT;
+            let swap: bool8 = operation == BIN_ADD && nodes[left_id].kind == WORD_CONSTANT && nodes[right_id].kind != WORD_CONSTANT;
             let result_ref: ExprRef = match swap {
-                true -> expr_binary_inner_slice(nodes, count, op, right_id, left_id),
-                false -> expr_binary_inner_slice(nodes, count, op, left_id, right_id)
+                true -> expr_binary_inner_slice(nodes, count, operation, right_id, left_id),
+                false -> expr_binary_inner_slice(nodes, count, operation, left_id, right_id)
             };
             match result_ref.status != EXPR_OK {
                 true -> {
@@ -579,21 +579,21 @@ machine find_unique_operand_loop(
     operands: @[InstrOperand],
     count: u64,
     target_index: u64,
-    i: u64,
+    index: u64,
     found_reg: u64,
     matches: u64
 ) -> OperandLookup
-    requires count <= operands.length && i <= count && matches <= i
-    terminates by count - i {
-    transition i < count {
+    requires count <= operands.length && index <= count && matches <= index
+    terminates by count - index {
+    transition index < count {
         true ->
-            match operands[i].operand_index == target_index {
+            match operands[index].operand_index == target_index {
                 true ->
                     match matches == 0 {
-                        true -> find_unique_operand_loop(operands, count, target_index, i + 1, operands[i].virtual_register, 1),
+                        true -> find_unique_operand_loop(operands, count, target_index, index + 1, operands[index].virtual_register, 1),
                         false -> OperandLookup { status: ERR_OPERAND_NOT_UNIQUE, virtual_register: 0 }
                     },
-                false -> find_unique_operand_loop(operands, count, target_index, i + 1, found_reg, matches)
+                false -> find_unique_operand_loop(operands, count, target_index, index + 1, found_reg, matches)
             },
         false ->
             match matches == 1 {

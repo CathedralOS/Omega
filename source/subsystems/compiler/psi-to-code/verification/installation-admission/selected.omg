@@ -64,19 +64,19 @@ public machine bit_for_block(
 machine verify_blocks_and_succs_inner_iter(
     succs: @[u32],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     count: u64
 ) -> bool8
-    requires start <= succs.length && len <= succs.length - start && off <= len
-    terminates by len - off {
-    transition (off >= len) {
+    requires start <= succs.length && byte_length <= succs.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> true,
         false -> {
-            let target: u64 = succs[start + off] as u64;
+            let target: u64 = succs[start + offset] as u64;
             transition (target >= count) {
                 true -> false,
-                false -> verify_blocks_and_succs_inner_iter(succs, start, len, off + 1u64, count)
+                false -> verify_blocks_and_succs_inner_iter(succs, start, byte_length, offset + 1u64, count)
             }
         }
     }
@@ -85,21 +85,21 @@ machine verify_blocks_and_succs_inner_iter(
 machine verify_blocks_iter(
     blocks: @[BlockSpec],
     succs: @[u32],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition (idx >= blocks.length) {
+    blocks.length - index {
+    transition (index >= blocks.length) {
         true -> SEL_OK,
         false -> {
-            let b: BlockSpec = blocks[idx];
-            transition ((b.block_id as u64) != idx) {
+            let block: BlockSpec = blocks[index];
+            transition ((block.block_id as u64) != index) {
                 true -> SEL_ERR_INVALID_BLOCK_ARENA,
                 false -> {
-                    let s_start: u64 = b.succ_start;
-                    let s_len: u64 = b.succ_len;
+                    let s_start: u64 = block.succ_start;
+                    let s_len: u64 = block.succ_len;
                     transition (s_start > succs.length) {
                         true -> SEL_ERR_BRANCH_LEAVES_FUNCTION,
                         false -> {
@@ -109,7 +109,7 @@ machine verify_blocks_iter(
                                     let ok: bool8 = verify_blocks_and_succs_inner_iter(succs, s_start, s_len, 0u64, blocks.length);
                                     transition (!ok) {
                                         true -> SEL_ERR_BRANCH_LEAVES_FUNCTION,
-                                        false -> verify_blocks_iter(blocks, succs, idx + 1u64)
+                                        false -> verify_blocks_iter(blocks, succs, index + 1u64)
                                     }
                                 }
                             }
@@ -124,23 +124,23 @@ machine verify_blocks_iter(
 machine expand_reachable_succs_iter(
     succs: @[u32],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     count: u64,
     mask: u64
 ) -> u64
-    requires start <= succs.length && len <= succs.length - start && off <= len && count <= 64u64
-    terminates by len - off {
-    transition (off >= len) {
+    requires start <= succs.length && byte_length <= succs.length - start && offset <= byte_length && count <= 64u64
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> mask,
         false -> {
-            let dst: u64 = succs[start + off] as u64;
-            transition (dst >= 64u64) {
-                true -> expand_reachable_succs_iter(succs, start, len, off + 1u64, count, mask),
+            let destination: u64 = succs[start + offset] as u64;
+            transition (destination >= 64u64) {
+                true -> expand_reachable_succs_iter(succs, start, byte_length, offset + 1u64, count, mask),
                 false -> {
-                    transition (dst >= count) {
-                        true -> expand_reachable_succs_iter(succs, start, len, off + 1u64, count, mask),
-                        false -> expand_reachable_succs_iter(succs, start, len, off + 1u64, count, mask | bit_for_block(dst))
+                    transition (destination >= count) {
+                        true -> expand_reachable_succs_iter(succs, start, byte_length, offset + 1u64, count, mask),
+                        false -> expand_reachable_succs_iter(succs, start, byte_length, offset + 1u64, count, mask | bit_for_block(destination))
                     }
                 }
             }
@@ -151,32 +151,32 @@ machine expand_reachable_succs_iter(
 machine reach_pass_iter(
     blocks: @[BlockSpec],
     succs: @[u32],
-    idx: u64,
+    index: u64,
     mask: u64
 ) -> u64
     requires
-    blocks.length <= 64u64 && idx <=
+    blocks.length <= 64u64 && index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition (idx >= blocks.length) {
+    blocks.length - index {
+    transition (index >= blocks.length) {
         true -> mask,
         false -> {
-            let b_bit: u64 = bit_for_block(idx);
+            let b_bit: u64 = bit_for_block(index);
             transition ((mask & b_bit) == 0u64) {
-                true -> reach_pass_iter(blocks, succs, idx + 1u64, mask),
+                true -> reach_pass_iter(blocks, succs, index + 1u64, mask),
                 false -> {
-                    let b: BlockSpec = blocks[idx];
-                    let s_start: u64 = b.succ_start;
-                    let s_len: u64 = b.succ_len;
+                    let block: BlockSpec = blocks[index];
+                    let s_start: u64 = block.succ_start;
+                    let s_len: u64 = block.succ_len;
                     transition (s_start > succs.length) {
-                        true -> reach_pass_iter(blocks, succs, idx + 1u64, mask),
+                        true -> reach_pass_iter(blocks, succs, index + 1u64, mask),
                         false -> {
                             transition (s_len > succs.length - s_start) {
-                                true -> reach_pass_iter(blocks, succs, idx + 1u64, mask),
+                                true -> reach_pass_iter(blocks, succs, index + 1u64, mask),
                                 false -> {
                                     let next_mask: u64 = expand_reachable_succs_iter(succs, s_start, s_len, 0u64, blocks.length, mask);
-                                    reach_pass_iter(blocks, succs, idx + 1u64, next_mask)
+                                    reach_pass_iter(blocks, succs, index + 1u64, next_mask)
                                 }
                             }
                         }
@@ -213,19 +213,19 @@ machine init_doms_iter(
     count: u64,
     entry: u64,
     reach_mask: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 64u64 && count <= doms.length && entry < count && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= 64u64 && count <= doms.length && entry < count && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let val: u64 = match (idx == entry) {
+            let value: u64 = match (index == entry) {
                 true -> bit_for_block(entry),
                 false -> reach_mask
             };
-            doms[idx] = val;
-            init_doms_iter(doms, count, entry, reach_mask, idx + 1u64)
+            doms[index] = value;
+            init_doms_iter(doms, count, entry, reach_mask, index + 1u64)
         }
     }
 }
@@ -233,18 +233,18 @@ machine init_doms_iter(
 machine block_has_succ_iter(
     succs: @[u32],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: u64,
-    off: u64
+    offset: u64
 ) -> bool8
-    requires start <= succs.length && len <= succs.length - start && off <= len
-    terminates by len - off {
-    transition (off >= len) {
+    requires start <= succs.length && byte_length <= succs.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> false,
         false -> {
-            transition ((succs[start + off] as u64) == target) {
+            transition ((succs[start + offset] as u64) == target) {
                 true -> true,
-                false -> block_has_succ_iter(succs, start, len, target, off + 1u64)
+                false -> block_has_succ_iter(succs, start, byte_length, target, offset + 1u64)
             }
         }
     }
@@ -257,7 +257,7 @@ machine intersect_preds_iter(
     reach_mask: u64,
     target: u64,
     pred_idx: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires
     blocks.length <= 64u64 &&
@@ -266,27 +266,27 @@ machine intersect_preds_iter(
     terminates by
     blocks.length - pred_idx {
     transition (pred_idx >= blocks.length) {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let p_bit: u64 = bit_for_block(pred_idx);
             transition ((reach_mask & p_bit) == 0u64) {
-                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, acc),
+                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, accumulator),
                 false -> {
                     let pb: BlockSpec = blocks[pred_idx];
                     let s_start: u64 = pb.succ_start;
                     let s_len: u64 = pb.succ_len;
                     transition (s_start > succs.length) {
-                        true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, acc),
+                        true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, accumulator),
                         false -> {
                             transition (s_len > succs.length - s_start) {
-                                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, acc),
+                                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, accumulator),
                                 false -> {
                                     let is_pred: bool8 = block_has_succ_iter(succs, s_start, s_len, target, 0u64);
                                     let next_acc: u64 = match is_pred {
                                         true -> {
-                                            acc & doms[pred_idx]
+                                            accumulator & doms[pred_idx]
                                         },
-                                        false -> acc
+                                        false -> accumulator
                                     };
                                     intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, next_acc)
                                 }
@@ -304,28 +304,28 @@ machine dom_pass_iter(
     succs: @[u32],
     entry: u64,
     reach_mask: u64,
-    idx: u64,
+    index: u64,
     changed: bool8,
     doms: @mutable [u64]
 ) -> bool8
     requires
     blocks.length <= 64u64 &&
-    blocks.length <= doms.length && idx <=
+    blocks.length <= doms.length && index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition (idx >= blocks.length) {
+    blocks.length - index {
+    transition (index >= blocks.length) {
         true -> changed,
         false -> {
-            let b_bit: u64 = bit_for_block(idx);
-            transition (idx == entry || (reach_mask & b_bit) == 0u64) {
-                true -> dom_pass_iter(blocks, succs, entry, reach_mask, idx + 1u64, changed, doms),
+            let b_bit: u64 = bit_for_block(index);
+            transition (index == entry || (reach_mask & b_bit) == 0u64) {
+                true -> dom_pass_iter(blocks, succs, entry, reach_mask, index + 1u64, changed, doms),
                 false -> {
-                    let inter: u64 = intersect_preds_iter(blocks, succs, doms, reach_mask, idx, 0u64, reach_mask);
+                    let inter: u64 = intersect_preds_iter(blocks, succs, doms, reach_mask, index, 0u64, reach_mask);
                     let next_dom: u64 = inter | b_bit;
-                    let did_change: bool8 = next_dom != doms[idx];
-                    doms[idx] = next_dom;
-                    dom_pass_iter(blocks, succs, entry, reach_mask, idx + 1u64, changed || did_change, doms)
+                    let did_change: bool8 = next_dom != doms[index];
+                    doms[index] = next_dom;
+                    dom_pass_iter(blocks, succs, entry, reach_mask, index + 1u64, changed || did_change, doms)
                 }
             }
         }
@@ -410,25 +410,25 @@ public machine graph_block_dominates(
 // --- Correlate native instruction sources ---
 
 machine owner_eq(
-    a: InstructionOwner,
-    b: InstructionOwner
+    left: InstructionOwner,
+    right: InstructionOwner
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.instruction_id == b.instruction_id
+    left.machine_id == right.machine_id && left.instruction_id == right.instruction_id
 }
 
 machine has_dup_owner_inner_iter(
     owners: @[InstructionOwner],
     target: InstructionOwner,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= owners.length
-    terminates by owners.length - idx {
-    transition (idx >= owners.length) {
+    requires index <= owners.length
+    terminates by owners.length - index {
+    transition (index >= owners.length) {
         true -> false,
         false -> {
-            transition (owner_eq(owners[idx], target)) {
+            transition (owner_eq(owners[index], target)) {
                 true -> true,
-                false -> has_dup_owner_inner_iter(owners, target, idx + 1u64)
+                false -> has_dup_owner_inner_iter(owners, target, index + 1u64)
             }
         }
     }
@@ -436,17 +436,17 @@ machine has_dup_owner_inner_iter(
 
 machine has_dup_owner_iter(
     owners: @[InstructionOwner],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= owners.length
-    terminates by owners.length - idx {
-    transition (idx >= owners.length) {
+    requires index <= owners.length
+    terminates by owners.length - index {
+    transition (index >= owners.length) {
         true -> false,
         false -> {
-            let dup: bool8 = has_dup_owner_inner_iter(owners, owners[idx], idx + 1u64);
+            let dup: bool8 = has_dup_owner_inner_iter(owners, owners[index], index + 1u64);
             transition (dup) {
                 true -> true,
-                false -> has_dup_owner_iter(owners, idx + 1u64)
+                false -> has_dup_owner_iter(owners, index + 1u64)
             }
         }
     }
@@ -469,11 +469,11 @@ machine find_owner_bsearch(
                 false -> 18446744073709551615u64,
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: InstructionOwner = owners[mid];
-                    transition (owner_eq(cur, target)) {
+                    let current: InstructionOwner = owners[mid];
+                    transition (owner_eq(current, target)) {
                         true -> mid,
                         false -> {
-                            transition (owner_lt(cur, target)) {
+                            transition (owner_lt(current, target)) {
                                 true -> find_owner_bsearch(owners, target, mid + 1u64, span_m1 - half),
                                 false -> find_owner_bsearch(owners, target, low, half)
                             }
@@ -488,33 +488,33 @@ machine find_owner_bsearch(
 machine find_owner_iter(
     owners: @[InstructionOwner],
     target: InstructionOwner,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= owners.length
-    terminates by owners.length - idx {
-    transition (idx >= owners.length) {
+    requires index <= owners.length
+    terminates by owners.length - index {
+    transition (index >= owners.length) {
         true -> 18446744073709551615u64,
         false -> {
-            transition (owner_eq(owners[idx], target)) {
-                true -> idx,
-                false -> find_owner_iter(owners, target, idx + 1u64)
+            transition (owner_eq(owners[index], target)) {
+                true -> index,
+                false -> find_owner_iter(owners, target, index + 1u64)
             }
         }
     }
 }
 
 machine clear_bools_iter(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {},
         false -> {
-            buf[idx] = false;
-            clear_bools_iter(buf, len, idx + 1u64)
+            buffer[index] = false;
+            clear_bools_iter(buffer, byte_length, index + 1u64)
         }
     }
 }
@@ -523,13 +523,13 @@ machine correlate_phys_iter(
     selected: @[InstructionOwner],
     selected_sorted: bool8,
     physical: @[InstructionOwner],
-    idx: u64,
+    index: u64,
     seen: @mutable [bool8],
     matched_count: u64
 ) -> u32
-    requires selected.length <= seen.length && idx <= physical.length && matched_count <= idx
-    terminates by physical.length - idx {
-    transition (idx >= physical.length) {
+    requires selected.length <= seen.length && index <= physical.length && matched_count <= index
+    terminates by physical.length - index {
+    transition (index >= physical.length) {
         true -> {
             transition (matched_count != selected.length) {
                 true -> SEL_ERR_OMITTED_SELECTED_INSTR,
@@ -537,18 +537,18 @@ machine correlate_phys_iter(
             }
         },
         false -> {
-            let pos: u64 = match selected_sorted {
-                true -> find_owner_bsearch(selected, physical[idx], 0u64, selected.length),
-                false -> find_owner_iter(selected, physical[idx], 0u64)
+            let position: u64 = match selected_sorted {
+                true -> find_owner_bsearch(selected, physical[index], 0u64, selected.length),
+                false -> find_owner_iter(selected, physical[index], 0u64)
             };
-            transition (pos >= selected.length) {
+            transition (position >= selected.length) {
                 true -> SEL_ERR_UNMATCHED_PHYSICAL_INSTR,
                 false -> {
-                    transition (seen[pos]) {
+                    transition (seen[position]) {
                         true -> SEL_ERR_DUPLICATE_PHYSICAL_INSTR,
                         false -> {
-                            seen[pos] = true;
-                            correlate_phys_iter(selected, selected_sorted, physical, idx + 1u64, seen, matched_count + 1u64)
+                            seen[position] = true;
+                            correlate_phys_iter(selected, selected_sorted, physical, index + 1u64, seen, matched_count + 1u64)
                         }
                     }
                 }
@@ -636,28 +636,28 @@ public machine correlate_native_instruction_sources(
 machine verify_blocks_term_iter(
     blocks: @[BlockTerminationCheckRecord],
     is_installed_exec: bool8,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition (idx >= blocks.length) {
+    blocks.length - index {
+    transition (index >= blocks.length) {
         true -> SEL_OK,
         false -> {
-            let b: BlockTerminationCheckRecord = blocks[idx];
-            transition (b.has_nonterminal_privileged_crash) {
+            let block: BlockTerminationCheckRecord = blocks[index];
+            transition (block.has_nonterminal_privileged_crash) {
                 true -> SEL_ERR_PRIVILEGED_NOT_TERMINATOR,
                 false -> {
                     let expected: u8 = match is_installed_exec {
                         true -> INSTR_KIND_PRIVILEGED_CRASH,
                         false -> INSTR_KIND_CRASH
                     };
-                    let bad: bool8 = b.terminal_kind > INSTR_KIND_PRIVILEGED || (b.is_trap_terminator && b.terminal_kind != expected) || (!b.is_trap_terminator
-                        && b.terminal_kind == INSTR_KIND_PRIVILEGED_CRASH);
+                    let bad: bool8 = block.terminal_kind > INSTR_KIND_PRIVILEGED || (block.is_trap_terminator && block.terminal_kind != expected)
+                        || (!block.is_trap_terminator && block.terminal_kind == INSTR_KIND_PRIVILEGED_CRASH);
                     transition (bad) {
                         true -> SEL_ERR_TRAP_REALIZATION_DIFFERS,
-                        false -> verify_blocks_term_iter(blocks, is_installed_exec, idx + 1u64)
+                        false -> verify_blocks_term_iter(blocks, is_installed_exec, index + 1u64)
                     }
                 }
             }

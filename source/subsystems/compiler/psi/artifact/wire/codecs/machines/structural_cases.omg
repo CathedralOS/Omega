@@ -35,13 +35,13 @@ public data Table {
 
 public machine read(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @mutable |homes|::Locals,
     table: @mutable Table
 ) -> Dispatch {
     mutable path: |places|::StructuralPathList;
-    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_structural_case_head(bytes, pos.offset, @mutable path);
-    pos.offset = decoded.offset;
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_structural_case_head(bytes, cursor_position.offset, @mutable path);
+    cursor_position.offset = decoded.offset;
     let source: u64 = |homes|::local_id(locals, decoded.head.primary_id);
     let count: u64 = decoded.head.list_count_a as u64;
     let first: u64 = table.count;
@@ -55,7 +55,7 @@ public machine read(
             locals.closed = true;
             transition home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && count == home.case_count && arms(
                     bytes,
-                    pos,
+                    cursor_position,
                     locals,
                     table,
                     home,
@@ -65,7 +65,7 @@ public machine read(
                 ) {
                 false -> invalid,
                 true -> {
-                    let tail: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                    let tail: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
                     match tail.ok && tail.value == 0 {
                         true -> dispatch,
                         false -> invalid
@@ -80,7 +80,7 @@ public machine read(
 // Each edge starts with the same incoming facts, refined by its tag.
 machine arms(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @mutable |homes|::Locals,
     table: @mutable Table,
     home: |homes|::Place,
@@ -95,28 +95,28 @@ machine arms(
         index == dispatch.count -> true,
         at >= table.arms.length -> false,
         _ -> {
-            let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let tag: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let tag: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let total_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
             let payload: |homes|::CaseFields = |homes|::case_fields(locals, home, tag.value, home.case_count);
             let row: Arm = Arm {
                 edge: edge.value,
                 target: target.value,
                 tag: tag.value,
                 first: table.used,
-                count: n.value as u64
+                count: total_count.value as u64
             };
             transition {
-                !edge.ok || !target.ok || !tag.ok || !n.ok || edge.value == 0 || target.value == 0 || tag.value == 0 -> false,
+                !edge.ok || !target.ok || !tag.ok || !total_count.ok || edge.value == 0 || target.value == 0 || tag.value == 0 -> false,
                 payload.bit == 0 || (payload.bit & seen) != 0 || row.count > payload.count || !fresh_edge(table, dispatch.first, index, edge.value) -> false,
-                !fields(bytes, pos, locals, table, home, payload, row.count, 0) -> false,
+                !fields(bytes, cursor_position, locals, table, home, payload, row.count, 0) -> false,
                 _ -> {
-                    let structural: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-                    let actions: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                    let structural: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+                    let actions: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
                     let incoming: u64 = locals.excluded;
                     |homes|::refine_cases(locals, dispatch.source, row.tag, true);
-                    let result: |homes|::RemainingRoots = |homes|::cleanup(bytes, pos, locals, actions.value as u64, false);
+                    let result: |homes|::RemainingRoots = |homes|::cleanup(bytes, cursor_position, locals, actions.value as u64, false);
                     let ok: bool8 = structural.ok && structural.value == 0 && actions.ok && result.ok && |homes|::record_arrival(
                         locals,
                         row.target,
@@ -127,7 +127,7 @@ machine arms(
                     table.count = at + 1;
                     transition ok {
                         false -> false,
-                        true -> arms(bytes, pos, locals, table, home, dispatch, seen | payload.bit, index + 1)
+                        true -> arms(bytes, cursor_position, locals, table, home, dispatch, seen | payload.bit, index + 1)
                     }
                 }
             }
@@ -177,7 +177,7 @@ public machine fresh_edge(
 
 machine fields(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     table: @mutable Table,
     home: |homes|::Place,
@@ -191,7 +191,7 @@ machine fields(
         remaining == 0 -> true,
         at >= table.fields.length || at >= table.bounds.length -> false,
         _ -> {
-            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let slot: u64 = |homes|::payload_position(locals, home, payload, id.value);
             let bit: u64 = 1u64 <<% slot;
             let position: u64 = home.first +| slot;
@@ -206,7 +206,7 @@ machine fields(
                         false -> |ranges|::ScalarInterval { .. }
                     };
                     table.used = at + 1;
-                    fields(bytes, pos, locals, table, home, payload, remaining - 1, seen | bit)
+                    fields(bytes, cursor_position, locals, table, home, payload, remaining - 1, seen | bit)
                 }
             }
         }

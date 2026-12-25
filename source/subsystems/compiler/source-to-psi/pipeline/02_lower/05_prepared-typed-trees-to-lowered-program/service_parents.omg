@@ -49,20 +49,20 @@ machine add(
 machine add_subjects(
     graph: @mutable Graph,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    n: u64
+    total_count: u64
 ) -> bool8
-    terminates by n {
+    terminates by total_count {
     transition {
-        n == 0 || resolved.build_plan != |symbols|::SYMBOL_NONE -> true,
-        n > resolved.symbol_kind.length -> false,
+        total_count == 0 || resolved.build_plan != |symbols|::SYMBOL_NONE -> true,
+        total_count > resolved.symbol_kind.length -> false,
         _ -> {
-            let i: u64 = n - 1;
-            let closed: bool8 = resolved.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION && resolved.symbol_is_boundary_trait[i] && resolved.symbol_kind[i] == |symbols|::KIND_TRAIT
-                && resolved.symbol_parent[i] == |symbols|::ROOT_SYMBOL && resolved.type_parameters[i].count == 0 && resolved.generic_binders[i].lifetimes == 0
-                && !resolved.has_applied_boundary_parent[i];
+            let index: u64 = total_count - 1;
+            let closed: bool8 = resolved.symbol_decl_index[index] != |symbols|::NO_ROOT_DECLARATION && resolved.symbol_is_boundary_trait[index]
+                && resolved.symbol_kind[index] == |symbols|::KIND_TRAIT && resolved.symbol_parent[index] == |symbols|::ROOT_SYMBOL && resolved.type_parameters[index].count == 0
+                && resolved.generic_binders[index].lifetimes == 0 && !resolved.has_applied_boundary_parent[index];
             transition {
-                closed && !add(graph, n) -> false,
-                _ -> add_subjects(graph, resolved, n - 1)
+                closed && !add(graph, total_count) -> false,
+                _ -> add_subjects(graph, resolved, total_count - 1)
             }
         }
     }
@@ -71,22 +71,22 @@ machine add_subjects(
 machine add_rows(
     graph: @mutable Graph,
     rows: @|ir|::ServiceRows,
-    n: u64
+    count: u64
 ) -> bool8
-    terminates by n {
+    terminates by count {
     transition {
-        n == 0 -> true,
-        n > rows.counts.length || n > rows.row_slot.length -> false,
-        rows.counts[n - 1] == 0 -> add_rows(graph, rows, n - 1),
+        count == 0 -> true,
+        count > rows.counts.length || count > rows.row_slot.length -> false,
+        rows.counts[count - 1] == 0 -> add_rows(graph, rows, count - 1),
         _ -> {
-            let one_based: u64 = rows.row_slot[n - 1] as u64;
+            let one_based: u64 = rows.row_slot[count - 1] as u64;
             transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
                 true -> false,
                 false -> {
                     let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
-                    transition add_row(graph, @rows.symbols[..], base, rows.counts[n - 1]) {
+                    transition add_row(graph, @rows.symbols[..], base, rows.counts[count - 1]) {
                         false -> false,
-                        true -> add_rows(graph, rows, n - 1)
+                        true -> add_rows(graph, rows, count - 1)
                     }
                 }
             }
@@ -97,14 +97,14 @@ machine add_rows(
         graph: @mutable Graph,
         row: @[u64],
         at: u64,
-        n: u64
+        count: u64
     ) -> bool8
-        terminates by n {
+        terminates by count {
         transition {
-            n == 0 -> true,
-            n > |ir|::MAX_SERVICE_REACH || at >= row.length -> false,
+            count == 0 -> true,
+            count > |ir|::MAX_SERVICE_REACH || at >= row.length -> false,
             !add(graph, row[at]) -> false,
-            _ -> add_row(graph, row, at + 1, n - 1)
+            _ -> add_row(graph, row, at + 1, count - 1)
         }
     }
 }
@@ -113,16 +113,16 @@ machine add_calls(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
     insts: @[|ir|::LoweredInst],
-    n: u64
+    count: u64
 ) -> bool8
-    terminates by n {
+    terminates by count {
     transition {
-        n == 0 -> true,
-        n > insts.length -> false,
-        insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, insts, n - 1),
-        !add_requirement(graph, typed, insts[n - 1].selection as u64) -> false,
-        !add_call_owner(graph, typed, insts[n - 1].arg_a as u64) -> false,
-        _ -> add_calls(graph, typed, insts, n - 1)
+        count == 0 -> true,
+        count > insts.length -> false,
+        insts[count - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, insts, count - 1),
+        !add_requirement(graph, typed, insts[count - 1].selection as u64) -> false,
+        !add_call_owner(graph, typed, insts[count - 1].arg_a as u64) -> false,
+        _ -> add_calls(graph, typed, insts, count - 1)
     }
 }
 
@@ -198,22 +198,22 @@ machine append_parents(
     graph: @mutable Graph,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u64,
-    n: u64
+    count: u64
 ) -> bool8
-    terminates by n {
+    terminates by count {
     let at: u64 = graph.used;
     transition {
-        n == 0 -> true,
-        n > resolved.boundary_parents.length -> false,
-        (resolved.boundary_parents[n - 1].child as u64) != owner -> append_parents(graph, resolved, owner, n - 1),
+        count == 0 -> true,
+        count > resolved.boundary_parents.length -> false,
+        (resolved.boundary_parents[count - 1].child as u64) != owner -> append_parents(graph, resolved, owner, count - 1),
         at >= graph.parents.length -> false,
         _ -> {
-            let parent: u64 = resolved.boundary_parents[n - 1].parent as u64;
+            let parent: u64 = resolved.boundary_parents[count - 1].parent as u64;
             graph.parents[at] = parent;
             graph.used = at + 1;
             transition add(graph, parent) {
                 false -> false,
-                true -> append_parents(graph, resolved, owner, n - 1)
+                true -> append_parents(graph, resolved, owner, count - 1)
             }
         }
     }
@@ -248,21 +248,21 @@ machine closure(
 machine retain(
     graph: @Graph,
     rows: @mutable [|ir|::ServiceClosure],
-    n: u64
+    total_count: u64
 ) -> bool8
-    terminates by n {
+    terminates by total_count {
     transition {
-        n == 0 -> true,
-        n > rows.length || n > graph.defs.length -> false,
+        total_count == 0 -> true,
+        total_count > rows.length || total_count > graph.defs.length -> false,
         _ -> {
-            let owner: u64 = graph.defs[n - 1].id;
+            let owner: u64 = graph.defs[total_count - 1].id;
             let root: [u64; 1] = [owner];
-            let count: u64 = closure(graph, @root[..], @mutable rows[n - 1].symbols[..]);
-            rows[n - 1].owner = owner;
-            rows[n - 1].count = count;
+            let count: u64 = closure(graph, @root[..], @mutable rows[total_count - 1].symbols[..]);
+            rows[total_count - 1].owner = owner;
+            rows[total_count - 1].count = count;
             transition count == 0 {
                 true -> false,
-                false -> retain(graph, rows, n - 1)
+                false -> retain(graph, rows, total_count - 1)
             }
         }
     }
@@ -271,31 +271,31 @@ machine retain(
 machine close_rows(
     graph: @Graph,
     rows: @mutable |ir|::ServiceRows,
-    n: u64
+    total_count: u64
 ) -> bool8
-    terminates by n {
+    terminates by total_count {
     transition {
-        n == 0 -> true,
-        n > rows.counts.length || n > rows.row_slot.length -> false,
-        rows.counts[n - 1] == 0 -> close_rows(graph, rows, n - 1),
+        total_count == 0 -> true,
+        total_count > rows.counts.length || total_count > rows.row_slot.length -> false,
+        rows.counts[total_count - 1] == 0 -> close_rows(graph, rows, total_count - 1),
         _ -> {
-            let one_based: u64 = rows.row_slot[n - 1] as u64;
+            let one_based: u64 = rows.row_slot[total_count - 1] as u64;
             transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
                 true -> false,
                 false -> {
                     let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
                     let end: u64 = base + |ir|::MAX_SERVICE_REACH;
-                    let size: u64 = rows.counts[n - 1];
+                    let size: u64 = rows.counts[total_count - 1];
                     mutable roots: [u64; |ir|::MAX_SERVICE_REACH];
                     transition {
                         size > roots.length || end > rows.symbols.length -> false,
                         _ -> {
                             copy(@rows.symbols[base..end], @mutable roots[..], size);
                             let count: u64 = closure(graph, @roots[..size], @mutable rows.symbols[base..end]);
-                            rows.counts[n - 1] = count;
+                            rows.counts[total_count - 1] = count;
                             transition count == 0 {
                                 true -> false,
-                                false -> close_rows(graph, rows, n - 1)
+                                false -> close_rows(graph, rows, total_count - 1)
                             }
                         }
                     }
@@ -305,17 +305,17 @@ machine close_rows(
     }
 
     machine copy(
-        src: @[u64],
+        source: @[u64],
         dest: @mutable [u64],
-        n: u64
+        count: u64
     )
-        requires n <= src.length && n <= dest.length
-        terminates by n {
+        requires count <= source.length && count <= dest.length
+        terminates by count {
         transition {
-            n == 0 -> {},
+            count == 0 -> {},
             _ -> {
-                dest[n - 1] = src[n - 1];
-                copy(src, dest, n - 1)
+                dest[count - 1] = source[count - 1];
+                copy(source, dest, count - 1)
             }
         }
     }
@@ -332,20 +332,20 @@ public machine close(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    let n: u64 = program.machine_count as u64;
+    let total_count: u64 = program.machine_count as u64;
     mutable graph: Graph;
     graph.count = 0;
     graph.used = 0;
     transition {
         (roots in ServiceRoots::Module) && !add_subjects(@mutable graph, resolved, resolved.symbol_count as u64) -> false,
         !add_rows(@mutable graph, @program.requirement_reach, program.requirement_count) -> false,
-        !add_rows(@mutable graph, @program.reach, n) || !add_rows(@mutable graph, @program.entries, n) -> false,
+        !add_rows(@mutable graph, @program.reach, total_count) || !add_rows(@mutable graph, @program.entries, total_count) -> false,
         ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) ->
             false,
         !expand(@mutable graph, resolved, 0) || !retain(@graph, @mutable program.service_closures[..], graph.count) -> false,
         _ -> {
             program.service_closure_count = graph.count;
-            close_rows(@graph, @mutable program.requirement_reach, program.requirement_count) && close_rows(@graph, @mutable program.reach, n)
+            close_rows(@graph, @mutable program.requirement_reach, program.requirement_count) && close_rows(@graph, @mutable program.reach, total_count)
         }
     }
 }

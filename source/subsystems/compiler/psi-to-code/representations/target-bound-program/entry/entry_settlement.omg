@@ -108,13 +108,13 @@ machine find_method_iter(
     methods: @[ServiceMethodRecord],
     owner_id: u32,
     name_id: u32,
-    idx: u64,
+    entry_index: u64,
     count: u64,
     first_idx: u64
 ) -> MethodSelectOutcome
-    requires idx <= methods.length
-    terminates by methods.length - idx {
-    transition (idx >= methods.length) {
+    requires entry_index <= methods.length
+    terminates by methods.length - entry_index {
+    transition (entry_index >= methods.length) {
         true -> {
             transition (count == 1u64) {
                 true -> MethodSelectOutcome { status: SETTLE_OK, index: first_idx },
@@ -122,13 +122,13 @@ machine find_method_iter(
             }
         },
         false -> {
-            let m: ServiceMethodRecord = methods[idx];
-            let hit: bool8 = m.owner_id == owner_id && m.name_id == name_id;
+            let mask: ServiceMethodRecord = methods[entry_index];
+            let hit: bool8 = mask.owner_id == owner_id && mask.name_id == name_id;
             transition (!hit) {
-                true -> find_method_iter(methods, owner_id, name_id, idx + 1u64, count, first_idx),
+                true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, count, first_idx),
                 false -> {
                     transition (count == 0u64) {
-                        true -> find_method_iter(methods, owner_id, name_id, idx + 1u64, 1u64, idx),
+                        true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, 1u64, entry_index),
                         false -> MethodSelectOutcome { status: SETTLE_ERR_CALLING_PLAN_DRIFT, index: 0u64 }
                     }
                 }
@@ -148,19 +148,19 @@ public machine select_entry_method(
 machine count_machine_id_iter(
     machine_ids: @[u32],
     target: u32,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= machine_ids.length && acc <= idx
-    terminates by machine_ids.length - idx {
-    transition (idx >= machine_ids.length) {
-        true -> acc,
+    requires index <= machine_ids.length && accumulator <= index
+    terminates by machine_ids.length - index {
+    transition (index >= machine_ids.length) {
+        true -> accumulator,
         false -> {
-            let hit: u64 = match (machine_ids[idx] == target) {
+            let hit: u64 = match (machine_ids[index] == target) {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_machine_id_iter(machine_ids, target, idx + 1u64, acc + hit)
+            count_machine_id_iter(machine_ids, target, index + 1u64, accumulator + hit)
         }
     }
 }
@@ -226,8 +226,8 @@ public machine validate_native_program_entry_settlement(
                                                         validated: empty_validated_settlement()
                                                     },
                                                 false -> {
-                                                    let cnt: u64 = count_machine_id_iter(module_machine_ids, inp.checked_terminal_entry, 0u64, 0u64);
-                                                    transition (cnt != 1u64) {
+                                                    let count: u64 = count_machine_id_iter(module_machine_ids, inp.checked_terminal_entry, 0u64, 0u64);
+                                                    transition (count != 1u64) {
                                                         true ->
                                                             ValidateSettlementOutcome {
                                                                 status: SETTLE_ERR_ENTRY_MULTIPLICITY,

@@ -28,30 +28,30 @@ public data BinderArgumentHeader [copy] {
 
 machine validate_formals_step(
     bytes: @[u8],
-    pos: u64,
+    position: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> true,
         false ->
-            match pos >= bytes.length {
+            match position >= bytes.length {
                 true -> false,
                 false -> {
-                    let source_kind: u8 = bytes[pos];
+                    let source_kind: u8 = bytes[position];
                     match source_kind == 1u8 || source_kind == 2u8 {
                         false -> false,
                         true -> {
-                            let pos_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos + 1u64);
+                            let pos_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, position + 1u64);
                             match pos_res.ok {
                                 false -> false,
                                 true -> {
                                     let ty_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos_res.next_offset);
                                     match ty_res.ok && ty_res.value != 0u32 {
                                         false -> false,
-                                        true -> validate_formals_step(bytes, ty_res.next_offset, count, idx + 1u64)
+                                        true -> validate_formals_step(bytes, ty_res.next_offset, count, index + 1u64)
                                     }
                                 }
                             }
@@ -65,25 +65,25 @@ machine validate_formals_step(
 machine decode_formals_step(
     bytes: @[u8],
     start_offset: u64,
-    pos: u64,
+    cursor_position: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [ErasedProofFormal]
 ) -> ProofFormalsDecodeResult
     requires count <= out.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
-        true -> ProofFormalsDecodeResult { ok: true, count: count, next_offset: pos },
+    requires index <= count
+    terminates by count - index {
+    match index == count {
+        true -> ProofFormalsDecodeResult { ok: true, count: count, next_offset: cursor_position },
         false ->
-            match pos >= bytes.length {
+            match cursor_position >= bytes.length {
                 true -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: start_offset },
                 false -> {
-                    let source_kind: u8 = bytes[pos];
+                    let source_kind: u8 = bytes[cursor_position];
                     match source_kind == 1u8 || source_kind == 2u8 {
                         false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: start_offset },
                         true -> {
-                            let pos_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos + 1u64);
+                            let pos_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, cursor_position + 1u64);
                             match pos_res.ok {
                                 false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: start_offset },
                                 true -> {
@@ -92,12 +92,12 @@ machine decode_formals_step(
                                     match ty_res.ok && ty_res.value != 0u32 {
                                         false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: start_offset },
                                         true -> {
-                                            out[idx] = ErasedProofFormal {
+                                            out[index] = ErasedProofFormal {
                                                 source_kind: source_kind,
                                                 position: pos_res.value,
                                                 type_identity: ty_res.value
                                             };
-                                            decode_formals_step(bytes, start_offset, ty_res.next_offset, count, idx + 1u64, out)
+                                            decode_formals_step(bytes, start_offset, ty_res.next_offset, count, index + 1u64, out)
                                         }
                                     }
                                 }
@@ -114,20 +114,20 @@ public machine decode_erased_proof_formals(
     offset: u64,
     out: @mutable [ErasedProofFormal]
 ) -> ProofFormalsDecodeResult {
-    let cnt: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, offset);
-    match cnt.ok {
+    let item_count: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, offset);
+    match item_count.ok {
         false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: offset },
         true -> {
-            let count: u64 = cnt.value as u64;
+            let count: u64 = item_count.value as u64;
             match count == 0u64 {
-                true -> ProofFormalsDecodeResult { ok: true, count: 0u64, next_offset: cnt.next_offset },
+                true -> ProofFormalsDecodeResult { ok: true, count: 0u64, next_offset: item_count.next_offset },
                 false ->
-                    match count <= out.length && cnt.next_offset <= bytes.length && count <= (bytes.length - cnt.next_offset) / 9u64 {
+                    match count <= out.length && item_count.next_offset <= bytes.length && count <= (bytes.length - item_count.next_offset) / 9u64 {
                         false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: offset },
                         true ->
-                            match validate_formals_step(bytes, cnt.next_offset, count, 0u64) {
+                            match validate_formals_step(bytes, item_count.next_offset, count, 0u64) {
                                 false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: offset },
-                                true -> decode_formals_step(bytes, offset, cnt.next_offset, count, 0u64, out)
+                                true -> decode_formals_step(bytes, offset, item_count.next_offset, count, 0u64, out)
                             }
                     }
             }

@@ -40,15 +40,15 @@ machine plan_exports(
     machine same(
         left: @[u8],
         right: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= left.length
-        terminates by left.length - i {
+        requires index <= left.length
+        terminates by left.length - index {
         transition {
             left.length != right.length -> false,
-            i >= left.length -> true,
-            i >= right.length || left[i] != right[i] -> false,
-            _ -> same(left, right, i + 1)
+            index >= left.length -> true,
+            index >= right.length || left[index] != right[index] -> false,
+            _ -> same(left, right, index + 1)
         }
     }
 

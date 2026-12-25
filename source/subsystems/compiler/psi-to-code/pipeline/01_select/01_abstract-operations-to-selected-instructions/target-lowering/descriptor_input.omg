@@ -183,22 +183,22 @@ data IntervalRangeResult [copy] {
 }
 
 machine min_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a <= b {
-        true -> a,
-        false -> b
+    match left <= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -232,17 +232,17 @@ public machine descriptor_scalar_prefix_byte_width(
 
 machine limit_from_opaque_regions(
     regions: @[OpaqueRegionSpec],
-    idx: u64,
+    index: u64,
     limit: u32
 ) -> u32
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    transition idx < regions.length {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    transition index < regions.length {
         true -> {
-            let r: OpaqueRegionSpec = regions[idx];
-            match r.byte_size != 0u32 && r.has_zero_repetition == 0u32 {
-                true -> limit_from_opaque_regions(regions, idx + 1u64, min_u32(limit, r.byte_offset)),
-                false -> limit_from_opaque_regions(regions, idx + 1u64, limit)
+            let register: OpaqueRegionSpec = regions[index];
+            match register.byte_size != 0u32 && register.has_zero_repetition == 0u32 {
+                true -> limit_from_opaque_regions(regions, index + 1u64, min_u32(limit, register.byte_offset)),
+                false -> limit_from_opaque_regions(regions, index + 1u64, limit)
             }
         },
         false -> limit
@@ -251,17 +251,17 @@ machine limit_from_opaque_regions(
 
 machine limit_from_discriminators(
     discriminators: @[DiscriminatorSpec],
-    idx: u64,
+    index: u64,
     limit: u32
 ) -> u32
-    requires idx <= discriminators.length
-    terminates by discriminators.length - idx {
-    transition idx < discriminators.length {
+    requires index <= discriminators.length
+    terminates by discriminators.length - index {
+    transition index < discriminators.length {
         true -> {
-            let d: DiscriminatorSpec = discriminators[idx];
-            match d.has_zero_repetition == 0u32 {
-                true -> limit_from_discriminators(discriminators, idx + 1u64, min_u32(limit, d.byte_offset)),
-                false -> limit_from_discriminators(discriminators, idx + 1u64, limit)
+            let depth: DiscriminatorSpec = discriminators[index];
+            match depth.has_zero_repetition == 0u32 {
+                true -> limit_from_discriminators(discriminators, index + 1u64, min_u32(limit, depth.byte_offset)),
+                false -> limit_from_discriminators(discriminators, index + 1u64, limit)
             }
         },
         false -> limit
@@ -270,17 +270,17 @@ machine limit_from_discriminators(
 
 machine limit_from_fields(
     fields: @[LayoutFieldSpec],
-    idx: u64,
+    index: u64,
     limit: u32
 ) -> u32
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    transition idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    transition index < fields.length {
         true -> {
-            let f: LayoutFieldSpec = fields[idx];
-            match f.has_zero_repetition == 0u32 && (f.is_unrestricted == 0u32 || f.logical_matches_stored == 0u32) {
-                true -> limit_from_fields(fields, idx + 1u64, min_u32(limit, f.byte_offset)),
-                false -> limit_from_fields(fields, idx + 1u64, limit)
+            let field: LayoutFieldSpec = fields[index];
+            match field.has_zero_repetition == 0u32 && (field.is_unrestricted == 0u32 || field.logical_matches_stored == 0u32) {
+                true -> limit_from_fields(fields, index + 1u64, min_u32(limit, field.byte_offset)),
+                false -> limit_from_fields(fields, index + 1u64, limit)
             }
         },
         false -> limit
@@ -304,27 +304,27 @@ machine collect_active_fields_loop(
     fields: @[LayoutFieldSpec],
     rep_dims_len: u64,
     limit: u32,
-    idx: u64,
+    index: u64,
     active: @mutable [u32],
     active_count: u64,
     total_field_depths: u64
 ) -> ActiveCollectResult
-    requires idx <= fields.length && active_count <= active.length
+    requires index <= fields.length && active_count <= active.length
     ensures result.active_count <= active.length && result.status <= 6u64
-    terminates by fields.length - idx {
-    transition idx < fields.length {
+    terminates by fields.length - index {
+    transition index < fields.length {
         true -> {
-            let f: LayoutFieldSpec = fields[idx];
-            let w: ScalarWidthResult = descriptor_scalar_prefix_byte_width(f.stored_scalar);
-            match w.status != GUARD_STATUS_SOME {
+            let field: LayoutFieldSpec = fields[index];
+            let width: ScalarWidthResult = descriptor_scalar_prefix_byte_width(field.stored_scalar);
+            match width.status != GUARD_STATUS_SOME {
                 true -> ActiveCollectResult {
                         active_count: active_count,
                         total_field_depths: total_field_depths,
                         status: GUARD_STATUS_ERR_SCALAR as u64
                     },
                 false -> {
-                    let r_start: u64 = f.rep_start as u64;
-                    let r_count: u64 = f.rep_count as u64;
+                    let r_start: u64 = field.rep_start as u64;
+                    let r_count: u64 = field.rep_count as u64;
                     match r_start > rep_dims_len || r_count > rep_dims_len - r_start {
                         true ->
                             ActiveCollectResult {
@@ -333,17 +333,17 @@ machine collect_active_fields_loop(
                                 status: GUARD_STATUS_ERR_OVERFLOW as u64
                             },
                         false ->
-                            match f.byte_offset < limit {
+                            match field.byte_offset < limit {
                                 true -> {
                                     let depth_add: u64 = r_count + 1u64;
-                                    match active_count < active.length && idx <= 4294967295u64 && total_field_depths <= 1099511627775u64 - depth_add {
+                                    match active_count < active.length && index <= 4294967295u64 && total_field_depths <= 1099511627775u64 - depth_add {
                                         true -> {
-                                            active[active_count] = idx as u32;
+                                            active[active_count] = index as u32;
                                             collect_active_fields_loop(
                                                 fields,
                                                 rep_dims_len,
                                                 limit,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 active,
                                                 active_count + 1u64,
                                                 total_field_depths + depth_add
@@ -357,7 +357,7 @@ machine collect_active_fields_loop(
                                             }
                                     }
                                 },
-                                false -> collect_active_fields_loop(fields, rep_dims_len, limit, idx + 1u64, active, active_count, total_field_depths)
+                                false -> collect_active_fields_loop(fields, rep_dims_len, limit, index + 1u64, active, active_count, total_field_depths)
                             }
                     }
                 }
@@ -380,9 +380,9 @@ machine dim_at_depth(
     let fi: u64 = field_idx as u64;
     match fi < fields.length {
         true -> {
-            let f: LayoutFieldSpec = fields[fi];
-            let r_start: u64 = f.rep_start as u64;
-            let r_count: u64 = f.rep_count as u64;
+            let field: LayoutFieldSpec = fields[fi];
+            let r_start: u64 = field.rep_start as u64;
+            let r_count: u64 = field.rep_count as u64;
             match depth < r_count && r_start <= rep_dims.length && depth < rep_dims.length - r_start {
                 true -> rep_dims[r_start + depth],
                 false -> RepetitionDimSpec {
@@ -403,24 +403,24 @@ machine dim_at_depth(
 }
 
 machine dim_key_lt(
-    a: RepetitionDimSpec,
-    b: RepetitionDimSpec
+    left: RepetitionDimSpec,
+    right: RepetitionDimSpec
 ) -> bool8 {
-    match a.path_hash != b.path_hash {
-        true -> a.path_hash < b.path_hash,
+    match left.path_hash != right.path_hash {
+        true -> left.path_hash < right.path_hash,
         false ->
-            match a.byte_stride != b.byte_stride {
-                true -> a.byte_stride < b.byte_stride,
-                false -> a.rep_length < b.rep_length
+            match left.byte_stride != right.byte_stride {
+                true -> left.byte_stride < right.byte_stride,
+                false -> left.rep_length < right.rep_length
             }
     }
 }
 
 machine dim_key_eq(
-    a: RepetitionDimSpec,
-    b: RepetitionDimSpec
+    left: RepetitionDimSpec,
+    right: RepetitionDimSpec
 ) -> bool8 {
-    a.path_hash == b.path_hash && a.byte_stride == b.byte_stride && a.rep_length == b.rep_length
+    left.path_hash == right.path_hash && left.byte_stride == right.byte_stride && left.rep_length == right.rep_length
 }
 
 machine partition_leaves_loop(
@@ -429,14 +429,14 @@ machine partition_leaves_loop(
     hi: u64,
     depth: u64,
     write_leaf: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires hi <= active.length && write_leaf <= idx && idx <= hi
+    requires hi <= active.length && write_leaf <= index && index <= hi
     ensures result >= write_leaf && result <= hi
-    terminates by hi - idx {
-    transition idx < hi {
+    terminates by hi - index {
+    transition index < hi {
         true -> {
-            let fi_u32: u32 = active[idx];
+            let fi_u32: u32 = active[index];
             let fi: u64 = fi_u32 as u64;
             let is_leaf: bool8 = match fi < fields.length {
                 true -> (fields[fi].rep_count as u64) <= depth,
@@ -446,10 +446,10 @@ machine partition_leaves_loop(
                 true -> {
                     let saved: u32 = active[write_leaf];
                     active[write_leaf] = fi_u32;
-                    active[idx] = saved;
-                    partition_leaves_loop(fields, active, hi, depth, write_leaf + 1u64, idx + 1u64)
+                    active[index] = saved;
+                    partition_leaves_loop(fields, active, hi, depth, write_leaf + 1u64, index + 1u64)
                 },
-                false -> partition_leaves_loop(fields, active, hi, depth, write_leaf, idx + 1u64)
+                false -> partition_leaves_loop(fields, active, hi, depth, write_leaf, index + 1u64)
             }
         },
         false -> write_leaf
@@ -460,32 +460,35 @@ machine emit_leaf_intervals_loop(
     fields: @[LayoutFieldSpec],
     active: @[u32],
     leaf_end: u64,
-    idx: u64,
+    index: u64,
     out_intervals: @mutable [|dc|::ByteInterval],
     out_cur: u64
 ) -> IntervalRangeResult
-    requires leaf_end <= active.length && idx <= leaf_end && out_cur <= out_intervals.length
+    requires leaf_end <= active.length && index <= leaf_end && out_cur <= out_intervals.length
     ensures result.out_end <= out_intervals.length && result.status <= 6u64
-    terminates by leaf_end - idx {
-    transition idx < leaf_end {
+    terminates by leaf_end - index {
+    transition index < leaf_end {
         true -> {
-            let fi: u64 = active[idx] as u64;
+            let fi: u64 = active[index] as u64;
             match fi < fields.length {
                 false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                 true -> {
-                    let f: LayoutFieldSpec = fields[fi];
-                    let w: ScalarWidthResult = descriptor_scalar_prefix_byte_width(f.stored_scalar);
-                    match w.status != GUARD_STATUS_SOME {
+                    let field: LayoutFieldSpec = fields[fi];
+                    let width: ScalarWidthResult = descriptor_scalar_prefix_byte_width(field.stored_scalar);
+                    match width.status != GUARD_STATUS_SOME {
                         true -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCALAR as u64 },
                         false ->
-                            match f.byte_offset <= 4294967295u32 - w.byte_width {
+                            match field.byte_offset <= 4294967295u32 - width.byte_width {
                                 false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                                 true ->
                                     match out_cur < out_intervals.length {
                                         false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCRATCH as u64 },
                                         true -> {
-                                            out_intervals[out_cur] = |dc|::ByteInterval { start: f.byte_offset, end: f.byte_offset + w.byte_width };
-                                            emit_leaf_intervals_loop(fields, active, leaf_end, idx + 1u64, out_intervals, out_cur + 1u64)
+                                            out_intervals[out_cur] = |dc|::ByteInterval {
+                                                start: field.byte_offset,
+                                                end: field.byte_offset + width.byte_width
+                                            };
+                                            emit_leaf_intervals_loop(fields, active, leaf_end, index + 1u64, out_intervals, out_cur + 1u64)
                                         }
                                     }
                             }
@@ -502,17 +505,17 @@ machine is_active_slice_sorted_by_depth(
     rep_dims: @[RepetitionDimSpec],
     active: @[u32],
     depth: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= active.length
-    terminates by active.length - idx {
-    transition active.length > 1u64 && idx < active.length - 1u64 {
+    requires index <= active.length
+    terminates by active.length - index {
+    transition active.length > 1u64 && index < active.length - 1u64 {
         true -> {
-            let a: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
-            let b: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx + 1u64], depth);
-            match dim_key_lt(b, a) {
+            let left: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
+            let right: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index + 1u64], depth);
+            match dim_key_lt(right, left) {
                 true -> false,
-                false -> is_active_slice_sorted_by_depth(fields, rep_dims, active, depth, idx + 1u64)
+                false -> is_active_slice_sorted_by_depth(fields, rep_dims, active, depth, index + 1u64)
             }
         },
         false -> true
@@ -630,20 +633,20 @@ machine find_depth_group_end(
     hi: u64,
     depth: u64,
     head_dim: RepetitionDimSpec,
-    idx: u64
+    index: u64
 ) -> u64
-    requires hi <= active.length && idx <= hi
-    ensures result >= idx && result <= hi
-    terminates by hi - idx {
-    transition idx < hi {
+    requires hi <= active.length && index <= hi
+    ensures result >= index && result <= hi
+    terminates by hi - index {
+    transition index < hi {
         true -> {
-            let cur_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
+            let cur_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
             match dim_key_eq(head_dim, cur_dim) {
-                true -> find_depth_group_end(fields, rep_dims, active, hi, depth, head_dim, idx + 1u64),
-                false -> idx
+                true -> find_depth_group_end(fields, rep_dims, active, hi, depth, head_dim, index + 1u64),
+                false -> index
             }
         },
-        false -> idx
+        false -> index
     }
 }
 
@@ -653,16 +656,16 @@ machine check_group_paths_valid(
     active: @[u32],
     g_end: u64,
     depth: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires g_end <= active.length && idx <= g_end
-    terminates by g_end - idx {
-    transition idx < g_end {
+    requires g_end <= active.length && index <= g_end
+    terminates by g_end - index {
+    transition index < g_end {
         true -> {
-            let d: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
-            match d.path_valid == 0u32 {
+            let delta: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
+            match delta.path_valid == 0u32 {
                 true -> false,
-                false -> check_group_paths_valid(fields, rep_dims, active, g_end, depth, idx + 1u64)
+                false -> check_group_paths_valid(fields, rep_dims, active, g_end, depth, index + 1u64)
             }
         },
         false -> true
@@ -672,19 +675,19 @@ machine check_group_paths_valid(
 machine expand_intervals_in_place(
     out_intervals: @mutable [|dc|::ByteInterval],
     end_idx: u64,
-    idx: u64,
+    index: u64,
     byte_stride: u32,
     rep_length: u64
 ) -> bool8
-    requires end_idx <= out_intervals.length && idx <= end_idx
-    terminates by end_idx - idx {
-    transition idx < end_idx {
+    requires end_idx <= out_intervals.length && index <= end_idx
+    terminates by end_idx - index {
+    transition index < end_idx {
         true -> {
-            let exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(out_intervals[idx], byte_stride, rep_length);
+            let exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(out_intervals[index], byte_stride, rep_length);
             match exp.start <= exp.end {
                 true -> {
-                    out_intervals[idx] = exp;
-                    expand_intervals_in_place(out_intervals, end_idx, idx + 1u64, byte_stride, rep_length)
+                    out_intervals[index] = exp;
+                    expand_intervals_in_place(out_intervals, end_idx, index + 1u64, byte_stride, rep_length)
                 },
                 false -> false
             }
@@ -709,24 +712,24 @@ machine coverage_iterative_step(
     transition sp > 0u64 && budget > 0u64 {
         true -> {
             let top: u64 = sp - 1u64;
-            let f: CoverageFrame = frames[top];
-            match f.phase == FRAME_PHASE_ENTER {
+            let field_value: CoverageFrame = frames[top];
+            match field_value.phase == FRAME_PHASE_ENTER {
                 true ->
-                    match f.lo <= f.hi && f.hi <= active.length && f.out_base <= out_cur {
+                    match field_value.lo <= field_value.hi && field_value.hi <= active.length && field_value.out_base <= out_cur {
                         false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                         true -> {
-                            let leaf_end: u64 = partition_leaves_loop(fields, active, f.hi, f.depth, f.lo, f.lo);
-                            let leaf_res: IntervalRangeResult = emit_leaf_intervals_loop(fields, @active[..], leaf_end, f.lo, out_intervals, out_cur);
+                            let leaf_end: u64 = partition_leaves_loop(fields, active, field_value.hi, field_value.depth, field_value.lo, field_value.lo);
+                            let leaf_res: IntervalRangeResult = emit_leaf_intervals_loop(fields, @active[..], leaf_end, field_value.lo, out_intervals, out_cur);
                             match leaf_res.status != (GUARD_STATUS_SOME as u64) {
                                 true -> leaf_res,
                                 false -> {
-                                    sort_active_slice_by_depth(fields, rep_dims, @mutable active[leaf_end..f.hi], f.depth);
+                                    sort_active_slice_by_depth(fields, rep_dims, @mutable active[leaf_end..field_value.hi], field_value.depth);
                                     frames[top] = CoverageFrame {
-                                        lo: f.lo,
-                                        hi: f.hi,
+                                        lo: field_value.lo,
+                                        hi: field_value.hi,
                                         idx: leaf_end,
-                                        depth: f.depth,
-                                        out_base: f.out_base,
+                                        depth: field_value.depth,
+                                        out_base: field_value.out_base,
                                         expand_start: 0u64,
                                         expand_rep_len: 0u64,
                                         expand_stride: 0u32,
@@ -738,20 +741,26 @@ machine coverage_iterative_step(
                         }
                     },
                 false ->
-                    match f.phase == FRAME_PHASE_POST_CHILD {
+                    match field_value.phase == FRAME_PHASE_POST_CHILD {
                         true ->
-                            match f.expand_start <= out_cur {
+                            match field_value.expand_start <= out_cur {
                                 false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                                 true ->
-                                    match expand_intervals_in_place(out_intervals, out_cur, f.expand_start, f.expand_stride, f.expand_rep_len) {
+                                    match expand_intervals_in_place(
+                                            out_intervals,
+                                            out_cur,
+                                            field_value.expand_start,
+                                            field_value.expand_stride,
+                                            field_value.expand_rep_len
+                                        ) {
                                         false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                                         true -> {
                                             frames[top] = CoverageFrame {
-                                                lo: f.lo,
-                                                hi: f.hi,
-                                                idx: f.idx,
-                                                depth: f.depth,
-                                                out_base: f.out_base,
+                                                lo: field_value.lo,
+                                                hi: field_value.hi,
+                                                idx: field_value.idx,
+                                                depth: field_value.depth,
+                                                out_base: field_value.out_base,
                                                 expand_start: 0u64,
                                                 expand_rep_len: 0u64,
                                                 expand_stride: 0u32,
@@ -762,18 +771,26 @@ machine coverage_iterative_step(
                                     }
                             },
                         false ->
-                            match f.idx < f.hi && f.hi <= active.length {
+                            match field_value.idx < field_value.hi && field_value.hi <= active.length {
                                 true -> {
-                                    let head_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[f.idx], f.depth);
-                                    let g_end: u64 = find_depth_group_end(fields, rep_dims, @active[..], f.hi, f.depth, head_dim, f.idx + 1u64);
+                                    let head_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[field_value.idx], field_value.depth);
+                                    let g_end: u64 = find_depth_group_end(
+                                        fields,
+                                        rep_dims,
+                                        @active[..],
+                                        field_value.hi,
+                                        field_value.depth,
+                                        head_dim,
+                                        field_value.idx + 1u64
+                                    );
                                     match head_dim.rep_length == 0u64 {
                                         true -> {
                                             frames[top] = CoverageFrame {
-                                                lo: f.lo,
-                                                hi: f.hi,
+                                                lo: field_value.lo,
+                                                hi: field_value.hi,
                                                 idx: g_end,
-                                                depth: f.depth,
-                                                out_base: f.out_base,
+                                                depth: field_value.depth,
+                                                out_base: field_value.out_base,
                                                 expand_start: 0u64,
                                                 expand_rep_len: 0u64,
                                                 expand_stride: 0u32,
@@ -782,28 +799,28 @@ machine coverage_iterative_step(
                                             coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, out_cur, budget - 1u64)
                                         },
                                         false ->
-                                            match check_group_paths_valid(fields, rep_dims, @active[..], g_end, f.depth, f.idx) {
+                                            match check_group_paths_valid(fields, rep_dims, @active[..], g_end, field_value.depth, field_value.idx) {
                                                 false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                                                 true ->
-                                                    match sp < frames.length && f.depth < 4294967295u64 {
+                                                    match sp < frames.length && field_value.depth < 4294967295u64 {
                                                         false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCRATCH as u64 },
                                                         true -> {
                                                             frames[top] = CoverageFrame {
-                                                                lo: f.lo,
-                                                                hi: f.hi,
+                                                                lo: field_value.lo,
+                                                                hi: field_value.hi,
                                                                 idx: g_end,
-                                                                depth: f.depth,
-                                                                out_base: f.out_base,
+                                                                depth: field_value.depth,
+                                                                out_base: field_value.out_base,
                                                                 expand_start: out_cur,
                                                                 expand_rep_len: head_dim.rep_length,
                                                                 expand_stride: head_dim.byte_stride,
                                                                 phase: FRAME_PHASE_POST_CHILD
                                                             };
                                                             frames[sp] = CoverageFrame {
-                                                                lo: f.idx,
+                                                                lo: field_value.idx,
                                                                 hi: g_end,
-                                                                idx: f.idx,
-                                                                depth: f.depth + 1u64,
+                                                                idx: field_value.idx,
+                                                                depth: field_value.depth + 1u64,
                                                                 out_base: out_cur,
                                                                 expand_start: 0u64,
                                                                 expand_rep_len: 0u64,
@@ -826,11 +843,11 @@ machine coverage_iterative_step(
                                     }
                                 },
                                 false ->
-                                    match f.out_base <= out_cur {
+                                    match field_value.out_base <= out_cur {
                                         false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
                                         true -> {
-                                            let span_len: u64 = out_cur - f.out_base;
-                                            let merged_len: u64 = |dc|::merge_byte_intervals(@mutable out_intervals[f.out_base..out_cur], span_len);
+                                            let span_len: u64 = out_cur - field_value.out_base;
+                                            let merged_len: u64 = |dc|::merge_byte_intervals(@mutable out_intervals[field_value.out_base..out_cur], span_len);
                                             coverage_iterative_step(
                                                 fields,
                                                 rep_dims,
@@ -838,7 +855,7 @@ machine coverage_iterative_step(
                                                 frames,
                                                 top,
                                                 out_intervals,
-                                                f.out_base + merged_len,
+                                                field_value.out_base + merged_len,
                                                 budget - 1u64
                                             )
                                         }
@@ -858,22 +875,22 @@ machine coverage_iterative_step(
 machine accumulate_contiguous_prefix_loop(
     intervals: @[|dc|::ByteInterval],
     count: u64,
-    idx: u64,
+    index: u64,
     limit: u32,
     end: u32
 ) -> u32
-    requires count <= intervals.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= intervals.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let iv: |dc|::ByteInterval = intervals[idx];
+            let iv: |dc|::ByteInterval = intervals[index];
             match iv.start > end {
                 true -> end,
                 false -> {
                     let next_end: u32 = min_u32(max_u32(end, iv.end), limit);
                     match next_end == limit {
                         true -> limit,
-                        false -> accumulate_contiguous_prefix_loop(intervals, count, idx + 1u64, limit, next_end)
+                        false -> accumulate_contiguous_prefix_loop(intervals, count, index + 1u64, limit, next_end)
                     }
                 }
             }

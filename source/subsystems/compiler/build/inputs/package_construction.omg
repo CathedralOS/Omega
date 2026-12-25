@@ -495,17 +495,17 @@ public machine compatible_nested_capture(
 const MAX_U64: u64 = 18446744073709551615u64;
 
 machine clear_u64_slice(
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     index: u64,
     count: u64
 )
-    requires count <= dst.length && index <= count
+    requires count <= destination.length && index <= count
     reaches none
     terminates by count - index {
     transition index < count {
         true -> {
-            dst[index] = 0u64;
-            clear_u64_slice(dst, index + 1u64, count)
+            destination[index] = 0u64;
+            clear_u64_slice(destination, index + 1u64, count)
         },
         false -> {}
     }
@@ -540,20 +540,20 @@ machine insert_digest_indexed(
         packages: @[PackageSourceRow],
         digest_slots: @mutable [u64],
         package_index: u64,
-        pos: u64,
+        position: u64,
         probes_left: u64
     ) -> u8
         requires package_index < packages.length && package_index < MAX_U64
-        requires digest_slots.length > 0u64 && pos < digest_slots.length
+        requires digest_slots.length > 0u64 && position < digest_slots.length
         reaches none
         terminates by probes_left {
         transition probes_left == 0u64 {
             true -> 2u8,
             false -> {
-                let raw: u64 = digest_slots[pos];
+                let raw: u64 = digest_slots[position];
                 match raw == 0u64 {
                     true -> {
-                        digest_slots[pos] = package_index + 1u64;
+                        digest_slots[position] = package_index + 1u64;
                         0u8
                     },
                     false -> {
@@ -564,9 +564,9 @@ machine insert_digest_indexed(
                                 match |handoffs|::compare_digest_bytes(@packages[existing].package_digest, @packages[package_index].package_digest) == 0i8 {
                                     true -> 1u8,
                                     false -> {
-                                        let next_pos: u64 = match pos + 1u64 == digest_slots.length {
+                                        let next_pos: u64 = match position + 1u64 == digest_slots.length {
                                             true -> 0u64,
-                                            false -> pos + 1u64
+                                            false -> position + 1u64
                                         };
                                         probe_insert(packages, digest_slots, package_index, next_pos, probes_left - 1u64)
                                     }
@@ -598,17 +598,17 @@ machine lookup_digest_indexed(
         packages: @[PackageSourceRow],
         digest_slots: @[u64],
         target: @|graph|::PackageKeyDigest,
-        pos: u64,
+        position: u64,
         probes_left: u64
     ) -> u64
-        requires digest_slots.length > 0u64 && pos < digest_slots.length
+        requires digest_slots.length > 0u64 && position < digest_slots.length
         ensures result <= packages.length
         reaches none
         terminates by probes_left {
         transition probes_left == 0u64 {
             true -> packages.length,
             false -> {
-                let raw: u64 = digest_slots[pos];
+                let raw: u64 = digest_slots[position];
                 match raw == 0u64 {
                     true -> packages.length,
                     false -> {
@@ -619,9 +619,9 @@ machine lookup_digest_indexed(
                                 match |handoffs|::compare_digest_bytes(@packages[existing].package_digest, target) == 0i8 {
                                     true -> existing,
                                     false -> {
-                                        let next_pos: u64 = match pos + 1u64 == digest_slots.length {
+                                        let next_pos: u64 = match position + 1u64 == digest_slots.length {
                                             true -> 0u64,
-                                            false -> pos + 1u64
+                                            false -> position + 1u64
                                         };
                                         probe_lookup(packages, digest_slots, target, next_pos, probes_left - 1u64)
                                     }

@@ -56,14 +56,14 @@ public machine opaque_apps_push_text_slice(
         pool: @mutable [u8],
         base: u64,
         bytes: @[u8],
-        i: u64
+        index: u64
     )
-        requires i <= bytes.length && base <= pool.length && bytes.length <= pool.length - base
-        terminates by bytes.length - i {
-        transition i < bytes.length {
+        requires index <= bytes.length && base <= pool.length && bytes.length <= pool.length - base
+        terminates by bytes.length - index {
+        transition index < bytes.length {
             true -> {
-                pool[base + i] = bytes[i];
-                copy_bytes(pool, base, bytes, i + 1u64)
+                pool[base + index] = bytes[index];
+                copy_bytes(pool, base, bytes, index + 1u64)
             },
             false -> {}
         }
@@ -72,24 +72,24 @@ public machine opaque_apps_push_text_slice(
 
 machine span_in_pool(
     pool_len: u64,
-    s: TextSpan
+    span: TextSpan
 ) -> bool8 {
-    let start: u64 = s.start as u64;
-    let len: u64 = s.len as u64;
-    len > 0u64 && start <= pool_len && len <= pool_len - start
+    let start: u64 = span.start as u64;
+    let length: u64 = span.len as u64;
+    length > 0u64 && start <= pool_len && length <= pool_len - start
 }
 
 machine cmp_text(
     pool: @[u8],
     pool_len: u64,
-    a: TextSpan,
-    b: TextSpan
+    left: TextSpan,
+    right: TextSpan
 ) -> i8
     requires pool_len <= pool.length {
-    let sa: u64 = a.start as u64;
-    let la: u64 = a.len as u64;
-    let sb: u64 = b.start as u64;
-    let lb: u64 = b.len as u64;
+    let sa: u64 = left.start as u64;
+    let la: u64 = left.len as u64;
+    let sb: u64 = right.start as u64;
+    let lb: u64 = right.len as u64;
     match sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb {
         true -> scan(pool, pool_len, sa, la, sb, lb, 0u64),
         false -> 2i8
@@ -102,20 +102,20 @@ machine cmp_text(
         la: u64,
         sb: u64,
         lb: u64,
-        i: u64
+        index: u64
     ) -> i8
-        requires pool_len <= pool.length && i <= la && i <= lb && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb
-        terminates by la - i {
-        transition i < la && i < lb {
+        requires pool_len <= pool.length && index <= la && index <= lb && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb
+        terminates by la - index {
+        transition index < la && index < lb {
             true -> {
-                let ba: u8 = pool[sa + i];
-                let bb: u8 = pool[sb + i];
+                let ba: u8 = pool[sa + index];
+                let bb: u8 = pool[sb + index];
                 match ba < bb {
                     true -> -1i8,
                     false ->
                         match ba > bb {
                             true -> 1i8,
-                            false -> scan(pool, pool_len, sa, la, sb, lb, i + 1u64)
+                            false -> scan(pool, pool_len, sa, la, sb, lb, index + 1u64)
                         }
                 }
             },
@@ -133,26 +133,26 @@ machine cmp_text(
 }
 
 machine cmp_digest32(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8 {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> i8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] < b[i] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     false ->
-                        match a[i] > b[i] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
-                            false -> scan(a, b, i + 1u64)
+                            false -> scan(left_slice, bytes, index + 1u64)
                         }
                 },
             false -> 0i8
@@ -163,46 +163,46 @@ machine cmp_digest32(
 machine cmp_abi(
     pool: @[u8],
     pool_len: u64,
-    a: BoundaryOpaqueRepresentationApplication,
-    b: BoundaryOpaqueRepresentationApplication
+    left: BoundaryOpaqueRepresentationApplication,
+    right: BoundaryOpaqueRepresentationApplication
 ) -> i8
     requires pool_len <= pool.length {
-    let c0: i8 = cmp_text(pool, pool_len, a.abi_requirement, b.abi_requirement);
+    let c0: i8 = cmp_text(pool, pool_len, left.abi_requirement, right.abi_requirement);
     match c0 != 0i8 {
         true -> c0,
-        false -> cmp_text(pool, pool_len, a.abi_declaring_app, b.abi_declaring_app)
+        false -> cmp_text(pool, pool_len, left.abi_declaring_app, right.abi_declaring_app)
     }
 }
 
 machine cmp_row(
     pool: @[u8],
     pool_len: u64,
-    a: BoundaryOpaqueRepresentationApplication,
-    b: BoundaryOpaqueRepresentationApplication
+    left: BoundaryOpaqueRepresentationApplication,
+    right: BoundaryOpaqueRepresentationApplication
 ) -> i8
     requires pool_len <= pool.length {
-    let ca: i8 = cmp_abi(pool, pool_len, a, b);
+    let ca: i8 = cmp_abi(pool, pool_len, left, right);
     match ca != 0i8 {
         true -> ca,
         false ->
-            match a.requirement_identity < b.requirement_identity {
+            match left.requirement_identity < right.requirement_identity {
                 true -> -1i8,
                 false ->
-                    match a.requirement_identity > b.requirement_identity {
+                    match left.requirement_identity > right.requirement_identity {
                         true -> 1i8,
                         false ->
-                            match a.shape_root < b.shape_root {
+                            match left.shape_root < right.shape_root {
                                 true -> -1i8,
                                 false ->
-                                    match a.shape_root > b.shape_root {
+                                    match left.shape_root > right.shape_root {
                                         true -> 1i8,
                                         false ->
-                                            match a.application_report_fingerprint < b.application_report_fingerprint {
+                                            match left.application_report_fingerprint < right.application_report_fingerprint {
                                                 true -> -1i8,
                                                 false ->
-                                                    match a.application_report_fingerprint > b.application_report_fingerprint {
+                                                    match left.application_report_fingerprint > right.application_report_fingerprint {
                                                         true -> 1i8,
-                                                        false -> cmp_digest32(@a.selected_application_commitment, @b.selected_application_commitment)
+                                                        false -> cmp_digest32(@left.selected_application_commitment, @right.selected_application_commitment)
                                                     }
                                             }
                                     }
@@ -235,24 +235,24 @@ public machine opaque_apps_canonicalize_slices(
                         true -> OpaqueCanonicalizeResult { status: vst, count: 0u64 },
                         false -> {
                             copy_rows(out_rows, input, 0u64);
-                            let n: u64 = input.length;
-                            match n > 1u64 {
+                            let total_count: u64 = input.length;
+                            match total_count > 1u64 {
                                 true -> {
-                                    match rows_non_decreasing(pool, pool_len, @out_rows[..], n, 1u64) {
+                                    match rows_non_decreasing(pool, pool_len, @out_rows[..], total_count, 1u64) {
                                         true -> {},
                                         false -> {
-                                            heap_build_rows(pool, pool_len, out_rows, n, n / 2u64);
-                                            heap_extract_rows(pool, pool_len, out_rows, n);
+                                            heap_build_rows(pool, pool_len, out_rows, total_count, total_count / 2u64);
+                                            heap_extract_rows(pool, pool_len, out_rows, total_count);
                                         }
                                     };
-                                    let dedup_n: u64 = dedup_rows(pool, pool_len, out_rows, n, 1u64, 1u64);
+                                    let dedup_n: u64 = dedup_rows(pool, pool_len, out_rows, total_count, 1u64, 1u64);
                                     let conflict_status: u8 = check_edge_conflicts(pool, pool_len, @out_rows[..], dedup_n, scratch_roots, 0u64);
                                     match conflict_status != OPAQUE_OK {
                                         true -> OpaqueCanonicalizeResult { status: conflict_status, count: 0u64 },
                                         false -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: dedup_n }
                                     }
                                 },
-                                false -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: n }
+                                false -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: total_count }
                             }
                         }
                     }
@@ -263,16 +263,16 @@ public machine opaque_apps_canonicalize_slices(
     machine validate_rows(
         pool_len: u64,
         input: @[BoundaryOpaqueRepresentationApplication],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= input.length
-        terminates by input.length - i {
-        transition i < input.length {
+        requires index <= input.length
+        terminates by input.length - index {
+        transition index < input.length {
             true -> {
-                let row: BoundaryOpaqueRepresentationApplication = input[i];
+                let row: BoundaryOpaqueRepresentationApplication = input[index];
                 match span_in_pool(pool_len, row.abi_requirement) && span_in_pool(pool_len, row.abi_declaring_app) {
                     false -> OPAQUE_ERR_INVALID_ABI,
-                    true -> validate_rows(pool_len, input, i + 1u64)
+                    true -> validate_rows(pool_len, input, index + 1u64)
                 }
             },
             false -> OPAQUE_OK
@@ -282,14 +282,14 @@ public machine opaque_apps_canonicalize_slices(
     machine copy_rows(
         out_rows: @mutable [BoundaryOpaqueRepresentationApplication],
         input: @[BoundaryOpaqueRepresentationApplication],
-        i: u64
+        index: u64
     )
-        requires i <= input.length && input.length <= out_rows.length
-        terminates by input.length - i {
-        transition i < input.length {
+        requires index <= input.length && input.length <= out_rows.length
+        terminates by input.length - index {
+        transition index < input.length {
             true -> {
-                out_rows[i] = input[i];
-                copy_rows(out_rows, input, i + 1u64)
+                out_rows[index] = input[index];
+                copy_rows(out_rows, input, index + 1u64)
             },
             false -> {}
         }
@@ -299,15 +299,15 @@ public machine opaque_apps_canonicalize_slices(
         pool: @[u8],
         pool_len: u64,
         rows: @[BoundaryOpaqueRepresentationApplication],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires pool_len <= pool.length && n <= rows.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires pool_len <= pool.length && count <= rows.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match cmp_row(pool, pool_len, rows[i - 1u64], rows[i]) <= 0i8 {
-                    true -> rows_non_decreasing(pool, pool_len, rows, n, i + 1u64),
+                match cmp_row(pool, pool_len, rows[index - 1u64], rows[index]) <= 0i8 {
+                    true -> rows_non_decreasing(pool, pool_len, rows, count, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -340,9 +340,9 @@ public machine opaque_apps_canonicalize_slices(
                 };
                 match best > root && heap_len - best < heap_len - root && cmp_row(pool, pool_len, rows[root], rows[best]) < 0i8 {
                     true -> {
-                        let tmp: BoundaryOpaqueRepresentationApplication = rows[root];
+                        let temporary: BoundaryOpaqueRepresentationApplication = rows[root];
                         rows[root] = rows[best];
-                        rows[best] = tmp;
+                        rows[best] = temporary;
                         sift_down_rows(pool, pool_len, rows, best, heap_len)
                     },
                     false -> {}
@@ -356,16 +356,16 @@ public machine opaque_apps_canonicalize_slices(
         pool: @[u8],
         pool_len: u64,
         rows: @mutable [BoundaryOpaqueRepresentationApplication],
-        n: u64,
+        count: u64,
         rem_parents: u64
     )
-        requires pool_len <= pool.length && n <= rows.length && rem_parents <= n
+        requires pool_len <= pool.length && count <= rows.length && rem_parents <= count
         terminates by rem_parents {
         transition rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
-                sift_down_rows(pool, pool_len, rows, parent, n);
-                heap_build_rows(pool, pool_len, rows, n, parent)
+                sift_down_rows(pool, pool_len, rows, parent, count);
+                heap_build_rows(pool, pool_len, rows, count, parent)
             },
             false -> {}
         }
@@ -396,25 +396,25 @@ public machine opaque_apps_canonicalize_slices(
         pool: @[u8],
         pool_len: u64,
         rows: @mutable [BoundaryOpaqueRepresentationApplication],
-        n: u64,
-        i: u64,
-        w: u64
+        count: u64,
+        index: u64,
+        width: u64
     ) -> u64
-        requires pool_len <= pool.length && i <= n && w <= i && w >= 1u64 && n <= rows.length
-        ensures result <= n && result <= rows.length
-        terminates by n - i {
-        transition i < n {
+        requires pool_len <= pool.length && index <= count && width <= index && width >= 1u64 && count <= rows.length
+        ensures result <= count && result <= rows.length
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let cur: BoundaryOpaqueRepresentationApplication = rows[i];
-                match cmp_row(pool, pool_len, rows[w - 1u64], cur) != 0i8 {
+                let current: BoundaryOpaqueRepresentationApplication = rows[index];
+                match cmp_row(pool, pool_len, rows[width - 1u64], current) != 0i8 {
                     true -> {
-                        rows[w] = cur;
-                        dedup_rows(pool, pool_len, rows, n, i + 1u64, w + 1u64)
+                        rows[width] = current;
+                        dedup_rows(pool, pool_len, rows, count, index + 1u64, width + 1u64)
                     },
-                    false -> dedup_rows(pool, pool_len, rows, n, i + 1u64, w)
+                    false -> dedup_rows(pool, pool_len, rows, count, index + 1u64, width)
                 }
             },
-            false -> w
+            false -> width
         }
     }
 
@@ -422,35 +422,35 @@ public machine opaque_apps_canonicalize_slices(
         pool: @[u8],
         pool_len: u64,
         rows: @[BoundaryOpaqueRepresentationApplication],
-        n: u64,
+        count: u64,
         chunk_start: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires pool_len <= pool.length && chunk_start < idx && idx <= n && n <= rows.length
-        ensures result > chunk_start && result <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires pool_len <= pool.length && chunk_start < index && index <= count && count <= rows.length
+        ensures result > chunk_start && result <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match cmp_abi(pool, pool_len, rows[chunk_start], rows[idx]) == 0i8 {
-                    true -> find_abi_chunk_end(pool, pool_len, rows, n, chunk_start, idx + 1u64),
-                    false -> idx
+                match cmp_abi(pool, pool_len, rows[chunk_start], rows[index]) == 0i8 {
+                    true -> find_abi_chunk_end(pool, pool_len, rows, count, chunk_start, index + 1u64),
+                    false -> index
                 },
-            false -> n
+            false -> count
         }
     }
 
     machine chunk_has_dup_root_small(
         rows: @[BoundaryOpaqueRepresentationApplication],
         chunk_end: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= chunk_end && chunk_end <= rows.length
-        terminates by chunk_end - i {
-        transition i < chunk_end {
+        requires index <= chunk_end && chunk_end <= rows.length
+        terminates by chunk_end - index {
+        transition index < chunk_end {
             true ->
-                match scan_root(rows, chunk_end, rows[i].shape_root, i + 1u64) {
+                match scan_root(rows, chunk_end, rows[index].shape_root, index + 1u64) {
                     true -> true,
-                    false -> chunk_has_dup_root_small(rows, chunk_end, i + 1u64)
+                    false -> chunk_has_dup_root_small(rows, chunk_end, index + 1u64)
                 },
             false -> false
         }
@@ -459,15 +459,15 @@ public machine opaque_apps_canonicalize_slices(
             rows: @[BoundaryOpaqueRepresentationApplication],
             chunk_end: u64,
             target: u16,
-            j: u64
+            inner_index: u64
         ) -> bool8
-            requires j <= chunk_end && chunk_end <= rows.length
-            terminates by chunk_end - j {
-            transition j < chunk_end {
+            requires inner_index <= chunk_end && chunk_end <= rows.length
+            terminates by chunk_end - inner_index {
+            transition inner_index < chunk_end {
                 true ->
-                    match rows[j].shape_root == target {
+                    match rows[inner_index].shape_root == target {
                         true -> true,
-                        false -> scan_root(rows, chunk_end, target, j + 1u64)
+                        false -> scan_root(rows, chunk_end, target, inner_index + 1u64)
                     },
                 false -> false
             }
@@ -479,30 +479,30 @@ public machine opaque_apps_canonicalize_slices(
         chunk_start: u64,
         chunk_len: u64,
         scratch: @mutable [u16],
-        i: u64
+        index: u64
     )
-        requires chunk_start <= rows.length && chunk_len <= rows.length - chunk_start && chunk_len <= scratch.length && i <= chunk_len
-        terminates by chunk_len - i {
-        transition i < chunk_len {
+        requires chunk_start <= rows.length && chunk_len <= rows.length - chunk_start && chunk_len <= scratch.length && index <= chunk_len
+        terminates by chunk_len - index {
+        transition index < chunk_len {
             true -> {
-                scratch[i] = rows[chunk_start + i].shape_root;
-                copy_chunk_roots(rows, chunk_start, chunk_len, scratch, i + 1u64)
+                scratch[index] = rows[chunk_start + index].shape_root;
+                copy_chunk_roots(rows, chunk_start, chunk_len, scratch, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine u16_non_decreasing(
-        buf: @[u16],
-        n: u64,
-        i: u64
+        buffer: @[u16],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= buf.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= buffer.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match buf[i - 1u64] <= buf[i] {
-                    true -> u16_non_decreasing(buf, n, i + 1u64),
+                match buffer[index - 1u64] <= buffer[index] {
+                    true -> u16_non_decreasing(buffer, count, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -510,11 +510,11 @@ public machine opaque_apps_canonicalize_slices(
     }
 
     machine sift_down_u16(
-        buf: @mutable [u16],
+        buffer: @mutable [u16],
         root: u64,
         heap_len: u64
     )
-        requires heap_len <= buf.length && root < heap_len
+        requires heap_len <= buffer.length && root < heap_len
         terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
@@ -524,19 +524,19 @@ public machine opaque_apps_canonicalize_slices(
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right: u64 = heap_len - (rem_after_left - 1u64);
-                        match buf[left] < buf[right] {
+                        match buffer[left] < buffer[right] {
                             true -> right,
                             false -> left
                         }
                     },
                     false -> left
                 };
-                match best > root && heap_len - best < heap_len - root && buf[root] < buf[best] {
+                match best > root && heap_len - best < heap_len - root && buffer[root] < buffer[best] {
                     true -> {
-                        let tmp: u16 = buf[root];
-                        buf[root] = buf[best];
-                        buf[best] = tmp;
-                        sift_down_u16(buf, best, heap_len)
+                        let temporary: u16 = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = temporary;
+                        sift_down_u16(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -546,53 +546,53 @@ public machine opaque_apps_canonicalize_slices(
     }
 
     machine heap_build_u16(
-        buf: @mutable [u16],
-        n: u64,
+        buffer: @mutable [u16],
+        count: u64,
         rem_parents: u64
     )
-        requires n <= buf.length && rem_parents <= n
+        requires count <= buffer.length && rem_parents <= count
         terminates by rem_parents {
         transition rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
-                sift_down_u16(buf, parent, n);
-                heap_build_u16(buf, n, parent)
+                sift_down_u16(buffer, parent, count);
+                heap_build_u16(buffer, count, parent)
             },
             false -> {}
         }
     }
 
     machine heap_extract_u16(
-        buf: @mutable [u16],
+        buffer: @mutable [u16],
         heap_len: u64
     )
-        requires heap_len <= buf.length
+        requires heap_len <= buffer.length
         terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
-                let max_val: u16 = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = max_val;
-                sift_down_u16(buf, 0u64, last);
-                heap_extract_u16(buf, last)
+                let max_val: u16 = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = max_val;
+                sift_down_u16(buffer, 0u64, last);
+                heap_extract_u16(buffer, last)
             },
             false -> {}
         }
     }
 
     machine has_adjacent_dup_u16(
-        buf: @[u16],
-        n: u64,
-        i: u64
+        buffer: @[u16],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= buf.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= buffer.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match buf[i - 1u64] == buf[i] {
+                match buffer[index - 1u64] == buffer[index] {
                     true -> true,
-                    false -> has_adjacent_dup_u16(buf, n, i + 1u64)
+                    false -> has_adjacent_dup_u16(buffer, count, index + 1u64)
                 },
             false -> false
         }
@@ -602,27 +602,27 @@ public machine opaque_apps_canonicalize_slices(
         pool: @[u8],
         pool_len: u64,
         rows: @[BoundaryOpaqueRepresentationApplication],
-        n: u64,
+        count: u64,
         scratch_roots: @mutable [u16],
         chunk_start: u64
     ) -> u8
-        requires pool_len <= pool.length && n <= rows.length && chunk_start <= n
-        terminates by n - chunk_start {
-        transition chunk_start < n {
+        requires pool_len <= pool.length && count <= rows.length && chunk_start <= count
+        terminates by count - chunk_start {
+        transition chunk_start < count {
             true -> {
-                let chunk_end: u64 = find_abi_chunk_end(pool, pool_len, rows, n, chunk_start, chunk_start + 1u64);
-                match chunk_end > chunk_start && chunk_end <= n && n - chunk_end < n - chunk_start {
+                let chunk_end: u64 = find_abi_chunk_end(pool, pool_len, rows, count, chunk_start, chunk_start + 1u64);
+                match chunk_end > chunk_start && chunk_end <= count && count - chunk_end < count - chunk_start {
                     false -> OPAQUE_OK,
                     true -> {
                         let chunk_len: u64 = chunk_end - chunk_start;
                         match chunk_len <= 1u64 {
-                            true -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end),
+                            true -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end),
                             false ->
                                 match chunk_len <= 32u64 {
                                     true ->
                                         match chunk_has_dup_root_small(rows, chunk_end, chunk_start) {
                                             true -> OPAQUE_ERR_CONFLICT,
-                                            false -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end)
+                                            false -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end)
                                         },
                                     false ->
                                         match chunk_len <= scratch_roots.length && chunk_len <= rows.length - chunk_start {
@@ -638,7 +638,7 @@ public machine opaque_apps_canonicalize_slices(
                                                 };
                                                 match has_adjacent_dup_u16(@scratch_roots[..], chunk_len, 1u64) {
                                                     true -> OPAQUE_ERR_CONFLICT,
-                                                    false -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end)
+                                                    false -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end)
                                                 }
                                             }
                                         }

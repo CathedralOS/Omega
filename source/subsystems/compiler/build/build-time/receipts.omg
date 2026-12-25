@@ -20,27 +20,27 @@ machine checked_sum_u64(
 
     machine scan(
         vs: @[u64],
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> SumResult
-        requires i <= vs.length
-        requires acc <= PURE_PSI_WORK_BUDGET
-        terminates by vs.length - i {
-        transition i < vs.length {
+        requires index <= vs.length
+        requires accumulator <= PURE_PSI_WORK_BUDGET
+        terminates by vs.length - index {
+        transition index < vs.length {
             true -> {
-                let v: u64 = vs[i];
-                match v <= PURE_PSI_WORK_BUDGET {
+                let value: u64 = vs[index];
+                match value <= PURE_PSI_WORK_BUDGET {
                     true -> {
-                        let next: u64 = acc + v;
+                        let next: u64 = accumulator + value;
                         match next <= PURE_PSI_WORK_BUDGET {
-                            true -> scan(vs, i + 1, next),
+                            true -> scan(vs, index + 1, next),
                             false -> SumResult { ok: false, total: 0 }
                         }
                     },
                     false -> SumResult { ok: false, total: 0 }
                 }
             },
-            false -> SumResult { ok: true, total: acc }
+            false -> SumResult { ok: true, total: accumulator }
         }
     }
 }

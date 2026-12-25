@@ -444,8 +444,8 @@ machine is_single_def_use(
     uses: @[u32],
     pinned: @[bool8]
 ) -> bool8 {
-    let idx: u64 = register_id as u64;
-    idx < defs.length && idx < uses.length && idx < pinned.length && defs[idx] == 1u32 && uses[idx] == 1u32 && !pinned[idx]
+    let index: u64 = register_id as u64;
+    index < defs.length && index < uses.length && index < pinned.length && defs[index] == 1u32 && uses[index] == 1u32 && !pinned[index]
 }
 
 machine register_stable_in_range(
@@ -480,14 +480,14 @@ machine range_has_barrier_or_crash(
 
 machine position_can_move_to_end(
     instructions: @[WordInstruction],
-    pos: u32,
+    position: u32,
     end_index: u64
 ) -> bool8
     requires end_index <= instructions.length {
-    match pos == NO_POS {
+    match position == NO_POS {
         true -> true,
         false -> {
-            let pos_u64: u64 = pos as u64;
+            let pos_u64: u64 = position as u64;
             match pos_u64 < end_index {
                 false -> false,
                 true -> {
@@ -965,15 +965,15 @@ public data FlagPredNode [copy] {
 machine init_pred_head_loop(
     pred_head: @mutable [u32],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= pred_head.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= pred_head.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            pred_head[idx] = NO_POS;
-            init_pred_head_loop(pred_head, limit, idx + 1u64)
+            pred_head[index] = NO_POS;
+            init_pred_head_loop(pred_head, limit, index + 1u64)
         }
     }
 }
@@ -1109,11 +1109,11 @@ machine relax_flag_preds_chain_loop(
 ) -> bool8
     requires block_count <= entries.length && node_count <= pred_nodes.length
     terminates by steps_left {
-    let cur: u64 = cur_u32 as u64;
-    transition steps_left > 0u64 && cur_u32 != NO_POS && cur < node_count {
+    let current: u64 = cur_u32 as u64;
+    transition steps_left > 0u64 && cur_u32 != NO_POS && current < node_count {
         false -> cur_u32 == NO_POS,
         true -> {
-            let node: FlagPredNode = pred_nodes[cur];
+            let node: FlagPredNode = pred_nodes[current];
             let pred_u32: u32 = node.pred;
             let pred: u64 = pred_u32 as u64;
             match pred >= block_count {
@@ -1168,12 +1168,12 @@ machine drain_flag_worklist_u32_loop(
         true -> {
             let pop_pos: u64 = $pending_len - 1u64;
             $pending_len = pop_pos;
-            let idx: u64 = pending[pop_pos] as u64;
-            match idx >= block_count {
+            let index: u64 = pending[pop_pos] as u64;
+            match index >= block_count {
                 true -> false,
                 false -> {
-                    let bits: u8 = entries[idx];
-                    let head: u32 = pred_head[idx];
+                    let bits: u8 = entries[index];
+                    let head: u32 = pred_head[index];
                     match !relax_flag_preds_chain_loop(head, bits, block_count, entries, pred_nodes, node_count, pending, pending_len, node_count) {
                         true -> false,
                         false -> drain_flag_worklist_u32_loop(block_count, entries, pred_head, pred_nodes, node_count, pending, pending_len, steps_left - 1u64)
@@ -1194,14 +1194,14 @@ public machine compute_flag_users_worklist_u32(
     pred_nodes: @mutable [FlagPredNode],
     pending: @mutable [u32]
 ) -> bool8 {
-    let n: u64 = blocks.length;
-    match n > 4294967294u64 || entries.length < n || pred_head.length < n || !blocks_are_dense_indexed(blocks, 0u64) {
+    let count: u64 = blocks.length;
+    match count > 4294967294u64 || entries.length < count || pred_head.length < count || !blocks_are_dense_indexed(blocks, 0u64) {
         true -> {
             fill_u8_entries(entries, 0u64, FLAG_READ_UNKNOWN);
             false
         },
         false -> {
-            init_pred_head_loop(pred_head, n, 0u64);
+            init_pred_head_loop(pred_head, count, 0u64);
             mutable node_count: u64 = 0u64;
             mutable pending_len: u64 = 0u64;
             let built: bool8 = build_flag_worklist_and_preds_loop(
@@ -1220,9 +1220,9 @@ public machine compute_flag_users_worklist_u32(
                     false
                 },
                 false -> {
-                    let max_steps: u64 = n * 4u64 + 1u64;
+                    let max_steps: u64 = count * 4u64 + 1u64;
                     let drained: bool8 = drain_flag_worklist_u32_loop(
-                        n,
+                        count,
                         entries,
                         @pred_head[..],
                         @pred_nodes[..],

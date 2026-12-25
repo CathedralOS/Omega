@@ -45,21 +45,21 @@ public data CompanionResult [copy] {
 }
 
 public machine digest32_is_nonzero(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8 {
-    scan(d, 0u64)
+    scan(depth, 0u64)
 
     machine scan(
-        d: @[u8; 32],
-        i: u64
+        depth: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match d[i] != 0u8 {
+                match depth[index] != 0u8 {
                     true -> true,
-                    false -> scan(d, i + 1u64)
+                    false -> scan(depth, index + 1u64)
                 },
             false -> false
         }
@@ -67,22 +67,22 @@ public machine digest32_is_nonzero(
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> scan(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -91,28 +91,29 @@ public machine digest32_eq(
 }
 
 public machine psi_identity_eq(
-    a: @TerminalPsiIdentity,
-    b: @TerminalPsiIdentity
+    left: @TerminalPsiIdentity,
+    right: @TerminalPsiIdentity
 ) -> bool8 {
-    a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
+    left.vocabulary_marker == right.vocabulary_marker && digest32_eq(@left.program_fingerprint, @right.program_fingerprint)
 }
 
 machine has_strong_commitments(
-    r: @BoundaryApplicationRealization
+    range_value: @BoundaryApplicationRealization
 ) -> bool8 {
-    match r.role {
-        0u8 -> digest32_is_nonzero(@r.commitment_a),
-        1u8 -> digest32_is_nonzero(@r.commitment_a) && digest32_is_nonzero(@r.commitment_b),
+    match range_value.role {
+        0u8 -> digest32_is_nonzero(@range_value.commitment_a),
+        1u8 -> digest32_is_nonzero(@range_value.commitment_a) && digest32_is_nonzero(@range_value.commitment_b),
         2u8 -> true,
-        3u8 -> digest32_is_nonzero(@r.commitment_a) && digest32_is_nonzero(@r.commitment_b) && digest32_is_nonzero(@r.commitment_c),
+        3u8 ->
+            digest32_is_nonzero(@range_value.commitment_a) && digest32_is_nonzero(@range_value.commitment_b) && digest32_is_nonzero(@range_value.commitment_c),
         _ -> false
     }
 }
 
 machine empty_companion(
 ) -> BoundaryApplicationRealizationCompanion {
-    mutable z: BoundaryApplicationRealizationCompanion;
-    z
+    mutable third_value: BoundaryApplicationRealizationCompanion;
+    third_value
 }
 
 public machine companion_new(
@@ -151,12 +152,12 @@ public machine realization_nongeneric(
     state_decl: u32,
     contract_commitment: [u8; 32]
 ) -> BoundaryApplicationRealization {
-    mutable r: BoundaryApplicationRealization;
-    r.role = ROLE_NONGENERIC_CHECKED_BODY;
-    r.machine_decl = machine_decl;
-    r.state_decl = state_decl;
-    r.commitment_a = contract_commitment;
-    r
+    mutable range_value: BoundaryApplicationRealization;
+    range_value.role = ROLE_NONGENERIC_CHECKED_BODY;
+    range_value.machine_decl = machine_decl;
+    range_value.state_decl = state_decl;
+    range_value.commitment_a = contract_commitment;
+    range_value
 }
 
 public machine realization_specialized(
@@ -166,37 +167,37 @@ public machine realization_specialized(
     specialization_commitment: [u8; 32],
     contract_commitment: [u8; 32]
 ) -> BoundaryApplicationRealization {
-    mutable r: BoundaryApplicationRealization;
-    r.role = ROLE_SPECIALIZED_CHECKED_BODY;
-    r.template_decl = template_decl;
-    r.machine_decl = machine_decl;
-    r.state_decl = state_decl;
-    r.commitment_a = specialization_commitment;
-    r.commitment_b = contract_commitment;
-    r
+    mutable range_value: BoundaryApplicationRealization;
+    range_value.role = ROLE_SPECIALIZED_CHECKED_BODY;
+    range_value.template_decl = template_decl;
+    range_value.machine_decl = machine_decl;
+    range_value.state_decl = state_decl;
+    range_value.commitment_a = specialization_commitment;
+    range_value.commitment_b = contract_commitment;
+    range_value
 }
 
 public machine realization_intrinsic(
     execution_bytes: @[u8]
 ) -> BoundaryApplicationRealization
     requires execution_bytes.length <= INTRINSIC_MAX_BYTES {
-    mutable r: BoundaryApplicationRealization;
-    r.role = ROLE_EXACT_COMPILER_INTRINSIC;
-    r.intrinsic_len = execution_bytes.length as u8;
-    copy_intr(@mutable r, execution_bytes, 0u64);
-    r
+    mutable range_value: BoundaryApplicationRealization;
+    range_value.role = ROLE_EXACT_COMPILER_INTRINSIC;
+    range_value.intrinsic_len = execution_bytes.length as u8;
+    copy_intr(@mutable range_value, execution_bytes, 0u64);
+    range_value
 
     machine copy_intr(
-        r: @mutable BoundaryApplicationRealization,
-        src: @[u8],
-        i: u64
+        range_value: @mutable BoundaryApplicationRealization,
+        source: @[u8],
+        index: u64
     )
-        requires i <= src.length && src.length <= INTRINSIC_MAX_BYTES
-        terminates by src.length - i {
-        transition i < src.length {
+        requires index <= source.length && source.length <= INTRINSIC_MAX_BYTES
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                r.intrinsic_bytes[i] = src[i];
-                copy_intr(r, src, i + 1u64)
+                range_value.intrinsic_bytes[index] = source[index];
+                copy_intr(range_value, source, index + 1u64)
             },
             false -> {}
         }
@@ -210,12 +211,12 @@ public machine companion_native_binding(
     calling: [u8; 32]
 ) -> CompanionResult {
     mutable z32: [u8; 32];
-    mutable r: BoundaryApplicationRealization;
-    r.role = ROLE_NATIVE_BINDING;
-    r.commitment_a = receipt;
-    r.commitment_b = contract;
-    r.commitment_c = calling;
-    match !has_strong_commitments(@r) {
+    mutable range_value: BoundaryApplicationRealization;
+    range_value.role = ROLE_NATIVE_BINDING;
+    range_value.commitment_a = receipt;
+    range_value.commitment_b = contract;
+    range_value.commitment_c = calling;
+    match !has_strong_commitments(@range_value) {
         true -> CompanionResult {
                 status: REAL_ERR_EMPTY_COMMITMENT,
                 companion: empty_companion()
@@ -227,20 +228,21 @@ public machine companion_native_binding(
                     terminal_operation: terminal_operation,
                     has_selected_plan: false,
                     selected_plan_digest: z32,
-                    realization: r
+                    realization: range_value
                 }
             }
     }
 }
 
 public machine companion_is_valid(
-    c: @BoundaryApplicationRealizationCompanion
+    count: @BoundaryApplicationRealizationCompanion
 ) -> bool8 {
-    let r: @BoundaryApplicationRealization = @c.realization;
-    let role_ok: bool8 = r.role <= ROLE_NATIVE_BINDING && has_strong_commitments(r) && (r.role != ROLE_EXACT_COMPILER_INTRINSIC || (r.intrinsic_len as u64) <= INTRINSIC_MAX_BYTES);
-    let plan_ok: bool8 = match r.role == ROLE_NATIVE_BINDING {
-        true -> !c.has_selected_plan,
-        false -> c.has_selected_plan && digest32_is_nonzero(@c.selected_plan_digest)
+    let range_value: @BoundaryApplicationRealization = @count.realization;
+    let role_ok: bool8 = range_value.role <= ROLE_NATIVE_BINDING && has_strong_commitments(range_value) && (range_value.role != ROLE_EXACT_COMPILER_INTRINSIC
+        || (range_value.intrinsic_len as u64) <= INTRINSIC_MAX_BYTES);
+    let plan_ok: bool8 = match range_value.role == ROLE_NATIVE_BINDING {
+        true -> !count.has_selected_plan,
+        false -> count.has_selected_plan && digest32_is_nonzero(@count.selected_plan_digest)
     };
     role_ok && plan_ok
 }
@@ -255,14 +257,14 @@ machine ops_strictly_ascending(
 
     machine walk(
         ops: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires ops.length >= 2u64 && i <= ops.length - 1u64
-        terminates by ops.length - 1u64 - i {
-        transition i < ops.length - 1u64 {
+        requires ops.length >= 2u64 && index <= ops.length - 1u64
+        terminates by ops.length - 1u64 - index {
+        transition index < ops.length - 1u64 {
             true ->
-                match ops[i] < ops[i + 1u64] {
-                    true -> walk(ops, i + 1u64),
+                match ops[index] < ops[index + 1u64] {
+                    true -> walk(ops, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -287,12 +289,12 @@ public machine realizations_new_slices(
                     match all_valid_in(input, 0u64) {
                         false -> REAL_ERR_EMPTY_COMMITMENT,
                         true -> {
-                            let n: u64 = input.length;
+                            let count: u64 = input.length;
                             copy_in(input, out_rows, 0u64);
-                            match n > 1u64 && !rows_non_decreasing(@out_rows[..], n, 1u64) {
+                            match count > 1u64 && !rows_non_decreasing(@out_rows[..], count, 1u64) {
                                 true -> {
-                                    heap_build_ops(out_rows, n, n / 2u64);
-                                    heap_extract_ops(out_rows, n);
+                                    heap_build_ops(out_rows, count, count / 2u64);
+                                    heap_extract_ops(out_rows, count);
                                 },
                                 false -> {}
                             };
@@ -307,14 +309,14 @@ public machine realizations_new_slices(
 
     machine all_valid_in(
         input: @[BoundaryApplicationRealizationCompanion],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= input.length
-        terminates by input.length - i {
-        transition i < input.length {
+        requires index <= input.length
+        terminates by input.length - index {
+        transition index < input.length {
             true ->
-                match companion_is_valid(@input[i]) {
-                    true -> all_valid_in(input, i + 1u64),
+                match companion_is_valid(@input[index]) {
+                    true -> all_valid_in(input, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -324,14 +326,14 @@ public machine realizations_new_slices(
     machine copy_in(
         input: @[BoundaryApplicationRealizationCompanion],
         out_rows: @mutable [BoundaryApplicationRealizationCompanion],
-        i: u64
+        index: u64
     )
-        requires i <= input.length && input.length <= out_rows.length
-        terminates by input.length - i {
-        transition i < input.length {
+        requires index <= input.length && input.length <= out_rows.length
+        terminates by input.length - index {
+        transition index < input.length {
             true -> {
-                out_rows[i] = input[i];
-                copy_in(input, out_rows, i + 1u64)
+                out_rows[index] = input[index];
+                copy_in(input, out_rows, index + 1u64)
             },
             false -> {}
         }
@@ -339,15 +341,15 @@ public machine realizations_new_slices(
 
     machine rows_non_decreasing(
         rows: @[BoundaryApplicationRealizationCompanion],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= rows.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= rows.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match rows[i - 1u64].terminal_operation <= rows[i].terminal_operation {
-                    true -> rows_non_decreasing(rows, n, i + 1u64),
+                match rows[index - 1u64].terminal_operation <= rows[index].terminal_operation {
+                    true -> rows_non_decreasing(rows, count, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -378,9 +380,9 @@ public machine realizations_new_slices(
                 };
                 match best > root && heap_len - best < heap_len - root && rows[root].terminal_operation < rows[best].terminal_operation {
                     true -> {
-                        let tmp: BoundaryApplicationRealizationCompanion = rows[root];
+                        let temporary: BoundaryApplicationRealizationCompanion = rows[root];
                         rows[root] = rows[best];
-                        rows[best] = tmp;
+                        rows[best] = temporary;
                         sift_down_ops(rows, best, heap_len)
                     },
                     false -> {}
@@ -392,16 +394,16 @@ public machine realizations_new_slices(
 
     machine heap_build_ops(
         rows: @mutable [BoundaryApplicationRealizationCompanion],
-        n: u64,
+        count: u64,
         rem_parents: u64
     )
-        requires n <= rows.length && rem_parents <= n
+        requires count <= rows.length && rem_parents <= count
         terminates by rem_parents {
         transition rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
-                sift_down_ops(rows, parent, n);
-                heap_build_ops(rows, n, parent)
+                sift_down_ops(rows, parent, count);
+                heap_build_ops(rows, count, parent)
             },
             false -> {}
         }
@@ -429,14 +431,14 @@ public machine realizations_new_slices(
     machine ops_align(
         rows: @[BoundaryApplicationRealizationCompanion],
         demand_ops: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= demand_ops.length && demand_ops.length <= rows.length
-        terminates by demand_ops.length - i {
-        transition i < demand_ops.length {
+        requires index <= demand_ops.length && demand_ops.length <= rows.length
+        terminates by demand_ops.length - index {
+        transition index < demand_ops.length {
             true ->
-                match rows[i].terminal_operation == demand_ops[i] {
-                    true -> ops_align(rows, demand_ops, i + 1u64),
+                match rows[index].terminal_operation == demand_ops[index] {
+                    true -> ops_align(rows, demand_ops, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -462,14 +464,14 @@ public machine realizations_validate_for_demands_slices(
     machine check_align(
         real_rows: @[BoundaryApplicationRealizationCompanion],
         demand_ops: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= demand_ops.length && demand_ops.length <= real_rows.length
-        terminates by demand_ops.length - i {
-        transition i < demand_ops.length {
+        requires index <= demand_ops.length && demand_ops.length <= real_rows.length
+        terminates by demand_ops.length - index {
+        transition index < demand_ops.length {
             true ->
-                match real_rows[i].terminal_operation == demand_ops[i] && companion_is_valid(@real_rows[i]) {
-                    true -> check_align(real_rows, demand_ops, i + 1u64),
+                match real_rows[index].terminal_operation == demand_ops[index] && companion_is_valid(@real_rows[index]) {
+                    true -> check_align(real_rows, demand_ops, index + 1u64),
                     false -> false
                 },
             false -> true

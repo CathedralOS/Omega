@@ -122,12 +122,12 @@ machine lookup_innermost_local(
         match remaining == 0u64 {
             true -> PROP_ABSENT,
             false -> {
-                let idx: u64 = remaining - 1u64;
-                let entry: BinderEntry = binders[idx];
+                let index: u64 = remaining - 1u64;
+                let entry: BinderEntry = binders[index];
                 let is_local: bool8 = entry.symbol_kind == PROP_SYM_LOCAL || entry.symbol_kind == PROP_SYM_PARAMETER;
                 match is_local && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
-                    false -> lookup_step(binders, idx, name_hash)
+                    false -> lookup_step(binders, index, name_hash)
                 }
             }
         }
@@ -152,11 +152,11 @@ machine lookup_innermost_any_binder(
         match remaining == 0u64 {
             true -> PROP_ABSENT,
             false -> {
-                let idx: u64 = remaining - 1u64;
-                let entry: BinderEntry = binders[idx];
+                let index: u64 = remaining - 1u64;
+                let entry: BinderEntry = binders[index];
                 match entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
-                    false -> lookup_step(binders, idx, name_hash)
+                    false -> lookup_step(binders, index, name_hash)
                 }
             }
         }
@@ -171,19 +171,19 @@ machine lookup_owner_child_for_name(
 
     machine scan(
         owner_children: @[BinderEntry],
-        idx: u64,
+        index: u64,
         name_hash: u64
     ) -> u32
-        requires idx <= owner_children.length
-        terminates by owner_children.length - idx {
-        match idx == owner_children.length {
+        requires index <= owner_children.length
+        terminates by owner_children.length - index {
+        match index == owner_children.length {
             true -> PROP_ABSENT,
             false -> {
-                let entry: BinderEntry = owner_children[idx];
+                let entry: BinderEntry = owner_children[index];
                 let allowed: bool8 = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_TYPE_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER;
                 match allowed && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
-                    false -> scan(owner_children, idx + 1u64, name_hash)
+                    false -> scan(owner_children, index + 1u64, name_hash)
                 }
             }
         }
@@ -200,20 +200,20 @@ machine lookup_owner_child_for_call(
     machine scan(
         owner_children: @[BinderEntry],
         owner_is_trait: bool8,
-        idx: u64,
+        index: u64,
         name_hash: u64
     ) -> u32
-        requires idx <= owner_children.length
-        terminates by owner_children.length - idx {
-        match idx == owner_children.length {
+        requires index <= owner_children.length
+        terminates by owner_children.length - index {
+        match index == owner_children.length {
             true -> PROP_ABSENT,
             false -> {
-                let entry: BinderEntry = owner_children[idx];
+                let entry: BinderEntry = owner_children[index];
                 let allowed: bool8 = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER || entry.symbol_kind == PROP_SYM_MACHINE_PARAMETER
                     || (owner_is_trait && entry.symbol_kind == PROP_SYM_STATE);
                 match allowed && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
-                    false -> scan(owner_children, owner_is_trait, idx + 1u64, name_hash)
+                    false -> scan(owner_children, owner_is_trait, index + 1u64, name_hash)
                 }
             }
         }
@@ -228,12 +228,12 @@ machine lookup_free_target(
 
     machine scan(
         free_targets: @[FreeTargetRow],
-        idx: u64,
+        index: u64,
         name_hash: u64
     ) -> FreeTargetRow
-        requires idx <= free_targets.length
-        terminates by free_targets.length - idx {
-        match idx == free_targets.length {
+        requires index <= free_targets.length
+        terminates by free_targets.length - index {
+        match index == free_targets.length {
             true -> FreeTargetRow {
                     name_hash: 0u64,
                     symbol: PROP_ABSENT,
@@ -241,10 +241,10 @@ machine lookup_free_target(
                     head_symbol_kind: PROP_ABSENT
                 },
             false -> {
-                let row: FreeTargetRow = free_targets[idx];
+                let row: FreeTargetRow = free_targets[index];
                 match row.name_hash == name_hash {
                     true -> row,
-                    false -> scan(free_targets, idx + 1u64, name_hash)
+                    false -> scan(free_targets, index + 1u64, name_hash)
                 }
             }
         }
@@ -307,9 +307,9 @@ machine push_expr_span_items(
         match offset == count {
             true -> work_len,
             false -> {
-                let idx: u64 = start + offset;
-                let next_len: u64 = match idx < child_handles.length {
-                    true -> push_prop_item(worklist, work_len, child_handles[idx], role),
+                let index: u64 = start + offset;
+                let next_len: u64 = match index < child_handles.length {
+                    true -> push_prop_item(worklist, work_len, child_handles[index], role),
                     false -> work_len
                 };
                 push_step(child_handles, start, count, offset + 1u64, role, worklist, next_len)
@@ -343,10 +343,10 @@ machine push_match_patterns(
         match offset == count {
             true -> work_len,
             false -> {
-                let idx: u64 = start + offset;
-                let next_len: u64 = match idx < patterns.length {
+                let index: u64 = start + offset;
+                let next_len: u64 = match index < patterns.length {
                     true -> {
-                        let pat: PropMatchPatternRow = patterns[idx];
+                        let pat: PropMatchPatternRow = patterns[index];
                         let len1: u64 = push_prop_item(worklist, work_len, pat.head_expr, PROP_ROLE_PATTERN_HEAD);
                         match pat.is_destructure {
                             true -> push_prop_item(worklist, len1, pat.condition_expr, PROP_ROLE_VALUE),
@@ -388,10 +388,10 @@ machine push_match_arms(
         match offset == count {
             true -> work_len,
             false -> {
-                let idx: u64 = start + offset;
-                let next_len: u64 = match idx < arms.length {
+                let index: u64 = start + offset;
+                let next_len: u64 = match index < arms.length {
                     true -> {
-                        let arm: PropMatchArmRow = arms[idx];
+                        let arm: PropMatchArmRow = arms[index];
                         let len1: u64 = push_prop_item(worklist, work_len, arm.value_expr, PROP_ROLE_VALUE);
                         let len2: u64 = push_prop_item(worklist, len1, arm.guard_expr, PROP_ROLE_VALUE);
                         push_match_patterns(patterns, arm.pattern_start as u64, arm.pattern_count as u64, worklist, len2)

@@ -364,25 +364,25 @@ data GroupSlotProbe [copy] {
 
 machine clear_u32_table(
     slots: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = LEDGER_ABSENT;
-            clear_u32_table(slots, idx + 1u64)
+            slots[index] = LEDGER_ABSENT;
+            clear_u32_table(slots, index + 1u64)
         }
     }
 }
 
 machine hash_mix_u64(
-    h: u64,
-    v: u64
+    handle: u64,
+    value: u64
 ) -> u64 {
-    let x: u64 = (h ^ v) *% 11400714819323198485u64;
-    x ^ (x >> 31u64)
+    let first_value: u64 = (handle ^ value) *% 11400714819323198485u64;
+    first_value ^ (first_value >> 31u64)
 }
 
 machine hash_group_key(
@@ -1167,17 +1167,17 @@ public machine finalize_normalized_static_operands_indexed(
         transition remaining == 0u64 {
             true -> {},
             false -> {
-                let idx: u64 = remaining - 1u64;
-                let row: RecordedSelectionOccurrence = occurrence_table[idx];
+                let index: u64 = remaining - 1u64;
+                let row: RecordedSelectionOccurrence = occurrence_table[index];
                 match row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT {
                     true -> {
                         let bucket: u64 = hash_static_occ_key(row.source_span_key, row.exposure) % heads.length;
-                        links[idx] = heads[bucket];
-                        heads[bucket] = idx as u32;
+                        links[index] = heads[bucket];
+                        heads[bucket] = index as u32;
                     },
                     false -> {}
                 };
-                build_buckets_rev(occurrence_table, idx, heads, links)
+                build_buckets_rev(occurrence_table, index, heads, links)
             }
         }
     }

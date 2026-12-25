@@ -14,14 +14,14 @@ machine write_structural_places(
     spec: |canon|::PublishedMachineSpec
 ) -> |codec_bytes|::WriteResult {
     let first: u64 = spec.first_structural_place as u64;
-    let cnt: u64 = spec.structural_place_count as u64;
-    transition input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES && first <= input.structural_place_count && cnt <= input.structural_place_count - first {
+    let count: u64 = spec.structural_place_count as u64;
+    transition input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES && first <= input.structural_place_count && count <= input.structural_place_count - first {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, cnt as u32);
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, count as u32);
             match w0.ok {
                 false -> w0,
-                true -> write_items(input, out, w0.next_pos, first, cnt, 0u64)
+                true -> write_items(input, out, w0.next_pos, first, count, 0u64)
             }
         }
     }
@@ -31,24 +31,24 @@ machine write_structural_places(
         out: @mutable [u8],
         offset: u64,
         first: u64,
-        cnt: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= cnt, first <= input.structural_place_count, cnt <= input.structural_place_count - first
+        requires index <= count, first <= input.structural_place_count, count <= input.structural_place_count - first
         requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
-        terminates by cnt - idx {
-        transition idx == cnt {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let pl: |canon|::PublishedStructuralPlace = input.structural_places[first + idx];
-                mutable w: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-                let s0: u8 = |decl_wire|::write_id(@mutable w, out, pl.place_id);
+                let pl: |canon|::PublishedStructuralPlace = input.structural_places[first + index];
+                mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+                let s0: u8 = |decl_wire|::write_id(@mutable writer, out, pl.place_id);
                 let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                    true -> |places|::encode_structural_place_kind(@mutable w, out, pl.kind),
+                    true -> |places|::encode_structural_place_kind(@mutable writer, out, pl.kind),
                     false -> s0
                 };
                 transition s1 == |decl_err|::CODEC_OK {
-                    true -> write_items(input, out, w.offset, first, cnt, idx + 1u64),
+                    true -> write_items(input, out, writer.offset, first, count, index + 1u64),
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                 }
             }
@@ -61,17 +61,17 @@ machine write_structural_param_list(
     out: @mutable [u8],
     offset: u64,
     first: u64,
-    cnt: u64
+    count: u64
 ) -> |codec_bytes|::WriteResult {
-    transition input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && first <= input.structural_param_count && cnt <= input.structural_param_count - first
+    transition input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && first <= input.structural_param_count && count <= input.structural_param_count - first
             && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
             && input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, cnt as u32);
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, count as u32);
             match w0.ok {
                 false -> w0,
-                true -> write_items(input, out, w0.next_pos, first, cnt, 0u64)
+                true -> write_items(input, out, w0.next_pos, first, count, 0u64)
             }
         }
     }
@@ -81,18 +81,18 @@ machine write_structural_param_list(
         out: @mutable [u8],
         offset: u64,
         first: u64,
-        cnt: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= cnt, first <= input.structural_param_count, cnt <= input.structural_param_count - first
+        requires index <= count, first <= input.structural_param_count, count <= input.structural_param_count - first
         requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
         requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
         requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-        terminates by cnt - idx {
-        transition idx == cnt {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let sp: |canon|::PublishedStructuralParam = input.structural_params[first + idx];
+                let sp: |canon|::PublishedStructuralParam = input.structural_params[first + index];
                 let qf: u64 = sp.first_qual as u64;
                 let qc: u64 = sp.qual_count as u64;
                 let pqf: u64 = sp.first_proj_qual as u64;
@@ -110,7 +110,7 @@ machine write_structural_param_list(
                             multiplicity: sp.multiplicity,
                             access: sp.access
                         };
-                        let cur: |bwire|::WireCursor = |bwire|::encode_block_structural_param(
+                        let current: |bwire|::WireCursor = |bwire|::encode_block_structural_param(
                             out,
                             offset,
                             hdr,
@@ -118,8 +118,8 @@ machine write_structural_param_list(
                             @pqs[0u64..pqc],
                             @empty_pqs[..]
                         );
-                        transition cur.code == |bwire|::OK {
-                            true -> write_items(input, out, cur.offset, first, cnt, idx + 1u64),
+                        transition current.code == |bwire|::OK {
+                            true -> write_items(input, out, current.offset, first, count, index + 1u64),
                             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         }
                     }
@@ -134,16 +134,16 @@ machine write_counted_struct_args(
     out: @mutable [u8],
     offset: u64,
     first: u64,
-    cnt: u64
+    count: u64
 ) -> |codec_bytes|::WriteResult {
     transition input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && first <= input.struct_arg_count
-            && cnt <= input.struct_arg_count - first {
+            && count <= input.struct_arg_count - first {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, cnt as u32);
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, count as u32);
             match w0.ok {
                 false -> w0,
-                true -> write_items(input, out, w0.next_pos, first, cnt, 0u64)
+                true -> write_items(input, out, w0.next_pos, first, count, 0u64)
             }
         }
     }
@@ -153,23 +153,23 @@ machine write_counted_struct_args(
         out: @mutable [u8],
         offset: u64,
         first: u64,
-        cnt: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= cnt, first <= input.struct_arg_count, cnt <= input.struct_arg_count - first
+        requires index <= count, first <= input.struct_arg_count, count <= input.struct_arg_count - first
         requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-        terminates by cnt - idx {
-        transition idx == cnt {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 mutable arg: |spwire|::StructuralArgument;
-                transition |operand_paths|::materialize_struct_arg(input, first + idx, @mutable arg) {
+                transition |operand_paths|::materialize_struct_arg(input, first + index, @mutable arg) {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
-                        mutable w: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-                        let st: u8 = |spwire|::encode_structural_argument(@mutable w, out, @arg);
+                        mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+                        let st: u8 = |spwire|::encode_structural_argument(@mutable writer, out, @arg);
                         transition st == |decl_err|::CODEC_OK {
-                            true -> write_items(input, out, w.offset, first, cnt, idx + 1u64),
+                            true -> write_items(input, out, writer.offset, first, count, index + 1u64),
                             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         }
                     }
@@ -184,39 +184,39 @@ machine write_cleanup_action_items(
     out: @mutable [u8],
     offset: u64,
     first: u64,
-    cnt: u64,
-    idx: u64
+    count: u64,
+    index: u64
 ) -> |codec_bytes|::WriteResult
-    requires idx <= cnt, first <= input.cleanup_action_count, cnt <= input.cleanup_action_count - first
+    requires index <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
     requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    terminates by cnt - idx {
-    transition idx == cnt {
+    terminates by count - index {
+    transition index == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let act: |canon|::PublishedCleanupAction = input.cleanup_actions[first + idx];
+            let act: |canon|::PublishedCleanupAction = input.cleanup_actions[first + index];
             let sf: u64 = act.first_seg as u64;
             let sc: u64 = act.seg_count as u64;
             let obf: u64 = act.first_obligation as u64;
             let obc: u64 = act.obligation_count as u64;
-            mutable p: |places|::StructuralPathList;
-            transition |operand_paths|::materialize_operand_path(input, sf, sc, false, @mutable p) && obf <= input.struct_id_count && obc <= input.struct_id_count - obf
+            mutable position: |places|::StructuralPathList;
+            transition |operand_paths|::materialize_operand_path(input, sf, sc, false, @mutable position) && obf <= input.struct_id_count && obc <= input.struct_id_count - obf
                     && obf <= |canon|::CANONICAL_MAX_STRUCT_IDS && obc <= |canon|::CANONICAL_MAX_STRUCT_IDS - obf {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let wire_act: |spwire|::AffineCleanupAction = |spwire|::AffineCleanupAction {
                         tag: act.tag,
-                        subject: |spwire|::StructuralArgument { place: act.place_id, access: act.access, path: p },
+                        subject: |spwire|::StructuralArgument { place: act.place_id, access: act.access, path: position },
                         structural_type: act.structural_type,
                         cleanup_machine: act.cleanup_machine,
                         claim_transfer_count: 0u64,
                         obligation_count: obc
                     };
                     let empty_claims: [|spwire|::ClaimTransfer; 0] = [];
-                    mutable w: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-                    let st: u8 = |spwire|::encode_affine_cleanup_action(@mutable w, out, @wire_act, @empty_claims[..], @input.struct_ids[obf..obf + obc]);
+                    mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+                    let st: u8 = |spwire|::encode_affine_cleanup_action(@mutable writer, out, @wire_act, @empty_claims[..], @input.struct_ids[obf..obf + obc]);
                     transition st == |decl_err|::CODEC_OK {
-                        true -> write_cleanup_action_items(input, out, w.offset, first, cnt, idx + 1u64),
+                        true -> write_cleanup_action_items(input, out, writer.offset, first, count, index + 1u64),
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
                 }
@@ -230,16 +230,16 @@ machine write_counted_cleanup_actions(
     out: @mutable [u8],
     offset: u64,
     first: u64,
-    cnt: u64
+    count: u64
 ) -> |codec_bytes|::WriteResult {
-    transition input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS && first <= input.cleanup_action_count && cnt <= input.cleanup_action_count - first
+    transition input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS && first <= input.cleanup_action_count && count <= input.cleanup_action_count - first
             && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, cnt as u32);
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, count as u32);
             match w0.ok {
                 false -> w0,
-                true -> write_cleanup_action_items(input, out, w0.next_pos, first, cnt, 0u64)
+                true -> write_cleanup_action_items(input, out, w0.next_pos, first, count, 0u64)
             }
         }
     }
@@ -252,18 +252,18 @@ machine write_nominal_cleanup_behaviors_slice(
     offset: u64,
     block_id: u64,
     first: u64,
-    cnt: u64,
-    idx: u64
+    count: u64,
+    index: u64
 ) -> |codec_bytes|::WriteResult
-    requires idx <= cnt, first <= input.cleanup_action_count, cnt <= input.cleanup_action_count - first
+    requires index <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
     requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    terminates by cnt - idx {
-    transition idx == cnt {
+    terminates by count - index {
+    transition index == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let act: |canon|::PublishedCleanupAction = input.cleanup_actions[first + idx];
+            let act: |canon|::PublishedCleanupAction = input.cleanup_actions[first + index];
             transition act.tag != |spwire|::TAG_CLEANUP_INVOKE_OWNED {
-                true -> write_nominal_cleanup_behaviors_slice(input, graph, out, offset, block_id, first, cnt, idx + 1u64),
+                true -> write_nominal_cleanup_behaviors_slice(input, graph, out, offset, block_id, first, count, index + 1u64),
                 false -> {
                     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 4u8);
                     let w1: |codec_bytes|::WriteResult = match w0.ok {
@@ -275,7 +275,7 @@ machine write_nominal_cleanup_behaviors_slice(
                         _ -> w1
                     };
                     transition w2.ok && |canon|::record_call(graph, act.cleanup_machine) {
-                        true -> write_nominal_cleanup_behaviors_slice(input, graph, out, w2.next_pos, block_id, first, cnt, idx + 1u64),
+                        true -> write_nominal_cleanup_behaviors_slice(input, graph, out, w2.next_pos, block_id, first, count, index + 1u64),
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
                 }
@@ -292,24 +292,24 @@ machine write_nominal_cleanup_behaviors_cases(
     block_id: u64,
     first_cs: u64,
     cnt_cs: u64,
-    idx: u64
+    index: u64
 ) -> |codec_bytes|::WriteResult
-    requires idx <= cnt_cs, first_cs <= input.case_succ_count, cnt_cs <= input.case_succ_count - first_cs
+    requires index <= cnt_cs, first_cs <= input.case_succ_count, cnt_cs <= input.case_succ_count - first_cs
     requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    terminates by cnt_cs - idx {
-    transition idx == cnt_cs {
+    terminates by cnt_cs - index {
+    transition index == cnt_cs {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let cs: |canon|::PublishedCaseSucc = input.case_succs[first_cs + idx];
+            let cs: |canon|::PublishedCaseSucc = input.case_succs[first_cs + index];
             let cf: u64 = cs.first_cleanup as u64;
             let cc: u64 = cs.cleanup_count as u64;
             transition cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
-                    let w: |codec_bytes|::WriteResult = write_nominal_cleanup_behaviors_slice(input, graph, out, offset, block_id, cf, cc, 0u64);
-                    transition w.ok {
-                        true -> write_nominal_cleanup_behaviors_cases(input, graph, out, w.next_pos, block_id, first_cs, cnt_cs, idx + 1u64),
-                        false -> w
+                    let writer: |codec_bytes|::WriteResult = write_nominal_cleanup_behaviors_slice(input, graph, out, offset, block_id, cf, cc, 0u64);
+                    transition writer.ok {
+                        true -> write_nominal_cleanup_behaviors_cases(input, graph, out, writer.next_pos, block_id, first_cs, cnt_cs, index + 1u64),
+                        false -> writer
                     }
                 }
             }

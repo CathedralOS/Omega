@@ -66,17 +66,17 @@ public data JoinVerdict [copy] {
 
 machine find_root_walk(
     parents: @[u64],
-    cur: u64,
+    current: u64,
     rem_nodes: u64
 ) -> u64
     requires rem_nodes <= parents.length
     terminates by rem_nodes {
-    match rem_nodes == 0u64 || cur >= parents.length {
-        true -> cur,
+    match rem_nodes == 0u64 || current >= parents.length {
+        true -> current,
         false -> {
-            let parent: u64 = parents[cur];
-            match parent == cur {
-                true -> cur,
+            let parent: u64 = parents[current];
+            match parent == current {
+                true -> current,
                 false -> find_root_walk(parents, parent, rem_nodes - 1u64)
             }
         }
@@ -85,20 +85,20 @@ machine find_root_walk(
 
 machine compress_path(
     parents: @mutable [u64],
-    cur: u64,
+    current: u64,
     root: u64,
     rem_nodes: u64
 )
     requires rem_nodes <= parents.length
     terminates by rem_nodes {
-    match rem_nodes == 0u64 || cur >= parents.length {
+    match rem_nodes == 0u64 || current >= parents.length {
         true -> {},
         false -> {
-            let parent: u64 = parents[cur];
+            let parent: u64 = parents[current];
             match parent == root {
                 true -> {},
                 false -> {
-                    parents[cur] = root;
+                    parents[current] = root;
                     compress_path(parents, parent, root, rem_nodes - 1u64)
                 }
             }

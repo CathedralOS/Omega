@@ -37,11 +37,11 @@ public machine provider_application_id_is_valid(
 }
 
 public machine provider_application_id_eq(
-    a: ProviderApplicationId,
-    b: ProviderApplicationId
+    left: ProviderApplicationId,
+    right: ProviderApplicationId
 ) -> bool8
     reaches none {
-    a.index == b.index && a.generation == b.generation
+    left.index == right.index && left.generation == right.generation
 }
 
 // --- NativeBindingSelection & NativeBuildSupply -----------------------------
@@ -163,45 +163,45 @@ public data ProviderSelection [copy] {
 
 // Returns 0u8 if a == b, 1u8 if a < b, 2u8 if a > b.
 machine bytes_cmp(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> u8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> u8
-        requires idx <= a.length && idx <= b.length
+        requires index <= left_slice.length && index <= bytes.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length ->
-                match a.length < b.length {
+            index >= left_slice.length ->
+                match left_slice.length < bytes.length {
                     true -> 1u8,
                     false -> 0u8
                 },
-            idx >= b.length -> 2u8,
-            a[idx] < b[idx] -> 1u8,
-            a[idx] > b[idx] -> 2u8,
-            _ -> cmp(a, b, idx + 1u64)
+            index >= bytes.length -> 2u8,
+            left_slice[index] < bytes[index] -> 1u8,
+            left_slice[index] > bytes[index] -> 2u8,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
 
 machine span_cmp_in_pool(
     pool: @[u8],
-    a: |cu|::TextSpan,
-    b: |cu|::TextSpan
+    left: |cu|::TextSpan,
+    right: |cu|::TextSpan
 ) -> u8
-    requires a.start <= pool.length && a.len <= pool.length - a.start
-    requires b.start <= pool.length && b.len <= pool.length - b.start
+    requires left.start <= pool.length && left.len <= pool.length - left.start
+    requires right.start <= pool.length && right.len <= pool.length - right.start
     reaches none {
-    let a_end: u64 = a.start + a.len;
-    let b_end: u64 = b.start + b.len;
-    bytes_cmp(@pool[a.start..a_end], @pool[b.start..b_end])
+    let a_end: u64 = left.start + left.len;
+    let b_end: u64 = right.start + right.len;
+    bytes_cmp(@pool[left.start..a_end], @pool[right.start..b_end])
 }
 
 // --- ProviderOperatorFamilySelection::new -----------------------------------
@@ -228,16 +228,16 @@ public machine build_provider_operator_family_coordinates(
     machine validate_spans(
         coords: @[ProviderOperatorFamilyCoordinate],
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= coords.length
+        requires index <= coords.length
         reaches none
-        terminates by coords.length - idx {
-        transition idx < coords.length {
+        terminates by coords.length - index {
+        transition index < coords.length {
             true -> {
-                let s: |cu|::TextSpan = coords[idx].requirement_identity;
-                match s.start <= pool.length && s.len <= pool.length - s.start {
-                    true -> validate_spans(coords, pool, idx + 1u64),
+                let span: |cu|::TextSpan = coords[index].requirement_identity;
+                match span.start <= pool.length && span.len <= pool.length - span.start {
+                    true -> validate_spans(coords, pool, index + 1u64),
                     _ -> false
                 }
             },
@@ -355,18 +355,18 @@ public machine build_provider_operator_family_coordinates(
     machine check_unique(
         coords: @[ProviderOperatorFamilyCoordinate],
         pool: @[u8],
-        i: u64
+        index: u64
     ) -> u8
-        requires i >= 1u64 && i <= coords.length
+        requires index >= 1u64 && index <= coords.length
         reaches none
-        terminates by coords.length - i {
-        transition i < coords.length {
+        terminates by coords.length - index {
+        transition index < coords.length {
             true -> {
-                let prev: |cu|::TextSpan = coords[i - 1u64].requirement_identity;
-                let curr: |cu|::TextSpan = coords[i].requirement_identity;
+                let prev: |cu|::TextSpan = coords[index - 1u64].requirement_identity;
+                let curr: |cu|::TextSpan = coords[index].requirement_identity;
                 match |cu|::text_span_eq(prev, pool, curr, pool) {
                     true -> OP_FAM_ERR_AMBIGUOUS_COORDINATE,
-                    _ -> check_unique(coords, pool, i + 1u64)
+                    _ -> check_unique(coords, pool, index + 1u64)
                 }
             },
             false -> OP_FAM_OK
@@ -418,9 +418,9 @@ public machine subject_authored_path(
 
 machine opt_package_eq(
     has_a: bool8,
-    a: |sp|::PackageKeyIdentity,
+    left: |sp|::PackageKeyIdentity,
     has_b: bool8,
-    b: |sp|::PackageKeyIdentity
+    right: |sp|::PackageKeyIdentity
 ) -> bool8
     reaches none {
     match has_a == has_b {
@@ -428,7 +428,7 @@ machine opt_package_eq(
         true ->
             match has_a {
                 false -> true,
-                true -> |sp|::package_key_eq(a, b)
+                true -> |sp|::package_key_eq(left, right)
             }
     }
 }

@@ -48,22 +48,22 @@ machine validate_path_steps_loop(
 }
 
 public machine emit_flush_static_offset(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     ptr_reg: u8,
     pending_static: u64
 ) {
     match pending_static != 0u64 {
         true -> {
-            |tape|::immediate(t, out, 3u8, pending_static);
-            |tape|::pair(t, out, |tape|::ADD, ptr_reg, 3u8);
+            |tape|::immediate(table, out, 3u8, pending_static);
+            |tape|::pair(table, out, |tape|::ADD, ptr_reg, 3u8);
         },
         false -> {}
     };
 }
 
 machine emit_projected_path_loop(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     steps: @[AlphaPathStep],
     cursor: u64,
@@ -73,34 +73,34 @@ machine emit_projected_path_loop(
     terminates by steps.length - cursor {
     transition cursor == steps.length {
         true -> {
-            emit_flush_static_offset(t, out, 11u8, pending_static);
+            emit_flush_static_offset(table, out, 11u8, pending_static);
         },
         false -> {
             let step: AlphaPathStep = steps[cursor];
             transition {
-                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> emit_projected_path_loop(t, out, steps, cursor + 1u64, pending_static +% step.static_offset),
+                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> emit_projected_path_loop(table, out, steps, cursor + 1u64, pending_static +% step.static_offset),
                 step.step_kind == ALPHA_PATH_DEREF_PTR -> {
-                    emit_flush_static_offset(t, out, 11u8, pending_static);
-                    |tape|::pair(t, out, |tape|::LOAD, 11u8, 11u8);
-                    emit_projected_path_loop(t, out, steps, cursor + 1u64, 0u64)
+                    emit_flush_static_offset(table, out, 11u8, pending_static);
+                    |tape|::pair(table, out, |tape|::LOAD, 11u8, 11u8);
+                    emit_projected_path_loop(table, out, steps, cursor + 1u64, 0u64)
                 },
                 _ -> {
-                    emit_flush_static_offset(t, out, 11u8, pending_static);
+                    emit_flush_static_offset(table, out, 11u8, pending_static);
                     match step.element_stride != 0u64 {
                         true -> {
-                            |tape|::pair(t, out, |tape|::MOV, 4u8, step.index_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 4u8, step.index_reg);
                             match step.element_stride != 1u64 {
                                 true -> {
-                                    |tape|::immediate(t, out, 5u8, step.element_stride);
-                                    |tape|::pair(t, out, |tape|::MUL, 4u8, 5u8);
+                                    |tape|::immediate(table, out, 5u8, step.element_stride);
+                                    |tape|::pair(table, out, |tape|::MUL, 4u8, 5u8);
                                 },
                                 false -> {}
                             };
-                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
                         },
                         false -> {}
                     };
-                    emit_projected_path_loop(t, out, steps, cursor + 1u64, 0u64)
+                    emit_projected_path_loop(table, out, steps, cursor + 1u64, 0u64)
                 }
             }
         }
@@ -114,7 +114,7 @@ machine emit_projected_path_loop(
 // Fails closed on invalid step kinds, out-of-range registers, or static offset
 // overflow. Clobbers `R3..R5`, `R11`.
 public machine emit_projected_path(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     base_ptr_reg: u8,
     steps: @[AlphaPathStep],
@@ -126,9 +126,9 @@ public machine emit_projected_path(
             transition !validate_path_steps_loop(steps, 0u64, 0u64) {
                 true -> false,
                 false -> {
-                    |tape|::pair(t, out, |tape|::MOV, 11u8, base_ptr_reg);
-                    emit_projected_path_loop(t, out, steps, 0u64, 0u64);
-                    |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 11u8);
+                    |tape|::pair(table, out, |tape|::MOV, 11u8, base_ptr_reg);
+                    emit_projected_path_loop(table, out, steps, 0u64, 0u64);
+                    |tape|::pair(table, out, |tape|::MOV, dst_ptr_reg, 11u8);
                     true
                 }
             }
@@ -141,7 +141,7 @@ public machine emit_projected_path(
 // Aliasing-safe across any combination of input registers.
 // Clobbers `R4`, `R11..R13`.
 public machine emit_element_view_establish(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_view_ptr_reg: u8,
     data_ptr_reg: u8,
@@ -150,13 +150,13 @@ public machine emit_element_view_establish(
     transition dst_view_ptr_reg >= 32u8 || data_ptr_reg >= 32u8 || length_reg >= 32u8 {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, data_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, length_reg);
-            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
-            |tape|::immediate(t, out, 4u8, 8u64);
-            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, data_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, length_reg);
+            |tape|::pair(table, out, |tape|::STORE, 11u8, 12u8);
+            |tape|::immediate(table, out, 4u8, 8u64);
+            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, out, |tape|::STORE, 11u8, 13u8);
             true
         }
     }
@@ -166,7 +166,7 @@ public machine emit_element_view_establish(
 // `view_ptr_reg + 8` into `dst_len_reg`.
 // Clobbers `R4`, `R11`.
 public machine emit_element_view_length(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     view_ptr_reg: u8,
     dst_len_reg: u8
@@ -174,10 +174,10 @@ public machine emit_element_view_length(
     transition view_ptr_reg >= 32u8 || dst_len_reg >= 32u8 {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 11u8, view_ptr_reg);
-            |tape|::immediate(t, out, 4u8, 8u64);
-            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(t, out, |tape|::LOAD, dst_len_reg, 11u8);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, view_ptr_reg);
+            |tape|::immediate(table, out, 4u8, 8u64);
+            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, out, |tape|::LOAD, dst_len_reg, 11u8);
             true
         }
     }
@@ -190,7 +190,7 @@ public machine emit_element_view_length(
 // Aliasing-safe when `dst_view_ptr_reg == src_view_ptr_reg`.
 // Clobbers `R3..R14`.
 public machine emit_element_view_subslice(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_view_ptr_reg: u8,
     src_view_ptr_reg: u8,
@@ -201,52 +201,52 @@ public machine emit_element_view_subslice(
     transition dst_view_ptr_reg >= 32u8 || src_view_ptr_reg >= 32u8 || start_reg >= 32u8 || end_reg >= 32u8 {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, src_view_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 13u8, start_reg);
-            |tape|::pair(t, out, |tape|::MOV, 14u8, end_reg);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, src_view_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 13u8, start_reg);
+            |tape|::pair(table, out, |tape|::MOV, 14u8, end_reg);
             // Load src_ptr into R5 and src_len into R6.
-            |tape|::pair(t, out, |tape|::LOAD, 5u8, 12u8);
-            |tape|::immediate(t, out, 4u8, 8u64);
-            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
-            |tape|::pair(t, out, |tape|::LOAD, 6u8, 12u8);
+            |tape|::pair(table, out, |tape|::LOAD, 5u8, 12u8);
+            |tape|::immediate(table, out, 4u8, 8u64);
+            |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+            |tape|::pair(table, out, |tape|::LOAD, 6u8, 12u8);
             // Unsigned bounds check: trap if end <u start or src_len <u end.
-            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
-            |tape|::pair(t, out, |tape|::MOV, 7u8, 13u8);
-            |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
-            |tape|::pair(t, out, |tape|::MOV, 8u8, 14u8);
-            |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
-            |tape|::pair(t, out, |tape|::MOV, 9u8, 6u8);
-            |tape|::pair(t, out, |tape|::ADD, 9u8, 3u8);
-            |tape|::pair(t, out, |tape|::JLT, 8u8, 7u8);
-            let trap_start_gt_end: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::JLT, 9u8, 8u8);
-            let trap_end_gt_len: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JMP);
-            let bounds_ok_patch: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, trap_start_gt_end);
-            |tape|::resolve(t, out, trap_end_gt_len);
-            |tape|::byte(t, out, |tape|::TRAP);
-            |tape|::resolve(t, out, bounds_ok_patch);
+            |tape|::immediate(table, out, 3u8, 9223372036854775808u64);
+            |tape|::pair(table, out, |tape|::MOV, 7u8, 13u8);
+            |tape|::pair(table, out, |tape|::ADD, 7u8, 3u8);
+            |tape|::pair(table, out, |tape|::MOV, 8u8, 14u8);
+            |tape|::pair(table, out, |tape|::ADD, 8u8, 3u8);
+            |tape|::pair(table, out, |tape|::MOV, 9u8, 6u8);
+            |tape|::pair(table, out, |tape|::ADD, 9u8, 3u8);
+            |tape|::pair(table, out, |tape|::JLT, 8u8, 7u8);
+            let trap_start_gt_end: u64 = |tape|::forward(table, out);
+            |tape|::pair(table, out, |tape|::JLT, 9u8, 8u8);
+            let trap_end_gt_len: u64 = |tape|::forward(table, out);
+            |tape|::byte(table, out, |tape|::JMP);
+            let bounds_ok_patch: u64 = |tape|::forward(table, out);
+            |tape|::resolve(table, out, trap_start_gt_end);
+            |tape|::resolve(table, out, trap_end_gt_len);
+            |tape|::byte(table, out, |tape|::TRAP);
+            |tape|::resolve(table, out, bounds_ok_patch);
             // Compute new_ptr = src_ptr + start * element_stride, new_len = end - start.
             match element_stride != 0u64 {
                 true -> {
-                    |tape|::pair(t, out, |tape|::MOV, 10u8, 13u8);
+                    |tape|::pair(table, out, |tape|::MOV, 10u8, 13u8);
                     match element_stride != 1u64 {
                         true -> {
-                            |tape|::immediate(t, out, 3u8, element_stride);
-                            |tape|::pair(t, out, |tape|::MUL, 10u8, 3u8);
+                            |tape|::immediate(table, out, 3u8, element_stride);
+                            |tape|::pair(table, out, |tape|::MUL, 10u8, 3u8);
                         },
                         false -> {}
                     };
-                    |tape|::pair(t, out, |tape|::ADD, 5u8, 10u8);
+                    |tape|::pair(table, out, |tape|::ADD, 5u8, 10u8);
                 },
                 false -> {}
             };
-            |tape|::pair(t, out, |tape|::SUB, 14u8, 13u8);
-            |tape|::pair(t, out, |tape|::STORE, 11u8, 5u8);
-            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(t, out, |tape|::STORE, 11u8, 14u8);
+            |tape|::pair(table, out, |tape|::SUB, 14u8, 13u8);
+            |tape|::pair(table, out, |tape|::STORE, 11u8, 5u8);
+            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, out, |tape|::STORE, 11u8, 14u8);
             true
         }
     }
@@ -258,7 +258,7 @@ public machine emit_element_view_subslice(
 // `dst_view_ptr_reg`. Aliasing-safe when `dst_view_ptr_reg == bounded_bytes_ptr_reg`.
 // Clobbers `R4`, `R11..R13`.
 public machine emit_element_view_establish_from_bounded_bytes(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_view_ptr_reg: u8,
     bounded_bytes_ptr_reg: u8
@@ -266,14 +266,14 @@ public machine emit_element_view_establish_from_bounded_bytes(
     transition dst_view_ptr_reg >= 32u8 || bounded_bytes_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, bounded_bytes_ptr_reg);
-            |tape|::pair(t, out, |tape|::LOAD, 13u8, 12u8);
-            |tape|::immediate(t, out, 4u8, 8u64);
-            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
-            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
-            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            |tape|::pair(table, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 12u8, bounded_bytes_ptr_reg);
+            |tape|::pair(table, out, |tape|::LOAD, 13u8, 12u8);
+            |tape|::immediate(table, out, 4u8, 8u64);
+            |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+            |tape|::pair(table, out, |tape|::STORE, 11u8, 12u8);
+            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, out, |tape|::STORE, 11u8, 13u8);
             true
         }
     }
@@ -287,7 +287,7 @@ public machine emit_element_view_establish_from_bounded_bytes(
 //   writes `{ src_ptr + arg1_reg, arg2_reg - arg1_reg }` (`dst_stride == 1`).
 // Aliasing-safe across all input registers. Clobbers `R3..R14`.
 public machine emit_element_view_establish_representation(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_view_ptr_reg: u8,
     src_ptr_reg: u8,
@@ -304,27 +304,27 @@ public machine emit_element_view_establish_representation(
                 region_kind == ALPHA_VIEW_REGION_WHOLE_COLLECTION ->
                     match dst_stride == 0u64 || src_stride != dst_stride {
                         true -> false,
-                        false -> emit_element_view_establish(t, out, dst_view_ptr_reg, src_ptr_reg, arg1_reg)
+                        false -> emit_element_view_establish(table, out, dst_view_ptr_reg, src_ptr_reg, arg1_reg)
                     },
                 region_kind == ALPHA_VIEW_REGION_WHOLE_REPRESENTATION ->
                     match dst_stride == 0u64 || src_stride < dst_stride || src_stride % dst_stride != 0u64 {
                         true -> false,
                         false -> {
                             let scale: u64 = src_stride / dst_stride;
-                            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
-                            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
-                            |tape|::pair(t, out, |tape|::MOV, 13u8, arg1_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 12u8, src_ptr_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 13u8, arg1_reg);
                             match scale != 1u64 {
                                 true -> {
-                                    |tape|::immediate(t, out, 3u8, scale);
-                                    |tape|::pair(t, out, |tape|::MUL, 13u8, 3u8);
+                                    |tape|::immediate(table, out, 3u8, scale);
+                                    |tape|::pair(table, out, |tape|::MUL, 13u8, 3u8);
                                 },
                                 false -> {}
                             };
-                            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
-                            |tape|::immediate(t, out, 4u8, 8u64);
-                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-                            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+                            |tape|::pair(table, out, |tape|::STORE, 11u8, 12u8);
+                            |tape|::immediate(table, out, 4u8, 8u64);
+                            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(table, out, |tape|::STORE, 11u8, 13u8);
                             true
                         }
                     },
@@ -332,29 +332,29 @@ public machine emit_element_view_establish_representation(
                     match dst_stride != 1u64 {
                         true -> false,
                         false -> {
-                            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
-                            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
-                            |tape|::pair(t, out, |tape|::MOV, 13u8, arg1_reg);
-                            |tape|::pair(t, out, |tape|::MOV, 14u8, arg2_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 12u8, src_ptr_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 13u8, arg1_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 14u8, arg2_reg);
                             // Unsigned bounds check: trap if end <u start.
-                            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
-                            |tape|::pair(t, out, |tape|::MOV, 7u8, 13u8);
-                            |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
-                            |tape|::pair(t, out, |tape|::MOV, 8u8, 14u8);
-                            |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
-                            |tape|::pair(t, out, |tape|::JLT, 8u8, 7u8);
-                            let trap_start_gt_end: u64 = |tape|::forward(t, out);
-                            |tape|::byte(t, out, |tape|::JMP);
-                            let bounds_ok: u64 = |tape|::forward(t, out);
-                            |tape|::resolve(t, out, trap_start_gt_end);
-                            |tape|::byte(t, out, |tape|::TRAP);
-                            |tape|::resolve(t, out, bounds_ok);
-                            |tape|::pair(t, out, |tape|::ADD, 12u8, 13u8);
-                            |tape|::pair(t, out, |tape|::SUB, 14u8, 13u8);
-                            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
-                            |tape|::immediate(t, out, 4u8, 8u64);
-                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-                            |tape|::pair(t, out, |tape|::STORE, 11u8, 14u8);
+                            |tape|::immediate(table, out, 3u8, 9223372036854775808u64);
+                            |tape|::pair(table, out, |tape|::MOV, 7u8, 13u8);
+                            |tape|::pair(table, out, |tape|::ADD, 7u8, 3u8);
+                            |tape|::pair(table, out, |tape|::MOV, 8u8, 14u8);
+                            |tape|::pair(table, out, |tape|::ADD, 8u8, 3u8);
+                            |tape|::pair(table, out, |tape|::JLT, 8u8, 7u8);
+                            let trap_start_gt_end: u64 = |tape|::forward(table, out);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            let bounds_ok: u64 = |tape|::forward(table, out);
+                            |tape|::resolve(table, out, trap_start_gt_end);
+                            |tape|::byte(table, out, |tape|::TRAP);
+                            |tape|::resolve(table, out, bounds_ok);
+                            |tape|::pair(table, out, |tape|::ADD, 12u8, 13u8);
+                            |tape|::pair(table, out, |tape|::SUB, 14u8, 13u8);
+                            |tape|::pair(table, out, |tape|::STORE, 11u8, 12u8);
+                            |tape|::immediate(table, out, 4u8, 8u64);
+                            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(table, out, |tape|::STORE, 11u8, 14u8);
                             true
                         }
                     },
@@ -369,7 +369,7 @@ public machine emit_element_view_establish_representation(
 // (`view_ptr_reg + 8`), and stores `data_ptr + index_reg * element_stride` into
 // `dst_ptr_reg`. Aliasing-safe across all registers. Clobbers `R3..R11` only.
 public machine emit_element_view_element_address(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     view_ptr_reg: u8,
     index_reg: u8,
@@ -380,42 +380,42 @@ public machine emit_element_view_element_address(
     transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 9u8, view_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 10u8, index_reg);
-            |tape|::pair(t, out, |tape|::LOAD, 11u8, 9u8);
+            |tape|::pair(table, out, |tape|::MOV, 9u8, view_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 10u8, index_reg);
+            |tape|::pair(table, out, |tape|::LOAD, 11u8, 9u8);
             match check_bounds {
                 true -> {
-                    |tape|::immediate(t, out, 4u8, 8u64);
-                    |tape|::pair(t, out, |tape|::MOV, 5u8, 9u8);
-                    |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
-                    |tape|::pair(t, out, |tape|::LOAD, 6u8, 5u8);
-                    |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
-                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
-                    |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
-                    |tape|::pair(t, out, |tape|::MOV, 8u8, 6u8);
-                    |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
-                    |tape|::pair(t, out, |tape|::JLT, 7u8, 8u8);
-                    let bounds_ok: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::TRAP);
-                    |tape|::resolve(t, out, bounds_ok);
+                    |tape|::immediate(table, out, 4u8, 8u64);
+                    |tape|::pair(table, out, |tape|::MOV, 5u8, 9u8);
+                    |tape|::pair(table, out, |tape|::ADD, 5u8, 4u8);
+                    |tape|::pair(table, out, |tape|::LOAD, 6u8, 5u8);
+                    |tape|::immediate(table, out, 3u8, 9223372036854775808u64);
+                    |tape|::pair(table, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(table, out, |tape|::ADD, 7u8, 3u8);
+                    |tape|::pair(table, out, |tape|::MOV, 8u8, 6u8);
+                    |tape|::pair(table, out, |tape|::ADD, 8u8, 3u8);
+                    |tape|::pair(table, out, |tape|::JLT, 7u8, 8u8);
+                    let bounds_ok: u64 = |tape|::forward(table, out);
+                    |tape|::byte(table, out, |tape|::TRAP);
+                    |tape|::resolve(table, out, bounds_ok);
                 },
                 false -> {}
             };
             match element_stride != 0u64 {
                 true -> {
-                    |tape|::pair(t, out, |tape|::MOV, 5u8, 10u8);
+                    |tape|::pair(table, out, |tape|::MOV, 5u8, 10u8);
                     match element_stride != 1u64 {
                         true -> {
-                            |tape|::immediate(t, out, 4u8, element_stride);
-                            |tape|::pair(t, out, |tape|::MUL, 5u8, 4u8);
+                            |tape|::immediate(table, out, 4u8, element_stride);
+                            |tape|::pair(table, out, |tape|::MUL, 5u8, 4u8);
                         },
                         false -> {}
                     };
-                    |tape|::pair(t, out, |tape|::ADD, 11u8, 5u8);
+                    |tape|::pair(table, out, |tape|::ADD, 11u8, 5u8);
                 },
                 false -> {}
             };
-            |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 11u8);
+            |tape|::pair(table, out, |tape|::MOV, dst_ptr_reg, 11u8);
             true
         }
     }
@@ -425,7 +425,7 @@ public machine emit_element_view_element_address(
 // and loads `width_bytes` (1/2/4/8) little-endian bytes with sign/zero extension
 // into `dst_val_reg`. Clobbers `R3..R12`.
 public machine emit_element_view_read(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     view_ptr_reg: u8,
     index_reg: u8,
@@ -438,13 +438,13 @@ public machine emit_element_view_read(
     transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false ->
-            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+            match emit_element_view_element_address(table, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
                 false -> false,
                 true ->
-                    match |memory|::load_le_into_r11(t, out, 12u8, width_bytes, signed) {
+                    match |memory|::load_le_into_r11(table, out, 12u8, width_bytes, signed) {
                         false -> false,
                         true -> {
-                            |tape|::pair(t, out, |tape|::MOV, dst_val_reg, 11u8);
+                            |tape|::pair(table, out, |tape|::MOV, dst_val_reg, 11u8);
                             true
                         }
                     }
@@ -456,7 +456,7 @@ public machine emit_element_view_read(
 // and stores `width_bytes` (1/2/4/8) little-endian bytes from `src_val_reg`.
 // Clobbers `R3..R13`.
 public machine emit_element_view_write(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     view_ptr_reg: u8,
     index_reg: u8,
@@ -468,10 +468,10 @@ public machine emit_element_view_write(
     transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || src_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 13u8, src_val_reg);
-            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+            |tape|::pair(table, out, |tape|::MOV, 13u8, src_val_reg);
+            match emit_element_view_element_address(table, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
                 false -> false,
-                true -> |memory|::store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+                true -> |memory|::store_le_from_reg(table, out, 12u8, 13u8, width_bytes)
             }
         }
     }
@@ -482,7 +482,7 @@ public machine emit_element_view_write(
 // (1/2/4/8) little-endian bytes with sign/zero extension into `dst_val_reg`.
 // Clobbers `R3..R12`.
 public machine emit_element_view_projected_read(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     view_ptr_reg: u8,
     index_reg: u8,
@@ -500,16 +500,16 @@ public machine emit_element_view_projected_read(
         ) {
         true -> false,
         false ->
-            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+            match emit_element_view_element_address(table, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
                 false -> false,
                 true ->
-                    match emit_projected_path(t, out, 12u8, steps, 12u8) {
+                    match emit_projected_path(table, out, 12u8, steps, 12u8) {
                         false -> false,
                         true ->
-                            match |memory|::load_le_into_r11(t, out, 12u8, width_bytes, signed) {
+                            match |memory|::load_le_into_r11(table, out, 12u8, width_bytes, signed) {
                                 false -> false,
                                 true -> {
-                                    |tape|::pair(t, out, |tape|::MOV, dst_val_reg, 11u8);
+                                    |tape|::pair(table, out, |tape|::MOV, dst_val_reg, 11u8);
                                     true
                                 }
                             }
@@ -522,7 +522,7 @@ public machine emit_element_view_projected_read(
 // address, applies `steps` projection inside the element, and stores `width_bytes`
 // (1/2/4/8) little-endian bytes from `src_val_reg`. Clobbers `R3..R13`.
 public machine emit_element_view_projected_write(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     view_ptr_reg: u8,
     index_reg: u8,
@@ -539,13 +539,13 @@ public machine emit_element_view_projected_write(
         ) {
         true -> false,
         false -> {
-            |tape|::pair(t, out, |tape|::MOV, 13u8, src_val_reg);
-            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+            |tape|::pair(table, out, |tape|::MOV, 13u8, src_val_reg);
+            match emit_element_view_element_address(table, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
                 false -> false,
                 true ->
-                    match emit_projected_path(t, out, 12u8, steps, 12u8) {
+                    match emit_projected_path(table, out, 12u8, steps, 12u8) {
                         false -> false,
-                        true -> |memory|::store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+                        true -> |memory|::store_le_from_reg(table, out, 12u8, 13u8, width_bytes)
                     }
             }
         }

@@ -16,19 +16,19 @@ public data RootDescriptorKey [copy] {
 
 machine read_u64_le_at(
     data: @[u8],
-    off: u64
+    offset: u64
 ) -> u64
-    requires data.length >= 8u64 && off <= data.length - 8u64 {
-    let lo: u32 = |cb|::u32_from_le_bytes(data [off], data [off + 1u64], data [off + 2u64], data [off + 3u64]);
-    let hi: u32 = |cb|::u32_from_le_bytes(data [off + 4u64], data [off + 5u64], data [off + 6u64], data [off + 7u64]);
+    requires data.length >= 8u64 && offset <= data.length - 8u64 {
+    let lo: u32 = |cb|::u32_from_le_bytes(data [offset], data [offset + 1u64], data [offset + 2u64], data [offset + 3u64]);
+    let hi: u32 = |cb|::u32_from_le_bytes(data [offset + 4u64], data [offset + 5u64], data [offset + 6u64], data [offset + 7u64]);
     (lo as u64) | ((hi as u64) << 32u64)
 }
 
 machine decode_regions_slice_loop(
     data: @[u8],
-    off: u64,
+    offset: u64,
     count: u64,
-    i: u64,
+    index: u64,
     text_address: u64,
     text_end: u64,
     entry: u64,
@@ -38,27 +38,27 @@ machine decode_regions_slice_loop(
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
 ) -> bool8
-    requires count <= out_region_bases.length && count <= out_region_lengths.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= out_region_bases.length && count <= out_region_lengths.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match data.length >= 16u64 && off <= data.length - 16u64 {
+            match data.length >= 16u64 && offset <= data.length - 16u64 {
                 true -> {
-                    let base: u64 = read_u64_le_at(data, off);
-                    let length: u64 = read_u64_le_at(data, off + 8u64);
+                    let base: u64 = read_u64_le_at(data, offset);
+                    let length: u64 = read_u64_le_at(data, offset + 8u64);
                     match length > 0u64 && base > 0u64 && base >= text_address && base <= text_end && length <= text_end - base {
                         true -> {
                             let end: u64 = base + length;
                             match !has_prev || base > prev_end {
                                 true -> {
-                                    out_region_bases[i] = base;
-                                    out_region_lengths[i] = length;
+                                    out_region_bases[index] = base;
+                                    out_region_lengths[index] = length;
                                     let next_inc: bool8 = includes_entry || (entry >= base && entry < end);
                                     decode_regions_slice_loop(
                                         data,
-                                        off + 16u64,
+                                        offset + 16u64,
                                         count,
-                                        i + 1u64,
+                                        index + 1u64,
                                         text_address,
                                         text_end,
                                         entry,
@@ -143,16 +143,16 @@ public machine read_runtime_code_layout_slices(
 // unique `data_offset`, mirroring `runtime_image.rs::inspect_root_code_layouts`.
 machine check_pair_unique_loop(
     rows: @[RootDescriptorKey],
-    i: u64,
-    j: u64
+    index: u64,
+    inner_index: u64
 ) -> bool8
-    requires i <= rows.length && j <= rows.length
-    terminates by rows.length - j {
-    transition j < rows.length {
+    requires index <= rows.length && inner_index <= rows.length
+    terminates by rows.length - inner_index {
+    transition inner_index < rows.length {
         true ->
-            match i < rows.length && (rows[i].machine_id == rows[j].machine_id || rows[i].data_offset == rows[j].data_offset) {
+            match index < rows.length && (rows[index].machine_id == rows[inner_index].machine_id || rows[index].data_offset == rows[inner_index].data_offset) {
                 true -> false,
-                false -> check_pair_unique_loop(rows, i, j + 1u64)
+                false -> check_pair_unique_loop(rows, index, inner_index + 1u64)
             },
         false -> true
     }
@@ -160,14 +160,14 @@ machine check_pair_unique_loop(
 
 machine check_all_unique_loop(
     rows: @[RootDescriptorKey],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true ->
-            match check_pair_unique_loop(rows, i, i + 1u64) {
-                true -> check_all_unique_loop(rows, i + 1u64),
+            match check_pair_unique_loop(rows, index, index + 1u64) {
+                true -> check_all_unique_loop(rows, index + 1u64),
                 false -> false
             },
         false -> true
@@ -176,14 +176,14 @@ machine check_all_unique_loop(
 
 machine strictly_increasing_both_loop(
     rows: @[RootDescriptorKey],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true ->
-            match rows[i - 1u64].machine_id < rows[i].machine_id && rows[i - 1u64].data_offset < rows[i].data_offset {
-                true -> strictly_increasing_both_loop(rows, i + 1u64),
+            match rows[index - 1u64].machine_id < rows[index].machine_id && rows[index - 1u64].data_offset < rows[index].data_offset {
+                true -> strictly_increasing_both_loop(rows, index + 1u64),
                 false -> false
             },
         false -> true

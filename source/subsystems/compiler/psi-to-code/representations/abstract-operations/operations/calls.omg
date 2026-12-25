@@ -94,16 +94,16 @@ public data CallSourceResult [copy] {
 }
 
 public machine boundary_result_is_unit(
-    res: AbstractBoundaryResult
+    outcome: AbstractBoundaryResult
 ) -> bool8 {
-    res.kind == RESULT_UNIT
+    outcome.kind == RESULT_UNIT
 }
 
 public machine boundary_result_scalar(
-    res: AbstractBoundaryResult
+    outcome: AbstractBoundaryResult
 ) -> OptAbstractResult {
-    transition res.kind == RESULT_SCALAR {
-        true -> OptAbstractResult { some: true, result: res.scalar },
+    transition outcome.kind == RESULT_SCALAR {
+        true -> OptAbstractResult { some: true, result: outcome.scalar },
         false -> OptAbstractResult {
                 some: false,
                 result: AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 }
@@ -112,10 +112,10 @@ public machine boundary_result_scalar(
 }
 
 public machine structural_call_result_scalar(
-    res: AbstractStructuralCallResult
+    outcome: AbstractStructuralCallResult
 ) -> OptAbstractResult {
-    transition res.kind == RESULT_SCALAR {
-        true -> OptAbstractResult { some: true, result: res.scalar },
+    transition outcome.kind == RESULT_SCALAR {
+        true -> OptAbstractResult { some: true, result: outcome.scalar },
         false -> OptAbstractResult {
                 some: false,
                 result: AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 }
@@ -218,17 +218,17 @@ public machine call_source(
     }
 
     machine copy_slice(
-        src: @[u64],
-        dst: @mutable [u64],
+        source: @[u64],
+        destination: @mutable [u64],
         dst_off: u64,
-        i: u64
+        index: u64
     )
-        requires i <= src.length && dst_off <= dst.length && src.length <= dst.length - dst_off
-        terminates by src.length - i {
-        transition i < src.length {
+        requires index <= source.length && dst_off <= destination.length && source.length <= destination.length - dst_off
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[dst_off + i] = src[i];
-                copy_slice(src, dst, dst_off, i + 1u64)
+                destination[dst_off + index] = source[index];
+                copy_slice(source, destination, dst_off, index + 1u64)
             },
             false -> {}
         }

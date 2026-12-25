@@ -395,32 +395,32 @@ public data CoreResidentValidationInput [copy] {
 
 // Exhaustive fail-closed validation dispatcher over all 16 CoreResident ops (0..=15).
 public machine validate_core_resident_op(
-    op: u8,
+    operation: u8,
     input: CoreResidentValidationInput,
     destroy_nodes: @[DestroyContextNode],
     destroy_children: @[u64]
 ) -> u64 {
     transition {
-        op == CORE_RESIDENT_BORROW_SHARED || op == CORE_RESIDENT_BORROW_SLICE || op == CORE_RESIDENT_RELOCATE ->
+        operation == CORE_RESIDENT_BORROW_SHARED || operation == CORE_RESIDENT_BORROW_SLICE || operation == CORE_RESIDENT_RELOCATE ->
             validate_core_resident_access(input.access_is_core_region, input.access_kind),
-        op == CORE_RESIDENT_ADOPT_ZEROED -> {
+        operation == CORE_RESIDENT_ADOPT_ZEROED -> {
             let access_err: u64 = validate_core_resident_access(input.access_is_core_region, input.access_kind);
             transition access_err != CORE_OK {
                 true -> access_err,
                 false -> validate_core_resident_zero_valid(input.value_spec, true)
             }
         },
-        op == CORE_RESIDENT_ZERO_INITIALIZE -> validate_core_resident_zero_valid(input.value_spec, false),
-        op == CORE_RESIDENT_RETIRE_PLAIN -> {
+        operation == CORE_RESIDENT_ZERO_INITIALIZE -> validate_core_resident_zero_valid(input.value_spec, false),
+        operation == CORE_RESIDENT_RETIRE_PLAIN -> {
             let access_err: u64 = validate_core_resident_access(input.access_is_core_region, input.access_kind);
             transition access_err != CORE_OK {
                 true -> access_err,
                 false -> validate_core_resident_plain_value(input.requires_explicit_disposal)
             }
         },
-        op == CORE_RESIDENT_DESTROY_TAKE ->
+        operation == CORE_RESIDENT_DESTROY_TAKE ->
             validate_core_resident_destroy_context(input.destroy_context_is_unit_or_scalar, destroy_nodes, destroy_children, input.destroy_context_root),
-        op == CORE_RESIDENT_INITIALIZE || op == CORE_RESIDENT_INITIALIZE_PINNED || op == CORE_RESIDENT_MOVE_OUT || op == CORE_RESIDENT_BORROW_MUT || op == CORE_RESIDENT_BORROW_PINNED_MUT || op == CORE_RESIDENT_PINNED_AS_REF || op == CORE_RESIDENT_STACK_BACKING_OPEN || op == CORE_RESIDENT_STACK_BACKING_CLOSE || op == CORE_RESIDENT_BORROW_SLICE_MUT ->
+        operation == CORE_RESIDENT_INITIALIZE || operation == CORE_RESIDENT_INITIALIZE_PINNED || operation == CORE_RESIDENT_MOVE_OUT || operation == CORE_RESIDENT_BORROW_MUT || operation == CORE_RESIDENT_BORROW_PINNED_MUT || operation == CORE_RESIDENT_PINNED_AS_REF || operation == CORE_RESIDENT_STACK_BACKING_OPEN || operation == CORE_RESIDENT_STACK_BACKING_CLOSE || operation == CORE_RESIDENT_BORROW_SLICE_MUT ->
             CORE_OK,
         _ -> CORE_ERR_UNKNOWN_OP
     }
@@ -536,38 +536,38 @@ machine obligation_is_valid_erased_linear(
 }
 
 machine is_core_each_single_obligation_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == CORE_EACH_EMPTY_QUANTITY || op == CORE_EACH_RETIRE_EMPTY_QUANTITY || op == CORE_EACH_FROM_ONE_QUANTITY || op == CORE_EACH_INTO_ONE_QUANTITY
-        || op == CORE_EACH_SPLIT_QUANTITY || op == CORE_EACH_MERGE_QUANTITY || op == CORE_EACH_EMPTY || op == CORE_EACH_RETIRE_EMPTY || op == CORE_EACH_SPLIT
-        || op == CORE_EACH_MERGE || op == CORE_EACH_SPARSE_EMPTY || op == CORE_EACH_SPARSE_RETIRE_EMPTY || op == CORE_EACH_SPARSE_FROM_RANGE || op == CORE_EACH_SPARSE_INTO_RANGE
-        || op == CORE_EACH_SPARSE_MERGE
+    operation == CORE_EACH_EMPTY_QUANTITY || operation == CORE_EACH_RETIRE_EMPTY_QUANTITY || operation == CORE_EACH_FROM_ONE_QUANTITY || operation == CORE_EACH_INTO_ONE_QUANTITY
+        || operation == CORE_EACH_SPLIT_QUANTITY || operation == CORE_EACH_MERGE_QUANTITY || operation == CORE_EACH_EMPTY || operation == CORE_EACH_RETIRE_EMPTY
+        || operation == CORE_EACH_SPLIT || operation == CORE_EACH_MERGE || operation == CORE_EACH_SPARSE_EMPTY || operation == CORE_EACH_SPARSE_RETIRE_EMPTY
+        || operation == CORE_EACH_SPARSE_FROM_RANGE || operation == CORE_EACH_SPARSE_INTO_RANGE || operation == CORE_EACH_SPARSE_MERGE
 }
 
 machine is_core_each_shift_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == CORE_EACH_SHIFT_LEFT || op == CORE_EACH_SHIFT_RIGHT
+    operation == CORE_EACH_SHIFT_LEFT || operation == CORE_EACH_SHIFT_RIGHT
 }
 
 machine is_core_each_element_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == CORE_EACH_FROM_ONE || op == CORE_EACH_INTO_ONE || op == CORE_EACH_BORROW_ONE || op == CORE_EACH_BORROW_ONE_MUT || op == CORE_EACH_SPARSE_FROM_ONE
-        || op == CORE_EACH_SPARSE_SPLIT_ONE || op == CORE_EACH_SPARSE_BORROW_ONE || op == CORE_EACH_SPARSE_BORROW_ONE_MUT
+    operation == CORE_EACH_FROM_ONE || operation == CORE_EACH_INTO_ONE || operation == CORE_EACH_BORROW_ONE || operation == CORE_EACH_BORROW_ONE_MUT
+        || operation == CORE_EACH_SPARSE_FROM_ONE || operation == CORE_EACH_SPARSE_SPLIT_ONE || operation == CORE_EACH_SPARSE_BORROW_ONE || operation == CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 // Exhaustive fail-closed validation and constraint planner over all 25 CoreEach ops (0..=24).
 // Mirrors Rust `validate_and_constrain_core_each` (boundary_specializations.rs:2118).
 public machine validate_and_constrain_core_each(
-    op: u8,
+    operation: u8,
     primary_obligation: EachObligationSpec,
     secondary_obligation: EachObligationSpec,
     base_scalar_kind: u8,
     stride_scalar_kind: u8
 ) -> CoreEachCheckResult {
     transition {
-        is_core_each_single_obligation_op(op) ->
+        is_core_each_single_obligation_op(operation) ->
             match obligation_is_valid_erased_linear(primary_obligation) {
                 true -> CoreEachCheckResult {
                         error_code: CORE_OK,
@@ -583,7 +583,7 @@ public machine validate_and_constrain_core_each(
                         path_kind: EACH_PATH_NONE
                     }
             },
-        is_core_each_shift_op(op) ->
+        is_core_each_shift_op(operation) ->
             match {
                 !obligation_is_valid_erased_linear(primary_obligation) || !obligation_is_valid_erased_linear(secondary_obligation) ->
                     CoreEachCheckResult {
@@ -606,7 +606,7 @@ public machine validate_and_constrain_core_each(
                         path_kind: EACH_PATH_NONE
                     }
             },
-        is_core_each_element_op(op) -> validate_element_op(op, primary_obligation, secondary_obligation, base_scalar_kind, stride_scalar_kind),
+        is_core_each_element_op(operation) -> validate_element_op(operation, primary_obligation, secondary_obligation, base_scalar_kind, stride_scalar_kind),
         _ -> CoreEachCheckResult {
                 error_code: CORE_ERR_UNKNOWN_OP,
                 constraint_count: 0u64,
@@ -616,7 +616,7 @@ public machine validate_and_constrain_core_each(
     }
 
     machine validate_element_op(
-        op: u8,
+        operation: u8,
         base_ob: EachObligationSpec,
         elem_ob: EachObligationSpec,
         base_scalar_kind: u8,
@@ -624,10 +624,10 @@ public machine validate_and_constrain_core_each(
     ) -> CoreEachCheckResult {
         let vi0_valid: bool8 = (elem_ob.vi0_scalar_kind == SCALAR_FIXED_INT || elem_ob.vi0_scalar_kind == SCALAR_ADDRESS) && elem_ob.vi0_scalar_kind == base_scalar_kind;
         let vi1_valid: bool8 = elem_ob.value_index_count < 2u64 || (elem_ob.vi1_scalar_kind == SCALAR_FIXED_INT && elem_ob.vi1_scalar_kind == stride_scalar_kind);
-        let push_to_requires: bool8 = op == CORE_EACH_FROM_ONE || op == CORE_EACH_SPARSE_FROM_ONE;
+        let push_to_requires: bool8 = operation == CORE_EACH_FROM_ONE || operation == CORE_EACH_SPARSE_FROM_ONE;
         let path_kind: u8 = match {
-            op == CORE_EACH_FROM_ONE || op == CORE_EACH_SPARSE_FROM_ONE || op == CORE_EACH_INTO_ONE -> EACH_PATH_DIRECT,
-            op == CORE_EACH_SPARSE_SPLIT_ONE -> EACH_PATH_SPLIT_ELEMENT,
+            operation == CORE_EACH_FROM_ONE || operation == CORE_EACH_SPARSE_FROM_ONE || operation == CORE_EACH_INTO_ONE -> EACH_PATH_DIRECT,
+            operation == CORE_EACH_SPARSE_SPLIT_ONE -> EACH_PATH_SPLIT_ELEMENT,
             _ -> EACH_PATH_REFERENT
         };
         transition {

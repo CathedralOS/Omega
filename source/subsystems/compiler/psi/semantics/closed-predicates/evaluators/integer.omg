@@ -83,12 +83,12 @@ machine div_ceil_64(
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -443,14 +443,14 @@ machine apply_math_binary(
                 }
             },
             _ -> {
-                let res: |bn|::BigInt = match kind {
+                let outcome: |bn|::BigInt = match kind {
                     3u8 -> |bn|::bi_add(left, right),
                     4u8 -> |bn|::bi_sub(left, right),
                     5u8 -> |bn|::bi_mul(left, right),
                     _ -> |bn|::bi_overflow()
                 };
-                match res.overflow == 0u8 {
-                    true -> EvalValueResult { status: EVAL_OK, value: res },
+                match outcome.overflow == 0u8 {
+                    true -> EvalValueResult { status: EVAL_OK, value: outcome },
                     _ -> EvalValueResult { status: EVAL_RESOURCE_LIMIT, value: |bn|::bi_zero() }
                 }
             }
@@ -595,13 +595,13 @@ machine run_eval_machine(
             true -> {
                 let left: |bn|::BigInt = vals[vp - 2u64];
                 let right: |bn|::BigInt = vals[vp - 1u64];
-                let res: EvalValueResult = apply_math_binary(eval, maths[node_index].kind, left, right);
-                transition res.status == EVAL_OK {
+                let outcome: EvalValueResult = apply_math_binary(eval, maths[node_index].kind, left, right);
+                transition outcome.status == EVAL_OK {
                     true -> {
-                        vals[vp - 2u64] = res.value;
+                        vals[vp - 2u64] = outcome.value;
                         EvalStepState { status: EVAL_OK, fp: fp, vp: vp - 1u64 }
                     },
-                    _ -> EvalStepState { status: res.status, fp: fp, vp: vp }
+                    _ -> EvalStepState { status: outcome.status, fp: fp, vp: vp }
                 }
             },
             _ -> EvalStepState { status: EVAL_UNKNOWN, fp: fp, vp: vp }

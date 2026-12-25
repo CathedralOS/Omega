@@ -170,34 +170,34 @@ machine selection_includes_slice(
 }
 
 machine copy_bools(
-    dst: @mutable [bool8],
-    src: @[bool8],
-    idx: u64,
-    len: u64
+    destination: @mutable [bool8],
+    source: @[bool8],
+    index: u64,
+    byte_length: u64
 )
-    requires idx <= len && len <= dst.length && len <= src.length
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= byte_length && byte_length <= destination.length && byte_length <= source.length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            dst[idx] = src[idx];
-            copy_bools(dst, src, idx + 1, len)
+            destination[index] = source[index];
+            copy_bools(destination, source, index + 1, byte_length)
         },
         false -> {}
     }
 }
 
 machine fill_bools(
-    dst: @mutable [bool8],
-    val: bool8,
-    idx: u64,
+    destination: @mutable [bool8],
+    value: bool8,
+    index: u64,
     end: u64
 )
-    requires idx <= end && end <= dst.length
-    terminates by end - idx {
-    transition idx < end {
+    requires index <= end && end <= destination.length
+    terminates by end - index {
+    transition index < end {
         true -> {
-            dst[idx] = val;
-            fill_bools(dst, val, idx + 1, end)
+            destination[index] = value;
+            fill_bools(destination, value, index + 1, end)
         },
         false -> {}
     }
@@ -842,14 +842,14 @@ machine retain_imports_slices(
         edge_count: u64,
         units: @PreludeSources,
         rows: @mutable [|bindings|::ResolvedImportRow],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= edge_count && edge_count <= chosen_edges.length && edge_count <= rows.length
-        terminates by edge_count - i {
-        transition i < edge_count {
+        requires index <= edge_count && edge_count <= chosen_edges.length && edge_count <= rows.length
+        terminates by edge_count - index {
+        transition index < edge_count {
             false -> true,
             true -> {
-                let edge: |imports|::Occurrence = chosen_edges[i];
+                let edge: |imports|::Occurrence = chosen_edges[index];
                 let source: u64 = match edge.importer {
                     |imports|::Importer::Installed { slot } ->
                         match slot < CATALOG_COUNT {
@@ -874,16 +874,16 @@ machine retain_imports_slices(
                         // Store original index `i` in `package_alias_id` (always unused when
                         // `has_package_alias == false`) so in-place O(E log E) heapsort
                         // preserves exact parsed order within each importer without extra scratch.
-                        rows[i] = |bindings|::ResolvedImportRow {
+                        rows[index] = |bindings|::ResolvedImportRow {
                             importer_source_id: source,
                             importer_scope: |provenance|::DEP_SCOPE_BUILD,
                             ordinal: edge.ordinal,
                             target_file_id: target,
                             alias_id: edge.ordinal,
                             has_package_alias: false,
-                            package_alias_id: i
+                            package_alias_id: index
                         };
-                        collect_imports(entry, file_count, locals, chosen_edges, edge_count, units, rows, i + 1)
+                        collect_imports(entry, file_count, locals, chosen_edges, edge_count, units, rows, index + 1)
                     }
                 }
             }
@@ -891,10 +891,10 @@ machine retain_imports_slices(
     }
 
     machine resolved_row_gt(
-        a: |bindings|::ResolvedImportRow,
-        b: |bindings|::ResolvedImportRow
+        left: |bindings|::ResolvedImportRow,
+        right: |bindings|::ResolvedImportRow
     ) -> bool8 {
-        a.importer_source_id > b.importer_source_id || (a.importer_source_id == b.importer_source_id && a.package_alias_id > b.package_alias_id)
+        left.importer_source_id > right.importer_source_id || (left.importer_source_id == right.importer_source_id && left.package_alias_id > right.package_alias_id)
     }
 
     machine sift_down_resolved(
@@ -972,27 +972,27 @@ machine retain_imports_slices(
     machine heapsort_resolved_imports(
         rows: @mutable [|bindings|::ResolvedImportRow]
     ) {
-        let n: u64 = rows.length;
-        transition n > 1u64 {
+        let count: u64 = rows.length;
+        transition count > 1u64 {
             false -> {},
             true -> {
-                build_resolved_heap(rows, n, n / 2u64);
-                drain_resolved_heap(rows, n)
+                build_resolved_heap(rows, count, count / 2u64);
+                drain_resolved_heap(rows, count)
             }
         }
     }
 
     machine clear_resolved_sort_keys(
         rows: @mutable [|bindings|::ResolvedImportRow],
-        idx: u64
+        index: u64
     )
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> {},
             true -> {
-                rows[idx].package_alias_id = 0u64;
-                clear_resolved_sort_keys(rows, idx + 1u64)
+                rows[index].package_alias_id = 0u64;
+                clear_resolved_sort_keys(rows, index + 1u64)
             }
         }
     }
@@ -1000,15 +1000,15 @@ machine retain_imports_slices(
     machine publish(
         rows: @[|bindings|::RetainedImportBinding],
         imports_out: @mutable [|sources|::SourceImportBinding],
-        i: u64
+        index: u64
     )
-        requires i <= rows.length && rows.length <= imports_out.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length && rows.length <= imports_out.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> {},
             true -> {
-                imports_out[i] = |sources|::binding(rows[i].importer_source_id, rows[i].alias_id, rows[i].declaration_source_id);
-                publish(rows, imports_out, i + 1)
+                imports_out[index] = |sources|::binding(rows[index].importer_source_id, rows[index].alias_id, rows[index].declaration_source_id);
+                publish(rows, imports_out, index + 1)
             }
         }
     }

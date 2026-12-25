@@ -351,17 +351,17 @@ public machine private_linux_syscall_authority_query(
 }
 
 machine tuple2_lt(
-    a0: u64,
-    a1: u64,
+    first_arg: u64,
+    second_arg: u64,
     b0: u64,
     b1: u64
 ) -> bool8 {
-    match a0 < b0 {
+    match first_arg < b0 {
         true -> true,
         false ->
-            match a0 > b0 {
+            match first_arg > b0 {
                 true -> false,
-                false -> a1 < b1
+                false -> second_arg < b1
             }
     }
 }
@@ -382,11 +382,11 @@ machine binary_search_import(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true -> {
-                    let cur: ScopedImportEntry = table[mid];
-                    match cur.locator_digest == locator_digest && cur.target == target {
+                    let current: ScopedImportEntry = table[mid];
+                    match current.locator_digest == locator_digest && current.target == target {
                         true -> mid,
                         false ->
-                            match tuple2_lt(cur.locator_digest, cur.target, locator_digest, target) {
+                            match tuple2_lt(current.locator_digest, current.target, locator_digest, target) {
                                 true -> binary_search_import(table, mid + 1, hi, locator_digest, target),
                                 false -> binary_search_import(table, lo, mid, locator_digest, target)
                             }
@@ -401,20 +401,20 @@ machine binary_search_import(
 
 machine import_table_valid_and_sorted(
     table: @[ScopedImportEntry],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= table.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= table.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let e: ScopedImportEntry = table[i];
-            match !is_valid_target(e.target) || e.requires_private_fs > 1 || !is_valid_class_mask(e.disposition_mask) {
+            let entry: ScopedImportEntry = table[index];
+            match !is_valid_target(entry.target) || entry.requires_private_fs > 1 || !is_valid_class_mask(entry.disposition_mask) {
                 true -> false,
                 false ->
-                    match i > 0 && !tuple2_lt(table[i - 1].locator_digest, table[i - 1].target, e.locator_digest, e.target) {
+                    match index > 0 && !tuple2_lt(table[index - 1].locator_digest, table[index - 1].target, entry.locator_digest, entry.target) {
                         true -> false,
-                        false -> import_table_valid_and_sorted(table, i + 1, n)
+                        false -> import_table_valid_and_sorted(table, index + 1, count)
                     }
             }
         },
@@ -430,13 +430,13 @@ machine lookup_scoped_foreign_verified(
     private_filesystem: u64
 ) -> ScopedAuthority
     requires table_count <= table.length && private_filesystem <= 1 {
-    let idx: u64 = binary_search_import(table, 0, table_count, locator_digest, target);
-    match idx < table_count {
+    let index: u64 = binary_search_import(table, 0, table_count, locator_digest, target);
+    match index < table_count {
         true -> {
-            let e: ScopedImportEntry = table[idx];
-            match e.requires_private_fs == 1 && private_filesystem == 0 {
+            let entry: ScopedImportEntry = table[index];
+            match entry.requires_private_fs == 1 && private_filesystem == 0 {
                 true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
-                false -> ScopedAuthority { found: 1, classes_mask: e.disposition_mask }
+                false -> ScopedAuthority { found: 1, classes_mask: entry.disposition_mask }
             }
         },
         false -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
@@ -534,16 +534,16 @@ machine check_leaves_loop(
     leaf_count: u64,
     import_table: @[ScopedImportEntry],
     import_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires leaf_count <= leaves.length && import_count <= import_table.length && grant.private_filesystem <= 1 && idx <= leaf_count
-    terminates by leaf_count - idx {
-    transition idx < leaf_count {
+    requires leaf_count <= leaves.length && import_count <= import_table.length && grant.private_filesystem <= 1 && index <= leaf_count
+    terminates by leaf_count - index {
+    transition index < leaf_count {
         true -> {
-            let rc: u64 = check_closure_leaf_verified(grant, leaves[idx], import_table, import_count);
+            let rc: u64 = check_closure_leaf_verified(grant, leaves[index], import_table, import_count);
             match rc != IE_OK {
                 true -> rc,
-                false -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, idx + 1)
+                false -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, index + 1)
             }
         },
         false -> IE_OK
@@ -577,21 +577,21 @@ public machine check_isolated_execution_grant(
 }
 
 machine copy_scoped_imports(
-    src: @[ScopedImportEntry],
-    dst: @mutable [ScopedImportEntry],
-    i: u64,
-    n: u64
+    source: @[ScopedImportEntry],
+    destination: @mutable [ScopedImportEntry],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let entry: ScopedImportEntry = src[i];
+            let entry: ScopedImportEntry = source[index];
             match !is_valid_target(entry.target) || entry.requires_private_fs > 1 || !is_valid_class_mask(entry.disposition_mask) {
                 true -> false,
                 false -> {
-                    dst[i] = entry;
-                    copy_scoped_imports(src, dst, i + 1, n)
+                    destination[index] = entry;
+                    copy_scoped_imports(source, destination, index + 1, count)
                 }
             }
         },
@@ -600,18 +600,18 @@ machine copy_scoped_imports(
 }
 
 machine import_entry_gt(
-    a: ScopedImportEntry,
-    b: ScopedImportEntry
+    left: ScopedImportEntry,
+    right: ScopedImportEntry
 ) -> bool8 {
-    tuple2_lt(b.locator_digest, b.target, a.locator_digest, a.target)
+    tuple2_lt(right.locator_digest, right.target, left.locator_digest, left.target)
 }
 
 machine sift_down_imports(
-    arr: @mutable [ScopedImportEntry],
+    array: @mutable [ScopedImportEntry],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -621,19 +621,19 @@ machine sift_down_imports(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match import_entry_gt(arr[right_child], arr[left_child]) {
+                    match import_entry_gt(array[right_child], array[left_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && import_entry_gt(arr[largest_child], arr[root_index]) {
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && import_entry_gt(array[largest_child], array[root_index]) {
                 true -> {
-                    let tmp: ScopedImportEntry = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = tmp;
-                    sift_down_imports(arr, heap_len, largest_child)
+                    let temporary: ScopedImportEntry = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = temporary;
+                    sift_down_imports(array, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -643,71 +643,71 @@ machine sift_down_imports(
 }
 
 machine build_imports_heap(
-    arr: @mutable [ScopedImportEntry],
-    n: u64,
+    array: @mutable [ScopedImportEntry],
+    count: u64,
     remaining: u64
 )
-    requires n <= arr.length && remaining <= n
+    requires count <= array.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_imports(arr, n, node_index);
-            build_imports_heap(arr, n, node_index)
+            sift_down_imports(array, count, node_index);
+            build_imports_heap(array, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_imports_heap(
-    arr: @mutable [ScopedImportEntry],
+    array: @mutable [ScopedImportEntry],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: ScopedImportEntry = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_imports(arr, last_index, 0u64);
-            extract_imports_heap(arr, last_index)
+            let top_row: ScopedImportEntry = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_row;
+            sift_down_imports(array, last_index, 0u64);
+            extract_imports_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_imports_heapsort(
-    arr: @mutable [ScopedImportEntry],
-    n: u64
+    array: @mutable [ScopedImportEntry],
+    count: u64
 )
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> {},
         false -> {
-            build_imports_heap(arr, n, n / 2u64);
-            extract_imports_heap(arr, n)
+            build_imports_heap(array, count, count / 2u64);
+            extract_imports_heap(array, count)
         }
     }
 }
 
 public machine prepare_scoped_import_table_into(
-    src: @[ScopedImportEntry],
+    source: @[ScopedImportEntry],
     count: u64,
-    dst: @mutable [ScopedImportEntry]
+    destination: @mutable [ScopedImportEntry]
 ) -> u64 {
-    match count > src.length || count > dst.length {
+    match count > source.length || count > destination.length {
         true -> ERR_CAPACITY,
         false ->
-            match !copy_scoped_imports(src, dst, 0, count) {
+            match !copy_scoped_imports(source, destination, 0, count) {
                 true -> ERR_INVALID_INPUT,
                 false ->
-                    match import_table_valid_and_sorted(@dst[..], 0, count) {
+                    match import_table_valid_and_sorted(@destination[..], 0, count) {
                         true -> IE_OK,
                         false -> {
-                            sort_imports_heapsort(dst, count);
-                            match import_table_valid_and_sorted(@dst[..], 0, count) {
+                            sort_imports_heapsort(destination, count);
+                            match import_table_valid_and_sorted(@destination[..], 0, count) {
                                 true -> IE_OK,
                                 false -> ERR_INVALID_INPUT
                             }

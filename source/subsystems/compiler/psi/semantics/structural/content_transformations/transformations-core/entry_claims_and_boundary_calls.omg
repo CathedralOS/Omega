@@ -26,25 +26,25 @@ public data EntryClaimKey [copy] {
 }
 
 machine place_lt(
-    a: EntryClaimKey,
-    b: EntryClaimKey
+    left: EntryClaimKey,
+    right: EntryClaimKey
 ) -> bool8 {
-    a.input_place < b.input_place || (a.input_place == b.input_place && a.path_hash < b.path_hash)
+    left.input_place < right.input_place || (left.input_place == right.input_place && left.path_hash < right.path_hash)
 }
 
 machine claims_strictly_sorted_by_place_loop(
     rows: @[EntryClaimKey],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (len <= 1u64 || idx >= len - 1u64) {
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (byte_length <= 1u64 || index >= byte_length - 1u64) {
         true -> true,
         false -> {
-            transition (place_lt(rows[idx], rows[idx + 1u64])) {
-                true -> claims_strictly_sorted_by_place_loop(rows, len, idx + 1u64),
+            transition (place_lt(rows[index], rows[index + 1u64])) {
+                true -> claims_strictly_sorted_by_place_loop(rows, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -53,10 +53,10 @@ machine claims_strictly_sorted_by_place_loop(
 
 public machine claims_strictly_sorted_by_place(
     rows: @[EntryClaimKey],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= rows.length {
-    claims_strictly_sorted_by_place_loop(rows, len, 0u64)
+    requires byte_length <= rows.length {
+    claims_strictly_sorted_by_place_loop(rows, byte_length, 0u64)
 }
 
 machine bsearch_claim_id_loop(
@@ -77,11 +77,11 @@ machine bsearch_claim_id_loop(
                 false -> 999u64,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = rows[mid].claim_id;
-                    transition (cur == target_claim) {
+                    let current: u64 = rows[mid].claim_id;
+                    transition (current == target_claim) {
                         true -> mid,
                         false -> {
-                            transition (cur < target_claim) {
+                            transition (current < target_claim) {
                                 true -> bsearch_claim_id_loop(rows, mid + 1u64, span_m1 - half, target_claim),
                                 false -> bsearch_claim_id_loop(rows, lo, half, target_claim)
                             }
@@ -96,11 +96,11 @@ machine bsearch_claim_id_loop(
 // Binary search over claims sorted by claim_id (mirrors publish_declared_entry_contents).
 public machine find_entry_claim_by_id(
     rows: @[EntryClaimKey],
-    len: u64,
+    byte_length: u64,
     target_claim: u64
 ) -> u64
-    requires len <= rows.length {
-    bsearch_claim_id_loop(rows, 0u64, len, target_claim)
+    requires byte_length <= rows.length {
+    bsearch_claim_id_loop(rows, 0u64, byte_length, target_claim)
 }
 
 // --- boundary_calls.rs ---
@@ -124,18 +124,18 @@ public data BoundaryCompositionCheck [copy] {
 //   0 = Ok, 1 = NotCallableNormal, 2 = MissingOwnedResultOrTransfer,
 //   3 = UnstableOrCasePath, 4 = MissingInputOrOutput
 public machine validate_boundary_composition(
-    c: BoundaryCompositionCheck
+    count: BoundaryCompositionCheck
 ) -> u64 {
-    transition (c.role != 0u64 || c.completion != 0u64) {
+    transition (count.role != 0u64 || count.completion != 0u64) {
         true -> 1u64,
         false -> {
-            transition (!c.has_structural_result || !c.formal_is_owned || !c.actual_is_owned || !c.carrier_matches) {
+            transition (!count.has_structural_result || !count.formal_is_owned || !count.actual_is_owned || !count.carrier_matches) {
                 true -> 2u64,
                 false -> {
-                    transition (c.actual_place_kind != 0u64 || c.has_case_segment) {
+                    transition (count.actual_place_kind != 0u64 || count.has_case_segment) {
                         true -> 3u64,
                         false -> {
-                            transition (c.input_count == 0u64 || !c.has_output) {
+                            transition (count.input_count == 0u64 || !count.has_output) {
                                 true -> 4u64,
                                 false -> 0u64
                             }
@@ -149,18 +149,18 @@ public machine validate_boundary_composition(
 
 machine has_dup_u64_loop(
     sorted: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= sorted.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (len <= 1u64 || idx >= len - 1u64) {
+    requires byte_length <= sorted.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (byte_length <= 1u64 || index >= byte_length - 1u64) {
         true -> false,
         false -> {
-            transition (sorted[idx] == sorted[idx + 1u64]) {
+            transition (sorted[index] == sorted[index + 1u64]) {
                 true -> true,
-                false -> has_dup_u64_loop(sorted, len, idx + 1u64)
+                false -> has_dup_u64_loop(sorted, byte_length, index + 1u64)
             }
         }
     }
@@ -168,8 +168,8 @@ machine has_dup_u64_loop(
 
 public machine has_duplicate_composition_row(
     sorted_fingerprints: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= sorted_fingerprints.length {
-    has_dup_u64_loop(sorted_fingerprints, len, 0u64)
+    requires byte_length <= sorted_fingerprints.length {
+    has_dup_u64_loop(sorted_fingerprints, byte_length, 0u64)
 }

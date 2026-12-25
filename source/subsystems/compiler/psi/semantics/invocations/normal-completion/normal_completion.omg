@@ -65,10 +65,10 @@ public data DiscardCustodyInput [copy] {
 
 /// 1:1 port of `normal_completion::structural_return_carrier_matches`.
 public machine structural_return_carrier_matches(
-    d: StructuralReturnDesc
+    depth: StructuralReturnDesc
 ) -> bool8 {
-    d.source_type == d.result_type && (d.source_mult == d.result_mult || (d.source_mult == MULT_AFFINE && d.result_mult == MULT_UNRESTRICTED && d.source_copyable
-        && !d.source_owns_linear_claim && d.source_is_shared_ref))
+    depth.source_type == depth.result_type && (depth.source_mult == depth.result_mult || (depth.source_mult == MULT_AFFINE && depth.result_mult == MULT_UNRESTRICTED
+        && depth.source_copyable && !depth.source_owns_linear_claim && depth.source_is_shared_ref))
 }
 
 /// 1:1 port of `ReturnSources::is_uninhabited_return`.

@@ -438,28 +438,28 @@ public machine resolve_mathematical_definition(
         definition: |math|::Definition,
         owner: u32,
         resolved: @mutable ResolvedSyntaxSideTable,
-        i: u32
+        entry_index: u32
     )
-        requires i <= definition.parameters.count
-        terminates by definition.parameters.count - i {
+        requires entry_index <= definition.parameters.count
+        terminates by definition.parameters.count - entry_index {
         let span: |rel|::SyntaxSpan = definition.name.source_span.span;
-        let index: u64 = (definition.parameters.start.arena_index as u64) + (i as u64);
+        let index: u64 = (definition.parameters.start.arena_index as u64) + (entry_index as u64);
         let slot: u64 = match index == 0 {
             true -> tables.mathematics.parameters.length,
             false -> index - 1
         };
         transition {
             !|primitives|::is_ok(resolved) -> {},
-            i < definition.parameters.count && (slot >= tables.mathematics.parameters.length || slot >= tables.mathematics.used.parameters as u64) ->
+            entry_index < definition.parameters.count && (slot >= tables.mathematics.parameters.length || slot >= tables.mathematics.used.parameters as u64) ->
                 |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
             _ -> {
-                let h: |rel|::PageHandle = match i < definition.parameters.count && slot < tables.mathematics.parameters.length {
+                let handle: |rel|::PageHandle = match entry_index < definition.parameters.count && slot < tables.mathematics.parameters.length {
                     true -> tables.mathematics.parameters[slot].annotation,
                     false -> definition.result
                 };
-                let at: u64 = h.arena_index as u64;
+                let at: u64 = handle.arena_index as u64;
                 transition {
-                    at == 0 || at > tables.mathematics.types.length || h.arena_index > tables.mathematics.used.types ->
+                    at == 0 || at > tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types ->
                         |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                     _ -> {
                         let node: |math|::TypeNode = tables.mathematics.types[at - 1];
@@ -471,7 +471,8 @@ public machine resolve_mathematical_definition(
                         };
                         transition {
                             !|primitives|::is_ok(resolved) -> {},
-                            i < definition.parameters.count -> annotations(source, tables, signatures, params, definition, owner, resolved, i + 1),
+                            entry_index < definition.parameters.count ->
+                                annotations(source, tables, signatures, params, definition, owner, resolved, entry_index + 1),
                             _ -> {
                                 match definition.body {
                                     |math|::Body::Assumption -> {},
@@ -533,16 +534,16 @@ machine resolve_namespace_call(
                                     resolved.expr_syms[callee - 1] = choice.symbol;
                                 },
                                 member == SYMBOL_NONE && module == resolved.selection_module && span.start < span.end && span.end <= source.length -> {
-                                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
+                                    let op_entry: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
                                     match {
-                                        !op.found || |build_ops|::build_op_uses_tests_facet(op.op) || !|build_ops|::build_op_has_designated_operands(op.op) ->
+                                        !op_entry.found || |build_ops|::build_op_uses_tests_facet(op_entry.op) || !|build_ops|::build_op_has_designated_operands(op_entry.op) ->
                                             |primitives|::record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0),
                                         _ -> {
                                             // Designated calls have implicit helper edges even
                                             // though their targets are absent from the syntax.
                                             let receiver_helper: u32 = resolved.selection_receiver;
                                             |primitives|::request_body(resolved, receiver_helper, false, |primitives|::BodyDemand::Reference);
-                                            let recording: |build_ops|::ProductRecordingOperation = |build_ops|::build_op_product_recording_operation(op.op);
+                                            let recording: |build_ops|::ProductRecordingOperation = |build_ops|::build_op_product_recording_operation(op_entry.op);
                                             match recording.found && (call.arguments.count as u64) == recording.ordinary_operand_count && |build_ops|::selection_protocol_uses_target(recording.protocol_op) {
                                                 true -> {
                                                     let target: u32 = resolved.selection_target;
@@ -550,7 +551,7 @@ machine resolve_namespace_call(
                                                 },
                                                 false -> {}
                                             };
-                                            resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
+                                            resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op_entry.op };
                                         }
                                     };
                                 },
@@ -804,9 +805,9 @@ machine resolve_name_expression(
                 let data_variant: u32 = match {
                     owner == SYMBOL_NONE || (owner as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
                     resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_DATA -> {
-                        let v: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT);
-                        match v != SYMBOL_NONE {
-                            true -> v,
+                        let value: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT);
+                        match value != SYMBOL_NONE {
+                            true -> value,
                             false -> find_attached_domain(resolved, resolved.symbol_name[(owner - 1) as u64], leaf, resolved.domain_count)
                         }
                     },

@@ -194,11 +194,11 @@ data SuccScanState [copy] {
 }
 
 public machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= U64_MAX - b {
-        true -> a + b,
+    match left <= U64_MAX - right {
+        true -> left + right,
         false -> U64_MAX
     }
 }
@@ -210,17 +210,17 @@ public machine is_pure_constant_class(
 }
 
 machine zero_slice_step(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit && idx < buf.length {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit && index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            zero_slice_step(buf, limit, idx + 1u64)
+            buffer[index] = 0u64;
+            zero_slice_step(buffer, limit, index + 1u64)
         }
     }
 }
@@ -230,27 +230,27 @@ machine count_accesses_step(
     max_inst: u64,
     inst_offsets: @mutable [u64],
     op_write_indices: @mutable [u64],
-    idx: u64,
+    index: u64,
     op_write_count: u64
 ) -> u64
-    requires idx <= accesses.length
-    terminates by accesses.length - idx {
-    match idx < accesses.length {
+    requires index <= accesses.length
+    terminates by accesses.length - index {
+    match index < accesses.length {
         false -> op_write_count,
         true -> {
-            let acc: MemoryAccessInfo = accesses[idx];
-            match acc.inst_id < max_inst && acc.inst_id + 1u64 < inst_offsets.length {
+            let accumulator: MemoryAccessInfo = accesses[index];
+            match accumulator.inst_id < max_inst && accumulator.inst_id + 1u64 < inst_offsets.length {
                 true -> {
-                    let slot: u64 = acc.inst_id + 1u64;
+                    let slot: u64 = accumulator.inst_id + 1u64;
                     inst_offsets[slot] = sat_add_u64(inst_offsets[slot], 1u64);
                 },
                 false -> {}
             };
-            let next_wc: u64 = match acc.role == MEM_ROLE_WRITE_PLACE && acc.origin_kind == MEM_ORIGIN_OPERATION {
+            let next_wc: u64 = match accumulator.role == MEM_ROLE_WRITE_PLACE && accumulator.origin_kind == MEM_ORIGIN_OPERATION {
                 true -> {
                     match op_write_count < op_write_indices.length {
                         true -> {
-                            op_write_indices[op_write_count] = idx;
+                            op_write_indices[op_write_count] = index;
                             sat_add_u64(op_write_count, 1u64)
                         },
                         false -> op_write_count
@@ -258,7 +258,7 @@ machine count_accesses_step(
                 },
                 false -> op_write_count
             };
-            count_accesses_step(accesses, max_inst, inst_offsets, op_write_indices, idx + 1u64, next_wc)
+            count_accesses_step(accesses, max_inst, inst_offsets, op_write_indices, index + 1u64, next_wc)
         }
     }
 }
@@ -267,17 +267,17 @@ machine prefix_sum_step(
     max_inst: u64,
     inst_offsets: @mutable [u64],
     cursors: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= max_inst
-    terminates by max_inst - idx {
-    match idx < max_inst && idx + 1u64 < inst_offsets.length && idx < cursors.length {
+    requires index <= max_inst
+    terminates by max_inst - index {
+    match index < max_inst && index + 1u64 < inst_offsets.length && index < cursors.length {
         false -> {},
         true -> {
-            let cur: u64 = inst_offsets[idx];
-            inst_offsets[idx + 1u64] = sat_add_u64(cur, inst_offsets[idx + 1u64]);
-            cursors[idx] = cur;
-            prefix_sum_step(max_inst, inst_offsets, cursors, idx + 1u64)
+            let current: u64 = inst_offsets[index];
+            inst_offsets[index + 1u64] = sat_add_u64(current, inst_offsets[index + 1u64]);
+            cursors[index] = current;
+            prefix_sum_step(max_inst, inst_offsets, cursors, index + 1u64)
         }
     }
 }
@@ -287,28 +287,28 @@ machine scatter_accesses_step(
     max_inst: u64,
     cursors: @mutable [u64],
     inst_accesses: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= accesses.length
-    terminates by accesses.length - idx {
-    match idx < accesses.length {
+    requires index <= accesses.length
+    terminates by accesses.length - index {
+    match index < accesses.length {
         false -> {},
         true -> {
-            let acc: MemoryAccessInfo = accesses[idx];
-            match acc.inst_id < max_inst && acc.inst_id < cursors.length {
+            let accumulator: MemoryAccessInfo = accesses[index];
+            match accumulator.inst_id < max_inst && accumulator.inst_id < cursors.length {
                 true -> {
-                    let pos: u64 = cursors[acc.inst_id];
-                    match pos < inst_accesses.length {
+                    let position: u64 = cursors[accumulator.inst_id];
+                    match position < inst_accesses.length {
                         true -> {
-                            inst_accesses[pos] = idx;
-                            cursors[acc.inst_id] = sat_add_u64(pos, 1u64);
+                            inst_accesses[position] = index;
+                            cursors[accumulator.inst_id] = sat_add_u64(position, 1u64);
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            scatter_accesses_step(accesses, max_inst, cursors, inst_accesses, idx + 1u64)
+            scatter_accesses_step(accesses, max_inst, cursors, inst_accesses, index + 1u64)
         }
     }
 }
@@ -317,25 +317,25 @@ machine all_accesses_fit_step(
     accesses: @[MemoryAccessInfo],
     max_inst: u64,
     op_write_cap: u64,
-    idx: u64,
+    index: u64,
     write_count: u64
 ) -> bool8
-    requires idx <= accesses.length
-    terminates by accesses.length - idx {
-    match idx < accesses.length {
+    requires index <= accesses.length
+    terminates by accesses.length - index {
+    match index < accesses.length {
         false -> true,
         true -> {
-            let acc: MemoryAccessInfo = accesses[idx];
-            match acc.inst_id < max_inst {
+            let accumulator: MemoryAccessInfo = accesses[index];
+            match accumulator.inst_id < max_inst {
                 false -> false,
                 true -> {
-                    let is_op_write: bool8 = acc.role == MEM_ROLE_WRITE_PLACE && acc.origin_kind == MEM_ORIGIN_OPERATION;
+                    let is_op_write: bool8 = accumulator.role == MEM_ROLE_WRITE_PLACE && accumulator.origin_kind == MEM_ORIGIN_OPERATION;
                     match is_op_write {
-                        false -> all_accesses_fit_step(accesses, max_inst, op_write_cap, idx + 1u64, write_count),
+                        false -> all_accesses_fit_step(accesses, max_inst, op_write_cap, index + 1u64, write_count),
                         true ->
                             match write_count < op_write_cap {
                                 false -> false,
-                                true -> all_accesses_fit_step(accesses, max_inst, op_write_cap, idx + 1u64, write_count + 1u64)
+                                true -> all_accesses_fit_step(accesses, max_inst, op_write_cap, index + 1u64, write_count + 1u64)
                             }
                     }
                 }
@@ -392,16 +392,16 @@ public machine build_batch_admit_index(
 machine find_inst_index_step(
     insts: @[SelectedInstInfo],
     inst_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match index < insts.length {
         false -> insts.length,
         true ->
-            match insts[idx].id == inst_id {
-                true -> idx,
-                false -> find_inst_index_step(insts, inst_id, idx + 1u64)
+            match insts[index].id == inst_id {
+                true -> index,
+                false -> find_inst_index_step(insts, inst_id, index + 1u64)
             }
     }
 }
@@ -433,13 +433,13 @@ machine has_csr_access(
 machine has_tied_partner_step(
     operands: @[SelectedOperandInfo],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target_operand: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> false,
         true -> {
             match start > operands.length || offset >= operands.length - start {
@@ -448,7 +448,7 @@ machine has_tied_partner_step(
                     let other: SelectedOperandInfo = operands[start + offset];
                     match other.has_tied_to && other.tied_to == target_operand {
                         true -> true,
-                        false -> has_tied_partner_step(operands, start, len, target_operand, offset + 1u64)
+                        false -> has_tied_partner_step(operands, start, byte_length, target_operand, offset + 1u64)
                     }
                 }
             }
@@ -462,24 +462,27 @@ machine find_op_write_step(
     op_write_count: u64,
     op_id: u64,
     place: u64,
-    idx: u64,
-    acc: WriteSearchResult
+    index: u64,
+    accumulator: WriteSearchResult
 ) -> WriteSearchResult
-    requires idx <= op_write_count
-    terminates by op_write_count - idx {
-    match idx < op_write_count && idx < op_write_indices.length {
-        false -> acc,
+    requires index <= op_write_count
+    terminates by op_write_count - index {
+    match index < op_write_count && index < op_write_indices.length {
+        false -> accumulator,
         true -> {
-            let wi: u64 = op_write_indices[idx];
+            let wi: u64 = op_write_indices[index];
             match wi < accesses.length {
                 false -> WriteSearchResult { matches: U64_MAX, matched_idx: 0u64 },
                 true -> {
                     let wacc: MemoryAccessInfo = accesses[wi];
                     let next_acc: WriteSearchResult = match wacc.origin_id == op_id && wacc.place == place {
-                        true -> WriteSearchResult { matches: sat_add_u64(acc.matches, 1u64), matched_idx: wi },
-                        false -> acc
+                        true -> WriteSearchResult {
+                                matches: sat_add_u64(accumulator.matches, 1u64),
+                                matched_idx: wi
+                            },
+                        false -> accumulator
                     };
-                    find_op_write_step(accesses, op_write_indices, op_write_count, op_id, place, idx + 1u64, next_acc)
+                    find_op_write_step(accesses, op_write_indices, op_write_count, op_id, place, index + 1u64, next_acc)
                 }
             }
         }
@@ -489,16 +492,16 @@ machine find_op_write_step(
 machine all_insts_in_blocks_step(
     insts: @[SelectedInstInfo],
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match index < insts.length {
         false -> true,
         true ->
-            match insts[idx].block_index < block_count {
+            match insts[index].block_index < block_count {
                 false -> false,
-                true -> all_insts_in_blocks_step(insts, block_count, idx + 1u64)
+                true -> all_insts_in_blocks_step(insts, block_count, index + 1u64)
             }
     }
 }
@@ -506,16 +509,16 @@ machine all_insts_in_blocks_step(
 machine all_succs_in_blocks_step(
     succ_bindings: @[SuccessorBindingInfo],
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= succ_bindings.length
-    terminates by succ_bindings.length - idx {
-    match idx < succ_bindings.length {
+    requires index <= succ_bindings.length
+    terminates by succ_bindings.length - index {
+    match index < succ_bindings.length {
         false -> true,
         true ->
-            match succ_bindings[idx].block_index < block_count {
+            match succ_bindings[index].block_index < block_count {
                 false -> false,
-                true -> all_succs_in_blocks_step(succ_bindings, block_count, idx + 1u64)
+                true -> all_succs_in_blocks_step(succ_bindings, block_count, index + 1u64)
             }
     }
 }
@@ -546,13 +549,13 @@ machine check_frame_accesses_step(
                     match acc_idx < accesses.length {
                         false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                         true -> {
-                            let acc: MemoryAccessInfo = accesses[acc_idx];
-                            let lineage_ok: bool8 = vreg.origin_kind == ORIGIN_ABI_TRANSPORT && acc.role == MEM_ROLE_ADDRESS_LOCAL && vreg.place == acc.place
-                                && vreg.byte_offset == acc.byte_offset && vreg.byte_offset == def_inst.frame_byte_offset && acc.slot_id == def_inst.frame_slot_id;
+                            let accumulator: MemoryAccessInfo = accesses[acc_idx];
+                            let lineage_ok: bool8 = vreg.origin_kind == ORIGIN_ABI_TRANSPORT && accumulator.role == MEM_ROLE_ADDRESS_LOCAL && vreg.place == accumulator.place
+                                && vreg.byte_offset == accumulator.byte_offset && vreg.byte_offset == def_inst.frame_byte_offset && accumulator.slot_id == def_inst.frame_slot_id;
                             match lineage_ok {
                                 false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                                 true ->
-                                    match acc.origin_kind {
+                                    match accumulator.origin_kind {
                                         0u64 ->
                                             check_frame_accesses_step(
                                                 vreg,
@@ -570,7 +573,7 @@ machine check_frame_accesses_step(
                                             ),
                                         1u64 -> {
                                             let can_init: bool8 = local_batch && !state.has_initializer && def_inst.frame_byte_offset == 0u64
-                                                && def_inst.frame_slot_is_structural_op && def_inst.frame_slot_op == acc.origin_id && def_inst.frame_slot_place == acc.place;
+                                                && def_inst.frame_slot_is_structural_op && def_inst.frame_slot_op == accumulator.origin_id && def_inst.frame_slot_place == accumulator.place;
                                             match can_init {
                                                 false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                                                 true -> {
@@ -578,8 +581,8 @@ machine check_frame_accesses_step(
                                                         accesses,
                                                         op_write_indices,
                                                         op_write_count,
-                                                        acc.origin_id,
-                                                        acc.place,
+                                                        accumulator.origin_id,
+                                                        accumulator.place,
                                                         0u64,
                                                         WriteSearchResult { matches: 0u64, matched_idx: 0u64 }
                                                     );
@@ -587,7 +590,7 @@ machine check_frame_accesses_step(
                                                         false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                                                         true -> {
                                                             let wacc: MemoryAccessInfo = accesses[found.matched_idx];
-                                                            let write_ok: bool8 = wacc.byte_offset == 0u64 && wacc.byte_count == acc.byte_count;
+                                                            let write_ok: bool8 = wacc.byte_offset == 0u64 && wacc.byte_count == accumulator.byte_count;
                                                             let store_idx: u64 = find_inst_index_step(insts, wacc.inst_id, 0u64);
                                                             match write_ok && store_idx < insts.length {
                                                                 false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
@@ -671,12 +674,12 @@ machine scan_term_operands_step(
                         unpinned_uses: state.unpinned_uses
                     },
                 false -> {
-                    let op: SelectedOperandInfo = term_operands[t_start + offset];
-                    match op.vreg == vreg.id {
+                    let operation: SelectedOperandInfo = term_operands[t_start + offset];
+                    match operation.vreg == vreg.id {
                         false -> scan_term_operands_step(vreg, term_operands, t_start, t_len, local_batch, offset + 1u64, state),
                         true -> {
-                            let valid: bool8 = !local_batch && op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber && op.reg_class == vreg.reg_class
-                                && !has_tied_partner_step(term_operands, t_start, t_len, op.operand, 0u64);
+                            let valid: bool8 = !local_batch && operation.access == ACCESS_USE && !operation.has_tied_to && !operation.early_clobber
+                                && operation.reg_class == vreg.reg_class && !has_tied_partner_step(term_operands, t_start, t_len, operation.operand, 0u64);
                             match valid {
                                 false ->
                                     BlockScanState {
@@ -720,17 +723,17 @@ machine scan_succ_bindings_step(
     block_idx: u64,
     succ_bindings: @[SuccessorBindingInfo],
     local_batch: bool8,
-    idx: u64,
+    index: u64,
     state: SuccScanState
 ) -> SuccScanState
-    requires idx <= succ_bindings.length
-    terminates by succ_bindings.length - idx {
-    match state.ok && idx < succ_bindings.length {
+    requires index <= succ_bindings.length
+    terminates by succ_bindings.length - index {
+    match state.ok && index < succ_bindings.length {
         false -> state,
         true -> {
-            let bind: SuccessorBindingInfo = succ_bindings[idx];
+            let bind: SuccessorBindingInfo = succ_bindings[index];
             match bind.block_index == block_idx {
-                false -> scan_succ_bindings_step(vreg, block_idx, succ_bindings, local_batch, idx + 1u64, state),
+                false -> scan_succ_bindings_step(vreg, block_idx, succ_bindings, local_batch, index + 1u64, state),
                 true -> {
                     let next_state: SuccScanState = match bind.kind {
                         0u64 ->
@@ -849,7 +852,7 @@ machine scan_succ_bindings_step(
                                 end_of_block_uses: state.end_of_block_uses
                             }
                     };
-                    scan_succ_bindings_step(vreg, block_idx, succ_bindings, local_batch, idx + 1u64, next_state)
+                    scan_succ_bindings_step(vreg, block_idx, succ_bindings, local_batch, index + 1u64, next_state)
                 }
             }
         }
@@ -887,8 +890,8 @@ machine scan_inst_operands_step(
                         unpinned_uses: state.unpinned_uses
                     },
                 false -> {
-                    let op: SelectedOperandInfo = operands[inst.operand_start + offset];
-                    match op.vreg == vreg.id {
+                    let operation: SelectedOperandInfo = operands[inst.operand_start + offset];
+                    match operation.vreg == vreg.id {
                         false ->
                             scan_inst_operands_step(
                                 vreg,
@@ -917,7 +920,7 @@ machine scan_inst_operands_step(
                                         unpinned_uses: state.unpinned_uses
                                     },
                                 false -> {
-                                    let next_state: BlockScanState = match op.access {
+                                    let next_state: BlockScanState = match operation.access {
                                         1u64 ->
                                             match !state.defined && block_idx == def_block && inst.id == vreg.def_inst {
                                                 true ->
@@ -942,12 +945,12 @@ machine scan_inst_operands_step(
                                                     }
                                             },
                                         0u64 -> {
-                                            let use_ok: bool8 = (state.defined || block_idx != def_block) && inst.id != vreg.def_inst && !op.has_tied_to
-                                                && !op.early_clobber && op.reg_class == vreg.reg_class && !has_tied_partner_step(
+                                            let use_ok: bool8 = (state.defined || block_idx != def_block) && inst.id != vreg.def_inst && !operation.has_tied_to
+                                                && !operation.early_clobber && operation.reg_class == vreg.reg_class && !has_tied_partner_step(
                                                 operands,
                                                 inst.operand_start,
                                                 inst.operand_len,
-                                                op.operand,
+                                                operation.operand,
                                                 0u64
                                             );
                                             match use_ok {
@@ -964,7 +967,7 @@ machine scan_inst_operands_step(
                                                 true ->
                                                     match has_initializer && inst.id == initializer_inst {
                                                         true ->
-                                                            match op.operand == 0u64 {
+                                                            match operation.operand == 0u64 {
                                                                 true -> state,
                                                                 false ->
                                                                     BlockScanState {
@@ -978,7 +981,7 @@ machine scan_inst_operands_step(
                                                                     }
                                                             },
                                                         false ->
-                                                            match local_batch && op.has_fixed_view {
+                                                            match local_batch && operation.has_fixed_view {
                                                                 true ->
                                                                     BlockScanState {
                                                                         ok: false,
@@ -990,11 +993,11 @@ machine scan_inst_operands_step(
                                                                         unpinned_uses: state.unpinned_uses
                                                                     },
                                                                 false -> {
-                                                                    let next_pinned: u64 = match clobbers_live_units && op.has_fixed_view {
+                                                                    let next_pinned: u64 = match clobbers_live_units && operation.has_fixed_view {
                                                                         true -> sat_add_u64(state.pinned_uses, 1u64),
                                                                         false -> state.pinned_uses
                                                                     };
-                                                                    let next_unpinned: u64 = match clobbers_live_units && !op.has_fixed_view {
+                                                                    let next_unpinned: u64 = match clobbers_live_units && !operation.has_fixed_view {
                                                                         true -> sat_add_u64(state.unpinned_uses, 1u64),
                                                                         false -> state.unpinned_uses
                                                                     };
@@ -1057,15 +1060,15 @@ machine scan_block_insts_step(
     local_batch: bool8,
     clobbers_live_units: bool8,
     retains_edge_address: bool8,
-    idx: u64,
+    index: u64,
     state: BlockScanState
 ) -> BlockScanState
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match state.ok && idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match state.ok && index < insts.length {
         false -> state,
         true -> {
-            let inst: SelectedInstInfo = insts[idx];
+            let inst: SelectedInstInfo = insts[index];
             let next_state: BlockScanState = match inst.block_index == block_idx {
                 true ->
                     scan_inst_operands_step(
@@ -1095,7 +1098,7 @@ machine scan_block_insts_step(
                 local_batch,
                 clobbers_live_units,
                 retains_edge_address,
-                idx + 1u64,
+                index + 1u64,
                 next_state
             )
         }
@@ -1257,17 +1260,17 @@ machine check_dominance_step(
     def_block: u64,
     use_blocks: @[u64],
     use_block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= use_block_count
-    terminates by use_block_count - idx {
-    match idx < use_block_count {
+    requires index <= use_block_count
+    terminates by use_block_count - index {
+    match index < use_block_count {
         false -> true,
         true ->
-            match idx < use_blocks.length {
+            match index < use_blocks.length {
                 false -> false,
                 true -> {
-                    let ub: u64 = use_blocks[idx];
+                    let ub: u64 = use_blocks[index];
                     let dom_ok: bool8 = match def_block < block_count && ub < block_count && block_count <= 4096u64 {
                         true -> {
                             let flat: u64 = sat_add_u64(def_block * block_count, ub);
@@ -1280,7 +1283,7 @@ machine check_dominance_step(
                     };
                     match dom_ok {
                         false -> false,
-                        true -> check_dominance_step(dom_matrix, block_count, def_block, use_blocks, use_block_count, idx + 1u64)
+                        true -> check_dominance_step(dom_matrix, block_count, def_block, use_blocks, use_block_count, index + 1u64)
                     }
                 }
             }

@@ -145,16 +145,16 @@ machine carry_edge(
     }
 
     machine same(
-        a: @InheritedLocals,
-        b: @InheritedLocals,
+        first: @InheritedLocals,
+        right: @InheritedLocals,
         left: u64
     ) -> bool8
         terminates by left {
         transition {
             left == 0 -> true,
-            left > a.places.length || left > b.places.length -> false,
-            a.places[left - 1] != b.places[left - 1] -> false,
-            _ -> same(a, b, left - 1)
+            left > first.places.length || left > right.places.length -> false,
+            first.places[left - 1] != right.places[left - 1] -> false,
+            _ -> same(first, right, left - 1)
         }
     }
 
@@ -453,9 +453,9 @@ machine collect(
         end <= first -> true,
         end > input.ops.length -> false,
         _ -> {
-            let op: |scalar|::ScalarOperation = input.ops[end - 1];
+            let operation: |scalar|::ScalarOperation = input.ops[end - 1];
             transition {
-                op.kind == |codec|::OP_STRUCTURAL_DISPATCH && !discard_result(input, op.constant, returned) -> false,
+                operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && !discard_result(input, operation.constant, returned) -> false,
                 _ -> collect(input, first, end - 1, returned)
             }
         }
@@ -797,12 +797,12 @@ machine settle(
         end <= first -> !retained || discard_root(input, param.place_id, id, param.multiplicity),
         end > input.ops.length -> false,
         _ -> {
-            let op: |scalar|::ScalarOperation = input.ops[end - 1];
+            let operation: |scalar|::ScalarOperation = input.ops[end - 1];
             transition {
-                op.kind != |codec|::OP_STRUCTURAL_DISPATCH -> settle(input, param, first, end - 1, retained),
-                op.constant >= input.struct_ops.length -> false,
+                operation.kind != |codec|::OP_STRUCTURAL_DISPATCH -> settle(input, param, first, end - 1, retained),
+                operation.constant >= input.struct_ops.length -> false,
                 _ -> {
-                    let row: |codec|::PublishedStructOp = input.struct_ops[op.constant];
+                    let row: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
                     let at: u64 = row.first_a as u64;
                     transition {
                         row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE -> settle(input, param, first, end - 1, retained),

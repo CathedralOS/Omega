@@ -90,10 +90,10 @@ public machine align_16_section_offset(
                 aligned_offset: 0u64
             },
         true -> {
-            let rem: u64 = current_len % 16u64;
-            let padding: u64 = match rem == 0u64 {
+            let remaining: u64 = current_len % 16u64;
+            let padding: u64 = match remaining == 0u64 {
                 true -> 0u64,
-                false -> 16u64 - rem
+                false -> 16u64 - remaining
             };
             match current_len <= 18446744073709551615u64 - padding {
                 false -> AlignmentResult {
@@ -170,16 +170,16 @@ public machine symbol_bindings_sorted(
 
     machine scan_sorted(
         local_handles: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= local_handles.length
-        terminates by local_handles.length - idx {
-        transition idx < local_handles.length {
+        requires index >= 1u64 && index <= local_handles.length
+        terminates by local_handles.length - index {
+        transition index < local_handles.length {
             false -> true,
             true ->
-                match local_handles[idx - 1u64] <= local_handles[idx] {
+                match local_handles[index - 1u64] <= local_handles[index] {
                     false -> false,
-                    true -> scan_sorted(local_handles, idx + 1u64)
+                    true -> scan_sorted(local_handles, index + 1u64)
                 }
         }
     }
@@ -214,12 +214,12 @@ public machine remap_symbol_handle_soa(
         requires local_handles.length == linked_handles.length {
         match is_sorted {
             true -> {
-                let idx: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
-                match idx < local_handles.length {
+                let index: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
+                match index < local_handles.length {
                     false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
                     true ->
-                        match local_handles[idx] == local_handle {
-                            true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[idx] },
+                        match local_handles[index] == local_handle {
+                            true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[index] },
                             false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 }
                         }
                 }
@@ -231,22 +231,22 @@ public machine remap_symbol_handle_soa(
     machine lower_bound(
         local_handles: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= local_handles.length && len <= local_handles.length - lo
+        requires lo <= local_handles.length && byte_length <= local_handles.length - lo
         ensures result <= local_handles.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < local_handles.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < local_handles.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match local_handles[mid] < target {
-                            true -> lower_bound(local_handles, mid + 1u64, len - half - 1u64, target),
+                            true -> lower_bound(local_handles, mid + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(local_handles, lo, half, target)
                         }
                     }
@@ -258,17 +258,17 @@ public machine remap_symbol_handle_soa(
     machine scan_linear(
         local_handles: @[u64],
         linked_handles: @[u64],
-        idx: u64,
+        index: u64,
         local_handle: u64
     ) -> RemapResult
-        requires local_handles.length == linked_handles.length && idx <= local_handles.length
-        terminates by local_handles.length - idx {
-        transition idx < local_handles.length {
+        requires local_handles.length == linked_handles.length && index <= local_handles.length
+        terminates by local_handles.length - index {
+        transition index < local_handles.length {
             false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
             true ->
-                match local_handles[idx] == local_handle {
-                    true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[idx] },
-                    false -> scan_linear(local_handles, linked_handles, idx + 1u64, local_handle)
+                match local_handles[index] == local_handle {
+                    true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[index] },
+                    false -> scan_linear(local_handles, linked_handles, index + 1u64, local_handle)
                 }
         }
     }
@@ -487,8 +487,8 @@ public machine validate_private_object_composition_csr(
                         transition d_start <= private_demands.length {
                             false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
                             true -> {
-                                let rem: u64 = private_demands.length - d_start;
-                                transition d_len <= rem {
+                                let remaining: u64 = private_demands.length - d_start;
+                                transition d_len <= remaining {
                                     false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
                                     true -> {
                                         let end_idx: u64 = d_start + d_len;

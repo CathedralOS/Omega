@@ -19,13 +19,13 @@ public data ResolvedSegment [copy] {
 }
 
 machine cmp_u64(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> i8 {
-    match x < y {
+    match first_value < second_value {
         true -> -1i8,
         false ->
-            match x > y {
+            match first_value > second_value {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -34,9 +34,9 @@ machine cmp_u64(
 
 machine cmp_opt_u64(
     has_x: bool8,
-    x: u64,
+    first_value: u64,
     has_y: bool8,
-    y: u64
+    second_value: u64
 ) -> i8 {
     match !has_x && !has_y {
         true -> 0i8,
@@ -46,7 +46,7 @@ machine cmp_opt_u64(
                 false ->
                     match !has_y {
                         true -> 1i8,
-                        false -> cmp_u64(x, y)
+                        false -> cmp_u64(first_value, second_value)
                     }
             }
     }
@@ -54,33 +54,33 @@ machine cmp_opt_u64(
 
 // Mirrors `ResolvedStructuralPathSegment::cmp` (total ordering across all 10 variants).
 public machine resolved_segment_cmp(
-    l: ResolvedSegment,
-    r: ResolvedSegment
+    length: ResolvedSegment,
+    range_value: ResolvedSegment
 ) -> i8 {
-    match l.kind < r.kind {
+    match length.kind < range_value.kind {
         true -> -1i8,
         false ->
-            match l.kind > r.kind {
+            match length.kind > range_value.kind {
                 true -> 1i8,
                 false ->
-                    match l.kind == RSEG_FIELD || l.kind == RSEG_CASE || l.kind == RSEG_FIXED_INDEX || l.kind == RSEG_RUNTIME_INDEX {
-                        true -> cmp_u64(l.a, r.a),
+                    match length.kind == RSEG_FIELD || length.kind == RSEG_CASE || length.kind == RSEG_FIXED_INDEX || length.kind == RSEG_RUNTIME_INDEX {
+                        true -> cmp_u64(length.a, range_value.a),
                         false ->
-                            match l.kind == RSEG_FIXED_RANGE {
+                            match length.kind == RSEG_FIXED_RANGE {
                                 true -> {
-                                    let c0: i8 = cmp_u64(l.a, r.a);
+                                    let c0: i8 = cmp_u64(length.a, range_value.a);
                                     match c0 != 0i8 {
                                         true -> c0,
-                                        false -> cmp_u64(l.b, r.b)
+                                        false -> cmp_u64(length.b, range_value.b)
                                     }
                                 },
                                 false ->
-                                    match l.kind == RSEG_REP_VIEW {
+                                    match length.kind == RSEG_REP_VIEW {
                                         true -> {
-                                            let c0: i8 = cmp_u64(l.a, r.a);
+                                            let c0: i8 = cmp_u64(length.a, range_value.a);
                                             match c0 != 0i8 {
                                                 true -> c0,
-                                                false -> cmp_opt_u64(l.has_b, l.b, r.has_b, r.b)
+                                                false -> cmp_opt_u64(length.has_b, length.b, range_value.has_b, range_value.b)
                                             }
                                         },
                                         false -> 0i8
@@ -92,10 +92,10 @@ public machine resolved_segment_cmp(
 }
 
 public machine resolved_segment_eq(
-    l: ResolvedSegment,
-    r: ResolvedSegment
+    length: ResolvedSegment,
+    range_value: ResolvedSegment
 ) -> bool8 {
-    resolved_segment_cmp(l, r) == 0i8
+    resolved_segment_cmp(length, range_value) == 0i8
 }
 
 // StructuralPathSegment predicates & runtime-index extraction.

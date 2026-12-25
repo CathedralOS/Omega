@@ -1152,119 +1152,119 @@ machine functions(
 }
 
 machine copy_functions_prefix(
-    src: @[|ir|::AdmittedFunctionInput],
-    dst: @mutable [|ir|::AdmittedFunctionInput],
+    source: @[|ir|::AdmittedFunctionInput],
+    destination: @mutable [|ir|::AdmittedFunctionInput],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_functions_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_functions_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }
 }
 
 machine copy_blocks_prefix(
-    src: @[|ir|::AdmittedBlockInput],
-    dst: @mutable [|ir|::AdmittedBlockInput],
+    source: @[|ir|::AdmittedBlockInput],
+    destination: @mutable [|ir|::AdmittedBlockInput],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_blocks_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_blocks_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }
 }
 
 machine copy_operations_prefix(
-    src: @[|ir|::AdmittedOpInput],
-    dst: @mutable [|ir|::AdmittedOpInput],
+    source: @[|ir|::AdmittedOpInput],
+    destination: @mutable [|ir|::AdmittedOpInput],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_operations_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_operations_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }
 }
 
 machine copy_u16_prefix(
-    src: @[u16],
-    dst: @mutable [u16],
+    source: @[u16],
+    destination: @mutable [u16],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_u16_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_u16_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }
 }
 
 machine copy_u32_prefix(
-    src: @[u32],
-    dst: @mutable [u32],
+    source: @[u32],
+    destination: @mutable [u32],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_u32_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_u32_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }
 }
 
 machine copy_bindings_prefix(
-    src: @[|ir|::ScalarBinding],
-    dst: @mutable [|ir|::ScalarBinding],
+    source: @[|ir|::ScalarBinding],
+    destination: @mutable [|ir|::ScalarBinding],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_bindings_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_bindings_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }
 }
 
 machine copy_evidence_prefix(
-    src: @[|ir|::IntegerEvidence],
-    dst: @mutable [|ir|::IntegerEvidence],
+    source: @[|ir|::IntegerEvidence],
+    destination: @mutable [|ir|::IntegerEvidence],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_evidence_prefix(src, dst, index + 1u64, limit)
+            destination[index] = source[index];
+            copy_evidence_prefix(source, destination, index + 1u64, limit)
         },
         false -> {}
     }

@@ -43,18 +43,18 @@ machine csr_offsets_valid_loop(
     offsets: @[u32],
     domain_count: u64,
     neighbor_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires domain_count < offsets.length && idx <= domain_count
-    terminates by domain_count - idx {
-    transition idx < domain_count {
+    requires domain_count < offsets.length && index <= domain_count
+    terminates by domain_count - index {
+    transition index < domain_count {
         false -> (offsets[domain_count] as u64) <= neighbor_len,
         true -> {
-            let s: u64 = offsets[idx] as u64;
-            let e: u64 = offsets[idx + 1u64] as u64;
-            match s <= e && e <= neighbor_len && (e - s) <= 65535u64 {
+            let state: u64 = offsets[index] as u64;
+            let entry: u64 = offsets[index + 1u64] as u64;
+            match state <= entry && entry <= neighbor_len && (entry - state) <= 65535u64 {
                 false -> false,
-                true -> csr_offsets_valid_loop(offsets, domain_count, neighbor_len, idx + 1u64)
+                true -> csr_offsets_valid_loop(offsets, domain_count, neighbor_len, index + 1u64)
             }
         }
     }
@@ -64,7 +64,7 @@ machine csr_edges_symmetric_inner_loop(
     offsets: @[u32],
     neighbors: @[u32],
     domain_count: u64,
-    u: u64,
+    unit_value: u64,
     cursor: u64,
     end: u64
 ) -> bool8
@@ -73,15 +73,15 @@ machine csr_edges_symmetric_inner_loop(
     transition cursor < end {
         false -> true,
         true -> {
-            let v: u64 = neighbors[cursor] as u64;
-            match v < domain_count && v != u && v + 1u64 < offsets.length {
+            let value: u64 = neighbors[cursor] as u64;
+            match value < domain_count && value != unit_value && value + 1u64 < offsets.length {
                 false -> false,
                 true -> {
-                    let vs: u64 = offsets[v] as u64;
-                    let ve: u64 = offsets[v + 1u64] as u64;
-                    match vs <= ve && ve <= neighbors.length && csr_contains_neighbor_loop(neighbors, vs, ve, u) {
+                    let vs: u64 = offsets[value] as u64;
+                    let ve: u64 = offsets[value + 1u64] as u64;
+                    match vs <= ve && ve <= neighbors.length && csr_contains_neighbor_loop(neighbors, vs, ve, unit_value) {
                         false -> false,
-                        true -> csr_edges_symmetric_inner_loop(offsets, neighbors, domain_count, u, cursor + 1u64, end)
+                        true -> csr_edges_symmetric_inner_loop(offsets, neighbors, domain_count, unit_value, cursor + 1u64, end)
                     }
                 }
             }
@@ -93,18 +93,18 @@ machine csr_conflicts_valid_loop(
     offsets: @[u32],
     neighbors: @[u32],
     domain_count: u64,
-    u: u64
+    unit_value: u64
 ) -> bool8
-    requires domain_count < offsets.length && u <= domain_count
-    terminates by domain_count - u {
-    transition u < domain_count {
+    requires domain_count < offsets.length && unit_value <= domain_count
+    terminates by domain_count - unit_value {
+    transition unit_value < domain_count {
         false -> true,
         true -> {
-            let s: u64 = offsets[u] as u64;
-            let e: u64 = offsets[u + 1u64] as u64;
-            match s <= e && e <= neighbors.length && csr_edges_symmetric_inner_loop(offsets, neighbors, domain_count, u, s, e) {
+            let state: u64 = offsets[unit_value] as u64;
+            let entry: u64 = offsets[unit_value + 1u64] as u64;
+            match state <= entry && entry <= neighbors.length && csr_edges_symmetric_inner_loop(offsets, neighbors, domain_count, unit_value, state, entry) {
                 false -> false,
-                true -> csr_conflicts_valid_loop(offsets, neighbors, domain_count, u + 1u64)
+                true -> csr_conflicts_valid_loop(offsets, neighbors, domain_count, unit_value + 1u64)
             }
         }
     }
@@ -126,8 +126,8 @@ machine strands_any_neighbor_csr_loop(
             let nb: u64 = neighbors[cursor] as u64;
             match nb < active.length && nb < viable_masks.length && active[nb] {
                 true -> {
-                    let rem: u64 = viable_masks[nb] & (view_bit ^ 18446744073709551615u64);
-                    match rem == 0u64 {
+                    let remaining: u64 = viable_masks[nb] & (view_bit ^ 18446744073709551615u64);
+                    match remaining == 0u64 {
                         true -> true,
                         false -> strands_any_neighbor_csr_loop(neighbors, cursor + 1u64, end, view_bit, active, viable_masks)
                     }
@@ -146,21 +146,21 @@ machine compute_non_stranding_mask_csr_loop(
     active: @[bool8],
     viable_masks: @[u64],
     view: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires end <= neighbors.length && start <= end && view <= 64u64
     terminates by 64u64 - view {
     transition view < 64u64 {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let bit: u64 = 1u64 << view;
             match (candidates & bit) != 0u64 {
                 true ->
                     match !strands_any_neighbor_csr_loop(neighbors, start, end, bit, active, viable_masks) {
-                        true -> compute_non_stranding_mask_csr_loop(neighbors, start, end, candidates, active, viable_masks, view + 1u64, acc | bit),
-                        false -> compute_non_stranding_mask_csr_loop(neighbors, start, end, candidates, active, viable_masks, view + 1u64, acc)
+                        true -> compute_non_stranding_mask_csr_loop(neighbors, start, end, candidates, active, viable_masks, view + 1u64, accumulator | bit),
+                        false -> compute_non_stranding_mask_csr_loop(neighbors, start, end, candidates, active, viable_masks, view + 1u64, accumulator)
                     },
-                false -> compute_non_stranding_mask_csr_loop(neighbors, start, end, candidates, active, viable_masks, view + 1u64, acc)
+                false -> compute_non_stranding_mask_csr_loop(neighbors, start, end, candidates, active, viable_masks, view + 1u64, accumulator)
             }
         }
     }
@@ -220,14 +220,14 @@ machine update_neighbors_csr_loop(
 machine init_domains_csr_loop(
     specs: @[DomainSpec],
     offsets: @[u32],
-    idx: u64,
+    index: u64,
     active: @mutable [bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     init_keys: @mutable [u64],
     homes: @mutable [u16]
 )
-    requires idx <= specs.length
+    requires index <= specs.length
         && specs.length <= 65536u64
         && specs.length < offsets.length
         && specs.length <= active.length
@@ -235,25 +235,25 @@ machine init_domains_csr_loop(
         && specs.length <= degrees.length
         && specs.length <= init_keys.length
         && specs.length <= homes.length
-    terminates by specs.length - idx {
-    transition idx < specs.length {
+    terminates by specs.length - index {
+    transition index < specs.length {
         false -> {},
         true -> {
-            let s: DomainSpec = specs[idx];
-            let vc: u8 = |tree|::popcount_u64(s.viable_mask);
-            let rs: u64 = offsets[idx] as u64;
-            let re: u64 = offsets[idx + 1u64] as u64;
+            let state: DomainSpec = specs[index];
+            let vc: u8 = |tree|::popcount_u64(state.viable_mask);
+            let rs: u64 = offsets[index] as u64;
+            let re: u64 = offsets[index + 1u64] as u64;
             let deg_u64: u64 = match re >= rs && (re - rs) <= 65535u64 {
                 true -> re - rs,
                 false -> 65535u64
             };
             let deg: u16 = deg_u64 as u16;
-            active[idx] = true;
-            viable_masks[idx] = s.viable_mask;
-            degrees[idx] = deg;
-            init_keys[idx] = |tree|::pack_selection_key(vc, deg, s.first_point, idx as u16);
-            homes[idx] = |pref|::VIEW_NONE;
-            init_domains_csr_loop(specs, offsets, idx + 1u64, active, viable_masks, degrees, init_keys, homes)
+            active[index] = true;
+            viable_masks[index] = state.viable_mask;
+            degrees[index] = deg;
+            init_keys[index] = |tree|::pack_selection_key(vc, deg, state.first_point, index as u16);
+            homes[index] = |pref|::VIEW_NONE;
+            init_domains_csr_loop(specs, offsets, index + 1u64, active, viable_masks, degrees, init_keys, homes)
         }
     }
 }
@@ -528,23 +528,23 @@ public machine assign_homes_packed_csr_with_entry_views_into(
     tree_scratch: @mutable [u64],
     homes_out: @mutable [u16]
 ) -> u32 {
-    let n: u64 = specs.length;
-    let base_ok: bool8 = tree_base > 0u64 && tree_base <= 65536u64 && n <= tree_base && (tree_base & (tree_base - 1u64)) == 0u64 && 2u64 * tree_base <= tree_scratch.length;
-    let slices_ok: bool8 = n <= 65536u64 && conflict_offsets.length > n && n <= active_scratch.length && n <= viable_masks_scratch.length && n <= degrees_scratch.length
-        && n <= init_keys_scratch.length && n <= homes_out.length;
+    let count: u64 = specs.length;
+    let base_ok: bool8 = tree_base > 0u64 && tree_base <= 65536u64 && count <= tree_base && (tree_base & (tree_base - 1u64)) == 0u64 && 2u64 * tree_base <= tree_scratch.length;
+    let slices_ok: bool8 = count <= 65536u64 && conflict_offsets.length > count && count <= active_scratch.length && count <= viable_masks_scratch.length
+        && count <= degrees_scratch.length && count <= init_keys_scratch.length && count <= homes_out.length;
     match base_ok && slices_ok {
         false -> ASSIGN_NO_COMPATIBLE_HOME,
         true ->
-            match csr_offsets_valid_loop(conflict_offsets, n, conflict_neighbors.length, 0u64) && csr_conflicts_valid_loop(
+            match csr_offsets_valid_loop(conflict_offsets, count, conflict_neighbors.length, 0u64) && csr_conflicts_valid_loop(
                     conflict_offsets,
                     conflict_neighbors,
-                    n,
+                    count,
                     0u64
                 ) {
                 false -> ASSIGN_NO_COMPATIBLE_HOME,
                 true -> {
                     init_domains_csr_loop(specs, conflict_offsets, 0u64, active_scratch, viable_masks_scratch, degrees_scratch, init_keys_scratch, homes_out);
-                    |tree|::tree_init(@init_keys_scratch[0u64..n], tree_base, tree_scratch);
+                    |tree|::tree_init(@init_keys_scratch[0u64..count], tree_base, tree_scratch);
                     assign_loop_csr(
                         specs,
                         conflict_offsets,
@@ -559,7 +559,7 @@ public machine assign_homes_packed_csr_with_entry_views_into(
                         degrees_scratch,
                         tree_scratch,
                         homes_out,
-                        n
+                        count
                     )
                 }
             }
@@ -606,16 +606,16 @@ machine domains_conflict_csr(
     first_domain: u32,
     second_domain: u32
 ) -> bool8 {
-    let a: u64 = first_domain as u64;
-    let b: u64 = second_domain as u64;
-    transition a + 1u64 < conflict_offsets.length {
+    let left: u64 = first_domain as u64;
+    let right: u64 = second_domain as u64;
+    transition left + 1u64 < conflict_offsets.length {
         false -> true,
         true -> {
-            let s: u64 = conflict_offsets[a] as u64;
-            let e: u64 = conflict_offsets[a + 1u64] as u64;
-            match s <= e && e <= conflict_neighbors.length {
+            let state: u64 = conflict_offsets[left] as u64;
+            let entry: u64 = conflict_offsets[left + 1u64] as u64;
+            match state <= entry && entry <= conflict_neighbors.length {
                 false -> true,
-                true -> csr_contains_neighbor_loop(conflict_neighbors, s, e, b)
+                true -> csr_contains_neighbor_loop(conflict_neighbors, state, entry, right)
             }
         }
     }

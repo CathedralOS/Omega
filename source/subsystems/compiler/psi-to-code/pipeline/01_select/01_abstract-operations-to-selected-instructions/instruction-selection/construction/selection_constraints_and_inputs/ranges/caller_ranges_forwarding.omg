@@ -186,35 +186,35 @@ public machine make_block_param(
 }
 
 public machine param_eq(
-    a: ForwardingParameter,
-    b: ForwardingParameter
+    left: ForwardingParameter,
+    right: ForwardingParameter
 ) -> bool8
     reaches none {
-    a.machine_id == b.machine_id && a.def_kind == b.def_kind && a.def_block == b.def_block && a.def_slot == b.def_slot && a.value_id == b.value_id
-        && a.scalar_type == b.scalar_type
+    left.machine_id == right.machine_id && left.def_kind == right.def_kind && left.def_block == right.def_block && left.def_slot == right.def_slot
+        && left.value_id == right.value_id && left.scalar_type == right.scalar_type
 }
 
 // Lexicographic total order matching Rust's `#[derive(PartialOrd, Ord)]` on `Parameter`.
 public machine param_lt(
-    a: ForwardingParameter,
-    b: ForwardingParameter
+    left: ForwardingParameter,
+    right: ForwardingParameter
 ) -> bool8
     reaches none {
-    match a.machine_id != b.machine_id {
-        true -> a.machine_id < b.machine_id,
+    match left.machine_id != right.machine_id {
+        true -> left.machine_id < right.machine_id,
         false ->
-            match a.def_kind != b.def_kind {
-                true -> a.def_kind < b.def_kind,
+            match left.def_kind != right.def_kind {
+                true -> left.def_kind < right.def_kind,
                 false ->
-                    match a.def_block != b.def_block {
-                        true -> a.def_block < b.def_block,
+                    match left.def_block != right.def_block {
+                        true -> left.def_block < right.def_block,
                         false ->
-                            match a.def_slot != b.def_slot {
-                                true -> a.def_slot < b.def_slot,
+                            match left.def_slot != right.def_slot {
+                                true -> left.def_slot < right.def_slot,
                                 false ->
-                                    match a.value_id != b.value_id {
-                                        true -> a.value_id < b.value_id,
-                                        false -> a.scalar_type < b.scalar_type
+                                    match left.value_id != right.value_id {
+                                        true -> left.value_id < right.value_id,
+                                        false -> left.scalar_type < right.scalar_type
                                     }
                             }
                     }
@@ -225,26 +225,27 @@ public machine param_lt(
 // Mirrors `forwarding.rs::Parameter::of`.
 public machine parameter_of_register(
     machine_id: u64,
-    reg: BlockRegisterInfo
+    register: BlockRegisterInfo
 ) -> OptForwardingParameter
     reaches none {
-    match reg.def_kind == DEF_SITE_FUNCTION_PARAM {
+    match register.def_kind == DEF_SITE_FUNCTION_PARAM {
         true ->
-            match (reg.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM && reg.origin_param_index == reg.def_slot) || reg.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
-                true -> OptForwardingParameter {
+            match (register.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM && register.origin_param_index == register.def_slot) || register.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
+                true ->
+                    OptForwardingParameter {
                         has: true,
-                        param: make_function_param(machine_id, reg.def_slot, reg.origin_source_value, reg.scalar_type)
+                        param: make_function_param(machine_id, register.def_slot, register.origin_source_value, register.scalar_type)
                     },
                 false -> OptForwardingParameter { has: false, param: empty_parameter() }
             },
         false ->
-            match reg.def_kind == DEF_SITE_BLOCK_PARAM {
+            match register.def_kind == DEF_SITE_BLOCK_PARAM {
                 true ->
-                    match (reg.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && reg.origin_param_index == reg.def_slot) || reg.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
+                    match (register.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && register.origin_param_index == register.def_slot) || register.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
                         true ->
                             OptForwardingParameter {
                                 has: true,
-                                param: make_block_param(machine_id, reg.def_block, reg.def_slot, reg.origin_source_value, reg.scalar_type)
+                                param: make_block_param(machine_id, register.def_block, register.def_slot, register.origin_source_value, register.scalar_type)
                             },
                         false -> OptForwardingParameter { has: false, param: empty_parameter() }
                     },
@@ -333,22 +334,22 @@ public machine forwarding_record(
         jscratch: @mutable [|cr|::JoinSiteInput],
         ent: @mutable ForwardingEntry,
         st: @mutable ForwardingState,
-        idx: u64
+        index: u64
     ) -> u8
-        requires ins.length <= jscratch.length && idx <= ins.length
-        terminates by ins.length - idx
+        requires ins.length <= jscratch.length && index <= ins.length
+        terminates by ins.length - index
         reaches none {
-        match idx >= ins.length {
+        match index >= ins.length {
             true -> FWD_OK,
             false -> {
-                let row: ForwardingInput = ins[idx];
+                let row: ForwardingInput = ins[index];
                 match !row.valid {
                     true -> {
-                        jscratch[idx] = |cr|::JoinSiteInput { has: false, site: row.site, range: row.arg.range };
-                        prepare_inputs(ins, entry_idx, es, jscratch, ent, st, idx + 1u64)
+                        jscratch[index] = |cr|::JoinSiteInput { has: false, site: row.site, range: row.arg.range };
+                        prepare_inputs(ins, entry_idx, es, jscratch, ent, st, index + 1u64)
                     },
                     false -> {
-                        jscratch[idx] = |cr|::JoinSiteInput { has: true, site: row.site, range: row.arg.range };
+                        jscratch[index] = |cr|::JoinSiteInput { has: true, site: row.site, range: row.arg.range };
                         match row.arg.has_parameter {
                             true ->
                                 match st.edges_len >= es.length || ent.pending >= 18446744073709551614u64 {
@@ -361,7 +362,7 @@ public machine forwarding_record(
                                         };
                                         st.edges_len = st.edges_len + 1u64;
                                         ent.pending = ent.pending + 1u64;
-                                        prepare_inputs(ins, entry_idx, es, jscratch, ent, st, idx + 1u64)
+                                        prepare_inputs(ins, entry_idx, es, jscratch, ent, st, index + 1u64)
                                     }
                                 },
                             false -> {
@@ -374,7 +375,7 @@ public machine forwarding_record(
                                         ent.incoming = row.arg.range;
                                     }
                                 };
-                                prepare_inputs(ins, entry_idx, es, jscratch, ent, st, idx + 1u64)
+                                prepare_inputs(ins, entry_idx, es, jscratch, ent, st, index + 1u64)
                             }
                         }
                     }
@@ -384,13 +385,13 @@ public machine forwarding_record(
     }
 
     machine site_lt(
-        a: |cr|::CallSite,
-        b: |cr|::CallSite
+        left: |cr|::CallSite,
+        right: |cr|::CallSite
     ) -> bool8
         reaches none {
-        match a.machine_id != b.machine_id {
-            true -> a.machine_id < b.machine_id,
-            false -> a.operation_id < b.operation_id
+        match left.machine_id != right.machine_id {
+            true -> left.machine_id < right.machine_id,
+            false -> left.operation_id < right.operation_id
         }
     }
 
@@ -504,24 +505,24 @@ public machine forwarding_block_callers(
 
     machine collect(
         es: @[ForwardingEdge],
-        len: u64,
+        byte_length: u64,
         out: @mutable [u64],
-        idx: u64,
+        index: u64,
         written: u64
     ) -> u64
-        requires len <= es.length && idx <= len && written <= out.length
+        requires byte_length <= es.length && index <= byte_length && written <= out.length
         ensures result <= out.length
-        terminates by len - idx
+        terminates by byte_length - index
         reaches none {
-        match idx >= len {
+        match index >= byte_length {
             true -> written,
             false ->
-                match es[idx].parent.def_kind == DEF_SITE_BLOCK_PARAM && written < out.length {
+                match es[index].parent.def_kind == DEF_SITE_BLOCK_PARAM && written < out.length {
                     true -> {
-                        out[written] = es[idx].parent.machine_id;
-                        collect(es, len, out, idx + 1u64, written + 1u64)
+                        out[written] = es[index].parent.machine_id;
+                        collect(es, byte_length, out, index + 1u64, written + 1u64)
                     },
-                    false -> collect(es, len, out, idx + 1u64, written)
+                    false -> collect(es, byte_length, out, index + 1u64, written)
                 }
         }
     }
@@ -615,35 +616,35 @@ public machine forwarding_block_callers(
     }
 
     machine dedup_u64(
-        arr: @mutable [u64],
-        n: u64
+        array: @mutable [u64],
+        count: u64
     ) -> u64
-        requires n <= arr.length
-        ensures result <= arr.length
+        requires count <= array.length
+        ensures result <= array.length
         reaches none {
-        match n <= 1u64 {
-            true -> n,
-            false -> step(arr, n, 1u64, 1u64)
+        match count <= 1u64 {
+            true -> count,
+            false -> step(array, count, 1u64, 1u64)
         }
 
         machine step(
-            a: @mutable [u64],
-            len: u64,
+            left_slice: @mutable [u64],
+            byte_length: u64,
             rd: u64,
             wr: u64
         ) -> u64
-            requires len <= a.length && rd <= len && wr >= 1u64 && wr <= rd
-            ensures result <= a.length
-            terminates by len - rd
+            requires byte_length <= left_slice.length && rd <= byte_length && wr >= 1u64 && wr <= rd
+            ensures result <= left_slice.length
+            terminates by byte_length - rd
             reaches none {
-            match rd >= len {
+            match rd >= byte_length {
                 true -> wr,
                 false ->
-                    match a[rd] == a[wr - 1u64] {
-                        true -> step(a, len, rd + 1u64, wr),
+                    match left_slice[rd] == left_slice[wr - 1u64] {
+                        true -> step(left_slice, byte_length, rd + 1u64, wr),
                         false -> {
-                            a[wr] = a[rd];
-                            step(a, len, rd + 1u64, wr + 1u64)
+                            left_slice[wr] = left_slice[rd];
+                            step(left_slice, byte_length, rd + 1u64, wr + 1u64)
                         }
                     }
             }
@@ -671,17 +672,17 @@ machine has_entry_key(
     entries: @[ForwardingEntry],
     entries_len: u64,
     key: ForwardingParameter,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entries_len <= entries.length && idx <= entries_len
-    terminates by entries_len - idx
+    requires entries_len <= entries.length && index <= entries_len
+    terminates by entries_len - index
     reaches none {
-    match idx >= entries_len {
+    match index >= entries_len {
         true -> false,
         false ->
-            match param_eq(entries[idx].parameter, key) {
+            match param_eq(entries[index].parameter, key) {
                 true -> true,
-                false -> has_entry_key(entries, entries_len, key, idx + 1u64)
+                false -> has_entry_key(entries, entries_len, key, index + 1u64)
             }
     }
 }
@@ -696,37 +697,37 @@ machine has_duplicate_entry_keys(
 
     machine outer(
         es: @[ForwardingEntry],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= es.length && i <= n
-        terminates by n - i
+        requires count <= es.length && index <= count
+        terminates by count - index
         reaches none {
-        match i >= n {
+        match index >= count {
             true -> false,
             false ->
-                match inner(es, n, es[i].parameter, i + 1u64) {
+                match inner(es, count, es[index].parameter, index + 1u64) {
                     true -> true,
-                    false -> outer(es, n, i + 1u64)
+                    false -> outer(es, count, index + 1u64)
                 }
         }
     }
 
     machine inner(
         es: @[ForwardingEntry],
-        n: u64,
+        count: u64,
         key: ForwardingParameter,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires n <= es.length && j <= n
-        terminates by n - j
+        requires count <= es.length && inner_index <= count
+        terminates by count - inner_index
         reaches none {
-        match j >= n {
+        match inner_index >= count {
             true -> false,
             false ->
-                match param_eq(es[j].parameter, key) {
+                match param_eq(es[inner_index].parameter, key) {
                     true -> true,
-                    false -> inner(es, n, key, j + 1u64)
+                    false -> inner(es, count, key, inner_index + 1u64)
                 }
         }
     }
@@ -785,8 +786,8 @@ machine propagate_ready(
                 match !param_eq(edge.parent, pkey) || edge.child >= ents_len {
                     true -> relax_outgoing(ents, ents_len, es, es_len, pkey, prange, rdy, rlen, eidx + 1u64),
                     false -> {
-                        let c: u64 = edge.child;
-                        match ents[c].pending == 0u64 {
+                        let count: u64 = edge.child;
+                        match ents[count].pending == 0u64 {
                             true -> relax_outgoing(ents, ents_len, es, es_len, pkey, prange, rdy, rlen, eidx + 1u64),
                             false -> {
                                 let eff_opt: |cr|::OptCallerRange = |cr|::caller_range_intersect(edge.actual, prange);
@@ -794,7 +795,7 @@ machine propagate_ready(
                                     true -> eff_opt.range,
                                     false -> edge.actual
                                 };
-                                mutable child_ent: ForwardingEntry = ents[c];
+                                mutable child_ent: ForwardingEntry = ents[count];
                                 include_entry_range(@mutable child_ent, eff);
                                 child_ent.pending = child_ent.pending - 1u64;
                                 mutable next_rlen: u64 = rlen;
@@ -814,7 +815,7 @@ machine propagate_ready(
                                         };
                                         match next_rlen < rdy.length {
                                             true -> {
-                                                rdy[next_rlen] = c;
+                                                rdy[next_rlen] = count;
                                                 next_rlen = next_rlen + 1u64;
                                             },
                                             false -> {}
@@ -822,7 +823,7 @@ machine propagate_ready(
                                     },
                                     false -> {}
                                 };
-                                ents[c] = child_ent;
+                                ents[count] = child_ent;
                                 match next_rlen <= rdy.length {
                                     true -> relax_outgoing(ents, ents_len, es, es_len, pkey, prange, rdy, next_rlen, eidx + 1u64),
                                     false -> rdy.length
@@ -880,52 +881,52 @@ machine resolve_pending_cycles(
 
     machine any_pending_block_param(
         ents: @[ForwardingEntry],
-        n: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= ents.length && idx <= n
-        terminates by n - idx
+        requires count <= ents.length && index <= count
+        terminates by count - index
         reaches none {
-        match idx >= n {
+        match index >= count {
             true -> false,
             false ->
-                match ents[idx].pending != 0u64 && ents[idx].parameter.def_kind == DEF_SITE_BLOCK_PARAM {
+                match ents[index].pending != 0u64 && ents[index].parameter.def_kind == DEF_SITE_BLOCK_PARAM {
                     true -> true,
-                    false -> any_pending_block_param(ents, n, idx + 1u64)
+                    false -> any_pending_block_param(ents, count, index + 1u64)
                 }
         }
     }
 
     machine clear_bools(
-        buf: @mutable [bool8],
-        n: u64,
-        idx: u64
+        buffer: @mutable [bool8],
+        count: u64,
+        index: u64
     )
-        requires n <= buf.length && idx <= n
-        terminates by n - idx
+        requires count <= buffer.length && index <= count
+        terminates by count - index
         reaches none {
-        match idx >= n {
+        match index >= count {
             true -> {},
             false -> {
-                buf[idx] = false;
-                clear_bools(buf, n, idx + 1u64)
+                buffer[index] = false;
+                clear_bools(buffer, count, index + 1u64)
             }
         }
     }
 
     machine fill_no_owner(
-        buf: @mutable [u64],
-        n: u64,
-        idx: u64
+        buffer: @mutable [u64],
+        count: u64,
+        index: u64
     )
-        requires n <= buf.length && idx <= n
-        terminates by n - idx
+        requires count <= buffer.length && index <= count
+        terminates by count - index
         reaches none {
-        match idx >= n {
+        match index >= count {
             true -> {},
             false -> {
-                buf[idx] = NO_OWNER;
-                fill_no_owner(buf, n, idx + 1u64)
+                buffer[index] = NO_OWNER;
+                fill_no_owner(buffer, count, index + 1u64)
             }
         }
     }
@@ -1088,7 +1089,7 @@ machine resolve_pending_cycles(
         es: @[ForwardingEdge],
         es_len: u64,
         ord: @[u64],
-        rem: u64,
+        remaining: u64,
         own: @mutable [u64],
         grp: @mutable [u64],
         tp_parent: @[u64],
@@ -1097,19 +1098,19 @@ machine resolve_pending_cycles(
     )
         requires ents_len <= ents.length
             && es_len <= es.length
-            && rem <= ord.length
+            && remaining <= ord.length
             && ents_len <= own.length
             && ents_len <= grp.length
             && tp_len <= tp_parent.length
             && tp_len <= tp_child.length
-        terminates by rem
+        terminates by remaining
         reaches none {
-        match rem == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
-                let root: u64 = ord[rem - 1u64];
+                let root: u64 = ord[remaining - 1u64];
                 match root >= ents_len || grp.length == 0u64 || own[root] != NO_OWNER {
-                    true -> process_sccs_rev(ents, ents_len, es, es_len, ord, rem - 1u64, own, grp, tp_parent, tp_child, tp_len),
+                    true -> process_sccs_rev(ents, ents_len, es, es_len, ord, remaining - 1u64, own, grp, tp_parent, tp_child, tp_len),
                     false -> {
                         grp[0u64] = root;
                         own[root] = root;
@@ -1127,7 +1128,7 @@ machine resolve_pending_cycles(
                             },
                             false -> {}
                         };
-                        process_sccs_rev(ents, ents_len, es, es_len, ord, rem - 1u64, own, grp, tp_parent, tp_child, tp_len)
+                        process_sccs_rev(ents, ents_len, es, es_len, ord, remaining - 1u64, own, grp, tp_parent, tp_child, tp_len)
                     }
                 }
             }
@@ -1175,28 +1176,28 @@ machine resolve_pending_cycles(
         tp_parent: @[u64],
         tp_child: @[u64],
         tp_len: u64,
-        idx: u64
+        index: u64
     ) -> u64
         requires ents_len <= own.length
             && ents_len <= grp.length
             && tail <= grp.length
             && tp_len <= tp_parent.length
             && tp_len <= tp_child.length
-            && idx <= tp_len
+            && index <= tp_len
         ensures result >= tail && result <= grp.length
-        terminates by tp_len - idx
+        terminates by tp_len - index
         reaches none {
-        match idx >= tp_len {
+        match index >= tp_len {
             true -> tail,
             false -> {
-                let p: u64 = tp_parent[idx];
-                match tp_child[idx] == node && p < ents_len && own[p] == NO_OWNER && tail < grp.length {
+                let position: u64 = tp_parent[index];
+                match tp_child[index] == node && position < ents_len && own[position] == NO_OWNER && tail < grp.length {
                     true -> {
-                        own[p] = root;
-                        grp[tail] = p;
-                        scan_parents(root, node, ents_len, own, grp, tail + 1u64, tp_parent, tp_child, tp_len, idx + 1u64)
+                        own[position] = root;
+                        grp[tail] = position;
+                        scan_parents(root, node, ents_len, own, grp, tail + 1u64, tp_parent, tp_child, tp_len, index + 1u64)
                     },
-                    false -> scan_parents(root, node, ents_len, own, grp, tail, tp_parent, tp_child, tp_len, idx + 1u64)
+                    false -> scan_parents(root, node, ents_len, own, grp, tail, tp_parent, tp_child, tp_len, index + 1u64)
                 }
             }
         }
@@ -1261,20 +1262,20 @@ machine resolve_pending_cycles(
         tp_parent: @[u64],
         tp_child: @[u64],
         tp_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires ents_len <= ents.length
             && ents_len <= own.length
             && grp_len <= grp.length
-            && idx <= grp_len
+            && index <= grp_len
             && tp_len <= tp_parent.length
             && tp_len <= tp_child.length
-        terminates by grp_len - idx
+        terminates by grp_len - index
         reaches none {
-        match idx >= grp_len {
+        match index >= grp_len {
             true -> true,
             false -> {
-                let node: u64 = grp[idx];
+                let node: u64 = grp[index];
                 match node >= ents_len {
                     true -> false,
                     false -> {
@@ -1284,7 +1285,7 @@ machine resolve_pending_cycles(
                             false ->
                                 match has_external_pending_parent(ents, ents_len, own, root, node, tp_parent, tp_child, tp_len, 0u64) {
                                     true -> false,
-                                    false -> members_valid(ents, ents_len, own, grp, grp_len, root, first, tp_parent, tp_child, tp_len, idx + 1u64)
+                                    false -> members_valid(ents, ents_len, own, grp, grp_len, root, first, tp_parent, tp_child, tp_len, index + 1u64)
                                 }
                         }
                     }
@@ -1302,18 +1303,18 @@ machine resolve_pending_cycles(
         tp_parent: @[u64],
         tp_child: @[u64],
         tp_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires ents_len <= ents.length && ents_len <= own.length && tp_len <= tp_parent.length && tp_len <= tp_child.length && idx <= tp_len
-        terminates by tp_len - idx
+        requires ents_len <= ents.length && ents_len <= own.length && tp_len <= tp_parent.length && tp_len <= tp_child.length && index <= tp_len
+        terminates by tp_len - index
         reaches none {
-        match idx >= tp_len {
+        match index >= tp_len {
             true -> false,
             false -> {
-                let p: u64 = tp_parent[idx];
-                match tp_child[idx] == node && p < ents_len && own[p] != root && ents[p].pending != 0u64 {
+                let position: u64 = tp_parent[index];
+                match tp_child[index] == node && position < ents_len && own[position] != root && ents[position].pending != 0u64 {
                     true -> true,
-                    false -> has_external_pending_parent(ents, ents_len, own, root, node, tp_parent, tp_child, tp_len, idx + 1u64)
+                    false -> has_external_pending_parent(ents, ents_len, own, root, node, tp_parent, tp_child, tp_len, index + 1u64)
                 }
             }
         }
@@ -1324,28 +1325,28 @@ machine resolve_pending_cycles(
         ents_len: u64,
         grp: @[u64],
         grp_len: u64,
-        idx: u64,
-        acc: |cr|::OptCallerRange
+        index: u64,
+        accumulator: |cr|::OptCallerRange
     ) -> |cr|::OptCallerRange
-        requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
-        terminates by grp_len - idx
+        requires ents_len <= ents.length && grp_len <= grp.length && index <= grp_len
+        terminates by grp_len - index
         reaches none {
-        match idx >= grp_len {
-            true -> acc,
+        match index >= grp_len {
+            true -> accumulator,
             false -> {
-                let node: u64 = grp[idx];
+                let node: u64 = grp[index];
                 match node < ents_len && ents[node].has_incoming {
                     true -> {
-                        let next_acc: |cr|::OptCallerRange = match acc.has {
+                        let next_acc: |cr|::OptCallerRange = match accumulator.has {
                             true -> |cr|::OptCallerRange {
                                     has: true,
-                                    range: |cr|::caller_range_union(acc.range, ents[node].incoming)
+                                    range: |cr|::caller_range_union(accumulator.range, ents[node].incoming)
                                 },
                             false -> |cr|::OptCallerRange { has: true, range: ents[node].incoming }
                         };
-                        collect_external_hull(ents, ents_len, grp, grp_len, idx + 1u64, next_acc)
+                        collect_external_hull(ents, ents_len, grp, grp_len, index + 1u64, next_acc)
                     },
-                    false -> collect_external_hull(ents, ents_len, grp, grp_len, idx + 1u64, acc)
+                    false -> collect_external_hull(ents, ents_len, grp, grp_len, index + 1u64, accumulator)
                 }
             }
         }
@@ -1357,21 +1358,21 @@ machine resolve_pending_cycles(
         grp: @[u64],
         grp_len: u64,
         bound: |cr|::CallerRange,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
-        terminates by grp_len - idx
+        requires ents_len <= ents.length && grp_len <= grp.length && index <= grp_len
+        terminates by grp_len - index
         reaches none {
-        match idx >= grp_len {
+        match index >= grp_len {
             true -> true,
             false -> {
-                let node: u64 = grp[idx];
+                let node: u64 = grp[index];
                 match node >= ents_len {
                     true -> false,
                     false -> {
                         let inter: |cr|::OptCallerRange = |cr|::caller_range_intersect(ents[node].range, bound);
                         match inter.has {
-                            true -> all_intersect(ents, ents_len, grp, grp_len, bound, idx + 1u64),
+                            true -> all_intersect(ents, ents_len, grp, grp_len, bound, index + 1u64),
                             false -> false
                         }
                     }
@@ -1386,15 +1387,15 @@ machine resolve_pending_cycles(
         grp: @[u64],
         grp_len: u64,
         bound: |cr|::CallerRange,
-        idx: u64
+        index: u64
     )
-        requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
-        terminates by grp_len - idx
+        requires ents_len <= ents.length && grp_len <= grp.length && index <= grp_len
+        terminates by grp_len - index
         reaches none {
-        match idx >= grp_len {
+        match index >= grp_len {
             true -> {},
             false -> {
-                let node: u64 = grp[idx];
+                let node: u64 = grp[index];
                 match node < ents_len {
                     true -> {
                         let inter: |cr|::OptCallerRange = |cr|::caller_range_intersect(ents[node].range, bound);
@@ -1408,7 +1409,7 @@ machine resolve_pending_cycles(
                     },
                     false -> {}
                 };
-                publish_component(ents, ents_len, grp, grp_len, bound, idx + 1u64)
+                publish_component(ents, ents_len, grp, grp_len, bound, index + 1u64)
             }
         }
     }
@@ -1517,22 +1518,22 @@ public machine forwarding_resolve(
         ents: @[ForwardingEntry],
         ents_len: u64,
         rdy: @mutable [u64],
-        idx: u64,
+        index: u64,
         written: u64
     ) -> u64
-        requires ents_len <= ents.length && ents_len <= rdy.length && idx <= ents_len && written <= idx
+        requires ents_len <= ents.length && ents_len <= rdy.length && index <= ents_len && written <= index
         ensures result <= rdy.length
-        terminates by ents_len - idx
+        terminates by ents_len - index
         reaches none {
-        match idx >= ents_len {
+        match index >= ents_len {
             true -> written,
             false ->
-                match ents[idx].pending == 0u64 {
+                match ents[index].pending == 0u64 {
                     true -> {
-                        rdy[written] = idx;
-                        seed_ready(ents, ents_len, rdy, idx + 1u64, written + 1u64)
+                        rdy[written] = index;
+                        seed_ready(ents, ents_len, rdy, index + 1u64, written + 1u64)
                     },
-                    false -> seed_ready(ents, ents_len, rdy, idx + 1u64, written)
+                    false -> seed_ready(ents, ents_len, rdy, index + 1u64, written)
                 }
         }
     }
@@ -1541,23 +1542,23 @@ public machine forwarding_resolve(
         ents: @[ForwardingEntry],
         ents_len: u64,
         out: @mutable [ForwardingChange],
-        idx: u64,
+        index: u64,
         written: u64
     ) -> u64
-        requires ents_len <= ents.length && idx <= ents_len && written <= out.length
+        requires ents_len <= ents.length && index <= ents_len && written <= out.length
         ensures result <= out.length
-        terminates by ents_len - idx
+        terminates by ents_len - index
         reaches none {
-        match idx >= ents_len {
+        match index >= ents_len {
             true -> written,
             false -> {
-                let ent: ForwardingEntry = ents[idx];
+                let ent: ForwardingEntry = ents[index];
                 match !|cr|::caller_range_eq(ent.range, ent.original) && written < out.length {
                     true -> {
                         out[written] = ForwardingChange { parameter: ent.parameter, range: ent.range };
-                        collect_changes(ents, ents_len, out, idx + 1u64, written + 1u64)
+                        collect_changes(ents, ents_len, out, index + 1u64, written + 1u64)
                     },
-                    false -> collect_changes(ents, ents_len, out, idx + 1u64, written)
+                    false -> collect_changes(ents, ents_len, out, index + 1u64, written)
                 }
             }
         }
@@ -1674,17 +1675,17 @@ public machine record_block_inputs(
     machine find_block(
         bs: @[BlockDescriptor],
         bid: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= bs.length
-        terminates by bs.length - idx
+        requires index <= bs.length
+        terminates by bs.length - index
         reaches none {
-        match idx >= bs.length {
+        match index >= bs.length {
             true -> NO_OWNER,
             false ->
-                match bs[idx].block_id == bid {
-                    true -> idx,
-                    false -> find_block(bs, bid, idx + 1u64)
+                match bs[index].block_id == bid {
+                    true -> index,
+                    false -> find_block(bs, bid, index + 1u64)
                 }
         }
     }
@@ -1692,17 +1693,17 @@ public machine record_block_inputs(
     machine find_vreg(
         vs: @[BlockRegisterInfo],
         vid: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= vs.length
-        terminates by vs.length - idx
+        requires index <= vs.length
+        terminates by vs.length - index
         reaches none {
-        match idx >= vs.length {
+        match index >= vs.length {
             true -> NO_OWNER,
             false ->
-                match vs[idx].vreg_id == vid {
-                    true -> idx,
-                    false -> find_vreg(vs, vid, idx + 1u64)
+                match vs[index].vreg_id == vid {
+                    true -> index,
+                    false -> find_vreg(vs, vid, index + 1u64)
                 }
         }
     }
@@ -1716,25 +1717,25 @@ public machine record_block_inputs(
         inc: @[BlockIncomingEdge],
         bnds: @[EdgeTransferBinding],
         out: @mutable [ForwardingInput],
-        idx: u64,
+        index: u64,
         written: u64
     ) -> u64
-        requires idx <= inc.length && written <= out.length
+        requires index <= inc.length && written <= out.length
         ensures result <= out.length
-        terminates by inc.length - idx
+        terminates by inc.length - index
         reaches none {
-        match idx >= inc.length {
+        match index >= inc.length {
             true -> written,
             false -> {
-                let e: BlockIncomingEdge = inc[idx];
-                match e.target_block_id != formal.origin_block {
-                    true -> collect_edges_for_block(mid, bs, vs, formal, target_src, inc, bnds, out, idx + 1u64, written),
+                let edge: BlockIncomingEdge = inc[index];
+                match edge.target_block_id != formal.origin_block {
+                    true -> collect_edges_for_block(mid, bs, vs, formal, target_src, inc, bnds, out, index + 1u64, written),
                     false ->
                         match written >= out.length {
                             true -> written,
                             false -> {
-                                out[written] = decode_edge_input(mid, bs, vs, formal, target_src, e, bnds);
-                                collect_edges_for_block(mid, bs, vs, formal, target_src, inc, bnds, out, idx + 1u64, written + 1u64)
+                                out[written] = decode_edge_input(mid, bs, vs, formal, target_src, edge, bnds);
+                                collect_edges_for_block(mid, bs, vs, formal, target_src, inc, bnds, out, index + 1u64, written + 1u64)
                             }
                         }
                 }
@@ -1748,7 +1749,7 @@ public machine record_block_inputs(
         vs: @[BlockRegisterInfo],
         formal: BlockRegisterInfo,
         target_src: u64,
-        e: BlockIncomingEdge,
+        edge: BlockIncomingEdge,
         bnds: @[EdgeTransferBinding]
     ) -> ForwardingInput
         reaches none {
@@ -1761,44 +1762,44 @@ public machine record_block_inputs(
                 parameter: empty_parameter()
             }
         };
-        match !e.has_psi_edge || e.source_target != target_src || e.has_structural_case {
+        match !edge.has_psi_edge || edge.source_target != target_src || edge.has_structural_case {
             true -> invalid,
             false -> {
-                let pred_idx: u64 = find_block(bs, e.pred_block_id, 0u64);
-                let role_ok: bool8 = match e.role == SUCC_ROLE_SEMANTIC {
+                let pred_idx: u64 = find_block(bs, edge.pred_block_id, 0u64);
+                let role_ok: bool8 = match edge.role == SUCC_ROLE_SEMANTIC {
                     true -> true,
                     false ->
-                        match e.role == SUCC_ROLE_EDGE_TRANSFER_CONT && pred_idx < bs.length {
+                        match edge.role == SUCC_ROLE_EDGE_TRANSFER_CONT && pred_idx < bs.length {
                             true ->
-                                bs[pred_idx].origin_kind == BLOCK_ORIGIN_EDGE_TRANSFER && bs[pred_idx].origin_edge == e.psi_edge && bs[pred_idx].origin_target == target_src,
+                                bs[pred_idx].origin_kind == BLOCK_ORIGIN_EDGE_TRANSFER && bs[pred_idx].origin_edge == edge.psi_edge && bs[pred_idx].origin_target == target_src,
                             false -> false
                         }
                 };
-                match !role_ok || formal.origin_param_index >= e.bindings_len || e.bindings_start > bnds.length || formal.origin_param_index >= bnds.length - e.bindings_start {
+                match !role_ok || formal.origin_param_index >= edge.bindings_len || edge.bindings_start > bnds.length || formal.origin_param_index >= bnds.length - edge.bindings_start {
                     true -> invalid,
                     false -> {
-                        let b: EdgeTransferBinding = bnds[e.bindings_start + formal.origin_param_index];
-                        match !b.is_registers || b.param_vreg != formal.vreg_id || b.semantic_param != formal.origin_source_value || b.scalar_type != formal.scalar_type
-                                || !b.has_arg_range_at_pred {
+                        let right: EdgeTransferBinding = bnds[edge.bindings_start + formal.origin_param_index];
+                        match !right.is_registers || right.param_vreg != formal.vreg_id || right.semantic_param != formal.origin_source_value
+                                || right.scalar_type != formal.scalar_type || !right.has_arg_range_at_pred {
                             true -> invalid,
                             false -> {
-                                let arg_idx: u64 = find_vreg(vs, b.arg_vreg, 0u64);
+                                let arg_idx: u64 = find_vreg(vs, right.arg_vreg, 0u64);
                                 match arg_idx >= vs.length {
                                     true -> invalid,
                                     false -> {
                                         let inp: BlockRegisterInfo = vs[arg_idx];
                                         let origin_ok: bool8 = inp.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM || inp.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT
                                             || inp.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM;
-                                        match !origin_ok || inp.origin_source_value != b.semantic_arg || inp.scalar_type != formal.scalar_type
+                                        match !origin_ok || inp.origin_source_value != right.semantic_arg || inp.scalar_type != formal.scalar_type
                                                 || inp.class_id != formal.class_id {
                                             true -> invalid,
                                             false -> {
                                                 let p_opt: OptForwardingParameter = parameter_of_register(mid, inp);
                                                 ForwardingInput {
                                                     valid: true,
-                                                    site: |cr|::CallSite { machine_id: 0u64, operation_id: e.psi_edge },
+                                                    site: |cr|::CallSite { machine_id: 0u64, operation_id: edge.psi_edge },
                                                     arg: ForwardingArgument {
-                                                        range: b.arg_range_at_pred,
+                                                        range: right.arg_range_at_pred,
                                                         has_parameter: p_opt.has,
                                                         parameter: p_opt.param
                                                     }
@@ -1827,32 +1828,32 @@ public machine record_block_inputs(
         iscratch: @mutable [ForwardingInput],
         jscratch: @mutable [|cr|::JoinSiteInput],
         st: @mutable ForwardingState,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= vs.length
-        terminates by vs.length - idx
+        requires index <= vs.length
+        terminates by vs.length - index
         reaches none {
-        match idx >= vs.length {
+        match index >= vs.length {
             true -> FWD_OK,
             false -> {
-                let formal: BlockRegisterInfo = vs[idx];
+                let formal: BlockRegisterInfo = vs[index];
                 let eligible: bool8 = formal.has_range && formal.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && formal.def_kind == DEF_SITE_BLOCK_PARAM
                     && formal.origin_block != ebid;
                 match !eligible {
-                    true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64),
+                    true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, index + 1u64),
                     false -> {
                         let bidx: u64 = find_block(bs, formal.origin_block, 0u64);
                         let p_opt: OptForwardingParameter = parameter_of_register(mid, formal);
                         let block_ok: bool8 = bidx < bs.length && bs[bidx].origin_kind == BLOCK_ORIGIN_SOURCE && bs[bidx].origin_target == formal.def_block
                             && p_opt.has;
                         match !block_ok {
-                            true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64),
+                            true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, index + 1u64),
                             false -> {
                                 let count: u64 = collect_edges_for_block(mid, bs, vs, formal, formal.def_block, inc, bnds, iscratch, 0u64, 0u64);
                                 let status: u8 = forwarding_record(p_opt.param, formal.range, count, @iscratch[0u64..count], ents, es, jscratch, st);
                                 match status != FWD_OK {
                                     true -> status,
-                                    false -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64)
+                                    false -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, index + 1u64)
                                 }
                             }
                         }

@@ -112,14 +112,14 @@ public machine find_address_join(
         entry_blk: u64,
         rows: @[ArrivalParamRow],
         target: u64,
-        idx: u64,
+        index: u64,
         matches: u64,
         first_idx: u64
     ) -> OptAddressJoin
-        requires idx <= rows.length && (matches == 0u64 || first_idx < rows.length)
-        terminates by rows.length - idx
+        requires index <= rows.length && (matches == 0u64 || first_idx < rows.length)
+        terminates by rows.length - index
         reaches none {
-        match idx >= rows.length {
+        match index >= rows.length {
             true ->
                 match matches == 1u64 {
                     false -> OptAddressJoin {
@@ -151,10 +151,10 @@ public machine find_address_join(
                     }
                 },
             false ->
-                match rows[idx].place_id == target {
+                match rows[index].place_id == target {
                     true ->
                         match matches == 0u64 {
-                            true -> scan(entry_blk, rows, target, idx + 1u64, 1u64, idx),
+                            true -> scan(entry_blk, rows, target, index + 1u64, 1u64, index),
                             false -> OptAddressJoin {
                                     found: false,
                                     block_id: 0u64,
@@ -163,7 +163,7 @@ public machine find_address_join(
                                     access: 0u8
                                 }
                         },
-                    false -> scan(entry_blk, rows, target, idx + 1u64, matches, first_idx)
+                    false -> scan(entry_blk, rows, target, index + 1u64, matches, first_idx)
                 }
         }
     }
@@ -205,18 +205,18 @@ public machine storage_base(
     machine find_pointer(
         ps: @[PointerBindingRow],
         target: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ps.length
+        requires index <= ps.length
         ensures result <= ps.length
-        terminates by ps.length - idx
+        terminates by ps.length - index
         reaches none {
-        match idx >= ps.length {
+        match index >= ps.length {
             true -> ps.length,
             false ->
-                match ps[idx].place_id == target {
-                    true -> idx,
-                    false -> find_pointer(ps, target, idx + 1u64)
+                match ps[index].place_id == target {
+                    true -> index,
+                    false -> find_pointer(ps, target, index + 1u64)
                 }
         }
     }
@@ -224,16 +224,16 @@ public machine storage_base(
     machine find_unique_local(
         slots: @[LocalStorageSlotRow],
         target: u64,
-        off: u32,
-        cnt: u32,
-        idx: u64,
+        offset: u32,
+        count: u32,
+        index: u64,
         matches: u64,
         first_idx: u64
     ) -> AddressBaseResult
-        requires idx <= slots.length && (matches == 0u64 || first_idx < slots.length)
-        terminates by slots.length - idx
+        requires index <= slots.length && (matches == 0u64 || first_idx < slots.length)
+        terminates by slots.length - index
         reaches none {
-        match idx >= slots.length {
+        match index >= slots.length {
             true ->
                 match matches == 1u64 {
                     false ->
@@ -246,7 +246,7 @@ public machine storage_base(
                         },
                     true -> {
                         let slot: LocalStorageSlotRow = slots[first_idx];
-                        let fits: bool8 = cnt <= U32_MAX - off && off + cnt <= slot.byte_size;
+                        let fits: bool8 = count <= U32_MAX - offset && offset + count <= slot.byte_size;
                         match fits {
                             true ->
                                 AddressBaseResult {
@@ -268,11 +268,11 @@ public machine storage_base(
                     }
                 },
             false -> {
-                let s: LocalStorageSlotRow = slots[idx];
-                match s.has_structural_place && s.structural_place == target && !s.is_structural_block_param {
+                let slot_entry: LocalStorageSlotRow = slots[index];
+                match slot_entry.has_structural_place && slot_entry.structural_place == target && !slot_entry.is_structural_block_param {
                     true ->
                         match matches == 0u64 {
-                            true -> find_unique_local(slots, target, off, cnt, idx + 1u64, 1u64, idx),
+                            true -> find_unique_local(slots, target, offset, count, index + 1u64, 1u64, index),
                             false ->
                                 AddressBaseResult {
                                     kind: BASE_KIND_NONE,
@@ -282,7 +282,7 @@ public machine storage_base(
                                     consumed_first_pointer_slot: false
                                 }
                         },
-                    false -> find_unique_local(slots, target, off, cnt, idx + 1u64, matches, first_idx)
+                    false -> find_unique_local(slots, target, offset, count, index + 1u64, matches, first_idx)
                 }
             }
         }
@@ -317,15 +317,15 @@ public machine projection_base(
                         consumed_first_pointer_slot: false
                     },
                 false -> {
-                    let v: ViewHomeRow = match ev_idx < element_views.length {
+                    let value: ViewHomeRow = match ev_idx < element_views.length {
                         true -> element_views[ev_idx],
                         false -> byte_views[bv_idx]
                     };
                     AddressBaseResult {
                         kind: BASE_KIND_REGISTER,
-                        id: v.backing_pointer_vreg,
+                        id: value.backing_pointer_vreg,
                         has_base_byte_offset: true,
-                        base_byte_offset_vreg: v.byte_offset_vreg,
+                        base_byte_offset_vreg: value.byte_offset_vreg,
                         consumed_first_pointer_slot: true
                     }
                 }
@@ -337,18 +337,18 @@ public machine projection_base(
     machine find_view(
         vs: @[ViewHomeRow],
         target: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= vs.length
+        requires index <= vs.length
         ensures result <= vs.length
-        terminates by vs.length - idx
+        terminates by vs.length - index
         reaches none {
-        match idx >= vs.length {
+        match index >= vs.length {
             true -> vs.length,
             false ->
-                match vs[idx].place_id == target {
-                    true -> idx,
-                    false -> find_view(vs, target, idx + 1u64)
+                match vs[index].place_id == target {
+                    true -> index,
+                    false -> find_view(vs, target, index + 1u64)
                 }
         }
     }
@@ -467,13 +467,13 @@ public machine find_loan_declaration(
     let p_idx: u64 = find_sig(sig_params, place, 0u64);
     match p_idx < sig_params.length {
         true -> {
-            let p: SigParamRow = sig_params[p_idx];
+            let parameter: SigParamRow = sig_params[p_idx];
             OptLoanDecl {
                 found: true,
                 from_join: false,
-                place_id: p.place_id,
-                structural_type: p.structural_type,
-                access: p.access
+                place_id: parameter.place_id,
+                structural_type: parameter.structural_type,
+                access: parameter.access
             }
         },
         false ->
@@ -486,14 +486,15 @@ public machine find_loan_declaration(
                         access: 0u8
                     },
                 false -> {
-                    let j: OptAddressJoin = find_address_join(entry_block, arrivals, place);
-                    match j.found {
-                        true -> OptLoanDecl {
+                    let inner_index: OptAddressJoin = find_address_join(entry_block, arrivals, place);
+                    match inner_index.found {
+                        true ->
+                            OptLoanDecl {
                                 found: true,
                                 from_join: true,
-                                place_id: j.place_id,
-                                structural_type: j.structural_type,
-                                access: j.access
+                                place_id: inner_index.place_id,
+                                structural_type: inner_index.structural_type,
+                                access: inner_index.access
                             },
                         false -> OptLoanDecl {
                                 found: false,
@@ -510,18 +511,18 @@ public machine find_loan_declaration(
     machine find_sig(
         ps: @[SigParamRow],
         target: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ps.length
+        requires index <= ps.length
         ensures result <= ps.length
-        terminates by ps.length - idx
+        terminates by ps.length - index
         reaches none {
-        match idx >= ps.length {
+        match index >= ps.length {
             true -> ps.length,
             false ->
-                match ps[idx].place_id == target {
-                    true -> idx,
-                    false -> find_sig(ps, target, idx + 1u64)
+                match ps[index].place_id == target {
+                    true -> index,
+                    false -> find_sig(ps, target, index + 1u64)
                 }
         }
     }

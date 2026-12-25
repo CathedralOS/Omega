@@ -184,26 +184,26 @@ machine clear_ancestor_marks_loop(
 machine lookup_type_unique_loop(
     types: @[TypeDeclRow],
     target: u64,
-    idx: u64,
+    entry_index: u64,
     found_any: bool8,
     found_idx: u64
 ) -> TypeLookup
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx < types.length {
+    requires entry_index <= types.length
+    terminates by types.length - entry_index {
+    match entry_index < types.length {
         false ->
             match found_any {
                 true -> TypeLookup { status: BRL_OK, index: found_idx },
                 false -> TypeLookup { status: BRL_UNKNOWN_TYPE, index: 0u64 }
             },
         true ->
-            match types[idx].id == target {
+            match types[entry_index].id == target {
                 true ->
                     match found_any {
                         true -> TypeLookup { status: BRL_AMBIGUOUS_TYPE, index: 0u64 },
-                        false -> lookup_type_unique_loop(types, target, idx + 1u64, true, idx)
+                        false -> lookup_type_unique_loop(types, target, entry_index + 1u64, true, entry_index)
                     },
-                false -> lookup_type_unique_loop(types, target, idx + 1u64, found_any, found_idx)
+                false -> lookup_type_unique_loop(types, target, entry_index + 1u64, found_any, found_idx)
             }
     }
 }
@@ -212,21 +212,21 @@ machine copy_segs_loop(
     pool: @mutable [PathSeg],
     src_start: u64,
     dst_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true ->
-            match src_start <= pool.length && off < pool.length - src_start && dst_start <= pool.length && off < pool.length - dst_start {
+            match src_start <= pool.length && offset < pool.length - src_start && dst_start <= pool.length && offset < pool.length - dst_start {
                 false -> false,
                 true -> {
-                    let si: u64 = src_start + off;
-                    let di: u64 = dst_start + off;
+                    let si: u64 = src_start + offset;
+                    let di: u64 = dst_start + offset;
                     pool[di] = pool[si];
-                    copy_segs_loop(pool, src_start, dst_start, len, off + 1u64)
+                    copy_segs_loop(pool, src_start, dst_start, byte_length, offset + 1u64)
                 }
             }
     }
@@ -266,8 +266,8 @@ machine append_two_segs(
     match pool_len < pool.length && src_len < pool.length - pool_len {
         false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
         true -> {
-            let idx1: u64 = pool_len + src_len;
-            let idx2: u64 = idx1 + 1u64;
+            let second_index: u64 = pool_len + src_len;
+            let idx2: u64 = second_index + 1u64;
             match idx2 < pool.length && idx2 < 4611686018427387903u64 && src_len < pool.length - 1u64 {
                 false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
                 true -> {
@@ -275,7 +275,7 @@ machine append_two_segs(
                     match copied {
                         false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
                         true -> {
-                            pool[idx1] = extra1;
+                            pool[second_index] = extra1;
                             pool[idx2] = extra2;
                             CopyRes { ok: true, pool_len: idx2 + 1u64, path_len: src_len + 2u64 }
                         }
@@ -330,23 +330,23 @@ machine replicate_template_leaves_loop(
     per_elem: u64,
     depth: u64,
     elem_idx: u64,
-    off: u64,
+    offset: u64,
     leaves_len: u64,
     pool_len: u64
 ) -> LeavesResult
-    requires off <= per_elem
-    terminates by per_elem - off {
-    match off < per_elem {
+    requires offset <= per_elem
+    terminates by per_elem - offset {
+    match offset < per_elem {
         false -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
         true ->
-            match first <= leaves.length && off < leaves.length - first && leaves_len < leaves.length {
+            match first <= leaves.length && offset < leaves.length - first && leaves_len < leaves.length {
                 false -> LeavesResult {
                         status: BRL_CAPACITY,
                         leaves_len: leaves_len,
                         pool_len: pool_len
                     },
                 true -> {
-                    let tmpl_idx: u64 = first + off;
+                    let tmpl_idx: u64 = first + offset;
                     let tmpl: LeafOut = leaves[tmpl_idx];
                     let copied: bool8 = copy_segs_loop(pool, tmpl.path_start, pool_len, tmpl.path_len, 0u64);
                     match copied && pool_len <= pool.length && tmpl.path_len <= pool.length - pool_len && depth < tmpl.path_len {
@@ -366,7 +366,7 @@ machine replicate_template_leaves_loop(
                                 kind: tmpl.kind,
                                 target_type: tmpl.target_type
                             };
-                            replicate_template_leaves_loop(leaves, pool, first, per_elem, depth, elem_idx, off + 1u64, leaves_len + 1u64, new_pool_len)
+                            replicate_template_leaves_loop(leaves, pool, first, per_elem, depth, elem_idx, offset + 1u64, leaves_len + 1u64, new_pool_len)
                         }
                     }
                 }
@@ -401,13 +401,13 @@ machine replicate_array_elements_loop(
 
 machine bounded_rev_index(
     start: u64,
-    cur: u64,
+    current: u64,
     limit: u64
 ) -> u64
-    requires cur > 0u64 {
-    match start <= limit && cur <= limit - start {
+    requires current > 0u64 {
+    match start <= limit && current <= limit - start {
         false -> limit,
-        true -> (start + cur) - 1u64
+        true -> (start + current) - 1u64
     }
 }
 
@@ -435,7 +435,7 @@ machine append_field_path(
 }
 
 machine push_single_field(
-    fld: FieldDeclRow,
+    field: FieldDeclRow,
     has_case: bool8,
     case_id: u64,
     parent_path_start: u64,
@@ -448,7 +448,7 @@ machine push_single_field(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> PushRes {
-    match fld.is_erased {
+    match field.is_erased {
         true -> PushRes {
                 status: BRL_OK,
                 stack_len: stack_len,
@@ -456,9 +456,9 @@ machine push_single_field(
                 pool_len: pool_len
             },
         false ->
-            match fld.is_structural {
+            match field.is_structural {
                 true -> {
-                    let ext: CopyRes = append_field_path(pool, parent_path_start, parent_path_len, pool_len, has_case, case_id, fld.identity);
+                    let ext: CopyRes = append_field_path(pool, parent_path_start, parent_path_len, pool_len, has_case, case_id, field.identity);
                     match ext.ok && stack_len < stack.length {
                         false -> PushRes {
                                 status: BRL_CAPACITY,
@@ -469,7 +469,7 @@ machine push_single_field(
                         true -> {
                             stack[stack_len] = BorrowedLeafFrame {
                                 frame_kind: FRAME_KIND_VISIT,
-                                type_id: fld.child_type,
+                                type_id: field.child_type,
                                 ancestor_type_index: 0u64,
                                 path_start: pool_len,
                                 path_len: ext.path_len,
@@ -488,7 +488,7 @@ machine push_single_field(
                     }
                 },
                 false ->
-                    match fld.is_borrowed_bytes {
+                    match field.is_borrowed_bytes {
                         false -> PushRes {
                                 status: BRL_OK,
                                 stack_len: stack_len,
@@ -496,7 +496,7 @@ machine push_single_field(
                                 pool_len: pool_len
                             },
                         true -> {
-                            let ext: CopyRes = append_field_path(pool, parent_path_start, parent_path_len, pool_len, has_case, case_id, fld.identity);
+                            let ext: CopyRes = append_field_path(pool, parent_path_start, parent_path_len, pool_len, has_case, case_id, field.identity);
                             match ext.ok {
                                 false -> PushRes {
                                         status: BRL_CAPACITY,
@@ -511,7 +511,7 @@ machine push_single_field(
                                         max_leaves,
                                         pool_len,
                                         ext.path_len,
-                                        fld.bytes_access,
+                                        field.bytes_access,
                                         LEAF_VIEW,
                                         0u64,
                                         stack_len,
@@ -549,7 +549,7 @@ machine push_fields_rev_loop(
                 pool_len: pool_len
             },
         false -> {
-            let off: u64 = f_cur - 1u64;
+            let offset: u64 = f_cur - 1u64;
             let fi: u64 = bounded_rev_index(f_start, f_cur, fields.length);
             match fi < fields.length {
                 false -> PushRes {
@@ -579,7 +579,7 @@ machine push_fields_rev_loop(
                             push_fields_rev_loop(
                                 fields,
                                 f_start,
-                                off,
+                                offset,
                                 has_case,
                                 case_id,
                                 parent_path_start,
@@ -623,7 +623,7 @@ machine push_cases_rev_loop(
                 pool_len: pool_len
             },
         false -> {
-            let off: u64 = c_cur - 1u64;
+            let offset: u64 = c_cur - 1u64;
             let ci: u64 = bounded_rev_index(c_start, c_cur, cases.length);
             match ci < cases.length {
                 false -> PushRes {
@@ -634,7 +634,7 @@ machine push_cases_rev_loop(
                     },
                 true -> {
                     let cs: CaseDeclRow = cases[ci];
-                    let res: PushRes = push_fields_rev_loop(
+                    let outcome: PushRes = push_fields_rev_loop(
                         fields,
                         cs.fields_start,
                         cs.fields_len,
@@ -650,23 +650,23 @@ machine push_cases_rev_loop(
                         pool,
                         pool_len
                     );
-                    match res.status == BRL_OK {
-                        false -> res,
+                    match outcome.status == BRL_OK {
+                        false -> outcome,
                         true ->
                             push_cases_rev_loop(
                                 cases,
                                 fields,
                                 c_start,
-                                off,
+                                offset,
                                 parent_path_start,
                                 parent_path_len,
                                 max_leaves,
                                 stack,
-                                res.stack_len,
+                                outcome.stack_len,
                                 leaves,
-                                res.leaves_len,
+                                outcome.leaves_len,
                                 pool,
-                                res.pool_len
+                                outcome.pool_len
                             )
                     }
                 }
@@ -1128,11 +1128,22 @@ machine borrowed_leaves_visit_step(
                         false ->
                             match decl.shape_kind == SHAPE_ELEMENT_VIEW || decl.shape_kind == SHAPE_BORROWED_BYTES {
                                 true -> {
-                                    let acc: u8 = match fr.path_len == 0u64 {
+                                    let accumulator: u8 = match fr.path_len == 0u64 {
                                         true -> root_view_access,
                                         false -> decl.declared_access
                                     };
-                                    brl_record_leaf_step(leaves, leaves_len, max_leaves, fr.path_start, fr.path_len, acc, LEAF_VIEW, 0u64, top, pool_len)
+                                    brl_record_leaf_step(
+                                        leaves,
+                                        leaves_len,
+                                        max_leaves,
+                                        fr.path_start,
+                                        fr.path_len,
+                                        accumulator,
+                                        LEAF_VIEW,
+                                        0u64,
+                                        top,
+                                        pool_len
+                                    )
                                 },
                                 false ->
                                     borrowed_leaves_visit_structural(
@@ -1310,7 +1321,7 @@ data InvPushRes [copy] {
 
 machine inv_push_single_field(
     types: @[TypeDeclRow],
-    fld: FieldDeclRow,
+    field: FieldDeclRow,
     has_case: bool8,
     case_id: u64,
     parent_path_start: u64,
@@ -1322,10 +1333,10 @@ machine inv_push_single_field(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> InvPushRes {
-    match fld.is_structural {
+    match field.is_structural {
         false -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         true -> {
-            let c_hit: TypeLookup = lookup_type_unique_loop(types, fld.child_type, 0u64, false, 0u64);
+            let c_hit: TypeLookup = lookup_type_unique_loop(types, field.child_type, 0u64, false, 0u64);
             match c_hit.status == BRL_OK && c_hit.index < types.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                 true ->
@@ -1335,13 +1346,13 @@ machine inv_push_single_field(
                             match used_leaves >= max_leaves || stack_len >= max_leaves - used_leaves {
                                 true -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                                 false -> {
-                                    let ext: CopyRes = append_field_path(pool, parent_path_start, parent_path_len, pool_len, has_case, case_id, fld.identity);
+                                    let ext: CopyRes = append_field_path(pool, parent_path_start, parent_path_len, pool_len, has_case, case_id, field.identity);
                                     match ext.ok && stack_len < stack.length {
                                         false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                                         true -> {
                                             stack[stack_len] = BorrowedLeafFrame {
                                                 frame_kind: FRAME_KIND_VISIT,
-                                                type_id: fld.child_type,
+                                                type_id: field.child_type,
                                                 ancestor_type_index: 0u64,
                                                 path_start: pool_len,
                                                 path_len: ext.path_len,
@@ -1385,7 +1396,7 @@ machine inv_push_fields_rev(
     match f_cur == 0u64 {
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
-            let off: u64 = f_cur - 1u64;
+            let offset: u64 = f_cur - 1u64;
             let fi: u64 = bounded_rev_index(f_start, f_cur, fields.length);
             match fi < fields.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
@@ -1411,7 +1422,7 @@ machine inv_push_fields_rev(
                                 types,
                                 fields,
                                 f_start,
-                                off,
+                                offset,
                                 has_case,
                                 case_id,
                                 parent_path_start,
@@ -1449,13 +1460,13 @@ machine inv_push_cases_rev(
     match c_cur == 0u64 {
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
-            let off: u64 = c_cur - 1u64;
+            let offset: u64 = c_cur - 1u64;
             let ci: u64 = bounded_rev_index(c_start, c_cur, cases.length);
             match ci < cases.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                 true -> {
                     let cs: CaseDeclRow = cases[ci];
-                    let res: InvPushRes = inv_push_fields_rev(
+                    let outcome: InvPushRes = inv_push_fields_rev(
                         types,
                         fields,
                         cs.fields_start,
@@ -1471,23 +1482,23 @@ machine inv_push_cases_rev(
                         pool,
                         pool_len
                     );
-                    match res.ok {
-                        false -> res,
+                    match outcome.ok {
+                        false -> outcome,
                         true ->
                             inv_push_cases_rev(
                                 types,
                                 cases,
                                 fields,
                                 c_start,
-                                off,
+                                offset,
                                 parent_path_start,
                                 parent_path_len,
                                 used_leaves,
                                 max_leaves,
                                 stack,
-                                res.stack_len,
+                                outcome.stack_len,
                                 pool,
-                                res.pool_len
+                                outcome.pool_len
                             )
                     }
                 }
@@ -1498,7 +1509,7 @@ machine inv_push_cases_rev(
 
 machine inv_push_array_rev(
     elem_type: u64,
-    cur: u64,
+    current: u64,
     parent_path_start: u64,
     parent_path_len: u64,
     stack: @mutable [BorrowedLeafFrame],
@@ -1506,12 +1517,12 @@ machine inv_push_array_rev(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> InvPushRes
-    terminates by cur {
-    match cur == 0u64 {
+    terminates by current {
+    match current == 0u64 {
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
-            let idx: u64 = cur - 1u64;
-            let ext: CopyRes = append_one_seg(pool, parent_path_start, parent_path_len, pool_len, PathSeg { kind: SEG_FIXED_INDEX, id: idx });
+            let index: u64 = current - 1u64;
+            let ext: CopyRes = append_one_seg(pool, parent_path_start, parent_path_len, pool_len, PathSeg { kind: SEG_FIXED_INDEX, id: index });
             match ext.ok && stack_len < stack.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                 true -> {
@@ -1526,7 +1537,7 @@ machine inv_push_array_rev(
                         array_depth: 0u64,
                         leaves_before: 0u64
                     };
-                    inv_push_array_rev(elem_type, idx, parent_path_start, parent_path_len, stack, stack_len + 1u64, pool, ext.pool_len)
+                    inv_push_array_rev(elem_type, index, parent_path_start, parent_path_len, stack, stack_len + 1u64, pool, ext.pool_len)
                 }
             }
         }

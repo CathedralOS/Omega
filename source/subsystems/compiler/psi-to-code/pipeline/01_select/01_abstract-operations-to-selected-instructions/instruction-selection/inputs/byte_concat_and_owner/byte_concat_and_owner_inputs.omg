@@ -89,28 +89,26 @@ machine is_bounded_owned_indexed(
 machine find_owned_type_loop(
     ops: @[ByteOwnerOpResult],
     type_is_bounded_owned: @[bool8],
-    idx: u64,
+    index: u64,
     place: u64,
     found_count: u64,
     found_type: u64
 ) -> TypeLookupResult
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx >= ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index >= ops.length {
         true -> TypeLookupResult { found: found_count == 1u64, structural_type: found_type },
         false -> {
-            let op: ByteOwnerOpResult = ops[idx];
-            let matches_row: bool8 = op.is_concat_or_call && op.place_id == place && op.is_unrestricted && !op.has_quals_or_claims && is_bounded_owned_indexed(
-                type_is_bounded_owned,
-                op.structural_type
-            );
+            let operation: ByteOwnerOpResult = ops[index];
+            let matches_row: bool8 = operation.is_concat_or_call && operation.place_id == place && operation.is_unrestricted && !operation.has_quals_or_claims
+                && is_bounded_owned_indexed(type_is_bounded_owned, operation.structural_type);
             match matches_row {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_owned_type_loop(ops, type_is_bounded_owned, idx + 1u64, place, 1u64, op.structural_type),
+                        true -> find_owned_type_loop(ops, type_is_bounded_owned, index + 1u64, place, 1u64, operation.structural_type),
                         false -> TypeLookupResult { found: false, structural_type: 0u64 }
                     },
-                false -> find_owned_type_loop(ops, type_is_bounded_owned, idx + 1u64, place, found_count, found_type)
+                false -> find_owned_type_loop(ops, type_is_bounded_owned, index + 1u64, place, found_count, found_type)
             }
         }
     }
@@ -127,31 +125,34 @@ public machine find_owned_byte_seq_type(
 machine find_param_layout_loop(
     params: @[ByteOwnerParam],
     type_is_bounded_owned: @[bool8],
-    idx: u64,
+    index: u64,
     place: u64,
     found_count: u64,
     found_valid: bool8,
     found_type: u64
 ) -> TypeLookupResult
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> TypeLookupResult {
                 found: found_count == 1u64 && found_valid,
                 structural_type: found_type
             },
         false -> {
-            let p: ByteOwnerParam = params[idx];
-            match p.place_id == place {
+            let parameter: ByteOwnerParam = params[index];
+            match parameter.place_id == place {
                 true ->
                     match found_count == 0u64 {
                         true -> {
-                            let ok: bool8 = p.is_unrestricted && !p.has_projected_quals && is_bounded_owned_indexed(type_is_bounded_owned, p.structural_type);
-                            find_param_layout_loop(params, type_is_bounded_owned, idx + 1u64, place, 1u64, ok, p.structural_type)
+                            let ok: bool8 = parameter.is_unrestricted && !parameter.has_projected_quals && is_bounded_owned_indexed(
+                                type_is_bounded_owned,
+                                parameter.structural_type
+                            );
+                            find_param_layout_loop(params, type_is_bounded_owned, index + 1u64, place, 1u64, ok, parameter.structural_type)
                         },
                         false -> TypeLookupResult { found: false, structural_type: 0u64 }
                     },
-                false -> find_param_layout_loop(params, type_is_bounded_owned, idx + 1u64, place, found_count, found_valid, found_type)
+                false -> find_param_layout_loop(params, type_is_bounded_owned, index + 1u64, place, found_count, found_valid, found_type)
             }
         }
     }
@@ -172,19 +173,19 @@ public machine find_owner_layout_type(
 
 machine validate_concat_operand(
     result_place: u64,
-    op: ConcatOperandSpec
+    operation: ConcatOperandSpec
 ) -> bool8 {
-    match op.source_place == result_place {
+    match operation.source_place == result_place {
         true -> false,
         false ->
-            match op.kind == OPERAND_WHOLE {
+            match operation.kind == OPERAND_WHOLE {
                 true -> {
-                    let readable_access: bool8 = op.access == ACCESS_OWNED || op.access == ACCESS_SHARED_BORROW || op.access == ACCESS_MUTABLE_BORROW;
-                    readable_access && op.readable && op.is_byte_sequence
+                    let readable_access: bool8 = operation.access == ACCESS_OWNED || operation.access == ACCESS_SHARED_BORROW || operation.access == ACCESS_MUTABLE_BORROW;
+                    readable_access && operation.readable && operation.is_byte_sequence
                 },
                 false ->
-                    match op.kind == OPERAND_FIELD {
-                        true -> op.access == ACCESS_SHARED_BORROW && op.field_offset_valid,
+                    match operation.kind == OPERAND_FIELD {
+                        true -> operation.access == ACCESS_SHARED_BORROW && operation.field_offset_valid,
                         false -> false
                     }
             }

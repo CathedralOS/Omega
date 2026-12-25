@@ -132,25 +132,25 @@ public machine check_quotient_theorem(
 }
 
 machine slices_equal_loop(
-    a: @[u64],
+    left_slice: @[u64],
     a_start: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_start: u64,
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> bool8
-    requires pos <= len
-    requires a_start <= a.length
-    requires len <= a.length - a_start
-    requires b_start <= b.length
-    requires len <= b.length - b_start
-    terminates by len - pos {
-    match pos >= len {
+    requires position <= byte_length
+    requires a_start <= left_slice.length
+    requires byte_length <= left_slice.length - a_start
+    requires b_start <= bytes.length
+    requires byte_length <= bytes.length - b_start
+    terminates by byte_length - position {
+    match position >= byte_length {
         true -> true,
         false ->
-            match a[a_start + pos] == b[b_start + pos] {
+            match left_slice[a_start + position] == bytes[b_start + position] {
                 false -> false,
-                true -> slices_equal_loop(a, a_start, b, b_start, len, pos + 1u64)
+                true -> slices_equal_loop(left_slice, a_start, bytes, b_start, byte_length, position + 1u64)
             }
     }
 }
@@ -159,38 +159,38 @@ machine contains_law_loop(
     pointwise_laws: @[u64],
     count: u64,
     target: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= count
+    requires position <= count
     requires count <= pointwise_laws.length
-    terminates by count - pos {
-    match pos >= count {
+    terminates by count - position {
+    match position >= count {
         true -> false,
         false ->
-            match pointwise_laws[pos] == target {
+            match pointwise_laws[position] == target {
                 true -> true,
-                false -> contains_law_loop(pointwise_laws, count, target, pos + 1u64)
+                false -> contains_law_loop(pointwise_laws, count, target, position + 1u64)
             }
     }
 }
 
 machine copy_premises_loop(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     dst_start: u64,
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 )
-    requires pos <= len
-    requires len <= src.length
-    requires dst_start <= dst.length
-    requires len <= dst.length - dst_start
-    terminates by len - pos {
-    match pos >= len {
+    requires position <= byte_length
+    requires byte_length <= source.length
+    requires dst_start <= destination.length
+    requires byte_length <= destination.length - dst_start
+    terminates by byte_length - position {
+    match position >= byte_length {
         true -> {},
         false -> {
-            dst[dst_start + pos] = src[pos];
-            copy_premises_loop(src, dst, dst_start, len, pos + 1u64)
+            destination[dst_start + position] = source[position];
+            copy_premises_loop(source, destination, dst_start, byte_length, position + 1u64)
         }
     }
 }
@@ -421,17 +421,17 @@ public machine declare_integer_vocabulary(
 machine find_payload_field_loop(
     payload: @[PayloadFieldBinding],
     field_id: u64,
-    pos: u64
+    position: u64
 ) -> TermTranslationResult
-    requires pos <= payload.length
-    terminates by payload.length - pos {
-    match pos >= payload.length {
+    requires position <= payload.length
+    terminates by payload.length - position {
+    match position >= payload.length {
         true -> TermTranslationResult { status: STATUS_VIOLATION, term_id: 0u64 },
         false -> {
-            let row: PayloadFieldBinding = payload[pos];
+            let row: PayloadFieldBinding = payload[position];
             match row.field_id == field_id {
                 true -> TermTranslationResult { status: STATUS_OK, term_id: row.term_id },
-                false -> find_payload_field_loop(payload, field_id, pos + 1u64)
+                false -> find_payload_field_loop(payload, field_id, position + 1u64)
             }
         }
     }
@@ -481,28 +481,28 @@ machine lower_math_arena_loop(
     has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding],
-    pos: u64,
+    position: u64,
     out_terms: @mutable [u64]
 ) -> u64
-    requires pos <= nodes.length
+    requires position <= nodes.length
     requires nodes.length <= out_terms.length
-    terminates by nodes.length - pos {
-    match pos >= nodes.length {
+    terminates by nodes.length - position {
+    match position >= nodes.length {
         true -> STATUS_OK,
         false -> {
-            let node: MathNodeRow = nodes[pos];
+            let node: MathNodeRow = nodes[position];
             match node.kind == MATH_LITERAL {
                 true -> {
-                    out_terms[pos] = node.literal_tag;
-                    lower_math_arena_loop(vocab, nodes, scalars, indices, has_payload, own_case_id, payload, pos + 1u64, out_terms)
+                    out_terms[position] = node.literal_tag;
+                    lower_math_arena_loop(vocab, nodes, scalars, indices, has_payload, own_case_id, payload, position + 1u64, out_terms)
                 },
                 false ->
                     match node.kind == MATH_VALUE {
                         true ->
                             match node.value_id >= 1u64 && node.value_id <= indices.length {
                                 true -> {
-                                    out_terms[pos] = indices[node.value_id - 1u64];
-                                    lower_math_arena_loop(vocab, nodes, scalars, indices, has_payload, own_case_id, payload, pos + 1u64, out_terms)
+                                    out_terms[position] = indices[node.value_id - 1u64];
+                                    lower_math_arena_loop(vocab, nodes, scalars, indices, has_payload, own_case_id, payload, position + 1u64, out_terms)
                                 },
                                 false -> STATUS_VIOLATION
                             },
@@ -512,7 +512,7 @@ machine lower_math_arena_loop(
                                     match node.scalar_idx < scalars.length {
                                         false -> STATUS_FOREIGN_IDENTITY,
                                         true -> {
-                                            let res: TermTranslationResult = translate_integer_scalar(
+                                            let outcome: TermTranslationResult = translate_integer_scalar(
                                                 vocab,
                                                 scalars[node.scalar_idx],
                                                 indices,
@@ -520,10 +520,10 @@ machine lower_math_arena_loop(
                                                 own_case_id,
                                                 payload
                                             );
-                                            match res.status == STATUS_OK {
-                                                false -> res.status,
+                                            match outcome.status == STATUS_OK {
+                                                false -> outcome.status,
                                                 true -> {
-                                                    out_terms[pos] = res.term_id;
+                                                    out_terms[position] = outcome.term_id;
                                                     lower_math_arena_loop(
                                                         vocab,
                                                         nodes,
@@ -532,7 +532,7 @@ machine lower_math_arena_loop(
                                                         has_payload,
                                                         own_case_id,
                                                         payload,
-                                                        pos + 1u64,
+                                                        position + 1u64,
                                                         out_terms
                                                     )
                                                 }
@@ -542,7 +542,7 @@ machine lower_math_arena_loop(
                                 false ->
                                     match node.kind == MATH_ADD || node.kind == MATH_SUBTRACT || node.kind == MATH_MULTIPLY {
                                         true ->
-                                            match node.left_idx < pos && node.right_idx < pos {
+                                            match node.left_idx < position && node.right_idx < position {
                                                 false -> STATUS_FOREIGN_IDENTITY,
                                                 true -> {
                                                     let op_decl: u64 = match node.kind == MATH_ADD {
@@ -555,7 +555,7 @@ machine lower_math_arena_loop(
                                                     };
                                                     let left_term: u64 = out_terms[node.left_idx];
                                                     let right_term: u64 = out_terms[node.right_idx];
-                                                    out_terms[pos] = (op_decl ^ left_term) ^ right_term;
+                                                    out_terms[position] = (op_decl ^ left_term) ^ right_term;
                                                     lower_math_arena_loop(
                                                         vocab,
                                                         nodes,
@@ -564,7 +564,7 @@ machine lower_math_arena_loop(
                                                         has_payload,
                                                         own_case_id,
                                                         payload,
-                                                        pos + 1u64,
+                                                        position + 1u64,
                                                         out_terms
                                                     )
                                                 }
@@ -619,7 +619,7 @@ machine lower_prop_leaf(
                             match prop.left_idx < scalars.length && prop.right_idx < scalars.length {
                                 false -> TermTranslationResult { status: STATUS_FOREIGN_IDENTITY, term_id: 0u64 },
                                 true -> {
-                                    let l: TermTranslationResult = translate_integer_scalar(
+                                    let left_bound: TermTranslationResult = translate_integer_scalar(
                                         vocab,
                                         scalars[prop.left_idx],
                                         indices,
@@ -627,10 +627,10 @@ machine lower_prop_leaf(
                                         own_case_id,
                                         payload
                                     );
-                                    match l.status != STATUS_OK {
-                                        true -> l,
+                                    match left_bound.status != STATUS_OK {
+                                        true -> left_bound,
                                         false -> {
-                                            let r: TermTranslationResult = translate_integer_scalar(
+                                            let range_value: TermTranslationResult = translate_integer_scalar(
                                                 vocab,
                                                 scalars[prop.right_idx],
                                                 indices,
@@ -638,8 +638,8 @@ machine lower_prop_leaf(
                                                 own_case_id,
                                                 payload
                                             );
-                                            match r.status != STATUS_OK {
-                                                true -> r,
+                                            match range_value.status != STATUS_OK {
+                                                true -> range_value,
                                                 false -> {
                                                     let rel: u64 = match prop.kind == PROP_EQUAL {
                                                         true -> vocab.carrier_decl,
@@ -649,7 +649,10 @@ machine lower_prop_leaf(
                                                                 false -> vocab.less_or_equal_decl
                                                             }
                                                     };
-                                                    TermTranslationResult { status: STATUS_OK, term_id: (rel ^ l.term_id) ^ r.term_id }
+                                                    TermTranslationResult {
+                                                        status: STATUS_OK,
+                                                        term_id: (rel ^ left_bound.term_id) ^ range_value.term_id
+                                                    }
                                                 }
                                             }
                                         }
@@ -722,14 +725,14 @@ machine lower_props_range_loop(
                         comp_count
                     ),
                 false -> {
-                    let res: TermTranslationResult = lower_prop_leaf(vocab, prop, scalars, math_terms, indices, has_payload, own_case_id, payload);
-                    match res.status != STATUS_OK {
-                        true -> PropLoweringResult { status: res.status, component_count: comp_count },
+                    let outcome: TermTranslationResult = lower_prop_leaf(vocab, prop, scalars, math_terms, indices, has_payload, own_case_id, payload);
+                    match outcome.status != STATUS_OK {
+                        true -> PropLoweringResult { status: outcome.status, component_count: comp_count },
                         false ->
                             match comp_count < out_components.length {
                                 false -> PropLoweringResult { status: STATUS_FOREIGN_IDENTITY, component_count: comp_count },
                                 true -> {
-                                    out_components[comp_count] = res.term_id;
+                                    out_components[comp_count] = outcome.term_id;
                                     lower_props_range_loop(
                                         vocab,
                                         props,

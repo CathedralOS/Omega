@@ -27,9 +27,9 @@ public machine valid_shape(
 }
 
 public machine chunk_bit(
-    i: u64
+    index: u64
 ) -> u64 {
-    1u64 << ((i % 64) as u32)
+    1u64 << ((index % 64) as u32)
 }
 
 public machine compute(
@@ -67,33 +67,33 @@ public machine compute(
 machine reset(
     words: @mutable [|flow|::ChunkWord],
     live: u64,
-    i: u64
+    index: u64
 )
-    requires i <= words.length
-    terminates by words.length - i {
-    transition i < words.length {
+    requires index <= words.length
+    terminates by words.length - index {
+    transition index < words.length {
         false -> {},
         true -> {
-            words[i] = |flow|::ChunkWord { live: live, .. };
-            reset(words, live, i + 1)
+            words[index] = |flow|::ChunkWord { live: live, .. };
+            reset(words, live, index + 1)
         }
     }
 }
 
 public machine ordered(
     chunks: @[|vp|::ChunkDesc],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= chunks.length
-    terminates by chunks.length - i {
+    requires index <= chunks.length
+    terminates by chunks.length - index {
     transition {
-        i == chunks.length -> true,
-        i == 0 -> ordered(chunks, i + 1),
+        index == chunks.length -> true,
+        index == 0 -> ordered(chunks, index + 1),
         _ -> {
-            let a: |vp|::ChunkDesc = chunks[i - 1];
-            let b: |vp|::ChunkDesc = chunks[i];
-            match a.slot_id < b.slot_id || (a.slot_id == b.slot_id && a.chunk_offset < b.chunk_offset) {
-                true -> ordered(chunks, i + 1),
+            let left: |vp|::ChunkDesc = chunks[index - 1];
+            let right: |vp|::ChunkDesc = chunks[index];
+            match left.slot_id < right.slot_id || (left.slot_id == right.slot_id && left.chunk_offset < right.chunk_offset) {
+                true -> ordered(chunks, index + 1),
                 false -> false
             }
         }
@@ -129,38 +129,38 @@ machine mark_reads(
     chunks: @[|vp|::ChunkDesc],
     stride: u64,
     words: @mutable [|flow|::ChunkWord],
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= reads.length
-    terminates by reads.length - i {
-    transition i < reads.length {
+    requires entry_index <= reads.length
+    terminates by reads.length - entry_index {
+    transition entry_index < reads.length {
         false -> true,
         true -> {
-            let read: SlotAccess = reads[i];
+            let read: SlotAccess = reads[entry_index];
             let first: u64 = lower_bound(chunks, read.slot, 0, chunks.length);
             match read.block < block_count && mark_slot(chunks, first, read.slot, read.block *% stride, words) {
                 false -> false,
-                true -> mark_reads(reads, block_count, chunks, stride, words, i + 1)
+                true -> mark_reads(reads, block_count, chunks, stride, words, entry_index + 1)
             }
         }
     }
 
     machine mark_slot(
         chunks: @[|vp|::ChunkDesc],
-        i: u64,
+        entry_index: u64,
         slot: u32,
         base: u64,
         words: @mutable [|flow|::ChunkWord]
     ) -> bool8
-        requires i <= chunks.length
-        terminates by chunks.length - i {
-        let index: u64 = base +% (i / 64);
+        requires entry_index <= chunks.length
+        terminates by chunks.length - entry_index {
+        let index: u64 = base +% (entry_index / 64);
         transition {
-            i == chunks.length || chunks[i].slot_id != slot -> true,
+            entry_index == chunks.length || chunks[entry_index].slot_id != slot -> true,
             index >= words.length -> false,
             _ -> {
-                words[index].edge_reads = words[index].edge_reads | (chunk_bit(i));
-                mark_slot(chunks, i + 1, slot, base, words)
+                words[index].edge_reads = words[index].edge_reads | (chunk_bit(entry_index));
+                mark_slot(chunks, entry_index + 1, slot, base, words)
             }
         }
     }
@@ -198,15 +198,15 @@ machine summarize(
 
     machine clear(
         written: @mutable [u32],
-        n: u64
+        count: u64
     )
-        requires n <= written.length
-        terminates by n {
-        transition n > 0 {
+        requires count <= written.length
+        terminates by count {
+        transition count > 0 {
             false -> {},
             true -> {
-                written[n - 1] = 0u32;
-                clear(written, n - 1)
+                written[count - 1] = 0u32;
+                clear(written, count - 1)
             }
         }
     }
@@ -218,51 +218,51 @@ machine scan(
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
     base: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= ops.length && chunks.length <= written.length
-    terminates by ops.length - i {
-    transition i < ops.length {
+    requires index <= ops.length && chunks.length <= written.length
+    terminates by ops.length - index {
+    transition index < ops.length {
         false -> true,
         true -> {
-            let op: |vp|::InstOp = ops[i];
-            let load: bool8 = |vp|::is_load(op.kind);
-            let store: bool8 = |vp|::is_store(op.kind) || op.kind == |vp|::OP_SCALAR_CLOBBER;
+            let operation: |vp|::InstOp = ops[index];
+            let load: bool8 = |vp|::is_load(operation.kind);
+            let store: bool8 = |vp|::is_store(operation.kind) || operation.kind == |vp|::OP_SCALAR_CLOBBER;
             let ok: bool8 = match {
-                op.kind > |vp|::OP_PACKED_STORE128 || !|vp|::valid_width(op) -> false,
+                operation.kind > |vp|::OP_PACKED_STORE128 || !|vp|::valid_width(operation) -> false,
                 !load && !store -> true,
-                _ -> apply_access(op, store, chunks, written, words, base, lower_bound(chunks, op.slot_id, 0, chunks.length))
+                _ -> apply_access(operation, store, chunks, written, words, base, lower_bound(chunks, operation.slot_id, 0, chunks.length))
             };
             match ok {
                 false -> false,
-                true -> scan(ops, chunks, written, words, base, i + 1)
+                true -> scan(ops, chunks, written, words, base, index + 1)
             }
         }
     }
 }
 
 machine apply_access(
-    op: |vp|::InstOp,
+    operation: |vp|::InstOp,
     store: bool8,
     chunks: @[|vp|::ChunkDesc],
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
     base: u64,
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= chunks.length && chunks.length <= written.length
-    terminates by chunks.length - i {
-    let index: u64 = base +% (i / 64);
+    requires entry_index <= chunks.length && chunks.length <= written.length
+    terminates by chunks.length - entry_index {
+    let index: u64 = base +% (entry_index / 64);
     transition {
-        i == chunks.length || chunks[i].slot_id != op.slot_id -> true,
+        entry_index == chunks.length || chunks[entry_index].slot_id != operation.slot_id -> true,
         index >= words.length -> false,
         _ -> {
-            let mask: u32 = |vp|::overlap_mask_32(chunks[i].chunk_offset, op.offset, op.access_bytes);
-            let bit: u64 = chunk_bit(i);
+            let mask: u32 = |vp|::overlap_mask_32(chunks[entry_index].chunk_offset, operation.offset, operation.access_bytes);
+            let bit: u64 = chunk_bit(entry_index);
             match store {
                 true -> {
-                    written[i] = written[i] | mask;
-                    match written[i] == 4294967295u32 {
+                    written[entry_index] = written[entry_index] | mask;
+                    match written[entry_index] == 4294967295u32 {
                         true -> {
                             words[index].killed = words[index].killed | bit;
                         },
@@ -270,7 +270,7 @@ machine apply_access(
                     };
                 },
                 false -> {
-                    match (mask & ~written[i]) != 0u32 {
+                    match (mask & ~written[entry_index]) != 0u32 {
                         true -> {
                             words[index].used = words[index].used | bit;
                         },
@@ -278,7 +278,7 @@ machine apply_access(
                     };
                 }
             };
-            apply_access(op, store, chunks, written, words, base, i + 1)
+            apply_access(operation, store, chunks, written, words, base, entry_index + 1)
         }
     }
 }

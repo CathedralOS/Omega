@@ -105,13 +105,13 @@ public data LoanParamsSpec [copy] {
 
 // 1:1 port of `readable_collection_loan`.
 public machine readable_collection_loan(
-    p: LoanParamsSpec
+    parameter: LoanParamsSpec
 ) -> bool8 {
-    let mutating_actual: bool8 = p.actual_access == ACCESS_OWNED || p.actual_access == ACCESS_MUTABLE_BORROW;
-    let reading_arg: bool8 = p.arg_access == ACCESS_SHARED_BORROW || p.arg_access == ACCESS_MUTABLE_BORROW;
-    let access_ok: bool8 = (mutating_actual && reading_arg) || (p.actual_access == ACCESS_SHARED_BORROW && p.arg_access == ACCESS_SHARED_BORROW);
-    let nonlinear_actual: bool8 = p.actual_multiplicity == MULT_UNRESTRICTED || p.actual_multiplicity == MULT_AFFINE;
-    p.actual_place == p.arg_place && p.arg_access == p.expected_access && access_ok && nonlinear_actual && p.expected_multiplicity == MULT_UNRESTRICTED
+    let mutating_actual: bool8 = parameter.actual_access == ACCESS_OWNED || parameter.actual_access == ACCESS_MUTABLE_BORROW;
+    let reading_arg: bool8 = parameter.arg_access == ACCESS_SHARED_BORROW || parameter.arg_access == ACCESS_MUTABLE_BORROW;
+    let access_ok: bool8 = (mutating_actual && reading_arg) || (parameter.actual_access == ACCESS_SHARED_BORROW && parameter.arg_access == ACCESS_SHARED_BORROW);
+    let nonlinear_actual: bool8 = parameter.actual_multiplicity == MULT_UNRESTRICTED || parameter.actual_multiplicity == MULT_AFFINE;
+    parameter.actual_place == parameter.arg_place && parameter.arg_access == parameter.expected_access && access_ok && nonlinear_actual && parameter.expected_multiplicity == MULT_UNRESTRICTED
 }
 
 public data FixedWindowResult [copy] {

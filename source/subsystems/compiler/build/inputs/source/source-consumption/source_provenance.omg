@@ -101,17 +101,17 @@ public machine is_canonical_component(
     }
 
     machine scan_seps(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        index: u64
     ) -> bool8
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                let b: u8 = src[idx];
-                match b == 47u8 || b == 92u8 {
+                let byte: u8 = source[index];
+                match byte == 47u8 || byte == 92u8 {
                     true -> false,
-                    false -> scan_seps(src, idx + 1u64)
+                    false -> scan_seps(source, index + 1u64)
                 }
             },
             false -> true
@@ -156,16 +156,16 @@ public machine validate_consumed_source_unit(
     machine check_segments(
         pool: @[u8],
         segs: @[SegmentSpan],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= segs.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= segs.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let seg: SegmentSpan = segs[idx];
+                let seg: SegmentSpan = segs[index];
                 transition seg.len > 0u64 && seg.start <= pool.length && seg.len <= pool.length - seg.start {
-                    true -> check_segments(pool, segs, idx + 1u64, end),
+                    true -> check_segments(pool, segs, index + 1u64, end),
                     false -> false
                 }
             },
@@ -225,21 +225,21 @@ public machine canonical_consumed_unit_len(
 
     machine sum_segs(
         segs: @[SegmentSpan],
-        idx: u64,
+        index: u64,
         end: u64,
-        acc: u64
+        accumulator: u64
     ) -> UnitLenResult
-        requires idx <= end && end <= segs.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= segs.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let slen: u64 = segs[idx].len;
-                transition slen <= 1000000000u64 && acc <= 1000000000000u64 {
-                    true -> sum_segs(segs, idx + 1u64, end, acc + 8u64 + slen),
+                let slen: u64 = segs[index].len;
+                transition slen <= 1000000000u64 && accumulator <= 1000000000000u64 {
+                    true -> sum_segs(segs, index + 1u64, end, accumulator + 8u64 + slen),
                     false -> UnitLenResult { ok: false, byte_len: 0u64 }
                 }
             },
-            false -> UnitLenResult { ok: true, byte_len: acc }
+            false -> UnitLenResult { ok: true, byte_len: accumulator }
         }
     }
 }
@@ -309,19 +309,19 @@ public machine stream_canonical_consumed_unit(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
         segs: @[SegmentSpan],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= segs.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= segs.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let seg: SegmentSpan = segs[idx];
+                let seg: SegmentSpan = segs[index];
                 transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true -> {
                         let seg_end: u64 = seg.start + seg.len;
                         |dde|::dde_bytes(enc, @pool[seg.start..seg_end]);
-                        stream_segs(enc, pool, segs, idx + 1u64, end)
+                        stream_segs(enc, pool, segs, index + 1u64, end)
                     },
                     false -> false
                 }
@@ -399,55 +399,55 @@ public machine encode_canonical_consumed_unit(
     }
 
     machine write_len_prefixed(
-        dst: @mutable [u8],
-        pos: u64,
-        src: @[u8]
+        destination: @mutable [u8],
+        position: u64,
+        source: @[u8]
     ) -> |cb|::WriteResult {
-        let len_le: [u8; 8] = |cb|::u64_to_le_bytes(src.length);
-        let p1: |cb|::WriteResult = |cb|::write_bytes(dst, pos, @len_le[..]);
-        match p1.ok {
-            true -> |cb|::write_bytes(dst, p1.next_pos, src),
-            false -> p1
+        let len_le: [u8; 8] = |cb|::u64_to_le_bytes(source.length);
+        let second_param: |cb|::WriteResult = |cb|::write_bytes(destination, position, @len_le[..]);
+        match second_param.ok {
+            true -> |cb|::write_bytes(destination, second_param.next_pos, source),
+            false -> second_param
         }
     }
 
     machine write_opt_field(
-        dst: @mutable [u8],
-        pos: u64,
-        src: @[u8]
+        destination: @mutable [u8],
+        position: u64,
+        source: @[u8]
     ) -> |cb|::WriteResult {
-        let p0: |cb|::WriteResult = |cb|::write_byte(dst, pos, 1u8);
-        match p0.ok {
-            true -> write_len_prefixed(dst, p0.next_pos, src),
-            false -> p0
+        let first_param: |cb|::WriteResult = |cb|::write_byte(destination, position, 1u8);
+        match first_param.ok {
+            true -> write_len_prefixed(destination, first_param.next_pos, source),
+            false -> first_param
         }
     }
 
     machine write_segs(
-        dst: @mutable [u8],
-        pos: u64,
+        destination: @mutable [u8],
+        position: u64,
         pool: @[u8],
         segs: @[SegmentSpan],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> |cb|::WriteResult
-        requires idx <= end && end <= segs.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= segs.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let seg: SegmentSpan = segs[idx];
+                let seg: SegmentSpan = segs[index];
                 transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true -> {
-                        let w: |cb|::WriteResult = write_len_prefixed(dst, pos, @pool[seg.start..(seg.start + seg.len)]);
-                        match w.ok {
-                            true -> write_segs(dst, w.next_pos, pool, segs, idx + 1u64, end),
-                            false -> w
+                        let writer: |cb|::WriteResult = write_len_prefixed(destination, position, @pool[seg.start..(seg.start + seg.len)]);
+                        match writer.ok {
+                            true -> write_segs(destination, writer.next_pos, pool, segs, index + 1u64, end),
+                            false -> writer
                         }
                     },
-                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: position }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
@@ -507,17 +507,17 @@ public machine toolchain_owned_identity_digest(
     machine check_canonical_segs(
         pool: @[u8],
         segs: @[SegmentSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= segs.length
-        terminates by segs.length - idx {
-        transition idx < segs.length {
+        requires index <= segs.length
+        terminates by segs.length - index {
+        transition index < segs.length {
             true -> {
-                let seg: SegmentSpan = segs[idx];
+                let seg: SegmentSpan = segs[index];
                 transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true ->
                         match is_canonical_component(@pool[seg.start..(seg.start + seg.len)]) {
-                            true -> check_canonical_segs(pool, segs, idx + 1u64),
+                            true -> check_canonical_segs(pool, segs, index + 1u64),
                             false -> false
                         },
                     false -> false
@@ -529,20 +529,20 @@ public machine toolchain_owned_identity_digest(
 
     machine sum_seg_lens(
         segs: @[SegmentSpan],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> UnitLenResult
-        requires idx <= segs.length
-        terminates by segs.length - idx {
-        transition idx < segs.length {
+        requires index <= segs.length
+        terminates by segs.length - index {
+        transition index < segs.length {
             true -> {
-                let slen: u64 = segs[idx].len;
-                transition slen <= 1000000000u64 && acc <= 1000000000000u64 {
-                    true -> sum_seg_lens(segs, idx + 1u64, acc + 8u64 + slen),
+                let slen: u64 = segs[index].len;
+                transition slen <= 1000000000u64 && accumulator <= 1000000000000u64 {
+                    true -> sum_seg_lens(segs, index + 1u64, accumulator + 8u64 + slen),
                     false -> UnitLenResult { ok: false, byte_len: 0u64 }
                 }
             },
-            false -> UnitLenResult { ok: true, byte_len: acc }
+            false -> UnitLenResult { ok: true, byte_len: accumulator }
         }
     }
 
@@ -550,17 +550,17 @@ public machine toolchain_owned_identity_digest(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
         segs: @[SegmentSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= segs.length
-        terminates by segs.length - idx {
-        transition idx < segs.length {
+        requires index <= segs.length
+        terminates by segs.length - index {
+        transition index < segs.length {
             true -> {
-                let seg: SegmentSpan = segs[idx];
+                let seg: SegmentSpan = segs[index];
                 transition seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true -> {
                         |dde|::dde_bytes(enc, @pool[seg.start..(seg.start + seg.len)]);
-                        emit_segs(enc, pool, segs, idx + 1u64)
+                        emit_segs(enc, pool, segs, index + 1u64)
                     },
                     false -> false
                 }

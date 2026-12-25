@@ -52,13 +52,13 @@ public machine empty_entry(
 
 public machine binary_search_u64(
     keys: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> SearchResult
-    requires len <= keys.length {
-    match len == 0u64 {
+    requires byte_length <= keys.length {
+    match byte_length == 0u64 {
         true -> SearchResult { found: false, pos: 0u64 },
-        false -> bs_span(keys, 0u64, len, target)
+        false -> bs_span(keys, 0u64, byte_length, target)
     }
 }
 
@@ -80,11 +80,11 @@ machine bs_span(
                 false -> SearchResult { found: false, pos: lo },
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u64 = keys[mid];
-                    match v == target {
+                    let value: u64 = keys[mid];
+                    match value == target {
                         true -> SearchResult { found: true, pos: mid },
                         false ->
-                            match v < target {
+                            match value < target {
                                 true -> bs_span(keys, mid + 1u64, span_m1 - half, target),
                                 false -> bs_span(keys, lo, half, target)
                             }
@@ -103,106 +103,106 @@ public machine supplier_lookup(
 ) -> LookupResult
     requires verified_len <= verified_keys.length
     requires verified_len <= verified_entries.length {
-    let r: SearchResult = binary_search_u64(verified_keys, verified_len, package_key);
-    match r.found {
+    let range_value: SearchResult = binary_search_u64(verified_keys, verified_len, package_key);
+    match range_value.found {
         false -> LookupResult { found: false, entry: empty_entry() },
         true ->
-            match r.pos < verified_entries.length {
+            match range_value.pos < verified_entries.length {
                 false -> LookupResult { found: false, entry: empty_entry() },
-                true -> LookupResult { found: true, entry: verified_entries[r.pos] }
+                true -> LookupResult { found: true, entry: verified_entries[range_value.pos] }
             }
     }
 }
 
 machine shift_right_u64(
-    buf: @mutable [u64],
-    pos: u64,
-    cur: u64
+    buffer: @mutable [u64],
+    position: u64,
+    current: u64
 )
-    requires pos <= cur
-    requires cur < buf.length
-    terminates by cur - pos {
-    match cur > pos {
+    requires position <= current
+    requires current < buffer.length
+    terminates by current - position {
+    match current > position {
         false -> {},
         true -> {
-            buf[cur] = buf[cur - 1u64];
-            shift_right_u64(buf, pos, cur - 1u64)
+            buffer[current] = buffer[current - 1u64];
+            shift_right_u64(buffer, position, current - 1u64)
         }
     }
 }
 
 machine shift_left_u64(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     last: u64
 )
-    requires idx <= last
-    requires last < buf.length
-    terminates by last - idx {
-    match idx < last {
+    requires index <= last
+    requires last < buffer.length
+    terminates by last - index {
+    match index < last {
         false -> {},
         true -> {
-            buf[idx] = buf[idx + 1u64];
-            shift_left_u64(buf, idx + 1u64, last)
+            buffer[index] = buffer[index + 1u64];
+            shift_left_u64(buffer, index + 1u64, last)
         }
     }
 }
 
 machine shift_right_entries(
-    buf: @mutable [SupplierEntry],
-    pos: u64,
-    cur: u64
+    buffer: @mutable [SupplierEntry],
+    position: u64,
+    current: u64
 )
-    requires pos <= cur
-    requires cur < buf.length
-    terminates by cur - pos {
-    match cur > pos {
+    requires position <= current
+    requires current < buffer.length
+    terminates by current - position {
+    match current > position {
         false -> {},
         true -> {
-            buf[cur] = buf[cur - 1u64];
-            shift_right_entries(buf, pos, cur - 1u64)
+            buffer[current] = buffer[current - 1u64];
+            shift_right_entries(buffer, position, current - 1u64)
         }
     }
 }
 
 machine insert_sorted_u64(
-    buf: @mutable [u64],
-    len: u64,
-    pos: u64,
-    val: u64
+    buffer: @mutable [u64],
+    byte_length: u64,
+    position: u64,
+    value: u64
 ) -> u64
-    requires pos <= len
-    requires len < buf.length {
-    shift_right_u64(buf, pos, len);
-    buf[pos] = val;
-    len + 1u64
+    requires position <= byte_length
+    requires byte_length < buffer.length {
+    shift_right_u64(buffer, position, byte_length);
+    buffer[position] = value;
+    byte_length + 1u64
 }
 
 machine remove_u64(
-    buf: @mutable [u64],
-    len: u64,
-    pos: u64
+    buffer: @mutable [u64],
+    byte_length: u64,
+    position: u64
 ) -> u64
-    requires pos < len
-    requires len <= buf.length {
-    let last: u64 = len - 1u64;
-    shift_left_u64(buf, pos, last);
+    requires position < byte_length
+    requires byte_length <= buffer.length {
+    let last: u64 = byte_length - 1u64;
+    shift_left_u64(buffer, position, last);
     last
 }
 
 machine find_publication_by_key(
     pub_requested_keys: @[u64],
-    idx: u64,
+    index: u64,
     target: u64
 ) -> SearchResult
-    requires idx <= pub_requested_keys.length
-    terminates by pub_requested_keys.length - idx {
-    match idx < pub_requested_keys.length {
+    requires index <= pub_requested_keys.length
+    terminates by pub_requested_keys.length - index {
+    match index < pub_requested_keys.length {
         false -> SearchResult { found: false, pos: 0u64 },
         true ->
-            match pub_requested_keys[idx] == target {
-                true -> SearchResult { found: true, pos: idx },
-                false -> find_publication_by_key(pub_requested_keys, idx + 1u64, target)
+            match pub_requested_keys[index] == target {
+                true -> SearchResult { found: true, pos: index },
+                false -> find_publication_by_key(pub_requested_keys, index + 1u64, target)
             }
     }
 }
@@ -221,21 +221,21 @@ machine all_deps_verified(
     dep_targets: @[u64],
     verified_keys: @[u64],
     verified_len: u64,
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
     requires verified_len <= verified_keys.length
-    requires pos <= end
+    requires position <= end
     requires end <= dep_targets.length
-    terminates by end - pos {
-    match pos < end {
+    terminates by end - position {
+    match position < end {
         false -> true,
         true -> {
-            let dep_key: u64 = dep_targets[pos];
-            let r: SearchResult = binary_search_u64(verified_keys, verified_len, dep_key);
-            match r.found {
+            let dep_key: u64 = dep_targets[position];
+            let range_value: SearchResult = binary_search_u64(verified_keys, verified_len, dep_key);
+            match range_value.found {
                 false -> false,
-                true -> all_deps_verified(dep_targets, verified_keys, verified_len, pos + 1u64, end)
+                true -> all_deps_verified(dep_targets, verified_keys, verified_len, position + 1u64, end)
             }
         }
     }
@@ -243,18 +243,18 @@ machine all_deps_verified(
 
 machine push_roots(
     roots: @[u64],
-    idx: u64,
+    index: u64,
     stack_kind: @mutable [u8],
     stack_pkg: @mutable [u64],
     stack_pub: @mutable [u64],
     sp: u64
 ) -> SearchResult
-    requires idx <= roots.length
+    requires index <= roots.length
     requires sp <= stack_kind.length
     requires sp <= stack_pkg.length
     requires sp <= stack_pub.length
-    terminates by roots.length - idx {
-    match idx < roots.length {
+    terminates by roots.length - index {
+    match index < roots.length {
         false -> SearchResult { found: true, pos: sp },
         true ->
             match sp < stack_kind.length {
@@ -267,9 +267,9 @@ machine push_roots(
                                 false -> SearchResult { found: false, pos: sp },
                                 true -> {
                                     stack_kind[sp] = VISIT_OPEN;
-                                    stack_pkg[sp] = roots[idx];
+                                    stack_pkg[sp] = roots[index];
                                     stack_pub[sp] = 0u64;
-                                    push_roots(roots, idx + 1u64, stack_kind, stack_pkg, stack_pub, sp + 1u64)
+                                    push_roots(roots, index + 1u64, stack_kind, stack_pkg, stack_pub, sp + 1u64)
                                 }
                             }
                     }
@@ -279,20 +279,20 @@ machine push_roots(
 
 machine push_children(
     dep_targets: @[u64],
-    pos: u64,
+    position: u64,
     end: u64,
     stack_kind: @mutable [u8],
     stack_pkg: @mutable [u64],
     stack_pub: @mutable [u64],
     sp: u64
 ) -> SearchResult
-    requires pos <= end
+    requires position <= end
     requires end <= dep_targets.length
     requires sp <= stack_kind.length
     requires sp <= stack_pkg.length
     requires sp <= stack_pub.length
-    terminates by end - pos {
-    match pos < end {
+    terminates by end - position {
+    match position < end {
         false -> SearchResult { found: true, pos: sp },
         true ->
             match sp < stack_kind.length {
@@ -305,9 +305,9 @@ machine push_children(
                                 false -> SearchResult { found: false, pos: sp },
                                 true -> {
                                     stack_kind[sp] = VISIT_OPEN;
-                                    stack_pkg[sp] = dep_targets[pos];
+                                    stack_pkg[sp] = dep_targets[position];
                                     stack_pub[sp] = 0u64;
-                                    push_children(dep_targets, pos + 1u64, end, stack_kind, stack_pkg, stack_pub, sp + 1u64)
+                                    push_children(dep_targets, position + 1u64, end, stack_kind, stack_pkg, stack_pub, sp + 1u64)
                                 }
                             }
                     }
@@ -316,20 +316,20 @@ machine push_children(
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
 
 machine saturating_inc_u64(
-    v: u64
+    value: u64
 ) -> u64 {
-    match v < 18446744073709551615u64 {
-        true -> v + 1u64,
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
         false -> 18446744073709551615u64
     }
 }
@@ -602,11 +602,11 @@ machine verify_finish_step(
                         publication_index: pub_idx,
                         verified_seq: seq
                     };
-                    let op: SearchResult = binary_search_u64(@open_keys[..], open_len, pkg);
-                    let next_open: u64 = match op.found && op.pos < open_len {
+                    let operation: SearchResult = binary_search_u64(@open_keys[..], open_len, pkg);
+                    let next_open: u64 = match operation.found && operation.pos < open_len {
                         false -> open_len,
                         true -> {
-                            _ = remove_u64(open_keys, open_len, op.pos);
+                            _ = remove_u64(open_keys, open_len, operation.pos);
                             open_len - 1u64
                         }
                     };
@@ -770,16 +770,16 @@ public machine verify_suppliers(
 
 machine pub_keys_strictly_ascending(
     keys: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64
-    requires idx <= keys.length
-    terminates by keys.length - idx {
-    match idx < keys.length {
+    requires index >= 1u64
+    requires index <= keys.length
+    terminates by keys.length - index {
+    match index < keys.length {
         false -> true,
         true ->
-            match keys[idx - 1u64] < keys[idx] {
-                true -> pub_keys_strictly_ascending(keys, idx + 1u64),
+            match keys[index - 1u64] < keys[index] {
+                true -> pub_keys_strictly_ascending(keys, index + 1u64),
                 false -> false
             }
     }
@@ -788,16 +788,16 @@ machine pub_keys_strictly_ascending(
 machine clear_node_states(
     states: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= states.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            states[idx] = STATE_UNVISITED;
-            clear_node_states(states, count, idx + 1u64)
+            states[index] = STATE_UNVISITED;
+            clear_node_states(states, count, index + 1u64)
         }
     }
 }
@@ -806,21 +806,21 @@ machine all_deps_verified_indexed(
     dep_targets: @[u64],
     pub_requested_keys: @[u64],
     node_state: @[u8],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
     requires pub_requested_keys.length <= node_state.length
-    requires pos <= end
+    requires position <= end
     requires end <= dep_targets.length
-    terminates by end - pos {
-    match pos < end {
+    terminates by end - position {
+    match position < end {
         false -> true,
         true -> {
-            let dep_key: u64 = dep_targets[pos];
-            let r: SearchResult = binary_search_u64(pub_requested_keys, pub_requested_keys.length, dep_key);
-            match r.found && r.pos < pub_requested_keys.length && node_state[r.pos] == STATE_VERIFIED {
+            let dep_key: u64 = dep_targets[position];
+            let range_value: SearchResult = binary_search_u64(pub_requested_keys, pub_requested_keys.length, dep_key);
+            match range_value.found && range_value.pos < pub_requested_keys.length && node_state[range_value.pos] == STATE_VERIFIED {
                 false -> false,
-                true -> all_deps_verified_indexed(dep_targets, pub_requested_keys, node_state, pos + 1u64, end)
+                true -> all_deps_verified_indexed(dep_targets, pub_requested_keys, node_state, position + 1u64, end)
             }
         }
     }
@@ -829,17 +829,17 @@ machine all_deps_verified_indexed(
 machine entries_sorted_by_key(
     entries: @[SupplierEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= entries.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match entries[idx - 1u64].package_key <= entries[idx].package_key {
-                true -> entries_sorted_by_key(entries, count, idx + 1u64),
+            match entries[index - 1u64].package_key <= entries[index].package_key {
+                true -> entries_sorted_by_key(entries, count, index + 1u64),
                 false -> false
             }
     }
@@ -942,17 +942,17 @@ machine copy_entry_keys(
     entries: @[SupplierEntry],
     keys_out: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= entries.length
     requires count <= keys_out.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            keys_out[idx] = entries[idx].package_key;
-            copy_entry_keys(entries, keys_out, count, idx + 1u64)
+            keys_out[index] = entries[index].package_key;
+            copy_entry_keys(entries, keys_out, count, index + 1u64)
         }
     }
 }
@@ -1209,7 +1209,7 @@ public machine verify_suppliers_sorted(
                                 ),
                                 4u64
                             );
-                            let res: VerifySuppliersResult = verify_sorted_loop(
+                            let outcome: VerifySuppliersResult = verify_sorted_loop(
                                 pub_requested_keys,
                                 pub_owner_keys,
                                 dep_offsets,
@@ -1224,15 +1224,15 @@ public machine verify_suppliers_sorted(
                                 1u64,
                                 budget
                             );
-                            match res.code != OK {
-                                true -> res,
+                            match outcome.code != OK {
+                                true -> outcome,
                                 false ->
-                                    match res.verified_len <= verified_keys.length && res.verified_len <= verified_entries.length {
+                                    match outcome.verified_len <= verified_keys.length && outcome.verified_len <= verified_entries.length {
                                         false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: 0u64 },
                                         true -> {
-                                            let _: u64 = sort_entries_by_key_heapsort(verified_entries, res.verified_len);
-                                            let _: u64 = copy_entry_keys(@verified_entries[..], verified_keys, res.verified_len, 0u64);
-                                            res
+                                            let _: u64 = sort_entries_by_key_heapsort(verified_entries, outcome.verified_len);
+                                            let _: u64 = copy_entry_keys(@verified_entries[..], verified_keys, outcome.verified_len, 0u64);
+                                            outcome
                                         }
                                     }
                             }

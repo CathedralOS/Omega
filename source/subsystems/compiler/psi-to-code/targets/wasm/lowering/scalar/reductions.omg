@@ -111,10 +111,10 @@ machine input_word(
 }
 
 machine inputs_equal(
-    a: ReductionInput,
-    b: ReductionInput
+    left: ReductionInput,
+    right: ReductionInput
 ) -> bool8 {
-    a.kind == b.kind && a.local == b.local && a.mem_align == b.mem_align && a.mem_offset == b.mem_offset
+    left.kind == right.kind && left.local == right.local && left.mem_align == right.mem_align && left.mem_offset == right.mem_offset
 }
 
 machine term_plain(
@@ -195,7 +195,7 @@ machine no_reduction(
 machine push_out_op(
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -205,7 +205,7 @@ machine push_out_op(
             transition state.count < out_ops.length {
                 false -> |am|::EmitStreamResult { ok: false, count: state.count },
                 true -> {
-                    out_ops[state.count] = op;
+                    out_ops[state.count] = operation;
                     |am|::EmitStreamResult { ok: true, count: state.count + 1u64 }
                 }
             }
@@ -214,13 +214,13 @@ machine push_out_op(
 }
 
 machine copy_ops_range(
-    src: @[|am|::WasmOp],
+    source: @[|am|::WasmOp],
     start: u64,
     end: u64,
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    requires start <= end && end <= src.length && state.count <= out_ops.length
+    requires start <= end && end <= source.length && state.count <= out_ops.length
     ensures result.count <= out_ops.length
     terminates by end - start {
     transition !state.ok {
@@ -229,8 +229,8 @@ machine copy_ops_range(
             transition start < end {
                 false -> state,
                 true -> {
-                    let next_state: |am|::EmitStreamResult = push_out_op(out_ops, state, src[start]);
-                    copy_ops_range(src, start + 1u64, end, out_ops, next_state)
+                    let next_state: |am|::EmitStreamResult = push_out_op(out_ops, state, source[start]);
+                    copy_ops_range(source, start + 1u64, end, out_ops, next_state)
                 }
             }
         }
@@ -296,63 +296,63 @@ machine emit_balanced_tree(
 
     machine step(
         items: @[ReductionTerm],
-        op: |am|::WasmOp,
-        dst: @mutable [|am|::WasmOp],
+        operation: |am|::WasmOp,
+        destination: @mutable [|am|::WasmOp],
         frames: @mutable [TreeFrame],
         sp: u64,
         rem_steps: u64,
-        cur: |am|::EmitStreamResult
+        current: |am|::EmitStreamResult
     ) -> |am|::EmitStreamResult
-        requires sp <= frames.length && cur.count <= dst.length
-        ensures result.count <= dst.length
+        requires sp <= frames.length && current.count <= destination.length
+        ensures result.count <= destination.length
         terminates by rem_steps {
-        transition !cur.ok {
-            true -> cur,
+        transition !current.ok {
+            true -> current,
             false -> {
                 transition sp == 0u64 {
-                    true -> cur,
+                    true -> current,
                     false -> {
                         transition rem_steps == 0u64 {
-                            true -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                            true -> |am|::EmitStreamResult { ok: false, count: current.count },
                             false -> {
                                 let top_idx: u64 = sp - 1u64;
                                 let frame: TreeFrame = frames[top_idx];
                                 transition frame.is_combine {
                                     true -> {
-                                        let next_cur: |am|::EmitStreamResult = push_out_op(dst, cur, op);
-                                        step(items, op, dst, frames, top_idx, rem_steps - 1u64, next_cur)
+                                        let next_cur: |am|::EmitStreamResult = push_out_op(destination, current, operation);
+                                        step(items, operation, destination, frames, top_idx, rem_steps - 1u64, next_cur)
                                     },
                                     false -> {
                                         transition frame.count == 1u64 {
                                             true -> {
                                                 transition frame.start < items.length {
-                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                    false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                     true -> {
-                                                        let next_cur: |am|::EmitStreamResult = emit_term(items[frame.start], dst, cur);
-                                                        step(items, op, dst, frames, top_idx, rem_steps - 1u64, next_cur)
+                                                        let next_cur: |am|::EmitStreamResult = emit_term(items[frame.start], destination, current);
+                                                        step(items, operation, destination, frames, top_idx, rem_steps - 1u64, next_cur)
                                                     }
                                                 }
                                             },
                                             false -> {
                                                 transition frame.count >= 2u64 {
-                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                    false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                     true -> {
                                                         transition frame.start <= items.length {
-                                                            false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                            false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                             true -> {
                                                                 transition frame.count <= items.length - frame.start {
-                                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                    false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                                     true -> {
                                                                         transition frames.length >= 3u64 {
-                                                                            false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                            false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                                             true -> {
                                                                                 transition top_idx <= frames.length - 3u64 {
-                                                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                                    false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                                                     true -> {
                                                                                         let left_count: u64 = frame.count / 2u64;
                                                                                         let right_count: u64 = frame.count - left_count;
                                                                                         transition frame.start <= MAX_REDUCTION_TERMS && left_count <= MAX_REDUCTION_TERMS {
-                                                                                            false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                                            false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                                                                             true -> {
                                                                                                 frames[top_idx] = TreeFrame {
                                                                                                     start: 0u64,
@@ -371,12 +371,12 @@ machine emit_balanced_tree(
                                                                                                 };
                                                                                                 step(
                                                                                                     items,
-                                                                                                    op,
-                                                                                                    dst,
+                                                                                                    operation,
+                                                                                                    destination,
                                                                                                     frames,
                                                                                                     top_idx + 3u64,
                                                                                                     rem_steps - 1u64,
-                                                                                                    cur
+                                                                                                    current
                                                                                                 )
                                                                                             }
                                                                                         }
@@ -456,16 +456,16 @@ machine is_square_column(
     machine check_pair(
         items: @[ReductionTerm],
         total: u64,
-        idx: u64,
+        index: u64,
         half: u64
     ) -> bool8
-        requires total >= 2u64 && total <= items.length && half <= total && idx <= half
-        terminates by half - idx {
-        transition idx < half {
+        requires total >= 2u64 && total <= items.length && half <= total && index <= half
+        terminates by half - index {
+        transition index < half {
             false -> true,
             true -> {
-                let rev_idx: u64 = total - 1u64 - idx;
-                let first: ReductionTerm = items[idx];
+                let rev_idx: u64 = total - 1u64 - index;
+                let first: ReductionTerm = items[index];
                 let last: ReductionTerm = items[rev_idx];
                 let mirrored: bool8 = first.kind == TERM_PRODUCT && last.kind == TERM_PRODUCT && ((inputs_equal(first.left, last.right) && inputs_equal(
                     first.right,
@@ -473,7 +473,7 @@ machine is_square_column(
                 )) || (inputs_equal(first.left, last.left) && inputs_equal(first.right, last.right)));
                 match mirrored {
                     false -> false,
-                    true -> check_pair(items, total, idx + 1u64, half)
+                    true -> check_pair(items, total, index + 1u64, half)
                 }
             }
         }
@@ -526,19 +526,19 @@ machine pack_contiguous_loads(
         count: u64,
         base: u32,
         expected_offset: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= items.length && count <= MAX_REDUCTION_TERMS && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= items.length && count <= MAX_REDUCTION_TERMS && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true -> {
-                let term: ReductionTerm = items[idx];
+                let term: ReductionTerm = items[index];
                 let ok_here: bool8 = term.kind == TERM_PLAIN && term.left.kind == INPUT_WORD && term.left.local == base && term.left.mem_offset == expected_offset;
                 transition !ok_here {
                     true -> false,
                     false -> {
-                        let next_idx: u64 = idx + 1u64;
+                        let next_idx: u64 = index + 1u64;
                         transition next_idx >= count {
                             true -> true,
                             false -> {
@@ -559,15 +559,15 @@ machine pack_contiguous_loads(
         half: u64,
         base: u32,
         cur_offset: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires half <= items.length && half <= MAX_REDUCTION_TERMS && idx <= half
-        terminates by half - idx {
-        transition idx < half {
+        requires half <= items.length && half <= MAX_REDUCTION_TERMS && index <= half
+        terminates by half - index {
+        transition index < half {
             false -> true,
             true -> {
-                items[idx] = term_pair(base, cur_offset);
-                let next_idx: u64 = idx + 1u64;
+                items[index] = term_pair(base, cur_offset);
+                let next_idx: u64 = index + 1u64;
                 transition next_idx >= half {
                     true -> true,
                     false -> {
@@ -586,9 +586,9 @@ machine read_count_for(
     reads: @[u8],
     local: u32
 ) -> u8 {
-    let idx: u64 = local as u64;
-    transition idx < reads.length {
-        true -> reads[idx],
+    let index: u64 = local as u64;
+    transition index < reads.length {
+        true -> reads[index],
         false -> 255u8
     }
 }
@@ -616,16 +616,16 @@ machine match_word(
                             let second_op: |am|::WasmOp = ops[start + 1u64];
                             let skip_dead_const: bool8 = (first_op.kind == |am|::OP_I64_CONST || first_op.kind == |am|::OP_I32_CONST) && second_op.kind == |am|::OP_LOCAL_SET
                                 && read_count_for(reads, second_op.imm_u32) == 0u8;
-                            let idx: u64 = match skip_dead_const {
+                            let index: u64 = match skip_dead_const {
                                 true -> start + 2u64,
                                 false -> start
                             };
-                            transition idx <= op_count - 3u64 {
+                            transition index <= op_count - 3u64 {
                                 false -> no_word(start),
                                 true -> {
-                                    let base_op: |am|::WasmOp = ops[idx];
-                                    let load_op: |am|::WasmOp = ops[idx + 1u64];
-                                    let set_op: |am|::WasmOp = ops[idx + 2u64];
+                                    let base_op: |am|::WasmOp = ops[index];
+                                    let load_op: |am|::WasmOp = ops[index + 1u64];
+                                    let set_op: |am|::WasmOp = ops[index + 2u64];
                                     transition base_op.kind == |am|::OP_LOCAL_GET && load_op.kind == |am|::OP_I64_LOAD && set_op.kind == |am|::OP_LOCAL_SET
                                             && read_count_for(reads, set_op.imm_u32) == 1u8 {
                                         false -> no_word(start),
@@ -634,7 +634,7 @@ machine match_word(
                                                 found: true,
                                                 input: input_word(base_op.imm_u32, load_op.mem_align, load_op.mem_offset),
                                                 result_local: set_op.imm_u32,
-                                                next_index: idx + 3u64
+                                                next_index: index + 3u64
                                             }
                                     }
                                 }
@@ -686,16 +686,16 @@ machine match_term(
     machine match_word_term(
         items: @[|am|::WasmOp],
         rc: @[u8],
-        pos: u64,
+        position: u64,
         limit: u64,
         priv_mem: bool8
     ) -> TermMatch
-        requires limit <= items.length && pos <= limit
+        requires limit <= items.length && position <= limit
         ensures result.next_index <= limit
-        ensures !result.found || result.next_index > pos {
-        let left_word: WordMatch = match_word(items, rc, pos, limit, priv_mem);
+        ensures !result.found || result.next_index > position {
+        let left_word: WordMatch = match_word(items, rc, position, limit, priv_mem);
         transition !left_word.found {
-            true -> no_term(pos),
+            true -> no_term(position),
             false -> {
                 let right_word: WordMatch = match_word(items, rc, left_word.next_index, limit, priv_mem);
                 let plain_fallback: TermMatch = TermMatch {
@@ -921,27 +921,27 @@ machine match_reduction(
     machine match_term_pair_start(
         items: @[|am|::WasmOp],
         rc: @[u8],
-        pos: u64,
+        position: u64,
         limit: u64,
         priv_mem: bool8,
         term_buf: @mutable [ReductionTerm]
     ) -> ReductionMatch
-        requires limit <= items.length && pos <= limit && term_buf.length >= MAX_REDUCTION_TERMS
+        requires limit <= items.length && position <= limit && term_buf.length >= MAX_REDUCTION_TERMS
         ensures result.end_index <= limit
         ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS) {
-        let first: TermMatch = match_term(items, rc, pos, limit, priv_mem);
+        let first: TermMatch = match_term(items, rc, position, limit, priv_mem);
         transition !first.found {
-            true -> no_reduction(pos),
+            true -> no_reduction(position),
             false -> {
                 let second: TermMatch = match_term(items, rc, first.next_index, limit, priv_mem);
                 transition !second.found {
-                    true -> no_reduction(pos),
+                    true -> no_reduction(position),
                     false -> {
                         transition limit >= 4u64 {
-                            false -> no_reduction(pos),
+                            false -> no_reduction(position),
                             true -> {
                                 transition second.next_index <= limit - 4u64 {
-                                    false -> no_reduction(pos),
+                                    false -> no_reduction(position),
                                     true -> {
                                         let combine: u64 = second.next_index;
                                         let c0: |am|::WasmOp = items[combine];
@@ -950,7 +950,7 @@ machine match_reduction(
                                         let c3: |am|::WasmOp = items[combine + 3u64];
                                         transition c0.kind == |am|::OP_LOCAL_GET && c1.kind == |am|::OP_LOCAL_GET && c0.imm_u32 == first.result_local
                                                 && c1.imm_u32 == second.result_local && vector_subop_for_op(c2.kind) != 0u32 && c3.kind == |am|::OP_LOCAL_SET {
-                                            false -> no_reduction(pos),
+                                            false -> no_reduction(position),
                                             true -> {
                                                 term_buf[0u64] = first.term;
                                                 term_buf[1u64] = second.term;
@@ -970,44 +970,44 @@ machine match_reduction(
 
 machine zero_reads_loop(
     reads: @mutable [u8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= reads.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= reads.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
-            reads[idx] = 0u8;
-            zero_reads_loop(reads, idx + 1u64, count)
+            reads[index] = 0u8;
+            zero_reads_loop(reads, index + 1u64, count)
         }
     }
 }
 
 machine count_reads_loop(
     ops: @[|am|::WasmOp],
-    idx: u64,
+    index: u64,
     op_count: u64,
     local_count: u32,
     reads: @mutable [u8]
 )
-    requires op_count <= ops.length && idx <= op_count && (local_count as u64) <= reads.length
-    terminates by op_count - idx {
-    transition idx >= op_count {
+    requires op_count <= ops.length && index <= op_count && (local_count as u64) <= reads.length
+    terminates by op_count - index {
+    transition index >= op_count {
         true -> {},
         false -> {
-            let op: |am|::WasmOp = ops[idx];
-            transition op.kind == |am|::OP_LOCAL_GET && op.imm_u32 < local_count {
+            let operation: |am|::WasmOp = ops[index];
+            transition operation.kind == |am|::OP_LOCAL_GET && operation.imm_u32 < local_count {
                 true -> {
-                    let loc: u64 = op.imm_u32 as u64;
-                    let cur: u8 = reads[loc];
-                    reads[loc] = match cur < 255u8 {
-                        true -> cur + 1u8,
+                    let loc: u64 = operation.imm_u32 as u64;
+                    let current: u8 = reads[loc];
+                    reads[loc] = match current < 255u8 {
+                        true -> current + 1u8,
                         false -> 255u8
                     };
-                    count_reads_loop(ops, idx + 1u64, op_count, local_count, reads)
+                    count_reads_loop(ops, index + 1u64, op_count, local_count, reads)
                 },
-                false -> count_reads_loop(ops, idx + 1u64, op_count, local_count, reads)
+                false -> count_reads_loop(ops, index + 1u64, op_count, local_count, reads)
             }
         }
     }
@@ -1015,26 +1015,26 @@ machine count_reads_loop(
 
 machine has_reduction_window_loop(
     ops: @[|am|::WasmOp],
-    idx: u64,
+    index: u64,
     op_count: u64
 ) -> bool8
-    requires op_count <= ops.length && idx <= op_count
-    terminates by op_count - idx {
+    requires op_count <= ops.length && index <= op_count
+    terminates by op_count - index {
     transition op_count >= 4u64 {
         false -> false,
         true -> {
-            transition idx <= op_count - 4u64 {
+            transition index <= op_count - 4u64 {
                 false -> false,
                 true -> {
-                    let w0: |am|::WasmOp = ops[idx];
-                    let w1: |am|::WasmOp = ops[idx + 1u64];
-                    let w2: |am|::WasmOp = ops[idx + 2u64];
-                    let w3: |am|::WasmOp = ops[idx + 3u64];
+                    let w0: |am|::WasmOp = ops[index];
+                    let w1: |am|::WasmOp = ops[index + 1u64];
+                    let w2: |am|::WasmOp = ops[index + 2u64];
+                    let w3: |am|::WasmOp = ops[index + 3u64];
                     let matched: bool8 = w0.kind == |am|::OP_LOCAL_GET && w1.kind == |am|::OP_LOCAL_GET && vector_subop_for_op(w2.kind) != 0u32
                         && w3.kind == |am|::OP_LOCAL_SET;
                     match matched {
                         true -> true,
-                        false -> has_reduction_window_loop(ops, idx + 1u64, op_count)
+                        false -> has_reduction_window_loop(ops, index + 1u64, op_count)
                     }
                 }
             }

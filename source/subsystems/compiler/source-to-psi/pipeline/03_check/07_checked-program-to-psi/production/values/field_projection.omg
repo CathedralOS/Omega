@@ -31,20 +31,20 @@ public machine trace(
     transition {
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
-            let op: |ir|::LoweredInst = program.insts[slot];
-            let base: u64 = op.arg_a as u64;
-            let write: bool8 = op.op == |ir|::OP_FIELD_WRITE;
+            let operation: |ir|::LoweredInst = program.insts[slot];
+            let base: u64 = operation.arg_a as u64;
+            let write: bool8 = operation.op == |ir|::OP_FIELD_WRITE;
             let depth: u64 = path.count;
             transition {
                 // A deferred index carries only its checked segment. Its
                 // storage remains part of the parent, even for affine elements.
                 // A shared element has no addressable place. Its field
                 // path starts at the index instruction itself.
-                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
+                operation.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
                     path.root = slot;
                     true
                 },
-                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
+                operation.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
                     let segment: u64 = values[slot].first_seg as u64;
                     transition {
                         base == 0 || base > slot || depth >= path.segments.length || values[slot].seg_count != 1 -> false,
@@ -62,7 +62,7 @@ public machine trace(
                         }
                     }
                 },
-                op.op != |ir|::OP_FIELD_READ && !write -> {
+                operation.op != |ir|::OP_FIELD_READ && !write -> {
                     path.root = slot;
                     true
                 },
@@ -72,10 +72,10 @@ public machine trace(
                     let receiver: u32 = program.insts[base - 1].type_id as u32;
                     let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
                     let ordinal: u64 = match write {
-                        true -> op.imm_u64,
-                        false -> op.arg_b as u64
+                        true -> operation.imm_u64,
+                        false -> operation.arg_b as u64
                     };
-                    let member: Member = field(typed, program, map, input, ty, ordinal, op, slot);
+                    let member: Member = field(typed, program, map, input, ty, ordinal, operation, slot);
                     transition {
                         member.id == 0 -> false,
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
@@ -130,7 +130,7 @@ machine field(
     input: @|codec|::CanonicalPublishInput,
     ty: u32,
     ordinal: u64,
-    op: |ir|::LoweredInst,
+    operation: |ir|::LoweredInst,
     instruction_slot: u64
 ) -> Member {
     let slot: u64 = (ty as u64) -| 1;
@@ -144,16 +144,16 @@ machine field(
                 id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
                 _ -> {
                     let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-                    let fields: |members|::Roster = match op.op == |ir|::OP_FIELD_WRITE && row.case_count != 0 {
-                        true -> |members|::case_destination(program, input, owner, op, row, instruction_slot),
-                        false -> |members|::roster(program, input, owner, op, row)
+                    let fields: |members|::Roster = match operation.op == |ir|::OP_FIELD_WRITE && row.case_count != 0 {
+                        true -> |members|::case_destination(program, input, owner, operation, row, instruction_slot),
+                        false -> |members|::roster(program, input, owner, operation, row)
                     };
                     let source: u64 = fields.source +| ordinal;
                     let at: u64 = fields.published +| ordinal;
                     transition {
                         row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
-                        source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
-                        !|storage|::matches_field_value(typed, ty, program.fields[source].symbol, op.type_id as u32) -> Member { .. },
+                        source >= program.field_count || source >= program.fields.length || operation.type_id == |types|::TYPE_NONE -> Member { .. },
+                        !|storage|::matches_field_value(typed, ty, program.fields[source].symbol, operation.type_id as u32) -> Member { .. },
                         at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
                         _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
                     }

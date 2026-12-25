@@ -78,25 +78,25 @@ public data EvaluatedConstantHeader [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> cmp_loop(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> cmp_loop(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine cmp_loop(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires byte_index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> cmp_loop(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> cmp_loop(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -133,13 +133,13 @@ public machine landed_unbounded(
 }
 
 public machine landed_eq(
-    a: LandedIntegerType,
-    b: LandedIntegerType
+    left: LandedIntegerType,
+    right: LandedIntegerType
 ) -> bool8 {
-    match a.kind == b.kind {
+    match left.kind == right.kind {
         true ->
-            match a.kind == LANDED_FIXED {
-                true -> |ic|::fixed_int_eq(a.carrier, b.carrier),
+            match left.kind == LANDED_FIXED {
+                true -> |ic|::fixed_int_eq(left.carrier, right.carrier),
                 false -> true
             },
         false -> false
@@ -209,38 +209,38 @@ public machine landed_admits_i128(
 
     machine admits_unsigned_width(
         bits: u64,
-        val: i128
+        value: i128
     ) -> bool8
         requires bits > 0u64 {
         match {
-            val < 0i128 -> false,
+            value < 0i128 -> false,
             bits >= 127u64 -> true,
-            bits < 64u64 -> val < ((1u64 << bits) as i128),
-            bits == 64u64 -> val <= 18446744073709551615i128,
+            bits < 64u64 -> value < ((1u64 << bits) as i128),
+            bits == 64u64 -> value <= 18446744073709551615i128,
             _ -> {
                 let high_bit: u64 = 1u64 << (bits - 64u64);
-                val < ((high_bit as i128) *% 18446744073709551616i128)
+                value < ((high_bit as i128) *% 18446744073709551616i128)
             }
         }
     }
 
     machine admits_signed_width(
         bits: u64,
-        val: i128
+        value: i128
     ) -> bool8
         requires bits > 0u64 && bits < 128u64 {
         let half_bits: u64 = bits - 1u64;
         match {
-            half_bits == 0u64 -> val >= -1i128 && val <= 0i128,
+            half_bits == 0u64 -> value >= -1i128 && value <= 0i128,
             half_bits < 64u64 -> {
                 let limit: i128 = (1u64 << half_bits) as i128;
-                val >= 0i128 -% limit && val < limit
+                value >= 0i128 -% limit && value < limit
             },
-            half_bits == 64u64 -> val >= -18446744073709551616i128 && val < 18446744073709551616i128,
+            half_bits == 64u64 -> value >= -18446744073709551616i128 && value < 18446744073709551616i128,
             _ -> {
                 let high_bit: u64 = 1u64 << (half_bits - 64u64);
                 let limit: i128 = (high_bit as i128) *% 18446744073709551616i128;
-                val >= 0i128 -% limit && val < limit
+                value >= 0i128 -% limit && value < limit
             }
         }
     }
@@ -327,10 +327,10 @@ public machine int_lit_negated(
 
 // Equality compares small literals by (magnitude, radix, negative), ignoring landing.
 public machine int_lit_small_eq(
-    a: IntegerLiteral,
-    b: IntegerLiteral
+    left: IntegerLiteral,
+    right: IntegerLiteral
 ) -> bool8 {
-    !a.is_large && !b.is_large && a.magnitude == b.magnitude && a.radix == b.radix && a.negative == b.negative
+    !left.is_large && !right.is_large && left.magnitude == right.magnitude && left.radix == right.radix && left.negative == right.negative
 }
 
 public machine int_lit_value_i64(
@@ -391,33 +391,33 @@ public machine int_lit_bits_u64(
 }
 
 machine ascii_radix_digit(
-    b: u8,
+    byte: u8,
     base: u8
 ) -> u8 {
-    let d: u8 = match b >= 48u8 && b <= 57u8 {
-        true -> b - 48u8,
+    let depth: u8 = match byte >= 48u8 && byte <= 57u8 {
+        true -> byte - 48u8,
         false ->
-            match b >= 97u8 && b <= 102u8 {
-                true -> (b - 97u8) + 10u8,
+            match byte >= 97u8 && byte <= 102u8 {
+                true -> (byte - 97u8) + 10u8,
                 false ->
-                    match b >= 65u8 && b <= 70u8 {
-                        true -> (b - 65u8) + 10u8,
+                    match byte >= 65u8 && byte <= 70u8 {
+                        true -> (byte - 65u8) + 10u8,
                         false -> 255u8
                     }
             }
     };
-    match d < base {
-        true -> d,
+    match depth < base {
+        true -> depth,
         false -> 255u8
     }
 }
 
 machine ascii_to_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 65u8 && b <= 90u8 {
-        true -> b + 32u8,
-        false -> b
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
     }
 }
 
@@ -454,23 +454,23 @@ machine count_non_underscore(
 
 machine write_radix_prefix(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     radix: u8
 ) -> |cb|::WriteResult {
     match radix {
         2u8 -> {
-            let p: [u8; 2] = "0b";
-            |cb|::write_bytes(out, pos, @p[..])
+            let pointer: [u8; 2] = "0b";
+            |cb|::write_bytes(out, position, @pointer[..])
         },
         8u8 -> {
-            let p: [u8; 2] = "0o";
-            |cb|::write_bytes(out, pos, @p[..])
+            let place: [u8; 2] = "0o";
+            |cb|::write_bytes(out, position, @place[..])
         },
         16u8 -> {
-            let p: [u8; 2] = "0x";
-            |cb|::write_bytes(out, pos, @p[..])
+            let prefix: [u8; 2] = "0x";
+            |cb|::write_bytes(out, position, @prefix[..])
         },
-        _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        _ -> |cb|::WriteResult { ok: true, next_pos: position }
     }
 }
 
@@ -629,21 +629,21 @@ public machine int_lit_digits(
         terminates by digits.length - digit_index {
         transition digit_index < digits.length {
             true -> {
-                let b: u8 = digits[digit_index];
-                match b == 95u8 {
+                let byte: u8 = digits[digit_index];
+                match byte == 95u8 {
                     true -> scan_digits(negative, radix, digits, digit_index + 1u64, mag, fits, saw_digit, first_nonzero_index),
                     false -> {
-                        let d: u8 = ascii_radix_digit(b, radix);
-                        match d < radix {
+                        let depth: u8 = ascii_radix_digit(byte, radix);
+                        match depth < radix {
                             false -> IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 },
                             true -> {
-                                let next_nonzero: u64 = match first_nonzero_index == digits.length && b != 48u8 {
+                                let next_nonzero: u64 = match first_nonzero_index == digits.length && byte != 48u8 {
                                     true -> digit_index,
                                     false -> first_nonzero_index
                                 };
                                 match fits {
                                     true -> {
-                                        let next_mag: OptU64 = checked_mul_add_radix(mag, radix, d as u64);
+                                        let next_mag: OptU64 = checked_mul_add_radix(mag, radix, depth as u64);
                                         match next_mag.some {
                                             true -> scan_digits(negative, radix, digits, digit_index + 1u64, next_mag.value, true, true, next_nonzero),
                                             false -> scan_digits(negative, radix, digits, digit_index + 1u64, 0u64, false, true, next_nonzero)
@@ -704,18 +704,18 @@ public machine int_lit_from_parts(
         match !fits_out {
             true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
             false -> {
-                let r0: |cb|::WriteResult = match literal.negative {
+                let first_value: |cb|::WriteResult = match literal.negative {
                     true -> |cb|::write_byte(out, 0u64, 45u8),
                     false -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
                 };
-                let r1: |cb|::WriteResult = match r0.ok {
-                    true -> write_radix_prefix(out, r0.next_pos, literal.radix),
-                    false -> r0
+                let second_value: |cb|::WriteResult = match first_value.ok {
+                    true -> write_radix_prefix(out, first_value.next_pos, literal.radix),
+                    false -> first_value
                 };
-                match !r1.ok {
+                match !second_value.ok {
                     true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
                     false -> {
-                        let r2: |cb|::WriteResult = copy_sig(digits, start_index, out, r1.next_pos);
+                        let r2: |cb|::WriteResult = copy_sig(digits, start_index, out, second_value.next_pos);
                         match r2.ok {
                             true -> IntegerParseResult { ok: true, literal: literal, large_len: r2.next_pos },
                             false -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 }
@@ -730,17 +730,17 @@ public machine int_lit_from_parts(
         digits: @[u8],
         digit_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
         requires digit_index <= digits.length
         terminates by digits.length - digit_index {
         transition digit_index < digits.length {
             true -> {
-                let b: u8 = digits[digit_index];
-                match b == 95u8 {
-                    true -> copy_sig(digits, digit_index + 1u64, out, pos),
+                let byte: u8 = digits[digit_index];
+                match byte == 95u8 {
+                    true -> copy_sig(digits, digit_index + 1u64, out, position),
                     false -> {
-                        let wr: |cb|::WriteResult = |cb|::write_byte(out, pos, ascii_to_lower(b));
+                        let wr: |cb|::WriteResult = |cb|::write_byte(out, position, ascii_to_lower(byte));
                         match wr.ok {
                             true -> copy_sig(digits, digit_index + 1u64, out, wr.next_pos),
                             false -> wr
@@ -748,7 +748,7 @@ public machine int_lit_from_parts(
                     }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
@@ -778,28 +778,28 @@ public machine int_lit_canonical_spelling(
     match lit.is_large || !valid_radix {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         false -> {
-            mutable tmp: [u8; 64];
-            let n: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable tmp[..], 0u64);
+            mutable temporary: [u8; 64];
+            let count: u64 = fmt_rev(lit.magnitude, lit.radix as u64, @mutable temporary[..], 0u64);
             let sign_len: u64 = match lit.negative {
                 true -> 1u64,
                 false -> 0u64
             };
             let prefix_len: u64 = radix_prefix_len(lit.radix);
-            let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && n <= out.length - sign_len - prefix_len;
+            let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && count <= out.length - sign_len - prefix_len;
             match fits_out {
                 false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
                 true -> {
-                    let r0: |cb|::WriteResult = match lit.negative {
+                    let first_value: |cb|::WriteResult = match lit.negative {
                         true -> |cb|::write_byte(out, 0u64, 45u8),
                         false -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
                     };
-                    let r1: |cb|::WriteResult = match r0.ok {
-                        true -> write_radix_prefix(out, r0.next_pos, lit.radix),
-                        false -> r0
+                    let second_value: |cb|::WriteResult = match first_value.ok {
+                        true -> write_radix_prefix(out, first_value.next_pos, lit.radix),
+                        false -> first_value
                     };
-                    match !r1.ok {
+                    match !second_value.ok {
                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                        false -> emit_rev(out, r1.next_pos, @tmp[..], n)
+                        false -> emit_rev(out, second_value.next_pos, @temporary[..], count)
                     }
                 }
             }
@@ -807,43 +807,43 @@ public machine int_lit_canonical_spelling(
     }
 
     machine fmt_rev(
-        v: u64,
+        value: u64,
         base: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         digit_count: u64
     ) -> u64
-        requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buf.length >= 1u64 && digit_count <= buf.length
-        ensures result <= buf.length
-        terminates by buf.length - digit_count {
-        transition v > 0u64 && digit_count < buf.length {
+        requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+        ensures result <= buffer.length
+        terminates by buffer.length - digit_count {
+        transition value > 0u64 && digit_count < buffer.length {
             true -> {
                 match base {
                     10u64 -> {
-                        let d: u64 = v % 10u64;
-                        buf[digit_count] = HEX_LOWER[d];
-                        fmt_rev(v / 10u64, base, buf, digit_count + 1u64)
+                        let depth: u64 = value % 10u64;
+                        buffer[digit_count] = HEX_LOWER[depth];
+                        fmt_rev(value / 10u64, base, buffer, digit_count + 1u64)
                     },
                     16u64 -> {
-                        let d: u64 = v & 15u64;
-                        buf[digit_count] = HEX_LOWER[d];
-                        fmt_rev(v >> 4u64, base, buf, digit_count + 1u64)
+                        let delta: u64 = value & 15u64;
+                        buffer[digit_count] = HEX_LOWER[delta];
+                        fmt_rev(value >> 4u64, base, buffer, digit_count + 1u64)
                     },
                     2u64 -> {
-                        let d: u64 = v & 1u64;
-                        buf[digit_count] = HEX_LOWER[d];
-                        fmt_rev(v >> 1u64, base, buf, digit_count + 1u64)
+                        let difference: u64 = value & 1u64;
+                        buffer[digit_count] = HEX_LOWER[difference];
+                        fmt_rev(value >> 1u64, base, buffer, digit_count + 1u64)
                     },
                     _ -> {
-                        let d: u64 = v & 7u64;
-                        buf[digit_count] = HEX_LOWER[d];
-                        fmt_rev(v >> 3u64, base, buf, digit_count + 1u64)
+                        let divisor: u64 = value & 7u64;
+                        buffer[digit_count] = HEX_LOWER[divisor];
+                        fmt_rev(value >> 3u64, base, buffer, digit_count + 1u64)
                     }
                 }
             },
             false ->
                 match digit_count == 0u64 {
                     true -> {
-                        buf[0u64] = 48u8;
+                        buffer[0u64] = 48u8;
                         1u64
                     },
                     false -> digit_count
@@ -853,21 +853,21 @@ public machine int_lit_canonical_spelling(
 
     machine emit_rev(
         out: @mutable [u8],
-        pos: u64,
-        buf: @[u8],
-        rem: u64
+        position: u64,
+        buffer: @[u8],
+        remaining: u64
     ) -> |cb|::WriteResult
-        requires rem <= buf.length
-        terminates by rem {
-        transition rem > 0u64 {
+        requires remaining <= buffer.length
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_byte(out, pos, buf[rem - 1u64]);
-                match r.ok {
-                    true -> emit_rev(out, r.next_pos, buf, rem - 1u64),
-                    false -> r
+                let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, buffer[remaining - 1u64]);
+                match range_value.ok {
+                    true -> emit_rev(out, range_value.next_pos, buffer, remaining - 1u64),
+                    false -> range_value
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
@@ -890,20 +890,20 @@ public machine float_strip_suffix(
 ) -> FloatSuffixSplit {
     match source.length >= 3u64 {
         true -> {
-            let n: u64 = source.length;
-            let b0: u8 = source[n - 3u64];
-            let b1: u8 = source[n - 2u64];
-            let b2: u8 = source[n - 1u64];
+            let count: u64 = source.length;
+            let b0: u8 = source[count - 3u64];
+            let b1: u8 = source[count - 2u64];
+            let b2: u8 = source[count - 1u64];
             match b0 == 102u8 && b1 == 51u8 && b2 == 50u8 {
-                true -> FloatSuffixSplit { body_len: n - 3u64, landing: FLOAT_FMT_F32 },
+                true -> FloatSuffixSplit { body_len: count - 3u64, landing: FLOAT_FMT_F32 },
                 false ->
                     match b0 == 102u8 && b1 == 54u8 && b2 == 52u8 {
-                        true -> FloatSuffixSplit { body_len: n - 3u64, landing: FLOAT_FMT_F64 },
+                        true -> FloatSuffixSplit { body_len: count - 3u64, landing: FLOAT_FMT_F64 },
                         false ->
                             match bytes_eq(source, @SP_INF[..]) || bytes_eq(source, @SP_PINF[..]) || bytes_eq(source, @SP_NINF[..]) {
-                                true -> FloatSuffixSplit { body_len: n, landing: FLOAT_FMT_NONE },
+                                true -> FloatSuffixSplit { body_len: count, landing: FLOAT_FMT_NONE },
                                 false -> FloatSuffixSplit {
-                                        body_len: trim_trailing_f(source, n),
+                                        body_len: trim_trailing_f(source, count),
                                         landing: FLOAT_FMT_NONE
                                     }
                             }
@@ -917,17 +917,17 @@ public machine float_strip_suffix(
     }
 
     machine trim_trailing_f(
-        s: @[u8],
+        slice: @[u8],
         end: u64
     ) -> u64
-        requires end <= s.length
-        ensures result <= s.length
+        requires end <= slice.length
+        ensures result <= slice.length
         terminates by end {
         transition end > 0u64 {
             true -> {
-                let c: u8 = s[end - 1u64];
-                match c == 102u8 || c == 70u8 {
-                    true -> trim_trailing_f(s, end - 1u64),
+                let byte: u8 = slice[end - 1u64];
+                match byte == 102u8 || byte == 70u8 {
+                    true -> trim_trailing_f(slice, end - 1u64),
                     false -> end
                 }
             },
@@ -976,23 +976,23 @@ public machine float_accepts_decimal_str(
     }
 
     machine parse_whole(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64,
         saw_digit: bool8
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                match b >= 48u8 && b <= 57u8 {
-                    true -> parse_whole(s, byte_index + 1u64, true),
+                let byte: u8 = slice[byte_index];
+                match byte >= 48u8 && byte <= 57u8 {
+                    true -> parse_whole(slice, byte_index + 1u64, true),
                     false ->
-                        match b == 46u8 {
-                            true -> parse_frac(s, byte_index + 1u64, saw_digit),
+                        match byte == 46u8 {
+                            true -> parse_frac(slice, byte_index + 1u64, saw_digit),
                             false ->
-                                match (b == 101u8 || b == 69u8) && saw_digit {
-                                    true -> parse_exp_sign(s, byte_index + 1u64),
+                                match (byte == 101u8 || byte == 69u8) && saw_digit {
+                                    true -> parse_exp_sign(slice, byte_index + 1u64),
                                     false -> false
                                 }
                         }
@@ -1003,20 +1003,20 @@ public machine float_accepts_decimal_str(
     }
 
     machine parse_frac(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64,
         saw_digit: bool8
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                match b >= 48u8 && b <= 57u8 {
-                    true -> parse_frac(s, byte_index + 1u64, true),
+                let byte: u8 = slice[byte_index];
+                match byte >= 48u8 && byte <= 57u8 {
+                    true -> parse_frac(slice, byte_index + 1u64, true),
                     false ->
-                        match (b == 101u8 || b == 69u8) && saw_digit {
-                            true -> parse_exp_sign(s, byte_index + 1u64),
+                        match (byte == 101u8 || byte == 69u8) && saw_digit {
+                            true -> parse_exp_sign(slice, byte_index + 1u64),
                             false -> false
                         }
                 }
@@ -1026,35 +1026,35 @@ public machine float_accepts_decimal_str(
     }
 
     machine parse_exp_sign(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= s.length {
-        match byte_index < s.length {
+        requires byte_index <= slice.length {
+        match byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                let next: u64 = match b == 43u8 || b == 45u8 {
+                let byte: u8 = slice[byte_index];
+                let next: u64 = match byte == 43u8 || byte == 45u8 {
                     true -> byte_index + 1u64,
                     false -> byte_index
                 };
-                parse_exp_digits(s, next, false)
+                parse_exp_digits(slice, next, false)
             },
             false -> false
         }
     }
 
     machine parse_exp_digits(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64,
         saw_digit: bool8
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                match b >= 48u8 && b <= 57u8 {
-                    true -> parse_exp_digits(s, byte_index + 1u64, true),
+                let byte: u8 = slice[byte_index];
+                match byte >= 48u8 && byte <= 57u8 {
+                    true -> parse_exp_digits(slice, byte_index + 1u64, true),
                     false -> false
                 }
             },
@@ -1093,17 +1093,17 @@ machine float_accepts_decimal_skip_underscores(
     }
 
     machine next_non_underscore(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64
     ) -> u64
-        requires byte_index <= s.length
-        ensures result <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        ensures result <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             false -> byte_index,
             true ->
-                match s[byte_index] == 95u8 {
-                    true -> next_non_underscore(s, byte_index + 1u64),
+                match slice[byte_index] == 95u8 {
+                    true -> next_non_underscore(slice, byte_index + 1u64),
                     false -> byte_index
                 }
         }
@@ -1126,11 +1126,11 @@ machine float_accepts_decimal_skip_underscores(
             transition src_index < source.length {
                 false -> dst_index == target.length,
                 true -> {
-                    let b: u8 = source[src_index];
-                    match b == 95u8 {
+                    let byte: u8 = source[src_index];
+                    match byte == 95u8 {
                         true -> cmp_skip(source, src_index + 1u64, target, dst_index),
                         false ->
-                            match dst_index < target.length && b == target [dst_index] {
+                            match dst_index < target.length && byte == target [dst_index] {
                                 true -> cmp_skip(source, src_index + 1u64, target, dst_index + 1u64),
                                 false -> false
                             }
@@ -1153,26 +1153,26 @@ machine float_accepts_decimal_skip_underscores(
     }
 
     machine parse_whole(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64,
         saw_digit: bool8
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                match b == 95u8 {
-                    true -> parse_whole(s, byte_index + 1u64, saw_digit),
+                let byte: u8 = slice[byte_index];
+                match byte == 95u8 {
+                    true -> parse_whole(slice, byte_index + 1u64, saw_digit),
                     false ->
-                        match b >= 48u8 && b <= 57u8 {
-                            true -> parse_whole(s, byte_index + 1u64, true),
+                        match byte >= 48u8 && byte <= 57u8 {
+                            true -> parse_whole(slice, byte_index + 1u64, true),
                             false ->
-                                match b == 46u8 {
-                                    true -> parse_frac(s, byte_index + 1u64, saw_digit),
+                                match byte == 46u8 {
+                                    true -> parse_frac(slice, byte_index + 1u64, saw_digit),
                                     false ->
-                                        match (b == 101u8 || b == 69u8) && saw_digit {
-                                            true -> parse_exp_sign(s, byte_index + 1u64),
+                                        match (byte == 101u8 || byte == 69u8) && saw_digit {
+                                            true -> parse_exp_sign(slice, byte_index + 1u64),
                                             false -> false
                                         }
                                 }
@@ -1184,23 +1184,23 @@ machine float_accepts_decimal_skip_underscores(
     }
 
     machine parse_frac(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64,
         saw_digit: bool8
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                match b == 95u8 {
-                    true -> parse_frac(s, byte_index + 1u64, saw_digit),
+                let byte: u8 = slice[byte_index];
+                match byte == 95u8 {
+                    true -> parse_frac(slice, byte_index + 1u64, saw_digit),
                     false ->
-                        match b >= 48u8 && b <= 57u8 {
-                            true -> parse_frac(s, byte_index + 1u64, true),
+                        match byte >= 48u8 && byte <= 57u8 {
+                            true -> parse_frac(slice, byte_index + 1u64, true),
                             false ->
-                                match (b == 101u8 || b == 69u8) && saw_digit {
-                                    true -> parse_exp_sign(s, byte_index + 1u64),
+                                match (byte == 101u8 || byte == 69u8) && saw_digit {
+                                    true -> parse_exp_sign(slice, byte_index + 1u64),
                                     false -> false
                                 }
                         }
@@ -1211,39 +1211,39 @@ machine float_accepts_decimal_skip_underscores(
     }
 
     machine parse_exp_sign(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= s.length {
-        let sign_pos: u64 = next_non_underscore(s, byte_index);
-        match sign_pos < s.length {
+        requires byte_index <= slice.length {
+        let sign_pos: u64 = next_non_underscore(slice, byte_index);
+        match sign_pos < slice.length {
             true -> {
-                let b: u8 = s[sign_pos];
-                let next: u64 = match b == 43u8 || b == 45u8 {
+                let byte: u8 = slice[sign_pos];
+                let next: u64 = match byte == 43u8 || byte == 45u8 {
                     true -> sign_pos + 1u64,
                     false -> sign_pos
                 };
-                parse_exp_digits(s, next, false)
+                parse_exp_digits(slice, next, false)
             },
             false -> false
         }
     }
 
     machine parse_exp_digits(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64,
         saw_digit: bool8
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b: u8 = s[byte_index];
-                match b == 95u8 {
-                    true -> parse_exp_digits(s, byte_index + 1u64, saw_digit),
+                let byte: u8 = slice[byte_index];
+                match byte == 95u8 {
+                    true -> parse_exp_digits(slice, byte_index + 1u64, saw_digit),
                     false ->
-                        match b >= 48u8 && b <= 57u8 {
-                            true -> parse_exp_digits(s, byte_index + 1u64, true),
+                        match byte >= 48u8 && byte <= 57u8 {
+                            true -> parse_exp_digits(slice, byte_index + 1u64, true),
                             false -> false
                         }
                 }
@@ -1276,28 +1276,28 @@ public machine float_lit_parse_normalize(
     }
 
     machine strip_underscores(
-        src: @[u8],
+        source: @[u8],
         byte_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
-        requires byte_index <= src.length
-        terminates by src.length - byte_index {
-        transition byte_index < src.length {
+        requires byte_index <= source.length
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
             true -> {
-                let b: u8 = src[byte_index];
-                match b == 95u8 {
-                    true -> strip_underscores(src, byte_index + 1u64, out, pos),
+                let byte: u8 = source[byte_index];
+                match byte == 95u8 {
+                    true -> strip_underscores(source, byte_index + 1u64, out, position),
                     false -> {
-                        let r: |cb|::WriteResult = |cb|::write_byte(out, pos, b);
-                        match r.ok {
-                            true -> strip_underscores(src, byte_index + 1u64, out, r.next_pos),
-                            false -> r
+                        let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, byte);
+                        match range_value.ok {
+                            true -> strip_underscores(source, byte_index + 1u64, out, range_value.next_pos),
+                            false -> range_value
                         }
                     }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
@@ -1318,10 +1318,10 @@ public machine negated_float_spelling(
             match out.length > 0u64 && rest_len <= out.length - 1u64 {
                 false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
                 true -> {
-                    let r0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 45u8);
-                    match r0.ok {
-                        true -> |cb|::write_bytes(out, r0.next_pos, @spelling[start..spelling.length]),
-                        false -> r0
+                    let first_value: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 45u8);
+                    match first_value.ok {
+                        true -> |cb|::write_bytes(out, first_value.next_pos, @spelling[start..spelling.length]),
+                        false -> first_value
                     }
                 }
             }

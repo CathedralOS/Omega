@@ -315,25 +315,25 @@ machine find_downstream_carrier_proof(
     }
 
     machine lower_bound_exact(
-        arr: @[|ft_core|::RetainedProofIdentity],
+        array: @[|ft_core|::RetainedProofIdentity],
         target: |ft_core|::RetainedProofIdentity,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        match compare_exact_prefix(arr[mid], target) < 0i8 {
-                            true -> lower_bound_exact(arr, target, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_exact(arr, target, low, half)
+                        match compare_exact_prefix(array[mid], target) < 0i8 {
+                            true -> lower_bound_exact(array, target, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_exact(array, target, low, half)
                         }
                     }
                 }
@@ -347,40 +347,40 @@ machine find_downstream_carrier_proof(
         up_proof: |ft_core|::RetainedProofIdentity,
         down_subjs: @[|ft|::FactSubjectIdentity],
         down_proofs: @[|ft_core|::RetainedProofIdentity],
-        pos: u64
+        position: u64
     ) -> |ft_core|::DownstreamProofMatch
-        requires pos <= down_proofs.length
-        terminates by down_proofs.length - pos {
-        transition pos < down_proofs.length && compare_exact_prefix(down_proofs[pos], up_proof) == 0i8 {
+        requires position <= down_proofs.length
+        terminates by down_proofs.length - position {
+        transition position < down_proofs.length && compare_exact_prefix(down_proofs[position], up_proof) == 0i8 {
             true ->
-                match carrier_proof_matches_exact(up_subjs, up_proof, down_subjs, down_proofs[pos]) {
-                    true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[pos] },
-                    false -> scan_exact(up_subjs, up_proof, down_subjs, down_proofs, pos + 1u64)
+                match carrier_proof_matches_exact(up_subjs, up_proof, down_subjs, down_proofs[position]) {
+                    true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[position] },
+                    false -> scan_exact(up_subjs, up_proof, down_subjs, down_proofs, position + 1u64)
                 },
             false -> |ft_core|::DownstreamProofMatch { found: false, proof: empty_proof() }
         }
     }
 
     machine lower_bound_obligation(
-        arr: @[|ft_core|::RetainedProofIdentity],
+        array: @[|ft_core|::RetainedProofIdentity],
         obligation_id: u64,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        match arr[mid].obligation_id < obligation_id {
-                            true -> lower_bound_obligation(arr, obligation_id, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_obligation(arr, obligation_id, low, half)
+                        match array[mid].obligation_id < obligation_id {
+                            true -> lower_bound_obligation(array, obligation_id, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_obligation(array, obligation_id, low, half)
                         }
                     }
                 }
@@ -392,20 +392,20 @@ machine find_downstream_carrier_proof(
     machine scan_obligation(
         up_proof: |ft_core|::RetainedProofIdentity,
         down_proofs: @[|ft_core|::RetainedProofIdentity],
-        pos: u64
+        position: u64
     ) -> |ft_core|::DownstreamProofMatch
-        requires pos <= down_proofs.length
-        terminates by down_proofs.length - pos {
-        transition pos < down_proofs.length && down_proofs[pos].obligation_id == up_proof.obligation_id {
+        requires position <= down_proofs.length
+        terminates by down_proofs.length - position {
+        transition position < down_proofs.length && down_proofs[position].obligation_id == up_proof.obligation_id {
             true ->
                 match |ft_core|::compare_optional_operation(
-                        down_proofs[pos].has_operation,
-                        down_proofs[pos].operation_id,
+                        down_proofs[position].has_operation,
+                        down_proofs[position].operation_id,
                         up_proof.has_operation,
                         up_proof.operation_id
                     ) == 0i8 {
-                    true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[pos] },
-                    false -> scan_obligation(up_proof, down_proofs, pos + 1u64)
+                    true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[position] },
+                    false -> scan_obligation(up_proof, down_proofs, position + 1u64)
                 },
             false -> |ft_core|::DownstreamProofMatch { found: false, proof: empty_proof() }
         }
@@ -482,18 +482,18 @@ machine ledger_push_multi_subject(
     }
 
     machine copy_members(
-        src: @[|ft|::FactSubjectIdentity],
-        pos: u64,
-        dst: @mutable [|ft|::FactSubjectIdentity],
+        source: @[|ft|::FactSubjectIdentity],
+        position: u64,
+        destination: @mutable [|ft|::FactSubjectIdentity],
         dst_cnt: @mutable u64
     )
-        requires pos <= src.length
-        terminates by src.length - pos {
-        transition pos < src.length && $dst_cnt < dst.length {
+        requires position <= source.length
+        terminates by source.length - position {
+        transition position < source.length && $dst_cnt < destination.length {
             true -> {
-                dst[$dst_cnt] = src[pos];
+                destination[$dst_cnt] = source[position];
                 $dst_cnt = $dst_cnt + 1u64;
-                copy_members(src, pos + 1u64, dst, dst_cnt)
+                copy_members(source, position + 1u64, destination, dst_cnt)
             },
             false -> {}
         }
@@ -556,17 +556,17 @@ machine lookup_parameter_order(
     }
 
     machine scan(
-        arr: @[|vr|::ParameterOrder],
+        array: @[|vr|::ParameterOrder],
         m_id: u64,
         l_id: u64,
         r_id: u64,
-        pos: u64
+        position: u64
     ) -> |vr|::ValueOrder
-        requires pos <= arr.length
-        terminates by arr.length - pos {
-        transition pos < arr.length {
+        requires position <= array.length
+        terminates by array.length - position {
+        transition position < array.length {
             true -> {
-                let item: |vr|::ParameterOrder = arr[pos];
+                let item: |vr|::ParameterOrder = array[position];
                 let item_l: u64 = match item.left_value_id <= item.right_value_id {
                     true -> item.left_value_id,
                     false -> item.right_value_id
@@ -581,7 +581,7 @@ machine lookup_parameter_order(
                             true -> item.order,
                             false -> |vr|::value_order_reversed(item.order)
                         },
-                    false -> scan(arr, m_id, l_id, r_id, pos + 1u64)
+                    false -> scan(array, m_id, l_id, r_id, position + 1u64)
                 }
             },
             false -> |vr|::ValueOrder { bits: |vr|::VALUE_ORDER_NONE }
@@ -613,60 +613,60 @@ machine find_downstream_sealed_index_order(
     }
 
     machine bsearch_exact(
-        arr: @[|vr|::SealedIndexOrder],
+        array: @[|vr|::SealedIndexOrder],
         key: |vr|::SealedIndexOrder,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
+        requires low <= array.length && span <= array.length - low
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
-                    false -> arr.length,
+                match half <= span_m1 && half < array.length - low {
+                    false -> array.length,
                     true -> {
                         let mid: u64 = low + half;
-                        let cmp: i8 = |ft_core|::compare_sealed_index_order(arr[mid], key);
+                        let cmp: i8 = |ft_core|::compare_sealed_index_order(array[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
                             false ->
                                 match cmp < 0i8 {
-                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    false -> bsearch_exact(arr, key, low, half)
+                                    true -> bsearch_exact(array, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(array, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            false -> arr.length
+            false -> array.length
         }
     }
 
     machine lower_bound_op_ob(
-        arr: @[|vr|::SealedIndexOrder],
+        array: @[|vr|::SealedIndexOrder],
         op_id: u64,
         ob_id: u64,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        let c: |vr|::SealedIndexOrder = arr[mid];
-                        let less: bool8 = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
+                        let count: |vr|::SealedIndexOrder = array[mid];
+                        let less: bool8 = count.operation_id < op_id || (count.operation_id == op_id && count.obligation_id < ob_id);
                         match less {
-                            true -> lower_bound_op_ob(arr, op_id, ob_id, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_op_ob(arr, op_id, ob_id, low, half)
+                            true -> lower_bound_op_ob(array, op_id, ob_id, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_op_ob(array, op_id, ob_id, low, half)
                         }
                     }
                 }
@@ -710,74 +710,74 @@ machine find_downstream_entry_range(
     }
 
     machine bsearch_exact(
-        arr: @[|ft_core|::EntryContractRangeProvenance],
+        array: @[|ft_core|::EntryContractRangeProvenance],
         key: |ft_core|::EntryContractRangeProvenance,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
+        requires low <= array.length && span <= array.length - low
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
-                    false -> arr.length,
+                match half <= span_m1 && half < array.length - low {
+                    false -> array.length,
                     true -> {
                         let mid: u64 = low + half;
-                        let cmp: i8 = |ft_core|::compare_entry_range_provenance(arr[mid], key);
+                        let cmp: i8 = |ft_core|::compare_entry_range_provenance(array[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
                             false ->
                                 match cmp < 0i8 {
-                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    false -> bsearch_exact(arr, key, low, half)
+                                    true -> bsearch_exact(array, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(array, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            false -> arr.length
+            false -> array.length
         }
     }
 
     machine cmp_digest_key(
-        c: |ft_core|::EntryContractRangeProvenance,
-        t: |ft_core|::EntryContractRangeProvenance
+        count: |ft_core|::EntryContractRangeProvenance,
+        target: |ft_core|::EntryContractRangeProvenance
     ) -> i8 {
-        let c_cmp: i8 = |ft_core|::compare_u64(c.contract_id, t.contract_id);
+        let c_cmp: i8 = |ft_core|::compare_u64(count.contract_id, target.contract_id);
         match c_cmp != 0i8 {
             true -> c_cmp,
             false -> {
-                let o_cmp: i8 = |ft_core|::compare_clause_origin(c.clause_origin, t.clause_origin);
+                let o_cmp: i8 = |ft_core|::compare_clause_origin(count.clause_origin, target.clause_origin);
                 match o_cmp != 0i8 {
                     true -> o_cmp,
-                    false -> |ft_core|::compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
+                    false -> |ft_core|::compare_bytes(@count.clause_digest[..], @target.clause_digest[..])
                 }
             }
         }
     }
 
     machine lower_bound_digest(
-        arr: @[|ft_core|::EntryContractRangeProvenance],
+        array: @[|ft_core|::EntryContractRangeProvenance],
         key: |ft_core|::EntryContractRangeProvenance,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        match cmp_digest_key(arr[mid], key) < 0i8 {
-                            true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_digest(arr, key, low, half)
+                        match cmp_digest_key(array[mid], key) < 0i8 {
+                            true -> lower_bound_digest(array, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_digest(array, key, low, half)
                         }
                     }
                 }
@@ -787,27 +787,27 @@ machine find_downstream_entry_range(
     }
 
     machine lower_bound_origin(
-        arr: @[|ft_core|::EntryContractRangeProvenance],
+        array: @[|ft_core|::EntryContractRangeProvenance],
         key: |ft_core|::EntryContractRangeProvenance,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        let c_cmp: i8 = |ft_core|::compare_u64(arr[mid].contract_id, key.contract_id);
-                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && |ft_core|::compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        let c_cmp: i8 = |ft_core|::compare_u64(array[mid].contract_id, key.contract_id);
+                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && |ft_core|::compare_clause_origin(array[mid].clause_origin, key.clause_origin) < 0i8);
                         match less {
-                            true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_origin(arr, key, low, half)
+                            true -> lower_bound_origin(array, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_origin(array, key, low, half)
                         }
                     }
                 }
@@ -851,74 +851,74 @@ machine find_downstream_entry_order(
     }
 
     machine bsearch_exact(
-        arr: @[|ft_core|::EntryContractOrderProvenance],
+        array: @[|ft_core|::EntryContractOrderProvenance],
         key: |ft_core|::EntryContractOrderProvenance,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
+        requires low <= array.length && span <= array.length - low
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
-                    false -> arr.length,
+                match half <= span_m1 && half < array.length - low {
+                    false -> array.length,
                     true -> {
                         let mid: u64 = low + half;
-                        let cmp: i8 = |ft_core|::compare_entry_order_provenance(arr[mid], key);
+                        let cmp: i8 = |ft_core|::compare_entry_order_provenance(array[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
                             false ->
                                 match cmp < 0i8 {
-                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    false -> bsearch_exact(arr, key, low, half)
+                                    true -> bsearch_exact(array, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(array, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            false -> arr.length
+            false -> array.length
         }
     }
 
     machine cmp_digest_key(
-        c: |ft_core|::EntryContractOrderProvenance,
-        t: |ft_core|::EntryContractOrderProvenance
+        count: |ft_core|::EntryContractOrderProvenance,
+        target: |ft_core|::EntryContractOrderProvenance
     ) -> i8 {
-        let c_cmp: i8 = |ft_core|::compare_u64(c.contract_id, t.contract_id);
+        let c_cmp: i8 = |ft_core|::compare_u64(count.contract_id, target.contract_id);
         match c_cmp != 0i8 {
             true -> c_cmp,
             false -> {
-                let o_cmp: i8 = |ft_core|::compare_clause_origin(c.clause_origin, t.clause_origin);
+                let o_cmp: i8 = |ft_core|::compare_clause_origin(count.clause_origin, target.clause_origin);
                 match o_cmp != 0i8 {
                     true -> o_cmp,
-                    false -> |ft_core|::compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
+                    false -> |ft_core|::compare_bytes(@count.clause_digest[..], @target.clause_digest[..])
                 }
             }
         }
     }
 
     machine lower_bound_digest(
-        arr: @[|ft_core|::EntryContractOrderProvenance],
+        array: @[|ft_core|::EntryContractOrderProvenance],
         key: |ft_core|::EntryContractOrderProvenance,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        match cmp_digest_key(arr[mid], key) < 0i8 {
-                            true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_digest(arr, key, low, half)
+                        match cmp_digest_key(array[mid], key) < 0i8 {
+                            true -> lower_bound_digest(array, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_digest(array, key, low, half)
                         }
                     }
                 }
@@ -928,27 +928,27 @@ machine find_downstream_entry_order(
     }
 
     machine lower_bound_origin(
-        arr: @[|ft_core|::EntryContractOrderProvenance],
+        array: @[|ft_core|::EntryContractOrderProvenance],
         key: |ft_core|::EntryContractOrderProvenance,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        let c_cmp: i8 = |ft_core|::compare_u64(arr[mid].contract_id, key.contract_id);
-                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && |ft_core|::compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        let c_cmp: i8 = |ft_core|::compare_u64(array[mid].contract_id, key.contract_id);
+                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && |ft_core|::compare_clause_origin(array[mid].clause_origin, key.clause_origin) < 0i8);
                         match less {
-                            true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_origin(arr, key, low, half)
+                            true -> lower_bound_origin(array, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_origin(array, key, low, half)
                         }
                     }
                 }
@@ -983,59 +983,59 @@ machine find_downstream_sealed_site_fact(
     }
 
     machine bsearch_exact(
-        arr: @[|ft_core|::SealedSiteFact],
+        array: @[|ft_core|::SealedSiteFact],
         key: |ft_core|::SealedSiteFact,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
+        requires low <= array.length && span <= array.length - low
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
-                    false -> arr.length,
+                match half <= span_m1 && half < array.length - low {
+                    false -> array.length,
                     true -> {
                         let mid: u64 = low + half;
-                        let cmp: i8 = |ft_core|::compare_sealed_site_fact(arr[mid], key);
+                        let cmp: i8 = |ft_core|::compare_sealed_site_fact(array[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
                             false ->
                                 match cmp < 0i8 {
-                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    false -> bsearch_exact(arr, key, low, half)
+                                    true -> bsearch_exact(array, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(array, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            false -> arr.length
+            false -> array.length
         }
     }
 
     machine lower_bound_owner_ob(
-        arr: @[|ft_core|::SealedSiteFact],
+        array: @[|ft_core|::SealedSiteFact],
         key: |ft_core|::SealedSiteFact,
         low: u64,
         span: u64
     ) -> u64
-        requires low <= arr.length && span <= arr.length - low
-        ensures result <= arr.length
+        requires low <= array.length && span <= array.length - low
+        ensures result <= array.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < arr.length - low {
+                match half <= span_m1 && half < array.length - low {
                     false -> low,
                     true -> {
                         let mid: u64 = low + half;
-                        let o_cmp: i8 = |ft_core|::compare_sealed_owner(arr[mid].owner, key.owner);
-                        let less: bool8 = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
+                        let o_cmp: i8 = |ft_core|::compare_sealed_owner(array[mid].owner, key.owner);
+                        let less: bool8 = o_cmp < 0i8 || (o_cmp == 0i8 && array[mid].obligation_id < key.obligation_id);
                         match less {
-                            true -> lower_bound_owner_ob(arr, key, mid + 1u64, span_m1 - half),
-                            false -> lower_bound_owner_ob(arr, key, low, half)
+                            true -> lower_bound_owner_ob(array, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_owner_ob(array, key, low, half)
                         }
                     }
                 }
@@ -1212,7 +1212,7 @@ public machine account_proved_value_ranges_boundary(
         machine_id: u64,
         entry: |vr|::ParamRangeEntry,
         down_ranges: @|vr|::ProvedValueRanges,
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1237,7 +1237,7 @@ public machine account_proved_value_ranges_boundary(
                             f_out,
                             f_cnt,
                             ovf,
-                            b.from_stage,
+                            right.from_stage,
                             |ft|::FAMILY_ARITHMETIC_RANGE,
                             subject,
                             |ft|::scope_machine_entry(),
@@ -1269,7 +1269,7 @@ public machine account_proved_value_ranges_boundary(
                             f_out,
                             f_cnt,
                             ovf,
-                            b.from_stage,
+                            right.from_stage,
                             |ft|::FAMILY_ARITHMETIC_RANGE,
                             subject,
                             |ft|::scope_machine_entry(),
@@ -1290,7 +1290,7 @@ public machine account_proved_value_ranges_boundary(
         p_limit: u64,
         p_idx: u64,
         down_ranges: @|vr|::ProvedValueRanges,
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1302,8 +1302,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by p_limit - p_idx {
         transition p_idx < p_limit {
             true -> {
-                account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1313,7 +1313,7 @@ public machine account_proved_value_ranges_boundary(
         enc: @mutable |dde|::DomainDigestEncoder,
         row: |vr|::MachineRangesRow,
         down_ranges: @|vr|::ProvedValueRanges,
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1337,7 +1337,7 @@ public machine account_proved_value_ranges_boundary(
                             f_out,
                             f_cnt,
                             ovf,
-                            b.from_stage,
+                            right.from_stage,
                             |ft|::FAMILY_ARITHMETIC_RANGE,
                             subject,
                             |ft|::scope_machine_entry(),
@@ -1368,7 +1368,7 @@ public machine account_proved_value_ranges_boundary(
                             f_out,
                             f_cnt,
                             ovf,
-                            b.from_stage,
+                            right.from_stage,
                             |ft|::FAMILY_ARITHMETIC_RANGE,
                             subject,
                             |ft|::scope_machine_entry(),
@@ -1388,7 +1388,7 @@ public machine account_proved_value_ranges_boundary(
         m_limit: u64,
         m_idx: u64,
         down_ranges: @|vr|::ProvedValueRanges,
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1408,9 +1408,9 @@ public machine account_proved_value_ranges_boundary(
                         |vr|::VR_MAX_PARAMS
                     }
                 };
-                account_params_loop(enc, row.machine_id, row.ranges, p_limit, 0u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_one_machine_return(enc, row, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_machines_loop(enc, up_ranges, m_limit, m_idx + 1u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_params_loop(enc, row.machine_id, row.ranges, p_limit, 0u64, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_one_machine_return(enc, row, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_machines_loop(enc, up_ranges, m_limit, m_idx + 1u64, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1420,7 +1420,7 @@ public machine account_proved_value_ranges_boundary(
         enc: @mutable |dde|::DomainDigestEncoder,
         item: |vr|::ParameterOrder,
         down_orders: @[|vr|::ParameterOrder],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1455,7 +1455,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
                     subject,
                     |ft|::scope_machine_entry(),
@@ -1488,7 +1488,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
                     subject,
                     |ft|::scope_machine_entry(),
@@ -1504,7 +1504,7 @@ public machine account_proved_value_ranges_boundary(
         up_orders: @[|vr|::ParameterOrder],
         order_index: u64,
         down_orders: @[|vr|::ParameterOrder],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1518,8 +1518,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by up_orders.length - order_index {
         transition order_index < up_orders.length {
             true -> {
-                account_one_param_order(enc, up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
-                account_param_orders_loop(enc, up_orders, order_index + 1u64, down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
+                account_one_param_order(enc, up_orders[order_index], down_orders, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
+                account_param_orders_loop(enc, up_orders, order_index + 1u64, down_orders, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1528,7 +1528,7 @@ public machine account_proved_value_ranges_boundary(
     machine account_one_sealed_index_order(
         order: |vr|::SealedIndexOrder,
         down_orders: @[|vr|::SealedIndexOrder],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1548,7 +1548,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
                     subject,
                     scope,
@@ -1578,7 +1578,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
                     subject,
                     scope,
@@ -1593,7 +1593,7 @@ public machine account_proved_value_ranges_boundary(
         up_orders: @[|vr|::SealedIndexOrder],
         order_index: u64,
         down_orders: @[|vr|::SealedIndexOrder],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1605,8 +1605,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by up_orders.length - order_index {
         transition order_index < up_orders.length {
             true -> {
-                account_one_sealed_index_order(up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_sealed_index_orders_loop(up_orders, order_index + 1u64, down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_one_sealed_index_order(up_orders[order_index], down_orders, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_sealed_index_orders_loop(up_orders, order_index + 1u64, down_orders, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1616,7 +1616,7 @@ public machine account_proved_value_ranges_boundary(
         enc: @mutable |dde|::DomainDigestEncoder,
         row: |ft_core|::EntryContractRangeProvenance,
         down_rows: @[|ft_core|::EntryContractRangeProvenance],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1635,7 +1635,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_ARITHMETIC_RANGE,
                     subject,
                     |ft|::scope_machine_entry(),
@@ -1680,7 +1680,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_ARITHMETIC_RANGE,
                     subject,
                     |ft|::scope_machine_entry(),
@@ -1696,7 +1696,7 @@ public machine account_proved_value_ranges_boundary(
         up_rows: @[|ft_core|::EntryContractRangeProvenance],
         row_index: u64,
         down_rows: @[|ft_core|::EntryContractRangeProvenance],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1708,8 +1708,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by up_rows.length - row_index {
         transition row_index < up_rows.length {
             true -> {
-                account_one_entry_range(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_entry_ranges_loop(enc, up_rows, row_index + 1u64, down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_one_entry_range(enc, up_rows[row_index], down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_entry_ranges_loop(enc, up_rows, row_index + 1u64, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1719,7 +1719,7 @@ public machine account_proved_value_ranges_boundary(
         enc: @mutable |dde|::DomainDigestEncoder,
         row: |ft_core|::EntryContractOrderProvenance,
         down_rows: @[|ft_core|::EntryContractOrderProvenance],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1749,7 +1749,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
                     subject,
                     |ft|::scope_machine_entry(),
@@ -1795,7 +1795,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
                     subject,
                     |ft|::scope_machine_entry(),
@@ -1811,7 +1811,7 @@ public machine account_proved_value_ranges_boundary(
         up_rows: @[|ft_core|::EntryContractOrderProvenance],
         row_index: u64,
         down_rows: @[|ft_core|::EntryContractOrderProvenance],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1825,8 +1825,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by up_rows.length - row_index {
         transition row_index < up_rows.length {
             true -> {
-                account_one_entry_order(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
-                account_entry_orders_loop(enc, up_rows, row_index + 1u64, down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
+                account_one_entry_order(enc, up_rows[row_index], down_rows, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
+                account_entry_orders_loop(enc, up_rows, row_index + 1u64, down_rows, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1836,7 +1836,7 @@ public machine account_proved_value_ranges_boundary(
         enc: @mutable |dde|::DomainDigestEncoder,
         site_fact: |ft_core|::SealedSiteFact,
         down_facts: @[|ft_core|::SealedSiteFact],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1854,7 +1854,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     site_fact.fact_family,
                     site_fact.subject,
                     site_fact.validity_scope,
@@ -1888,7 +1888,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     site_fact.fact_family,
                     site_fact.subject,
                     site_fact.validity_scope,
@@ -1904,7 +1904,7 @@ public machine account_proved_value_ranges_boundary(
         up_facts: @[|ft_core|::SealedSiteFact],
         site_index: u64,
         down_facts: @[|ft_core|::SealedSiteFact],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1916,8 +1916,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by up_facts.length - site_index {
         transition site_index < up_facts.length {
             true -> {
-                account_one_sealed_site(enc, up_facts[site_index], down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_sealed_sites_loop(enc, up_facts, site_index + 1u64, down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_one_sealed_site(enc, up_facts[site_index], down_facts, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_sealed_sites_loop(enc, up_facts, site_index + 1u64, down_facts, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1931,7 +1931,7 @@ public machine account_proved_value_ranges_boundary(
         subj_index: u64,
         has_down: bool8,
         down_subjects: @[|ft|::FactSubjectIdentity],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -1957,7 +1957,7 @@ public machine account_proved_value_ranges_boundary(
                             f_out,
                             f_cnt,
                             ovf,
-                            b.from_stage,
+                            right.from_stage,
                             |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
                             subj,
                             |ft|::scope_machine_entry(),
@@ -1991,7 +1991,7 @@ public machine account_proved_value_ranges_boundary(
                             f_out,
                             f_cnt,
                             ovf,
-                            b.from_stage,
+                            right.from_stage,
                             |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
                             subj,
                             |ft|::scope_machine_entry(),
@@ -2008,7 +2008,7 @@ public machine account_proved_value_ranges_boundary(
                     subj_index + 1u64,
                     has_down,
                     down_subjects,
-                    b,
+                    right,
                     obs_mask,
                     f_out,
                     f_cnt,
@@ -2031,7 +2031,7 @@ public machine account_proved_value_ranges_boundary(
         down_subjects: @[|ft|::FactSubjectIdentity],
         down_proofs: @[|ft_core|::RetainedProofIdentity],
         preserves_all_subjects: bool8,
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -2081,7 +2081,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
                     subject,
                     scope,
@@ -2128,7 +2128,7 @@ public machine account_proved_value_ranges_boundary(
                     f_out,
                     f_cnt,
                     ovf,
-                    b.from_stage,
+                    right.from_stage,
                     |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
                     subject,
                     scope,
@@ -2217,7 +2217,7 @@ public machine account_proved_value_ranges_boundary(
         down_subjects: @[|ft|::FactSubjectIdentity],
         down_proofs: @[|ft_core|::RetainedProofIdentity],
         preserves_all_subjects: bool8,
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -2241,7 +2241,7 @@ public machine account_proved_value_ranges_boundary(
                     down_subjects,
                     down_proofs,
                     preserves_all_subjects,
-                    b,
+                    right,
                     obs_mask,
                     f_out,
                     f_cnt,
@@ -2262,7 +2262,7 @@ public machine account_proved_value_ranges_boundary(
                     down_subjects,
                     down_proofs,
                     preserves_all_subjects,
-                    b,
+                    right,
                     obs_mask,
                     f_out,
                     f_cnt,
@@ -2285,7 +2285,7 @@ public machine account_proved_value_ranges_boundary(
         down_entries: @[|ft_core|::PhysicalCarrierEntry],
         down_all_subjects: @[|ft|::FactSubjectIdentity],
         down_all_proofs: @[|ft_core|::RetainedProofIdentity],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -2363,7 +2363,7 @@ public machine account_proved_value_ranges_boundary(
                             0u64,
                             has_down,
                             down_subjects,
-                            b,
+                            right,
                             obs_mask,
                             f_out,
                             f_cnt,
@@ -2384,7 +2384,7 @@ public machine account_proved_value_ranges_boundary(
                             down_subjects,
                             down_proofs,
                             preserves_all,
-                            b,
+                            right,
                             obs_mask,
                             f_out,
                             f_cnt,
@@ -2412,7 +2412,7 @@ public machine account_proved_value_ranges_boundary(
         down_entries: @[|ft_core|::PhysicalCarrierEntry],
         down_all_subjects: @[|ft|::FactSubjectIdentity],
         down_all_proofs: @[|ft_core|::RetainedProofIdentity],
-        b: |ft|::StageBoundary,
+        right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
         f_cnt: @mutable u64,
@@ -2434,7 +2434,7 @@ public machine account_proved_value_ranges_boundary(
                     down_entries,
                     down_all_subjects,
                     down_all_proofs,
-                    b,
+                    right,
                     obs_mask,
                     f_out,
                     f_cnt,
@@ -2453,7 +2453,7 @@ public machine account_proved_value_ranges_boundary(
                     down_entries,
                     down_all_subjects,
                     down_all_proofs,
-                    b,
+                    right,
                     obs_mask,
                     f_out,
                     f_cnt,

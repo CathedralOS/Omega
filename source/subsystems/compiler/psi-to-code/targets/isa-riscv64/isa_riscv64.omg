@@ -180,13 +180,13 @@ public machine riscv64_select_normalize_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     bits: u8,
     is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    |prog|::rv_select_normalize_into(out, count, dest, src, bits, is_signed)
+    |prog|::rv_select_normalize_into(out, count, dest, source, bits, is_signed)
 }
 
 public machine riscv64_select_float_compare_into(
@@ -207,11 +207,11 @@ public machine riscv64_select_float_copy_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec
+    source: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    |prog|::rv_select_float_copy_into(out, count, dest, src)
+    |prog|::rv_select_float_copy_into(out, count, dest, source)
 }
 
 public machine riscv64_select_float_constant_into(
@@ -244,25 +244,25 @@ public machine riscv64_select_float_predicate_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     precision: u8,
     pred_op: u8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    |fsel|::rv_select_float_predicate_into(out, count, dest, src, precision, pred_op)
+    |fsel|::rv_select_float_predicate_into(out, count, dest, source, precision, pred_op)
 }
 
 public machine riscv64_select_float_classify_word_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     precision: u8,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    |fsel|::rv_select_float_classify_word_into(out, count, precision, src, dest)
+    |fsel|::rv_select_float_classify_word_into(out, count, precision, source, dest)
 }
 
 public machine riscv64_select_float_result_policy_into(
@@ -302,12 +302,12 @@ public machine riscv64_select_truncate_float_to_integer_into(
     precision: u8,
     carrier: u8,
     domain: u8,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
     ensures result <= out.length {
-    |fsel|::rv_select_truncate_float_to_integer_into(out, count, dest, precision, carrier, domain, src, label_base)
+    |fsel|::rv_select_truncate_float_to_integer_into(out, count, dest, precision, carrier, domain, source, label_base)
 }
 
 public machine riscv64_select_float_nearest_op_into(
@@ -353,13 +353,13 @@ public machine riscv64_select_outgoing_scalar_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     bits: u8,
     is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    |csel|::rv_select_outgoing_scalar_into(out, count, dest, src, bits, is_signed)
+    |csel|::rv_select_outgoing_scalar_into(out, count, dest, source, bits, is_signed)
 }
 
 public machine riscv64_select_store_chunk_from_int_into(
@@ -511,26 +511,26 @@ public machine riscv64_tag_access_for_bytes(
 public machine riscv64_select_copy_bytes_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     byte_size: u32,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
     ensures result <= out.length {
-    |ssel|::rv_select_copy_bytes_into(out, count, dst, src, byte_size, label_base)
+    |ssel|::rv_select_copy_bytes_into(out, count, destination, source, byte_size, label_base)
 }
 
 public machine riscv64_select_zero_bytes_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
     byte_size: u32,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
     ensures result <= out.length {
-    |ssel|::rv_select_zero_bytes_into(out, count, dst, byte_size, label_base)
+    |ssel|::rv_select_zero_bytes_into(out, count, destination, byte_size, label_base)
 }
 
 public machine riscv64_select_case_membership_into(
@@ -553,14 +553,14 @@ public machine riscv64_select_byte_sequence_predicate_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    ptr: |bnd|::RvRegSpec,
-    len: |bnd|::RvRegSpec,
+    pointer: |bnd|::RvRegSpec,
+    byte_length: |bnd|::RvRegSpec,
     predicate: u8,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
     ensures result <= out.length {
-    |ssel|::rv_select_byte_sequence_predicate_into(out, count, dest, ptr, len, predicate, label_base)
+    |ssel|::rv_select_byte_sequence_predicate_into(out, count, dest, pointer, byte_length, predicate, label_base)
 }
 
 public machine riscv64_owned_local_slot_layout(
@@ -765,12 +765,12 @@ public machine riscv64_select_add_scaled_index_into(
 public machine riscv64_select_div_unsigned_stride_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    reg: |bnd|::RvRegSpec,
+    register: |bnd|::RvRegSpec,
     stride: u32
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
-    |ssel|::rv_select_div_unsigned_stride_into(out, count, reg, stride)
+    |ssel|::rv_select_div_unsigned_stride_into(out, count, register, stride)
 }
 
 public machine riscv64_select_address_of_place_into(

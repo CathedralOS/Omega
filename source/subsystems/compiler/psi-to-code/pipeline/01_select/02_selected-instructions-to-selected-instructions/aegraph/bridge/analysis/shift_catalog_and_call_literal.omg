@@ -135,10 +135,10 @@ machine find_last_single_writer_loop(
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
-            let idx: u64 = remaining - 1u64;
-            let row: ShiftRegionRow = rows[idx];
+            let index: u64 = remaining - 1u64;
+            let row: ShiftRegionRow = rows[index];
             match row.write_count == 1u8 && row.write0 == target_reg {
-                true -> idx,
+                true -> index,
                 _ -> find_last_single_writer_loop(rows, limit, target_reg, remaining - 1u64)
             }
         },
@@ -259,8 +259,8 @@ machine scan_class_inputs_loop(
     terminates by alen - offset {
     transition offset < alen && state.ok {
         true -> {
-            let pos: u64 = index_in_bounds(astart, offset, actions.length);
-            match pos < actions.length {
+            let position: u64 = index_in_bounds(astart, offset, actions.length);
+            match position < actions.length {
                 false -> InputClassScan {
                         ok: false,
                         found: false,
@@ -268,7 +268,7 @@ machine scan_class_inputs_loop(
                         leaf_cursor: 0u64
                     },
                 true -> {
-                    let act: ShiftGraphAction = actions[pos];
+                    let act: ShiftGraphAction = actions[position];
                     match act.action_kind == SHIFT_ACTION_VECTOR {
                         true -> InputClassScan {
                                 ok: false,
@@ -377,14 +377,14 @@ machine find_input_class_loop(
 machine clear_shift_reachable_loop(
     reachable: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= reachable.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= reachable.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            reachable[idx] = false;
-            clear_shift_reachable_loop(reachable, count, idx + 1u64)
+            reachable[index] = false;
+            clear_shift_reachable_loop(reachable, count, index + 1u64)
         },
         false -> {}
     }
@@ -427,11 +427,11 @@ machine push_class_children_loop(
     match offset < alen {
         false -> true,
         true -> {
-            let pos: u64 = index_in_bounds(astart, offset, actions.length);
-            match pos < actions.length {
+            let position: u64 = index_in_bounds(astart, offset, actions.length);
+            match position < actions.length {
                 false -> push_class_children_loop(actions, astart, alen, stack, stack_len, offset + 1u64),
                 true -> {
-                    let act: ShiftGraphAction = actions[pos];
+                    let act: ShiftGraphAction = actions[position];
                     let ok0: bool8 = match act.child_count >= 1u8 {
                         false -> true,
                         true -> {
@@ -535,56 +535,56 @@ machine scan_class_pair_loop(
     shift_bytes: u32,
     product_bytes: u32,
     offset: u64,
-    acc: ClassPairCount
+    accumulator: ClassPairCount
 ) -> ClassPairCount
     requires offset <= alen
     terminates by alen - offset {
     transition offset < alen {
         true -> {
-            let pos: u64 = index_in_bounds(astart, offset, actions.length);
-            let next_acc: ClassPairCount = match pos < actions.length {
-                false -> acc,
+            let position: u64 = index_in_bounds(astart, offset, actions.length);
+            let next_acc: ClassPairCount = match position < actions.length {
+                false -> accumulator,
                 true -> {
-                    let act: ShiftGraphAction = actions[pos];
+                    let act: ShiftGraphAction = actions[position];
                     let is_shift: bool8 = act.action_kind == SHIFT_ACTION_SHL_IMM && act.param_value == shift_u64 && act.child_count == 1u8 && act.child0 == child_class;
                     let is_mul: bool8 = act.action_kind == SHIFT_ACTION_MUL_IMM && act.param_value == factor_u64 && act.child_count == 1u8 && act.child0 == child_class;
                     match is_shift {
                         true -> {
                             let ok_form: bool8 = act.cost_tag == 1u8 && act.has_bytes && act.encoded_bytes == shift_bytes;
-                            let next_sc: u64 = match acc.shift_count < 1000u64 {
-                                true -> acc.shift_count + 1u64,
-                                _ -> acc.shift_count
+                            let next_sc: u64 = match accumulator.shift_count < 1000u64 {
+                                true -> accumulator.shift_count + 1u64,
+                                _ -> accumulator.shift_count
                             };
                             ClassPairCount {
                                 shift_count: next_sc,
-                                mul_count: acc.mul_count,
-                                shift_valid: acc.shift_valid && ok_form,
-                                mul_valid: acc.mul_valid
+                                mul_count: accumulator.mul_count,
+                                shift_valid: accumulator.shift_valid && ok_form,
+                                mul_valid: accumulator.mul_valid
                             }
                         },
                         _ ->
                             match is_mul {
                                 true -> {
                                     let ok_form: bool8 = act.cost_tag == 3u8 && act.has_bytes && act.encoded_bytes == product_bytes;
-                                    let next_mc: u64 = match acc.mul_count < 1000u64 {
-                                        true -> acc.mul_count + 1u64,
-                                        _ -> acc.mul_count
+                                    let next_mc: u64 = match accumulator.mul_count < 1000u64 {
+                                        true -> accumulator.mul_count + 1u64,
+                                        _ -> accumulator.mul_count
                                     };
                                     ClassPairCount {
-                                        shift_count: acc.shift_count,
+                                        shift_count: accumulator.shift_count,
                                         mul_count: next_mc,
-                                        shift_valid: acc.shift_valid,
-                                        mul_valid: acc.mul_valid && ok_form
+                                        shift_valid: accumulator.shift_valid,
+                                        mul_valid: accumulator.mul_valid && ok_form
                                     }
                                 },
-                                _ -> acc
+                                _ -> accumulator
                             }
                     }
                 }
             };
             scan_class_pair_loop(actions, astart, alen, child_class, shift_u64, factor_u64, shift_bytes, product_bytes, offset + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -784,33 +784,37 @@ machine find_mask_in_class_loop(
     alen: u64,
     class_index: u64,
     offset: u64,
-    acc: MaskActionFind
+    accumulator: MaskActionFind
 ) -> MaskActionFind
     requires offset <= alen
     terminates by alen - offset {
     transition offset < alen {
         true -> {
-            let pos: u64 = index_in_bounds(astart, offset, actions.length);
-            let next_acc: MaskActionFind = match pos < actions.length && actions[pos].action_kind == SHIFT_ACTION_AND_MASK {
+            let position: u64 = index_in_bounds(astart, offset, actions.length);
+            let next_acc: MaskActionFind = match position < actions.length && actions[position].action_kind == SHIFT_ACTION_AND_MASK {
                 true -> {
-                    let next_c: u64 = match acc.count < 1000u64 {
-                        true -> acc.count + 1u64,
-                        _ -> acc.count
+                    let next_c: u64 = match accumulator.count < 1000u64 {
+                        true -> accumulator.count + 1u64,
+                        _ -> accumulator.count
                     };
-                    match acc.count == 0u64 {
-                        true -> MaskActionFind { count: next_c, class_index: class_index, action_pos: pos },
+                    match accumulator.count == 0u64 {
+                        true -> MaskActionFind {
+                                count: next_c,
+                                class_index: class_index,
+                                action_pos: position
+                            },
                         _ -> MaskActionFind {
                                 count: next_c,
-                                class_index: acc.class_index,
-                                action_pos: acc.action_pos
+                                class_index: accumulator.class_index,
+                                action_pos: accumulator.action_pos
                             }
                     }
                 },
-                _ -> acc
+                _ -> accumulator
             };
             find_mask_in_class_loop(actions, astart, alen, class_index, offset + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -819,17 +823,17 @@ machine find_mask_action_loop(
     classes: @[ShiftGraphClassSpan],
     actions: @[ShiftGraphAction],
     class_index: u64,
-    acc: MaskActionFind
+    accumulator: MaskActionFind
 ) -> MaskActionFind
     requires class_count <= classes.length && class_index <= class_count
     terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
-            let next_acc: MaskActionFind = find_mask_in_class_loop(actions, span.actions_start as u64, span.actions_len as u64, class_index, 0u64, acc);
+            let next_acc: MaskActionFind = find_mask_in_class_loop(actions, span.actions_start as u64, span.actions_len as u64, class_index, 0u64, accumulator);
             find_mask_action_loop(class_count, classes, actions, class_index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 

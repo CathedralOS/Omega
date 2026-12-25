@@ -7,21 +7,21 @@ use package_requirements_and_owned.omg as requirements;
 public machine supply_packages_excludes_machine(
     has_checked_declaration: bool8,
     routes: @[|issuance|::IssuerRouteCheck],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= routes.length {
-    |issuance|::excludes_machine(has_checked_declaration, routes, len)
+    requires byte_length <= routes.length {
+    |issuance|::excludes_machine(has_checked_declaration, routes, byte_length)
 }
 
 public machine supply_packages_validate_formal_places_mapping(
     rows: @[|issuance|::FormalParamRow],
-    len: u64,
+    byte_length: u64,
     result_place: u64,
     boundary_result_type: u64,
     actual_result_type: u64
 ) -> u64
-    requires len <= rows.length {
-    |issuance|::validate_formal_places_mapping(rows, len, result_place, boundary_result_type, actual_result_type)
+    requires byte_length <= rows.length {
+    |issuance|::validate_formal_places_mapping(rows, byte_length, result_place, boundary_result_type, actual_result_type)
 }
 
 public machine supply_packages_fields_are_identical(
@@ -68,20 +68,20 @@ public machine supply_packages_requirements_same_with_scratch(
 
 public machine supply_packages_follow_owned_origin_with_scratch(
     nodes: @[|requirements|::OwnedOriginNode],
-    len: u64,
+    byte_length: u64,
     start_place: u64,
     seen: @mutable [bool8]
 ) -> |requirements|::OwnedOriginResult
-    requires len <= nodes.length {
-    |requirements|::follow_owned_origin_with_scratch(nodes, len, start_place, seen)
+    requires byte_length <= nodes.length {
+    |requirements|::follow_owned_origin_with_scratch(nodes, byte_length, start_place, seen)
 }
 
 public machine supply_packages_lender_interner_intern_slices(
     entries: @mutable [|requirements|::LenderKey],
-    len: u64,
+    length: u64,
     using_open_slots: bool8,
     slots: @mutable [u64],
     key: |requirements|::LenderKey
 ) -> |requirements|::LenderInternSliceOutcome {
-    |requirements|::lender_interner_intern_slices(entries, len, using_open_slots, slots, key)
+    |requirements|::lender_interner_intern_slices(entries, length, using_open_slots, slots, key)
 }

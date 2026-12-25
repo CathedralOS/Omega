@@ -104,15 +104,15 @@ public machine licensed_copy(
         result: QuotientResultSummary,
         ops: @[CallOpRow],
         arg_pool: @[CallArgRow],
-        i: u64,
+        index: u64,
         has_match: bool8,
         match_idx: u64
     ) -> bool8
-        requires i <= adaptations.length && (!has_match || match_idx < adaptations.length)
-        terminates by adaptations.length - i {
-        transition i < adaptations.length {
+        requires index <= adaptations.length && (!has_match || match_idx < adaptations.length)
+        terminates by adaptations.length - index {
+        transition index < adaptations.length {
             true -> {
-                let row: QuotientAdaptationRow = adaptations[i];
+                let row: QuotientAdaptationRow = adaptations[index];
                 transition row.machine_id == machine_id && row.copy_op == operation {
                     true -> {
                         transition has_match {
@@ -129,9 +129,9 @@ public machine licensed_copy(
                                     result,
                                     ops,
                                     arg_pool,
-                                    i + 1u64,
+                                    index + 1u64,
                                     true,
-                                    i
+                                    index
                                 )
                         }
                     },
@@ -147,7 +147,7 @@ public machine licensed_copy(
                             result,
                             ops,
                             arg_pool,
-                            i + 1u64,
+                            index + 1u64,
                             has_match,
                             match_idx
                         )
@@ -233,22 +233,22 @@ public machine licensed_copy(
         result_place: u64,
         ops: @[CallOpRow],
         arg_pool: @[CallArgRow],
-        i: u64,
+        index: u64,
         has_call: bool8,
         call_idx: u64
     ) -> bool8
-        requires i <= ops.length && (!has_call || call_idx < ops.length)
-        terminates by ops.length - i {
-        transition i < ops.length {
+        requires index <= ops.length && (!has_call || call_idx < ops.length)
+        terminates by ops.length - index {
+        transition index < ops.length {
             true -> {
-                transition ops[i].psi_operation == qop.call_op {
+                transition ops[index].psi_operation == qop.call_op {
                     true -> {
                         transition has_call {
                             true -> false,
-                            _ -> find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, i + 1u64, true, i)
+                            _ -> find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, index + 1u64, true, index)
                         }
                     },
-                    _ -> find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, i + 1u64, has_call, call_idx)
+                    _ -> find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, index + 1u64, has_call, call_idx)
                 }
             },
             _ -> {

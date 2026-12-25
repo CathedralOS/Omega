@@ -54,18 +54,18 @@ data CopySourceVal [copy] {
 
 machine all_copy_or_materialize_step(
     rows: @[CopyValidationRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
+    requires index <= rows.length
     reaches none
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> true,
         false -> {
-            let k: u32 = rows[idx].kind;
-            match k == COPY_ROW_COPY_I64 || k == COPY_ROW_MATERIALIZE_I64 {
+            let key: u32 = rows[index].kind;
+            match key == COPY_ROW_COPY_I64 || key == COPY_ROW_MATERIALIZE_I64 {
                 false -> false,
-                true -> all_copy_or_materialize_step(rows, idx + 1u64)
+                true -> all_copy_or_materialize_step(rows, index + 1u64)
             }
         }
     }
@@ -75,18 +75,18 @@ machine ingest_destinations_step(
     before: @[CopyValidationRow],
     total_uses: @[u32],
     dests: @mutable [CopyValidationDest],
-    idx: u64,
+    index: u64,
     prev_reg: u32,
     sorted: u64
 ) -> CopyIngestResult
-    requires before.length <= dests.length && idx <= before.length
+    requires before.length <= dests.length && index <= before.length
     reaches none
-    terminates by before.length - idx {
-    transition idx == before.length {
+    terminates by before.length - index {
+    transition index == before.length {
         true -> CopyIngestResult { ok: 1u64, sorted: sorted },
         false -> {
-            let reg: u32 = before[idx].dst_reg;
-            let reg_u: u64 = reg as u64;
+            let register_id: u32 = before[index].dst_reg;
+            let reg_u: u64 = register_id as u64;
             match reg_u < total_uses.length {
                 false -> CopyIngestResult { ok: 0u64, sorted: 0u64 },
                 true -> {
@@ -94,19 +94,19 @@ machine ingest_destinations_step(
                     match ext == COPY_U32_MAX {
                         true -> CopyIngestResult { ok: 0u64, sorted: 0u64 },
                         false -> {
-                            dests[idx] = CopyValidationDest {
+                            dests[index] = CopyValidationDest {
                                 orig_value: 0u64,
                                 repl_value: 0u64,
-                                register: reg,
+                                register: register_id,
                                 external_uses: ext,
                                 orig_kind: COPY_SRC_NONE,
                                 repl_kind: COPY_SRC_NONE
                             };
-                            let next_sorted: u64 = match idx > 0u64 && reg <= prev_reg {
+                            let next_sorted: u64 = match index > 0u64 && register_id <= prev_reg {
                                 true -> 0u64,
                                 false -> sorted
                             };
-                            ingest_destinations_step(before, total_uses, dests, idx + 1u64, reg, next_sorted)
+                            ingest_destinations_step(before, total_uses, dests, index + 1u64, register_id, next_sorted)
                         }
                     }
                 }
@@ -206,17 +206,17 @@ machine heapsort_destinations_prefix(
 machine strictly_ascending_regs_step(
     dests: @[CopyValidationDest],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= dests.length && 1u64 <= idx && idx <= count
+    requires count <= dests.length && 1u64 <= index && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false ->
-            match dests[idx - 1u64].register < dests[idx].register {
+            match dests[index - 1u64].register < dests[index].register {
                 false -> false,
-                true -> strictly_ascending_regs_step(dests, count, idx + 1u64)
+                true -> strictly_ascending_regs_step(dests, count, index + 1u64)
             }
     }
 }
@@ -236,17 +236,17 @@ machine lookup_destination_step(
         true -> CopyLookupResult { pos: 0u64, found: 0u64 },
         false -> {
             let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half < count - lo && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match half < span && half < count - lo && remaining >= 1u64 {
                 false -> CopyLookupResult { pos: 0u64, found: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = dests[mid].register;
-                    match cur == target {
+                    let current: u32 = dests[mid].register;
+                    match current == target {
                         true -> CopyLookupResult { pos: mid, found: 1u64 },
                         false ->
-                            match cur < target {
-                                true -> lookup_destination_step(dests, count, target, mid + 1u64, rem - 1u64),
+                            match current < target {
+                                true -> lookup_destination_step(dests, count, target, mid + 1u64, remaining - 1u64),
                                 false -> lookup_destination_step(dests, count, target, lo, half)
                             }
                     }
@@ -282,26 +282,26 @@ machine resolve_row_source(
                                     match found.found == 1u64 && found.pos < count {
                                         false -> CopySourceVal { value: src_u, kind: COPY_SRC_INPUT, ok: 1u32 },
                                         true -> {
-                                            let pos: u64 = found.pos;
+                                            let position: u64 = found.pos;
                                             match is_original {
                                                 true ->
-                                                    match dests[pos].external_uses == 0u32 || dests[pos].orig_kind == COPY_SRC_NONE {
+                                                    match dests[position].external_uses == 0u32 || dests[position].orig_kind == COPY_SRC_NONE {
                                                         true -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
                                                         false -> {
-                                                            dests[pos].external_uses = dests[pos].external_uses - 1u32;
+                                                            dests[position].external_uses = dests[position].external_uses - 1u32;
                                                             CopySourceVal {
-                                                                value: dests[pos].orig_value,
-                                                                kind: dests[pos].orig_kind,
+                                                                value: dests[position].orig_value,
+                                                                kind: dests[position].orig_kind,
                                                                 ok: 1u32
                                                             }
                                                         }
                                                     },
                                                 false ->
-                                                    match dests[pos].repl_kind == COPY_SRC_NONE {
+                                                    match dests[position].repl_kind == COPY_SRC_NONE {
                                                         true -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
                                                         false -> CopySourceVal {
-                                                                value: dests[pos].repl_value,
-                                                                kind: dests[pos].repl_kind,
+                                                                value: dests[position].repl_value,
+                                                                kind: dests[position].repl_kind,
                                                                 ok: 1u32
                                                             }
                                                     }
@@ -322,17 +322,17 @@ machine eval_program_step(
     total_uses: @[u32],
     dests: @mutable [CopyValidationDest],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= dests.length && idx <= program.length
+    requires count <= dests.length && index <= program.length
     reaches none
-    terminates by program.length - idx {
-    transition idx == program.length {
+    terminates by program.length - index {
+    transition index == program.length {
         true -> true,
         false -> {
-            let row: CopyValidationRow = program[idx];
-            let src: CopySourceVal = resolve_row_source(row, is_original, total_uses, dests, count);
-            match src.ok == 1u32 {
+            let row: CopyValidationRow = program[index];
+            let source: CopySourceVal = resolve_row_source(row, is_original, total_uses, dests, count);
+            match source.ok == 1u32 {
                 false -> false,
                 true -> {
                     let dst_hit: CopyLookupResult = lookup_destination_step(@dests[0u64..count], count, row.dst_reg, 0u64, count);
@@ -345,8 +345,8 @@ machine eval_program_step(
                                     match dests[dpos].orig_kind != COPY_SRC_NONE {
                                         true -> false,
                                         false -> {
-                                            dests[dpos].orig_kind = src.kind;
-                                            dests[dpos].orig_value = src.value;
+                                            dests[dpos].orig_kind = source.kind;
+                                            dests[dpos].orig_value = source.value;
                                             true
                                         }
                                     },
@@ -354,15 +354,15 @@ machine eval_program_step(
                                     match dests[dpos].repl_kind != COPY_SRC_NONE {
                                         true -> false,
                                         false -> {
-                                            dests[dpos].repl_kind = src.kind;
-                                            dests[dpos].repl_value = src.value;
+                                            dests[dpos].repl_kind = source.kind;
+                                            dests[dpos].repl_value = source.value;
                                             true
                                         }
                                     }
                             };
                             match recorded {
                                 false -> false,
-                                true -> eval_program_step(program, is_original, total_uses, dests, count, idx + 1u64)
+                                true -> eval_program_step(program, is_original, total_uses, dests, count, index + 1u64)
                             }
                         }
                     }
@@ -377,31 +377,31 @@ machine verify_minimal_step(
     count: u64,
     known_const_present: @[u8],
     known_const_values: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= dests.length && idx <= count
+    requires count <= dests.length && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            let e: CopyValidationDest = dests[idx];
-            match e.orig_kind == COPY_SRC_NONE {
+            let entry: CopyValidationDest = dests[index];
+            match entry.orig_kind == COPY_SRC_NONE {
                 true -> false,
                 false -> {
-                    let entry_ok: bool8 = match e.external_uses == 0u32 {
-                        true -> e.repl_kind == COPY_SRC_NONE,
+                    let entry_ok: bool8 = match entry.external_uses == 0u32 {
+                        true -> entry.repl_kind == COPY_SRC_NONE,
                         false ->
-                            match e.orig_kind == COPY_SRC_INPUT && e.repl_kind == COPY_SRC_LITERAL {
+                            match entry.orig_kind == COPY_SRC_INPUT && entry.repl_kind == COPY_SRC_LITERAL {
                                 true ->
-                                    e.orig_value < known_const_present.length && e.orig_value < known_const_values.length && known_const_present[e.orig_value] != 0u8
-                                        && known_const_values[e.orig_value] == e.repl_value,
-                                false -> e.orig_kind == e.repl_kind && e.orig_value == e.repl_value
+                                    entry.orig_value < known_const_present.length && entry.orig_value < known_const_values.length && known_const_present[entry.orig_value] != 0u8
+                                        && known_const_values[entry.orig_value] == entry.repl_value,
+                                false -> entry.orig_kind == entry.repl_kind && entry.orig_value == entry.repl_value
                             }
                     };
                     match entry_ok {
                         false -> false,
-                        true -> verify_minimal_step(dests, count, known_const_present, known_const_values, idx + 1u64)
+                        true -> verify_minimal_step(dests, count, known_const_present, known_const_values, index + 1u64)
                     }
                 }
             }

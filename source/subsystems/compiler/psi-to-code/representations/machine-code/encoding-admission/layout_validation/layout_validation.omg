@@ -63,16 +63,16 @@ public machine checked_delta(
 machine find_block_pos_loop(
     nodes: @[BlockGraphNode],
     block_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> NONE_POS,
         false ->
-            match nodes[idx].block_id == block_id {
-                true -> idx,
-                false -> find_block_pos_loop(nodes, block_id, idx + 1u64)
+            match nodes[index].block_id == block_id {
+                true -> index,
+                false -> find_block_pos_loop(nodes, block_id, index + 1u64)
             }
     }
 }
@@ -89,16 +89,16 @@ machine find_block_pos(
 
 machine block_ids_strictly_increasing(
     nodes: @[BlockGraphNode],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx < nodes.length {
+    requires index >= 1u64 && index <= nodes.length
+    terminates by nodes.length - index {
+    match index < nodes.length {
         false -> true,
         true ->
-            match nodes[idx - 1u64].block_id < nodes[idx].block_id {
+            match nodes[index - 1u64].block_id < nodes[index].block_id {
                 false -> false,
-                true -> block_ids_strictly_increasing(nodes, idx + 1u64)
+                true -> block_ids_strictly_increasing(nodes, index + 1u64)
             }
     }
 }
@@ -106,32 +106,32 @@ machine block_ids_strictly_increasing(
 machine has_duplicate_block_id_inner(
     nodes: @[BlockGraphNode],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> false,
         false ->
-            match nodes[idx].block_id == target_id {
+            match nodes[index].block_id == target_id {
                 true -> true,
-                false -> has_duplicate_block_id_inner(nodes, target_id, idx + 1u64)
+                false -> has_duplicate_block_id_inner(nodes, target_id, index + 1u64)
             }
     }
 }
 
 machine has_duplicate_block_ids_slow(
     nodes: @[BlockGraphNode],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> false,
         false ->
-            match has_duplicate_block_id_inner(nodes, nodes[idx].block_id, idx + 1u64) {
+            match has_duplicate_block_id_inner(nodes, nodes[index].block_id, index + 1u64) {
                 true -> true,
-                false -> has_duplicate_block_ids_slow(nodes, idx + 1u64)
+                false -> has_duplicate_block_ids_slow(nodes, index + 1u64)
             }
     }
 }
@@ -151,7 +151,7 @@ machine has_duplicate_block_ids(
 
 machine init_arrays_loop(
     count: u64,
-    idx: u64,
+    index: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
     in_degree: @mutable [u64],
@@ -160,7 +160,7 @@ machine init_arrays_loop(
     chain_tail: @mutable [u64],
     visited: @mutable [u8]
 )
-    requires idx <= count
+    requires index <= count
     requires count <= following.length
         && count <= preceding.length
         && count <= in_degree.length
@@ -168,79 +168,79 @@ machine init_arrays_loop(
         && count <= chain_head.length
         && count <= chain_tail.length
         && count <= visited.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            following[idx] = NONE_POS;
-            preceding[idx] = NONE_POS;
-            in_degree[idx] = 0u64;
-            jump_target[idx] = NONE_POS;
-            chain_head[idx] = idx;
-            chain_tail[idx] = idx;
-            visited[idx] = 0u8;
-            init_arrays_loop(count, idx + 1u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited)
+            following[index] = NONE_POS;
+            preceding[index] = NONE_POS;
+            in_degree[index] = 0u64;
+            jump_target[index] = NONE_POS;
+            chain_head[index] = index;
+            chain_tail[index] = index;
+            visited[index] = 0u8;
+            init_arrays_loop(count, index + 1u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited)
         }
     }
 }
 
 machine clear_visited_loop(
     count: u64,
-    idx: u64,
+    index: u64,
     visited: @mutable [u8]
 )
-    requires idx <= count && count <= visited.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count && count <= visited.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            visited[idx] = 0u8;
-            clear_visited_loop(count, idx + 1u64, visited)
+            visited[index] = 0u8;
+            clear_visited_loop(count, index + 1u64, visited)
         }
     }
 }
 
 machine get_u64(
-    arr: @mutable [u64],
-    idx: u64
+    array: @mutable [u64],
+    index: u64
 ) -> u64 {
-    match idx < arr.length {
-        true -> arr[idx],
+    match index < array.length {
+        true -> array[index],
         false -> NONE_POS
     }
 }
 
 machine set_u64(
-    arr: @mutable [u64],
-    idx: u64,
-    val: u64
+    array: @mutable [u64],
+    index: u64,
+    value: u64
 ) {
-    match idx < arr.length {
+    match index < array.length {
         true -> {
-            arr[idx] = val;
+            array[index] = value;
         },
         false -> {}
     }
 }
 
 machine get_u8(
-    arr: @mutable [u8],
-    idx: u64
+    array: @mutable [u8],
+    index: u64
 ) -> u8 {
-    match idx < arr.length {
-        true -> arr[idx],
+    match index < array.length {
+        true -> array[index],
         false -> 1u8
     }
 }
 
 machine set_u8(
-    arr: @mutable [u8],
-    idx: u64,
-    val: u8
+    array: @mutable [u8],
+    index: u64,
+    value: u8
 ) {
-    match idx < arr.length {
+    match index < array.length {
         true -> {
-            arr[idx] = val;
+            array[index] = value;
         },
         false -> {}
     }
@@ -249,29 +249,29 @@ machine set_u8(
 machine wire_fallthrough_loop(
     nodes: @[BlockGraphNode],
     entry_pos: u64,
-    idx: u64,
+    index: u64,
     following: @mutable [u64],
     preceding: @mutable [u64]
 ) -> bool8
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> true,
         false -> {
-            let node: BlockGraphNode = nodes[idx];
+            let node: BlockGraphNode = nodes[index];
             match node.term_kind == TERM_CONDITIONAL {
-                false -> wire_fallthrough_loop(nodes, entry_pos, idx + 1u64, following, preceding),
+                false -> wire_fallthrough_loop(nodes, entry_pos, index + 1u64, following, preceding),
                 true -> {
                     let dest: u64 = find_block_pos(nodes, node.fallthrough_block_id);
-                    match dest == NONE_POS || dest == idx || dest == entry_pos {
+                    match dest == NONE_POS || dest == index || dest == entry_pos {
                         true -> false,
                         false ->
                             match get_u64(preceding, dest) != NONE_POS {
                                 true -> false,
                                 false -> {
-                                    set_u64(preceding, dest, idx);
-                                    set_u64(following, idx, dest);
-                                    wire_fallthrough_loop(nodes, entry_pos, idx + 1u64, following, preceding)
+                                    set_u64(preceding, dest, index);
+                                    set_u64(following, index, dest);
+                                    wire_fallthrough_loop(nodes, entry_pos, index + 1u64, following, preceding)
                                 }
                             }
                     }
@@ -300,17 +300,17 @@ data CountEdgesResult [copy] {
 
 machine count_edges_loop(
     nodes: @[BlockGraphNode],
-    idx: u64,
+    index: u64,
     has_jump: bool8,
     in_degree: @mutable [u64],
     jump_target: @mutable [u64]
 ) -> CountEdgesResult
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> CountEdgesResult { ok: true, has_jump: has_jump },
         false -> {
-            let node: BlockGraphNode = nodes[idx];
+            let node: BlockGraphNode = nodes[index];
             match !is_valid_term_kind(node.term_kind) {
                 true -> CountEdgesResult { ok: false, has_jump: false },
                 false ->
@@ -325,8 +325,8 @@ machine count_edges_loop(
                                         false -> CountEdgesResult { ok: false, has_jump: false },
                                         true -> {
                                             set_u64(in_degree, dest, prev_deg + 1u64);
-                                            set_u64(jump_target, idx, dest);
-                                            count_edges_loop(nodes, idx + 1u64, true, in_degree, jump_target)
+                                            set_u64(jump_target, index, dest);
+                                            count_edges_loop(nodes, index + 1u64, true, in_degree, jump_target)
                                         }
                                     }
                                 }
@@ -340,17 +340,17 @@ machine count_edges_loop(
                                     match d1 != NONE_POS && d1 < nodes.length && d2 != NONE_POS && d2 < nodes.length {
                                         false -> CountEdgesResult { ok: false, has_jump: false },
                                         true -> {
-                                            let p1: u64 = get_u64(in_degree, d1);
-                                            match p1 < 0xffffffffffffffffu64 {
+                                            let second_param: u64 = get_u64(in_degree, d1);
+                                            match second_param < 0xffffffffffffffffu64 {
                                                 false -> CountEdgesResult { ok: false, has_jump: false },
                                                 true -> {
-                                                    set_u64(in_degree, d1, p1 + 1u64);
+                                                    set_u64(in_degree, d1, second_param + 1u64);
                                                     let p2: u64 = get_u64(in_degree, d2);
                                                     match p2 < 0xffffffffffffffffu64 {
                                                         false -> CountEdgesResult { ok: false, has_jump: false },
                                                         true -> {
                                                             set_u64(in_degree, d2, p2 + 1u64);
-                                                            count_edges_loop(nodes, idx + 1u64, has_jump, in_degree, jump_target)
+                                                            count_edges_loop(nodes, index + 1u64, has_jump, in_degree, jump_target)
                                                         }
                                                     }
                                                 }
@@ -358,7 +358,7 @@ machine count_edges_loop(
                                         }
                                     }
                                 },
-                                false -> count_edges_loop(nodes, idx + 1u64, has_jump, in_degree, jump_target)
+                                false -> count_edges_loop(nodes, index + 1u64, has_jump, in_degree, jump_target)
                             }
                     }
             }
@@ -368,7 +368,7 @@ machine count_edges_loop(
 
 machine walk_initial_chain(
     root: u64,
-    cur: u64,
+    current: u64,
     steps: u64,
     following: @mutable [u64],
     chain_head: @mutable [u64],
@@ -379,11 +379,11 @@ machine walk_initial_chain(
     match steps == 0u64 {
         true -> false,
         false -> {
-            let next: u64 = get_u64(following, cur);
+            let next: u64 = get_u64(following, current);
             match next == NONE_POS {
                 true -> {
-                    set_u64(chain_head, cur, root);
-                    set_u64(chain_tail, root, cur);
+                    set_u64(chain_head, current, root);
+                    set_u64(chain_tail, root, current);
                     true
                 },
                 false ->
@@ -501,7 +501,7 @@ data EmitChainResult [copy] {
 
 machine emit_chain_loop(
     nodes: @[BlockGraphNode],
-    cur: u64,
+    current: u64,
     written: u64,
     steps: u64,
     following: @mutable [u64],
@@ -509,18 +509,18 @@ machine emit_chain_loop(
     out_order: @mutable [u64]
 ) -> EmitChainResult
     terminates by steps {
-    match cur == NONE_POS {
+    match current == NONE_POS {
         true -> EmitChainResult { ok: true, written: written },
         false ->
             match steps == 0u64 {
                 true -> EmitChainResult { ok: false, written: written },
                 false ->
-                    match get_u8(visited, cur) != 0u8 || cur >= nodes.length || written >= out_order.length {
+                    match get_u8(visited, current) != 0u8 || current >= nodes.length || written >= out_order.length {
                         true -> EmitChainResult { ok: false, written: written },
                         false -> {
-                            set_u8(visited, cur, 1u8);
-                            out_order[written] = nodes[cur].block_id;
-                            let next: u64 = get_u64(following, cur);
+                            set_u8(visited, current, 1u8);
+                            out_order[written] = nodes[current].block_id;
+                            let next: u64 = get_u64(following, current);
                             emit_chain_loop(nodes, next, written + 1u64, steps - 1u64, following, visited, out_order)
                         }
                     }
@@ -531,25 +531,25 @@ machine emit_chain_loop(
 machine emit_other_roots_loop(
     nodes: @[BlockGraphNode],
     entry_pos: u64,
-    idx: u64,
+    index: u64,
     written: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
     visited: @mutable [u8],
     out_order: @mutable [u64]
 ) -> EmitChainResult
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> EmitChainResult { ok: true, written: written },
         false ->
-            match idx != entry_pos && get_u64(preceding, idx) == NONE_POS {
-                false -> emit_other_roots_loop(nodes, entry_pos, idx + 1u64, written, following, preceding, visited, out_order),
+            match index != entry_pos && get_u64(preceding, index) == NONE_POS {
+                false -> emit_other_roots_loop(nodes, entry_pos, index + 1u64, written, following, preceding, visited, out_order),
                 true -> {
-                    let res: EmitChainResult = emit_chain_loop(nodes, idx, written, nodes.length, following, visited, out_order);
-                    match res.ok {
-                        false -> res,
-                        true -> emit_other_roots_loop(nodes, entry_pos, idx + 1u64, res.written, following, preceding, visited, out_order)
+                    let outcome: EmitChainResult = emit_chain_loop(nodes, index, written, nodes.length, following, visited, out_order);
+                    match outcome.ok {
+                        false -> outcome,
+                        true -> emit_other_roots_loop(nodes, entry_pos, index + 1u64, outcome.written, following, preceding, visited, out_order)
                     }
                 }
             }

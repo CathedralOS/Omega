@@ -121,12 +121,12 @@ public machine exit_requirements_function(
 ) -> |lay|::OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
-            let idx: u64 =
+            let entry_index: u64 =
 
             machine -1u64;
 
-            match functions[idx].machine == machine {
-                true -> |lay|::OptIndex { found: true, index: idx },
+            match functions[entry_index].machine == machine {
+                true -> |lay|::OptIndex { found: true, index: entry_index },
                 _ -> walk(functions, machine, 0u64)
             }
         },
@@ -136,15 +136,15 @@ public machine exit_requirements_function(
     machine walk(
         functions: @[ExitFunctionRequirements],
         machine: u64,
-        i: u64
+        entry_index: u64
     ) -> |lay|::OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
-                    true -> |lay|::OptIndex { found: true, index: i },
-                    _ -> walk(functions, machine, i + 1u64)
+                match functions[entry_index].machine == machine {
+                    true -> |lay|::OptIndex { found: true, index: entry_index },
+                    _ -> walk(functions, machine, entry_index + 1u64)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
         }
@@ -154,28 +154,28 @@ public machine exit_requirements_function(
 // Mirrors `ExitSourceRequirements::{returned, trap, process_exit}` failing
 // closed with `NonReturnControlEffect` when `special` is absent.
 public machine exit_source_returned_status(
-    src: @ExitSourceRequirementsView
+    source: @ExitSourceRequirementsView
 ) -> u8 {
-    match src.has_special {
-        true -> src.returned_status,
+    match source.has_special {
+        true -> source.returned_status,
         _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
     }
 }
 
 public machine exit_source_trap_status(
-    src: @ExitSourceRequirementsView
+    source: @ExitSourceRequirementsView
 ) -> u8 {
-    match src.has_special {
-        true -> src.trap_status,
+    match source.has_special {
+        true -> source.trap_status,
         _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
     }
 }
 
 public machine exit_source_process_exit_status(
-    src: @ExitSourceRequirementsView
+    source: @ExitSourceRequirementsView
 ) -> u8 {
-    match src.has_special {
-        true -> src.process_exit_status,
+    match source.has_special {
+        true -> source.process_exit_status,
         _ -> EXIT_ERR_NON_RETURN_CONTROL_EFFECT
     }
 }

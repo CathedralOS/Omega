@@ -166,15 +166,15 @@ public machine boundary_contract_matches_selected_schema_sorted(
 
     machine plan_rows_non_decreasing(
         rows: @[PlanRowContract],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition rows.length > 1u64 && idx < rows.length - 1u64 {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition rows.length > 1u64 && index < rows.length - 1u64 {
             false -> true,
             true ->
-                match rows[idx].requirement_id <= rows[idx + 1u64].requirement_id {
-                    true -> plan_rows_non_decreasing(rows, idx + 1u64),
+                match rows[index].requirement_id <= rows[index + 1u64].requirement_id {
+                    true -> plan_rows_non_decreasing(rows, index + 1u64),
                     _ -> false
                 }
         }
@@ -182,15 +182,15 @@ public machine boundary_contract_matches_selected_schema_sorted(
 
     machine schema_methods_non_decreasing(
         methods: @[SchemaMethodContract],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= methods.length
-        terminates by methods.length - idx {
-        transition methods.length > 1u64 && idx < methods.length - 1u64 {
+        requires index <= methods.length
+        terminates by methods.length - index {
+        transition methods.length > 1u64 && index < methods.length - 1u64 {
             false -> true,
             true ->
-                match methods[idx].requirement_id <= methods[idx + 1u64].requirement_id {
-                    true -> schema_methods_non_decreasing(methods, idx + 1u64),
+                match methods[index].requirement_id <= methods[index + 1u64].requirement_id {
+                    true -> schema_methods_non_decreasing(methods, index + 1u64),
                     _ -> false
                 }
         }

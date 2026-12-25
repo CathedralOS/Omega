@@ -352,13 +352,13 @@ public machine checked_product_backfill_requested(
     }
 
     machine count_missing(
-        dst: @[CheckedDeploymentRow],
+        destination: @[CheckedDeploymentRow],
         count: u64,
         req_mask: u16,
         position: u8,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires count <= dst.length && position <= 15u8 && acc <= position as u64
+        requires count <= destination.length && position <= 15u8 && accumulator <= position as u64
         ensures result <= 15u64
         terminates by 15u8 - position {
         match position < 15u8 {
@@ -367,22 +367,22 @@ public machine checked_product_backfill_requested(
                 let bit: u16 = target_profile_bit(profile);
                 match (req_mask & bit) != 0u16 {
                     true -> {
-                        let found: u64 = find_deployment_index(dst, count, profile, 0u64);
+                        let found: u64 = find_deployment_index(destination, count, profile, 0u64);
                         match found < count {
-                            true -> count_missing(dst, count, req_mask, position + 1u8, acc),
-                            false -> count_missing(dst, count, req_mask, position + 1u8, acc + 1u64)
+                            true -> count_missing(destination, count, req_mask, position + 1u8, accumulator),
+                            false -> count_missing(destination, count, req_mask, position + 1u8, accumulator + 1u64)
                         }
                     },
-                    false -> count_missing(dst, count, req_mask, position + 1u8, acc)
+                    false -> count_missing(destination, count, req_mask, position + 1u8, accumulator)
                 }
             },
-            false -> acc
+            false -> accumulator
         }
     }
 
     machine walk(
         st: @mutable CheckedProductState,
-        dst: @mutable [CheckedDeploymentRow],
+        destination: @mutable [CheckedDeploymentRow],
         req_mask: u16,
         position: u8
     ) -> u8
@@ -394,16 +394,16 @@ public machine checked_product_backfill_requested(
                 let bit: u16 = target_profile_bit(profile);
                 match (req_mask & bit) != 0u16 {
                     true ->
-                        match st.deployment_count <= dst.length {
+                        match st.deployment_count <= destination.length {
                             true -> {
-                                let found: u64 = find_deployment_index(dst, st.deployment_count, profile, 0u64);
+                                let found: u64 = find_deployment_index(destination, st.deployment_count, profile, 0u64);
                                 match found < st.deployment_count {
-                                    true -> walk(st, dst, req_mask, position + 1u8),
+                                    true -> walk(st, destination, req_mask, position + 1u8),
                                     false ->
-                                        match st.deployment_count < dst.length {
+                                        match st.deployment_count < destination.length {
                                             true -> {
-                                                let idx: u64 = st.deployment_count;
-                                                dst[idx] = CheckedDeploymentRow {
+                                                let index: u64 = st.deployment_count;
+                                                destination[index] = CheckedDeploymentRow {
                                                     target: profile,
                                                     ok: true,
                                                     has_program: false,
@@ -411,8 +411,8 @@ public machine checked_product_backfill_requested(
                                                     error_count: 0u64,
                                                     program_id: 0u64
                                                 };
-                                                st.deployment_count = idx + 1u64;
-                                                walk(st, dst, req_mask, position + 1u8)
+                                                st.deployment_count = index + 1u64;
+                                                walk(st, destination, req_mask, position + 1u8)
                                             },
                                             false -> CHECKED_ERR_CAPACITY_EXHAUSTED
                                         }
@@ -420,7 +420,7 @@ public machine checked_product_backfill_requested(
                             },
                             false -> CHECKED_ERR_CAPACITY_EXHAUSTED
                         },
-                    false -> walk(st, dst, req_mask, position + 1u8)
+                    false -> walk(st, destination, req_mask, position + 1u8)
                 }
             },
             false -> CHECKED_OK
@@ -808,24 +808,24 @@ public machine require_artifact_transition(
     count: @mutable u64,
     artifact_id: u64
 ) -> u8 {
-    let n: u64 = $count;
-    match n > rows.length {
+    let total_count: u64 = $count;
+    match total_count > rows.length {
         true -> ARTIFACT_ERR_CAPACITY,
         false -> {
-            let found: u64 = find_artifact_row(@rows[0u64..n], n, artifact_id, 0u64);
-            match found < n {
+            let found: u64 = find_artifact_row(@rows[0u64..total_count], total_count, artifact_id, 0u64);
+            match found < total_count {
                 true -> ARTIFACT_ERR_DUPLICATE_REQUIRE,
                 false ->
-                    match n == rows.length {
+                    match total_count == rows.length {
                         true -> ARTIFACT_ERR_CAPACITY,
                         false -> {
-                            rows[n] = RequiredArtifactRow {
+                            rows[total_count] = RequiredArtifactRow {
                                 artifact_id: artifact_id,
                                 state: ARTIFACT_STATE_REQUIRED,
                                 content_digest_lo: 0u64,
                                 content_digest_hi: 0u64
                             };
-                            $count = n + 1u64;
+                            $count = total_count + 1u64;
                             ARTIFACT_OK
                         }
                     }
@@ -848,11 +848,11 @@ public machine complete_artifact_transition(
             match found >= count {
                 true -> ARTIFACT_ERR_NOT_REQUIRED,
                 false -> {
-                    let cur: RequiredArtifactRow = rows[found];
-                    match cur.state {
+                    let current: RequiredArtifactRow = rows[found];
+                    match current.state {
                         1u8 -> {
                             rows[found] = RequiredArtifactRow {
-                                artifact_id: cur.artifact_id,
+                                artifact_id: current.artifact_id,
                                 state: ARTIFACT_STATE_COMPLETED,
                                 content_digest_lo: digest_lo,
                                 content_digest_hi: digest_hi
@@ -881,11 +881,11 @@ public machine fail_artifact_transition(
             match found >= count {
                 true -> ARTIFACT_ERR_NOT_REQUIRED,
                 false -> {
-                    let cur: RequiredArtifactRow = rows[found];
-                    match cur.state {
+                    let current: RequiredArtifactRow = rows[found];
+                    match current.state {
                         1u8 -> {
                             rows[found] = RequiredArtifactRow {
-                                artifact_id: cur.artifact_id,
+                                artifact_id: current.artifact_id,
                                 state: ARTIFACT_STATE_FAILED,
                                 content_digest_lo: 0u64,
                                 content_digest_hi: 0u64

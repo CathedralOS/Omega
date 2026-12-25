@@ -69,29 +69,29 @@ public machine validate_provider_selection_rows_with_scratch(
     }
 
     machine normalized_kind(
-        r: SourceProviderRow
+        row: SourceProviderRow
     ) -> u32 {
-        match r.row_kind == PROVIDER_ROW_KIND_EXPORT {
+        match row.row_kind == PROVIDER_ROW_KIND_EXPORT {
             true -> PROVIDER_ROW_KIND_EXPORT,
             false -> PROVIDER_ROW_KIND_SELECTION
         }
     }
 
     machine normalized_slot(
-        r: SourceProviderRow
+        row: SourceProviderRow
     ) -> u32 {
-        match r.row_kind == PROVIDER_ROW_KIND_EXPORT {
+        match row.row_kind == PROVIDER_ROW_KIND_EXPORT {
             true -> 0u32,
-            false -> r.target_slot_identifier
+            false -> row.target_slot_identifier
         }
     }
 
     machine same_dedup_key(
-        a: SourceProviderRow,
-        b: SourceProviderRow
+        left: SourceProviderRow,
+        right: SourceProviderRow
     ) -> bool8 {
-        normalized_kind(a) == normalized_kind(b) && normalized_slot(a) == normalized_slot(b) && a.schema_declaration_identifier == b.schema_declaration_identifier
-            && a.schema_application_identifier == b.schema_application_identifier
+        normalized_kind(left) == normalized_kind(right) && normalized_slot(left) == normalized_slot(right) && left.schema_declaration_identifier == right.schema_declaration_identifier
+            && left.schema_application_identifier == right.schema_application_identifier
     }
 
     machine row_order_gt(
@@ -100,23 +100,23 @@ public machine validate_provider_selection_rows_with_scratch(
         idx_b: u64
     ) -> bool8
         requires idx_a < rs.length && idx_b < rs.length {
-        let a: SourceProviderRow = rs[idx_a];
-        let b: SourceProviderRow = rs[idx_b];
-        let ka: u32 = normalized_kind(a);
-        let kb: u32 = normalized_kind(b);
+        let left: SourceProviderRow = rs[idx_a];
+        let right: SourceProviderRow = rs[idx_b];
+        let ka: u32 = normalized_kind(left);
+        let kb: u32 = normalized_kind(right);
         match ka != kb {
             true -> ka > kb,
             false -> {
-                let sa: u32 = normalized_slot(a);
-                let sb: u32 = normalized_slot(b);
+                let sa: u32 = normalized_slot(left);
+                let sb: u32 = normalized_slot(right);
                 match sa != sb {
                     true -> sa > sb,
                     false ->
-                        match a.schema_declaration_identifier != b.schema_declaration_identifier {
-                            true -> a.schema_declaration_identifier > b.schema_declaration_identifier,
+                        match left.schema_declaration_identifier != right.schema_declaration_identifier {
+                            true -> left.schema_declaration_identifier > right.schema_declaration_identifier,
                             false ->
-                                match a.schema_application_identifier != b.schema_application_identifier {
-                                    true -> a.schema_application_identifier > b.schema_application_identifier,
+                                match left.schema_application_identifier != right.schema_application_identifier {
+                                    true -> left.schema_application_identifier > right.schema_application_identifier,
                                     false -> idx_a > idx_b
                                 }
                         }
@@ -128,22 +128,22 @@ public machine validate_provider_selection_rows_with_scratch(
     machine find_first_invalid_and_fill(
         rs: @[SourceProviderRow],
         order: @mutable [u64],
-        i: u64
+        index: u64
     ) -> u64
-        requires rs.length <= order.length && i <= rs.length
+        requires rs.length <= order.length && index <= rs.length
         ensures result <= rs.length
-        terminates by rs.length - i {
-        transition i == rs.length {
-            true -> i,
+        terminates by rs.length - index {
+        transition index == rs.length {
+            true -> index,
             false -> {
-                let row: SourceProviderRow = rs[i];
+                let row: SourceProviderRow = rs[index];
                 let valid: bool8 = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration && row.surface_matches_schema_application
                     && (row.has_empty_provider_application == false);
                 match valid {
-                    false -> i,
+                    false -> index,
                     true -> {
-                        order[i] = i;
-                        find_first_invalid_and_fill(rs, order, i + 1u64)
+                        order[index] = index;
+                        find_first_invalid_and_fill(rs, order, index + 1u64)
                     }
                 }
             }
@@ -193,17 +193,17 @@ public machine validate_provider_selection_rows_with_scratch(
     machine heapsort_rows_build(
         rs: @[SourceProviderRow],
         order: @mutable [u64],
-        len: u64,
+        byte_length: u64,
         next_i: u64
     )
-        requires len <= order.length && next_i <= len
+        requires byte_length <= order.length && next_i <= byte_length
         terminates by next_i {
         transition next_i > 0u64 {
             false -> {},
             true -> {
-                let i: u64 = next_i - 1u64;
-                heapsort_rows_sift_down(rs, order, i, len);
-                heapsort_rows_build(rs, order, len, i)
+                let index: u64 = next_i - 1u64;
+                heapsort_rows_sift_down(rs, order, index, byte_length);
+                heapsort_rows_build(rs, order, byte_length, index)
             }
         }
     }
@@ -219,9 +219,9 @@ public machine validate_provider_selection_rows_with_scratch(
             false -> {},
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: u64 = order[0u64];
+                let temporary: u64 = order[0u64];
                 order[0u64] = order[last];
-                order[last] = tmp;
+                order[last] = temporary;
                 heapsort_rows_sift_down(rs, order, 0u64, last);
                 heapsort_rows_extract(rs, order, last)
             }
@@ -231,20 +231,20 @@ public machine validate_provider_selection_rows_with_scratch(
     machine find_earliest_duplicate(
         rs: @[SourceProviderRow],
         order: @[u64],
-        len: u64,
-        i: u64,
+        byte_length: u64,
+        index: u64,
         best_dup: u64
     ) -> u64
-        requires len <= rs.length && len <= order.length && best_dup <= len
-        requires i >= 1u64 && i <= len
-        ensures result <= len
-        terminates by len - i {
-        transition i >= len {
+        requires byte_length <= rs.length && byte_length <= order.length && best_dup <= byte_length
+        requires index >= 1u64 && index <= byte_length
+        ensures result <= byte_length
+        terminates by byte_length - index {
+        transition index >= byte_length {
             true -> best_dup,
             false -> {
-                let prev_idx: u64 = order[i - 1u64];
-                let cur_idx: u64 = order[i];
-                let next_best: u64 = match prev_idx < rs.length && cur_idx < rs.length && cur_idx < len && same_dedup_key(rs[prev_idx], rs[cur_idx]) {
+                let prev_idx: u64 = order[index - 1u64];
+                let cur_idx: u64 = order[index];
+                let next_best: u64 = match prev_idx < rs.length && cur_idx < rs.length && cur_idx < byte_length && same_dedup_key(rs[prev_idx], rs[cur_idx]) {
                     true ->
                         match cur_idx < best_dup {
                             true -> cur_idx,
@@ -252,7 +252,7 @@ public machine validate_provider_selection_rows_with_scratch(
                         },
                     false -> best_dup
                 };
-                find_earliest_duplicate(rs, order, len, i + 1u64, next_best)
+                find_earliest_duplicate(rs, order, byte_length, index + 1u64, next_best)
             }
         }
     }

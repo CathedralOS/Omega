@@ -163,27 +163,28 @@ public machine validate_boundary_calling_signature(
     machine check_params(
         bp: @[BoundaryParamSpec],
         ap: @[AbiParamSpec],
-        idx: u64
+        index: u64
     ) -> u32
         requires bp.length == ap.length
-        requires idx <= bp.length
-        terminates by bp.length - idx {
-        match idx >= bp.length {
+        requires index <= bp.length
+        terminates by bp.length - index {
+        match index >= bp.length {
             true -> ERR_OK,
             false -> {
-                let b: BoundaryParamSpec = bp[idx];
-                let a: AbiParamSpec = ap[idx];
-                match b.kind == PARAM_SCALAR {
+                let right: BoundaryParamSpec = bp[index];
+                let left: AbiParamSpec = ap[index];
+                match right.kind == PARAM_SCALAR {
                     true ->
-                        match a.access != ACCESS_OWNED || !a.has_complete_type || a.primitive_scalar_type_id != b.scalar_type_id || b.scalar_type_id == 0u32 {
+                        match left.access != ACCESS_OWNED || !left.has_complete_type || left.primitive_scalar_type_id != right.scalar_type_id
+                                || right.scalar_type_id == 0u32 {
                             true -> ERR_SCALAR_CARRIER_MISMATCH,
-                            false -> check_params(bp, ap, idx + 1u64)
+                            false -> check_params(bp, ap, index + 1u64)
                         },
                     false ->
-                        match b.kind != PARAM_STRUCTURAL || b.access > ACCESS_WRITE_ONLY_BORROW || a.structural_type_id != b.structural_type_id
-                                || a.access != b.access {
+                        match right.kind != PARAM_STRUCTURAL || right.access > ACCESS_WRITE_ONLY_BORROW || left.structural_type_id != right.structural_type_id
+                                || left.access != right.access {
                             true -> ERR_STRUCTURAL_CARRIER_MISMATCH,
-                            false -> check_params(bp, ap, idx + 1u64)
+                            false -> check_params(bp, ap, index + 1u64)
                         }
                 }
             }
@@ -225,29 +226,29 @@ public machine validate_abi_storage_and_operands(
     // Fused single pass over storage.parameters: checks both type existence and callback_backing.
     machine check_abi_params(
         params: @[AbiParamSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx >= params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        match index >= params.length {
             true -> ERR_OK,
             false -> {
-                let p: AbiParamSpec = params[idx];
-                match p.access > ACCESS_WRITE_ONLY_BORROW {
+                let parameter: AbiParamSpec = params[index];
+                match parameter.access > ACCESS_WRITE_ONLY_BORROW {
                     true -> ERR_STORAGE_LOST_TYPE,
                     false ->
-                        match p.has_complete_type {
+                        match parameter.has_complete_type {
                             true ->
-                                match p.has_callback_backing && p.callback_backing_id == p.structural_type_id {
-                                    true -> check_abi_params(params, idx + 1u64),
+                                match parameter.has_callback_backing && parameter.callback_backing_id == parameter.structural_type_id {
+                                    true -> check_abi_params(params, index + 1u64),
                                     false -> ERR_CALLBACK_BACKING
                                 },
                             false ->
-                                match p.access == ACCESS_OWNED || p.has_callback_backing || !p.has_foreign_descriptor {
+                                match parameter.access == ACCESS_OWNED || parameter.has_callback_backing || !parameter.has_foreign_descriptor {
                                     true -> ERR_STORAGE_LOST_TYPE,
                                     false ->
-                                        match p.is_abstract_opaque_referent {
-                                            true -> check_abi_params(params, idx + 1u64),
+                                        match parameter.is_abstract_opaque_referent {
+                                            true -> check_abi_params(params, index + 1u64),
                                             false -> ERR_CALLBACK_BACKING
                                         }
                                 }
@@ -259,17 +260,17 @@ public machine validate_abi_storage_and_operands(
 
     machine check_formal_roster(
         formals: @[GenericFormalSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= formals.length
-        terminates by formals.length - idx {
-        match idx >= formals.length {
+        requires index <= formals.length
+        terminates by formals.length - index {
+        match index >= formals.length {
             true -> ERR_OK,
             false -> {
-                let f: GenericFormalSpec = formals[idx];
-                match (f.ordinal as u64) != idx || f.kind > OPERAND_MACHINE || (f.has_callback && f.kind != OPERAND_MACHINE) {
+                let field_value: GenericFormalSpec = formals[index];
+                match (field_value.ordinal as u64) != index || field_value.kind > OPERAND_MACHINE || (field_value.has_callback && field_value.kind != OPERAND_MACHINE) {
                     true -> ERR_FORMAL_ROSTER,
-                    false -> check_formal_roster(formals, idx + 1u64)
+                    false -> check_formal_roster(formals, index + 1u64)
                 }
             }
         }
@@ -288,15 +289,15 @@ public machine validate_abi_storage_and_operands(
         match fi >= formals.length {
             true -> oi == operands.length,
             false -> {
-                let f: GenericFormalSpec = formals[fi];
-                match f.has_callback {
+                let field_value: GenericFormalSpec = formals[fi];
+                match field_value.has_callback {
                     true -> check_required_operands(formals, operands, fi + 1u64, oi),
                     false ->
                         match oi >= operands.length {
                             true -> false,
                             false -> {
-                                let op: StaticOperandSpec = operands[oi];
-                                match f.ordinal != op.ordinal || f.kind != op.kind {
+                                let operation: StaticOperandSpec = operands[oi];
+                                match field_value.ordinal != operation.ordinal || field_value.kind != operation.kind {
                                     true -> false,
                                     false -> check_required_operands(formals, operands, fi + 1u64, oi + 1u64)
                                 }
@@ -330,14 +331,14 @@ public machine validate_callback_binder_bijection(
         match fi >= formals.length {
             true -> ERR_OK,
             false -> {
-                let f: GenericFormalSpec = formals[fi];
-                match f.kind != OPERAND_MACHINE {
+                let field_value: GenericFormalSpec = formals[fi];
+                match field_value.kind != OPERAND_MACHINE {
                     true -> check_formals(formals, binders, fi + 1u64, machine_ord),
                     false ->
-                        match !f.has_callback {
+                        match !field_value.has_callback {
                             true -> check_formals(formals, binders, fi + 1u64, machine_ord +% 1u64),
                             false -> {
-                                let b_err: u32 = scan_binder_matches(binders, f.callback_binder, machine_ord, 0u64, 0u64, false);
+                                let b_err: u32 = scan_binder_matches(binders, field_value.callback_binder, machine_ord, 0u64, 0u64, false);
                                 match b_err != ERR_OK {
                                     true -> b_err,
                                     false -> check_formals(formals, binders, fi + 1u64, machine_ord +% 1u64)
@@ -354,13 +355,13 @@ public machine validate_callback_binder_bijection(
         binders: @[CallbackBinderSpec],
         cb: u64,
         expected_ord: u64,
-        idx: u64,
+        index: u64,
         matches: u64,
         wrong_ord: bool8
     ) -> u32
-        requires idx <= binders.length
-        terminates by binders.length - idx {
-        match idx >= binders.length {
+        requires index <= binders.length
+        terminates by binders.length - index {
+        match index >= binders.length {
             true ->
                 match matches != 1u64 {
                     true -> ERR_BINDER_MISSING,
@@ -371,18 +372,18 @@ public machine validate_callback_binder_bijection(
                         }
                 },
             false -> {
-                let b: CallbackBinderSpec = binders[idx];
-                match b.binder == cb {
+                let right: CallbackBinderSpec = binders[index];
+                match right.binder == cb {
                     true ->
                         scan_binder_matches(
                             binders,
                             cb,
                             expected_ord,
-                            idx + 1u64,
+                            index + 1u64,
                             matches +% 1u64,
-                            wrong_ord || (b.static_machine_ordinal as u64) != expected_ord
+                            wrong_ord || (right.static_machine_ordinal as u64) != expected_ord
                         ),
-                    false -> scan_binder_matches(binders, cb, expected_ord, idx + 1u64, matches, wrong_ord)
+                    false -> scan_binder_matches(binders, cb, expected_ord, index + 1u64, matches, wrong_ord)
                 }
             }
         }
@@ -408,18 +409,18 @@ public machine validate_callback_binder_bijection(
     machine count_formal_cb(
         formals: @[GenericFormalSpec],
         cb: u64,
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= formals.length
-        terminates by formals.length - idx {
-        match idx >= formals.length {
-            true -> acc,
+        requires index <= formals.length
+        terminates by formals.length - index {
+        match index >= formals.length {
+            true -> accumulator,
             false -> {
-                let f: GenericFormalSpec = formals[idx];
-                match f.has_callback && f.callback_binder == cb {
-                    true -> count_formal_cb(formals, cb, idx + 1u64, acc +% 1u64),
-                    false -> count_formal_cb(formals, cb, idx + 1u64, acc)
+                let field_value: GenericFormalSpec = formals[index];
+                match field_value.has_callback && field_value.callback_binder == cb {
+                    true -> count_formal_cb(formals, cb, index + 1u64, accumulator +% 1u64),
+                    false -> count_formal_cb(formals, cb, index + 1u64, accumulator)
                 }
             }
         }
@@ -484,54 +485,54 @@ public machine validate_telescope(
 
     machine params_strictly_increasing(
         params: @[RuntimeFormalSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx >= params.length {
+        requires index >= 1u64
+        requires index <= params.length
+        terminates by params.length - index {
+        match index >= params.length {
             true -> true,
             false ->
-                match params[idx - 1u64].native_ordinal >= params[idx].native_ordinal {
+                match params[index - 1u64].native_ordinal >= params[index].native_ordinal {
                     true -> false,
-                    false -> params_strictly_increasing(params, idx + 1u64)
+                    false -> params_strictly_increasing(params, index + 1u64)
                 }
         }
     }
 
     machine binders_strictly_increasing(
         binders: @[CallbackBinderSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= binders.length
-        terminates by binders.length - idx {
-        match idx >= binders.length {
+        requires index >= 1u64
+        requires index <= binders.length
+        terminates by binders.length - index {
+        match index >= binders.length {
             true -> true,
             false ->
-                match binders[idx - 1u64].static_machine_ordinal >= binders[idx].static_machine_ordinal {
+                match binders[index - 1u64].static_machine_ordinal >= binders[index].static_machine_ordinal {
                     true -> false,
-                    false -> binders_strictly_increasing(binders, idx + 1u64)
+                    false -> binders_strictly_increasing(binders, index + 1u64)
                 }
         }
     }
 
     machine check_binders_unique_and_req(
         binders: @[CallbackBinderSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= binders.length
-        terminates by binders.length - idx {
-        match idx >= binders.length {
+        requires index <= binders.length
+        terminates by binders.length - index {
+        match index >= binders.length {
             true -> ERR_OK,
             false -> {
-                let b: CallbackBinderSpec = binders[idx];
-                match has_prior_binder(binders, idx, b.binder, 0u64) {
+                let right: CallbackBinderSpec = binders[index];
+                match has_prior_binder(binders, index, right.binder, 0u64) {
                     true -> ERR_TELESCOPE_DUP_BINDER,
                     false ->
-                        match !b.has_requirement_text || b.requirement != b.expected_requirement {
+                        match !right.has_requirement_text || right.requirement != right.expected_requirement {
                             true -> ERR_TELESCOPE_BINDER_REQ,
-                            false -> check_binders_unique_and_req(binders, idx + 1u64)
+                            false -> check_binders_unique_and_req(binders, index + 1u64)
                         }
                 }
             }
@@ -542,17 +543,17 @@ public machine validate_telescope(
         binders: @[CallbackBinderSpec],
         limit: u64,
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires limit <= binders.length
-        requires idx <= limit
-        terminates by limit - idx {
-        match idx >= limit {
+        requires index <= limit
+        terminates by limit - index {
+        match index >= limit {
             true -> false,
             false ->
-                match binders[idx].binder == needle {
+                match binders[index].binder == needle {
                     true -> true,
-                    false -> has_prior_binder(binders, limit, needle, idx + 1u64)
+                    false -> has_prior_binder(binders, limit, needle, index + 1u64)
                 }
         }
     }
@@ -560,17 +561,17 @@ public machine validate_telescope(
     machine check_direct_callbacks(
         binders: @[CallbackBinderSpec],
         cbs: @[DirectCallbackSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= cbs.length
-        terminates by cbs.length - idx {
-        match idx >= cbs.length {
+        requires index <= cbs.length
+        terminates by cbs.length - index {
+        match index >= cbs.length {
             true -> ERR_OK,
             false -> {
-                let c: DirectCallbackSpec = cbs[idx];
-                match binder_has_req(binders, c.binder, c.requirement, 0u64) {
+                let count: DirectCallbackSpec = cbs[index];
+                match binder_has_req(binders, count.binder, count.requirement, 0u64) {
                     false -> ERR_TELESCOPE_DIRECT_CB,
-                    true -> check_direct_callbacks(binders, cbs, idx + 1u64)
+                    true -> check_direct_callbacks(binders, cbs, index + 1u64)
                 }
             }
         }
@@ -580,33 +581,33 @@ public machine validate_telescope(
         binders: @[CallbackBinderSpec],
         binder_id: u64,
         req_id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= binders.length
-        terminates by binders.length - idx {
-        match idx >= binders.length {
+        requires index <= binders.length
+        terminates by binders.length - index {
+        match index >= binders.length {
             true -> false,
             false ->
-                match binders[idx].binder == binder_id && binders[idx].requirement == req_id {
+                match binders[index].binder == binder_id && binders[index].requirement == req_id {
                     true -> true,
-                    false -> binder_has_req(binders, binder_id, req_id, idx + 1u64)
+                    false -> binder_has_req(binders, binder_id, req_id, index + 1u64)
                 }
         }
     }
 
     machine check_params_contiguous_and_unique(
         params: @[RuntimeFormalSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx >= params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        match index >= params.length {
             true -> ERR_OK,
             false -> {
-                let p: RuntimeFormalSpec = params[idx];
-                match (p.native_ordinal as u64) != idx || has_prior_param_id(params, idx, p.identity, 0u64) {
+                let position: RuntimeFormalSpec = params[index];
+                match (position.native_ordinal as u64) != index || has_prior_param_id(params, index, position.identity, 0u64) {
                     true -> ERR_TELESCOPE_POSITIONS,
-                    false -> check_params_contiguous_and_unique(params, idx + 1u64)
+                    false -> check_params_contiguous_and_unique(params, index + 1u64)
                 }
             }
         }
@@ -616,85 +617,85 @@ public machine validate_telescope(
         params: @[RuntimeFormalSpec],
         limit: u64,
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires limit <= params.length
-        requires idx <= limit
-        terminates by limit - idx {
-        match idx >= limit {
+        requires index <= limit
+        terminates by limit - index {
+        match index >= limit {
             true -> false,
             false ->
-                match params[idx].identity == needle {
+                match params[index].identity == needle {
                     true -> true,
-                    false -> has_prior_param_id(params, limit, needle, idx + 1u64)
+                    false -> has_prior_param_id(params, limit, needle, index + 1u64)
                 }
         }
     }
 
     machine fill_params(
         params: @[RuntimeFormalSpec],
-        dst: @mutable [NativePosEntry],
-        idx: u64
+        destination: @mutable [NativePosEntry],
+        index: u64
     )
-        requires params.length <= dst.length
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx >= params.length {
+        requires params.length <= destination.length
+        requires index <= params.length
+        terminates by params.length - index {
+        match index >= params.length {
             true -> {},
             false -> {
-                dst[idx] = NativePosEntry {
-                    native_ordinal: params[idx].native_ordinal,
-                    identity: params[idx].identity
+                destination[index] = NativePosEntry {
+                    native_ordinal: params[index].native_ordinal,
+                    identity: params[index].identity
                 };
-                fill_params(params, dst, idx + 1u64)
+                fill_params(params, destination, index + 1u64)
             }
         }
     }
 
     machine fill_callbacks(
         cbs: @[DirectCallbackSpec],
-        dst: @mutable [NativePosEntry],
-        idx: u64,
+        destination: @mutable [NativePosEntry],
+        index: u64,
         dst_idx: u64
     )
-        requires idx <= cbs.length
-        requires dst_idx <= dst.length
-        terminates by cbs.length - idx {
-        match idx >= cbs.length || dst_idx >= dst.length {
+        requires index <= cbs.length
+        requires dst_idx <= destination.length
+        terminates by cbs.length - index {
+        match index >= cbs.length || dst_idx >= destination.length {
             true -> {},
             false -> {
-                dst[dst_idx] = NativePosEntry {
-                    native_ordinal: cbs[idx].native_ordinal,
-                    identity: cbs[idx].identity
+                destination[dst_idx] = NativePosEntry {
+                    native_ordinal: cbs[index].native_ordinal,
+                    identity: cbs[index].identity
                 };
-                fill_callbacks(cbs, dst, idx + 1u64, dst_idx + 1u64)
+                fill_callbacks(cbs, destination, index + 1u64, dst_idx + 1u64)
             }
         }
     }
 
     machine is_sorted_by_ordinal(
-        buf: @[NativePosEntry],
-        len: u64,
-        idx: u64
+        buffer: @[NativePosEntry],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match buf[idx].native_ordinal < buf[idx - 1u64].native_ordinal {
+                match buffer[index].native_ordinal < buffer[index - 1u64].native_ordinal {
                     true -> false,
-                    false -> is_sorted_by_ordinal(buf, len, idx + 1u64)
+                    false -> is_sorted_by_ordinal(buffer, byte_length, index + 1u64)
                 }
         }
     }
 
     machine sift_down_ordinal(
-        buf: @mutable [NativePosEntry],
+        buffer: @mutable [NativePosEntry],
         heap_len: u64,
         root: u64
     )
-        requires heap_len <= buf.length && root < heap_len
+        requires heap_len <= buffer.length && root < heap_len
         terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
@@ -704,19 +705,19 @@ public machine validate_telescope(
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right: u64 = heap_len - (rem_after_left - 1u64);
-                        match buf[left].native_ordinal < buf[right].native_ordinal {
+                        match buffer[left].native_ordinal < buffer[right].native_ordinal {
                             true -> right,
                             false -> left
                         }
                     },
                     false -> left
                 };
-                match best > root && heap_len - best < heap_len - root && buf[root].native_ordinal < buf[best].native_ordinal {
+                match best > root && heap_len - best < heap_len - root && buffer[root].native_ordinal < buffer[best].native_ordinal {
                     true -> {
-                        let tmp: NativePosEntry = buf[root];
-                        buf[root] = buf[best];
-                        buf[best] = tmp;
-                        sift_down_ordinal(buf, heap_len, best)
+                        let temporary: NativePosEntry = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = temporary;
+                        sift_down_ordinal(buffer, heap_len, best)
                     },
                     false -> {}
                 }
@@ -726,95 +727,95 @@ public machine validate_telescope(
     }
 
     machine heapify_ordinal(
-        buf: @mutable [NativePosEntry],
-        len: u64,
+        buffer: @mutable [NativePosEntry],
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= buf.length && remaining <= len
+        requires byte_length <= buffer.length && remaining <= byte_length
         terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_ordinal(buf, len, root);
-                heapify_ordinal(buf, len, root)
+                sift_down_ordinal(buffer, byte_length, root);
+                heapify_ordinal(buffer, byte_length, root)
             }
         }
     }
 
     machine extract_ordinal(
-        buf: @mutable [NativePosEntry],
+        buffer: @mutable [NativePosEntry],
         heap_len: u64
     )
-        requires heap_len <= buf.length
+        requires heap_len <= buffer.length
         terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
-                let tmp: NativePosEntry = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = tmp;
-                sift_down_ordinal(buf, last, 0u64);
-                extract_ordinal(buf, last)
+                let temporary: NativePosEntry = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = temporary;
+                sift_down_ordinal(buffer, last, 0u64);
+                extract_ordinal(buffer, last)
             }
         }
     }
 
     machine sort_positions_by_ordinal(
-        buf: @mutable [NativePosEntry],
-        len: u64
+        buffer: @mutable [NativePosEntry],
+        byte_length: u64
     )
-        requires len <= buf.length {
-        transition len > 1u64 && !is_sorted_by_ordinal(@buf[..], len, 1u64) {
+        requires byte_length <= buffer.length {
+        transition byte_length > 1u64 && !is_sorted_by_ordinal(@buffer[..], byte_length, 1u64) {
             false -> {},
             true -> {
-                heapify_ordinal(buf, len, len / 2u64);
-                extract_ordinal(buf, len)
+                heapify_ordinal(buffer, byte_length, byte_length / 2u64);
+                extract_ordinal(buffer, byte_length)
             }
         }
     }
 
     machine check_positions_contiguous(
-        buf: @[NativePosEntry],
-        len: u64,
-        idx: u64
+        buffer: @[NativePosEntry],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match (buf[idx].native_ordinal as u64) != idx {
+                match (buffer[index].native_ordinal as u64) != index {
                     true -> false,
-                    false -> check_positions_contiguous(buf, len, idx + 1u64)
+                    false -> check_positions_contiguous(buffer, byte_length, index + 1u64)
                 }
         }
     }
 
     machine is_sorted_by_identity(
-        buf: @[NativePosEntry],
-        len: u64,
-        idx: u64
+        buffer: @[NativePosEntry],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match buf[idx].identity < buf[idx - 1u64].identity {
+                match buffer[index].identity < buffer[index - 1u64].identity {
                     true -> false,
-                    false -> is_sorted_by_identity(buf, len, idx + 1u64)
+                    false -> is_sorted_by_identity(buffer, byte_length, index + 1u64)
                 }
         }
     }
 
     machine sift_down_identity(
-        buf: @mutable [NativePosEntry],
+        buffer: @mutable [NativePosEntry],
         heap_len: u64,
         root: u64
     )
-        requires heap_len <= buf.length && root < heap_len
+        requires heap_len <= buffer.length && root < heap_len
         terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
@@ -824,19 +825,19 @@ public machine validate_telescope(
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right: u64 = heap_len - (rem_after_left - 1u64);
-                        match buf[left].identity < buf[right].identity {
+                        match buffer[left].identity < buffer[right].identity {
                             true -> right,
                             false -> left
                         }
                     },
                     false -> left
                 };
-                match best > root && heap_len - best < heap_len - root && buf[root].identity < buf[best].identity {
+                match best > root && heap_len - best < heap_len - root && buffer[root].identity < buffer[best].identity {
                     true -> {
-                        let tmp: NativePosEntry = buf[root];
-                        buf[root] = buf[best];
-                        buf[best] = tmp;
-                        sift_down_identity(buf, heap_len, best)
+                        let temporary: NativePosEntry = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = temporary;
+                        sift_down_identity(buffer, heap_len, best)
                     },
                     false -> {}
                 }
@@ -846,68 +847,68 @@ public machine validate_telescope(
     }
 
     machine heapify_identity(
-        buf: @mutable [NativePosEntry],
-        len: u64,
+        buffer: @mutable [NativePosEntry],
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= buf.length && remaining <= len
+        requires byte_length <= buffer.length && remaining <= byte_length
         terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_identity(buf, len, root);
-                heapify_identity(buf, len, root)
+                sift_down_identity(buffer, byte_length, root);
+                heapify_identity(buffer, byte_length, root)
             }
         }
     }
 
     machine extract_identity(
-        buf: @mutable [NativePosEntry],
+        buffer: @mutable [NativePosEntry],
         heap_len: u64
     )
-        requires heap_len <= buf.length
+        requires heap_len <= buffer.length
         terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
-                let tmp: NativePosEntry = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = tmp;
-                sift_down_identity(buf, last, 0u64);
-                extract_identity(buf, last)
+                let temporary: NativePosEntry = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = temporary;
+                sift_down_identity(buffer, last, 0u64);
+                extract_identity(buffer, last)
             }
         }
     }
 
     machine sort_positions_by_identity(
-        buf: @mutable [NativePosEntry],
-        len: u64
+        buffer: @mutable [NativePosEntry],
+        byte_length: u64
     )
-        requires len <= buf.length {
-        transition len > 1u64 && !is_sorted_by_identity(@buf[..], len, 1u64) {
+        requires byte_length <= buffer.length {
+        transition byte_length > 1u64 && !is_sorted_by_identity(@buffer[..], byte_length, 1u64) {
             false -> {},
             true -> {
-                heapify_identity(buf, len, len / 2u64);
-                extract_identity(buf, len)
+                heapify_identity(buffer, byte_length, byte_length / 2u64);
+                extract_identity(buffer, byte_length)
             }
         }
     }
 
     machine check_positions_unique_ids(
-        buf: @[NativePosEntry],
-        len: u64,
-        idx: u64
+        buffer: @[NativePosEntry],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match buf[idx].identity == buf[idx - 1u64].identity {
+                match buffer[index].identity == buffer[index - 1u64].identity {
                     true -> false,
-                    false -> check_positions_unique_ids(buf, len, idx + 1u64)
+                    false -> check_positions_unique_ids(buffer, byte_length, index + 1u64)
                 }
         }
     }

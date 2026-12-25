@@ -14,13 +14,13 @@ const WIDE_INSTS: u64 = 131072u64;
 
 public machine needed(
     progress: @[|ir|::MachineProgress],
-    n: u64
+    count: u64
 ) -> bool8
-    terminates by n {
+    terminates by count {
     transition {
-        n == 0 || n > progress.length -> false,
-        progress[n - 1].derive_termination -> true,
-        _ -> needed(progress, n - 1)
+        count == 0 || count > progress.length -> false,
+        progress[count - 1].derive_termination -> true,
+        _ -> needed(progress, count - 1)
     }
 }
 
@@ -29,14 +29,14 @@ public machine settle(
     offsets: @[u32],
     targets: @[u32]
 ) -> bool8 {
-    let n: u64 = progress.length;
+    let count: u64 = progress.length;
     transition {
-        n > LIMIT || offsets.length != n + 1 || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
-        offsets[0] != 0 || (offsets[n] as u64) != targets.length -> false,
-        n <= SMALL_LIMIT && targets.length <= SMALL_INSTS -> settle_small(progress, offsets, targets, n),
-        n <= MEDIUM_LIMIT && targets.length <= MEDIUM_INSTS -> settle_medium(progress, offsets, targets, n, 1u8),
-        n <= WIDE_LIMIT && targets.length <= WIDE_INSTS -> settle_wide(progress, offsets, targets, n, 1u8),
-        _ -> settle_large(progress, offsets, targets, n, 1u8)
+        count > LIMIT || offsets.length != count + 1 || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
+        offsets[0] != 0 || (offsets[count] as u64) != targets.length -> false,
+        count <= SMALL_LIMIT && targets.length <= SMALL_INSTS -> settle_small(progress, offsets, targets, count),
+        count <= MEDIUM_LIMIT && targets.length <= MEDIUM_INSTS -> settle_medium(progress, offsets, targets, count, 1u8),
+        count <= WIDE_LIMIT && targets.length <= WIDE_INSTS -> settle_wide(progress, offsets, targets, count, 1u8),
+        _ -> settle_large(progress, offsets, targets, count, 1u8)
     }
 }
 
@@ -44,11 +44,11 @@ machine settle_small(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32],
-    n: u64
+    count: u64
 ) -> bool8
-    requires n <= SMALL_LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= SMALL_INSTS {
+    requires count <= SMALL_LIMIT && count == progress.length && offsets.length == count + 1 && targets.length <= SMALL_INSTS {
     mutable ranks: [|graph|::RankInput; SMALL_LIMIT];
-    transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+    transition !prepare(progress, offsets, @mutable ranks[..count], count) {
         true -> false,
         false -> {
             mutable reverse: [u32; SMALL_LIMIT + 1];
@@ -65,8 +65,8 @@ machine settle_small(
                 progress,
                 offsets,
                 targets,
-                n,
-                @ranks[..n],
+                count,
+                @ranks[..count],
                 @mutable reverse[..],
                 @mutable sites[..],
                 @mutable owners[..],
@@ -87,16 +87,16 @@ machine settle_medium(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32],
-    n: u64,
+    count: u64,
     enter: u8
 ) -> bool8
-    requires n <= MEDIUM_LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= MEDIUM_INSTS
+    requires count <= MEDIUM_LIMIT && count == progress.length && offsets.length == count + 1 && targets.length <= MEDIUM_INSTS
     terminates by enter as u64 {
     transition enter > 1u8 {
-        true -> settle_medium(progress, offsets, targets, n, enter - 1u8),
+        true -> settle_medium(progress, offsets, targets, count, enter - 1u8),
         false -> {
             mutable ranks: [|graph|::RankInput; MEDIUM_LIMIT];
-            transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+            transition !prepare(progress, offsets, @mutable ranks[..count], count) {
                 true -> false,
                 false -> {
                     mutable reverse: [u32; MEDIUM_LIMIT + 1];
@@ -113,8 +113,8 @@ machine settle_medium(
                         progress,
                         offsets,
                         targets,
-                        n,
-                        @ranks[..n],
+                        count,
+                        @ranks[..count],
                         @mutable reverse[..],
                         @mutable sites[..],
                         @mutable owners[..],
@@ -136,16 +136,16 @@ machine settle_wide(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32],
-    n: u64,
+    count: u64,
     enter: u8
 ) -> bool8
-    requires n <= WIDE_LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= WIDE_INSTS
+    requires count <= WIDE_LIMIT && count == progress.length && offsets.length == count + 1 && targets.length <= WIDE_INSTS
     terminates by enter as u64 {
     transition enter > 1u8 {
-        true -> settle_wide(progress, offsets, targets, n, enter - 1u8),
+        true -> settle_wide(progress, offsets, targets, count, enter - 1u8),
         false -> {
             mutable ranks: [|graph|::RankInput; WIDE_LIMIT];
-            transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+            transition !prepare(progress, offsets, @mutable ranks[..count], count) {
                 true -> false,
                 false -> {
                     mutable reverse: [u32; WIDE_LIMIT + 1];
@@ -162,8 +162,8 @@ machine settle_wide(
                         progress,
                         offsets,
                         targets,
-                        n,
-                        @ranks[..n],
+                        count,
+                        @ranks[..count],
                         @mutable reverse[..],
                         @mutable sites[..],
                         @mutable owners[..],
@@ -186,16 +186,16 @@ machine settle_large(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32],
-    n: u64,
+    count: u64,
     enter: u8
 ) -> bool8
-    requires n <= LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= |ir|::MAX_LOWERED_INSTS
+    requires count <= LIMIT && count == progress.length && offsets.length == count + 1 && targets.length <= |ir|::MAX_LOWERED_INSTS
     terminates by enter as u64 {
     transition enter > 1u8 {
-        true -> settle_large(progress, offsets, targets, n, enter - 1u8),
+        true -> settle_large(progress, offsets, targets, count, enter - 1u8),
         false -> {
             mutable ranks: [|graph|::RankInput; LIMIT];
-            transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+            transition !prepare(progress, offsets, @mutable ranks[..count], count) {
                 true -> false,
                 false -> {
                     mutable reverse: [u32; LIMIT + 1];
@@ -212,8 +212,8 @@ machine settle_large(
                         progress,
                         offsets,
                         targets,
-                        n,
-                        @ranks[..n],
+                        count,
+                        @ranks[..count],
                         @mutable reverse[..],
                         @mutable sites[..],
                         @mutable owners[..],
@@ -235,7 +235,7 @@ machine settle_with_buffers(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32],
-    n: u64,
+    total_count: u64,
     ranks: @[|graph|::RankInput],
     reverse: @mutable [u32],
     sites: @mutable [|graph|::ReverseCallSite],
@@ -248,23 +248,23 @@ machine settle_with_buffers(
     work: @mutable [u32],
     slots: @mutable [u32]
 ) -> bool8
-    requires n <= LIMIT
-        && n == progress.length
-        && n == ranks.length
-        && offsets.length == n + 1
+    requires total_count <= LIMIT
+        && total_count == progress.length
+        && total_count == ranks.length
+        && offsets.length == total_count + 1
         && targets.length <= |ir|::MAX_LOWERED_INSTS
-        && reverse.length >= n + 1
+        && reverse.length >= total_count + 1
         && sites.length >= targets.length
-        && owners.length >= n
-        && components.length >= n
-        && members.length >= n
-        && visited.length >= n
-        && finished.length >= n
-        && stack.length >= n
-        && work.length >= n
-        && slots.length >= n {
+        && owners.length >= total_count
+        && components.length >= total_count
+        && members.length >= total_count
+        && visited.length >= total_count
+        && finished.length >= total_count
+        && stack.length >= total_count
+        && work.length >= total_count
+        && slots.length >= total_count {
     let summary: |graph|::DiscoverySummary = |graph|::discover_components(
-        n,
+        total_count,
         targets.length,
         offsets,
         targets,
@@ -281,10 +281,10 @@ machine settle_with_buffers(
     );
     let count: u64 = summary.component_count as u64;
     transition {
-        !summary.ok || count > n || n > owners.length || n > members.length || count > components.length -> false,
-        !|graph|::rank_components(offsets, targets, @owners[..n], @members[..n], ranks, @mutable components[..count]) -> false,
+        !summary.ok || count > total_count || total_count > owners.length || total_count > members.length || count > components.length -> false,
+        !|graph|::rank_components(offsets, targets, @owners[..total_count], @members[..total_count], ranks, @mutable components[..count]) -> false,
         _ -> {
-            publish(progress, @owners[..n], @components[..count], n);
+            publish(progress, @owners[..total_count], @components[..count], total_count);
             true
         }
     }
@@ -294,20 +294,20 @@ machine prepare(
     progress: @[|ir|::MachineProgress],
     offsets: @[u32],
     ranks: @mutable [|graph|::RankInput],
-    n: u64
+    count: u64
 ) -> bool8
-    requires n < offsets.length && n <= progress.length && n <= ranks.length
-    terminates by n {
+    requires count < offsets.length && count <= progress.length && count <= ranks.length
+    terminates by count {
     transition {
-        n == 0 -> true,
-        offsets[n - 1] > offsets[n] -> false,
+        count == 0 -> true,
+        offsets[count - 1] > offsets[count] -> false,
         _ -> {
-            let row: |ir|::MachineProgress = progress[n - 1];
-            ranks[n - 1] = |graph|::RankInput {
+            let row: |ir|::MachineProgress = progress[count - 1];
+            ranks[count - 1] = |graph|::RankInput {
                 witnessed: row.rank_count != 0,
                 open_contract: row.may_diverge && !row.derive_termination
             };
-            prepare(progress, offsets, ranks, n - 1)
+            prepare(progress, offsets, ranks, count - 1)
         }
     }
 }
@@ -316,21 +316,21 @@ machine publish(
     progress: @mutable [|ir|::MachineProgress],
     owners: @[u32],
     components: @[|graph|::ComponentMeta],
-    n: u64
+    count: u64
 )
-    requires n <= progress.length && n <= owners.length
-    terminates by n {
-    match n != 0 {
+    requires count <= progress.length && count <= owners.length
+    terminates by count {
+    match count != 0 {
         true -> {
-            let owner: u64 = owners[n - 1] as u64;
-            match progress[n - 1].derive_termination && owner < components.length {
+            let owner: u64 = owners[count - 1] as u64;
+            match progress[count - 1].derive_termination && owner < components.length {
                 true -> {
                     let component: |graph|::ComponentMeta = components[owner];
-                    progress[n - 1].may_diverge = component.reaches_unranked_cycle || component.reaches_open_contract;
+                    progress[count - 1].may_diverge = component.reaches_unranked_cycle || component.reaches_open_contract;
                 },
                 false -> {}
             };
-            publish(progress, owners, components, n - 1)
+            publish(progress, owners, components, count - 1)
         },
         false -> {}
     }

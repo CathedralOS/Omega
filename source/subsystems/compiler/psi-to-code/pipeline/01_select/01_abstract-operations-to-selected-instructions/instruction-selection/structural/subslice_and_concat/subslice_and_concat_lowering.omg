@@ -136,12 +136,12 @@ machine push_inst(
     insts: @mutable [ScEmittedInst],
     inst: ScEmittedInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> SC_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             SC_OK
         }
     }
@@ -152,21 +152,21 @@ machine push_fp(
     fps: @mutable [ScEmittedFootprint],
     fp: ScEmittedFootprint
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    transition idx >= fps.length {
+    let index: u64 = st.fp_len;
+    transition index >= fps.length {
         true -> SC_ERR_CAPACITY,
         false -> {
-            fps[idx] = fp;
-            st.fp_len = idx + 1u64;
+            fps[index] = fp;
+            st.fp_len = index + 1u64;
             SC_OK
         }
     }
 }
 
 machine pow2_shift(
-    v: u64
+    value: u64
 ) -> u8 {
-    match v {
+    match value {
         1u64 -> 0u8,
         2u64 -> 1u8,
         4u64 -> 2u8,
@@ -186,19 +186,19 @@ machine pow2_shift(
 
 machine has_pointer_loop(
     ptrs: @[ScPlacePointer],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     place: u64
 ) -> bool8
-    requires len <= ptrs.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= ptrs.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> false,
         false -> {
-            let p: ScPlacePointer = ptrs[idx];
-            transition p.place == place {
+            let place_id: ScPlacePointer = ptrs[index];
+            transition place_id.place == place {
                 true -> true,
-                false -> has_pointer_loop(ptrs, len, idx + 1u64, place)
+                false -> has_pointer_loop(ptrs, byte_length, index + 1u64, place)
             }
         }
     }
@@ -211,13 +211,13 @@ data FindByteViewResult [copy] {
 
 machine find_byte_view_loop(
     views: @[ScByteViewEntry],
-    len: u64,
-    idx: u64,
+    item_length: u64,
+    index: u64,
     place: u64
 ) -> FindByteViewResult
-    requires len <= views.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires item_length <= views.length && index <= item_length
+    terminates by item_length - index {
+    transition index >= item_length {
         true ->
             FindByteViewResult {
                 found: false,
@@ -233,10 +233,10 @@ machine find_byte_view_loop(
                 }
             },
         false -> {
-            let v: ScByteViewEntry = views[idx];
-            transition v.place == place {
-                true -> FindByteViewResult { found: true, entry: v },
-                false -> find_byte_view_loop(views, len, idx + 1u64, place)
+            let value: ScByteViewEntry = views[index];
+            transition value.place == place {
+                true -> FindByteViewResult { found: true, entry: value },
+                false -> find_byte_view_loop(views, item_length, index + 1u64, place)
             }
         }
     }
@@ -249,13 +249,13 @@ data FindElemViewResult [copy] {
 
 machine find_elem_view_loop(
     views: @[ScElementViewEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     place: u64
 ) -> FindElemViewResult
-    requires len <= views.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= views.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true ->
             FindElemViewResult {
                 found: false,
@@ -269,10 +269,10 @@ machine find_elem_view_loop(
                 }
             },
         false -> {
-            let v: ScElementViewEntry = views[idx];
-            transition v.place == place {
-                true -> FindElemViewResult { found: true, entry: v },
-                false -> find_elem_view_loop(views, len, idx + 1u64, place)
+            let value: ScElementViewEntry = views[index];
+            transition value.place == place {
+                true -> FindElemViewResult { found: true, entry: value },
+                false -> find_elem_view_loop(views, byte_length, index + 1u64, place)
             }
         }
     }
@@ -288,7 +288,7 @@ machine emit_mat_i64(
     transition vr.status != SC_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 ScEmittedInst {
@@ -305,8 +305,8 @@ machine emit_mat_i64(
                     op4: 0u32
                 }
             );
-            transition p != SC_OK {
-                true -> ScVregResult { status: p, vreg: 0u32 },
+            transition position != SC_OK {
+                true -> ScVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -324,7 +324,7 @@ machine emit_bva(
     transition vr.status != SC_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 ScEmittedInst {
@@ -341,8 +341,8 @@ machine emit_bva(
                     op4: 0u32
                 }
             );
-            transition p != SC_OK {
-                true -> ScVregResult { status: p, vreg: 0u32 },
+            transition position != SC_OK {
+                true -> ScVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -363,7 +363,7 @@ machine emit_scale_stride(
             transition vr.status != SC_OK {
                 true -> vr,
                 false -> {
-                    let p: u8 = push_inst(
+                    let position: u8 = push_inst(
                         st,
                         insts,
                         ScEmittedInst {
@@ -380,8 +380,8 @@ machine emit_scale_stride(
                             op4: 0u32
                         }
                     );
-                    transition p != SC_OK {
-                        true -> ScVregResult { status: p, vreg: 0u32 },
+                    transition position != SC_OK {
+                        true -> ScVregResult { status: position, vreg: 0u32 },
                         false -> vr
                     }
                 }
@@ -396,7 +396,7 @@ machine emit_scale_stride(
                     transition vr.status != SC_OK {
                         true -> vr,
                         false -> {
-                            let p: u8 = push_inst(
+                            let pointer: u8 = push_inst(
                                 st,
                                 insts,
                                 ScEmittedInst {
@@ -413,8 +413,8 @@ machine emit_scale_stride(
                                     op4: 0u32
                                 }
                             );
-                            transition p != SC_OK {
-                                true -> ScVregResult { status: p, vreg: 0u32 },
+                            transition pointer != SC_OK {
+                                true -> ScVregResult { status: pointer, vreg: 0u32 },
                                 false -> vr
                             }
                         }
@@ -429,7 +429,7 @@ machine emit_store8(
     st: @mutable ScEmitState,
     insts: @mutable [ScEmittedInst],
     base: u32,
-    val: u32,
+    value: u32,
     byte_offset: u32
 ) -> u8 {
     let keys: ScConstraintKeys = st.keys;
@@ -444,7 +444,7 @@ machine emit_store8(
             imm_u8: 8u8,
             op_count: 2u8,
             op0: base,
-            op1: val,
+            op1: value,
             op2: 0u32,
             op3: 0u32,
             op4: 0u32
@@ -715,11 +715,11 @@ machine register_subslice_view(
 ) -> u8 {
     transition spec.is_element_view {
         true -> {
-            let idx: u64 = st.elem_view_len;
-            transition idx >= elem_views.length {
+            let index: u64 = st.elem_view_len;
+            transition index >= elem_views.length {
                 true -> SC_ERR_CAPACITY,
                 false -> {
-                    elem_views[idx] = ScElementViewEntry {
+                    elem_views[index] = ScElementViewEntry {
                         place: spec.result_place,
                         backing_pointer: backing,
                         byte_offset: byte_offset,
@@ -727,14 +727,14 @@ machine register_subslice_view(
                         root_length: root_length,
                         element_stride: element_stride
                     };
-                    st.elem_view_len = idx + 1u64;
+                    st.elem_view_len = index + 1u64;
                     SC_OK
                 }
             }
         },
         false -> {
-            let idx: u64 = st.byte_view_len;
-            transition idx >= byte_views.length {
+            let entry_index: u64 = st.byte_view_len;
+            transition entry_index >= byte_views.length {
                 true -> SC_ERR_CAPACITY,
                 false -> {
                     let has_r: bool8 = match reuses_parent {
@@ -745,7 +745,7 @@ machine register_subslice_view(
                         true -> parent_root,
                         false -> spec.own_root
                     };
-                    byte_views[idx] = ScByteViewEntry {
+                    byte_views[entry_index] = ScByteViewEntry {
                         place: spec.result_place,
                         source: spec.source_place,
                         has_root: has_r,
@@ -755,7 +755,7 @@ machine register_subslice_view(
                         byte_length: view_length,
                         root_length: root_length
                     };
-                    st.byte_view_len = idx + 1u64;
+                    st.byte_view_len = entry_index + 1u64;
                     SC_OK
                 }
             }
@@ -847,14 +847,14 @@ public machine emit_concat_operand_pointer(
     st: @mutable ScEmitState,
     insts: @mutable [ScEmittedInst],
     byte_views: @[ScByteViewEntry],
-    op: ConcatOperandSpec
+    operation: ConcatOperandSpec
 ) -> ScVregResult {
     let bvlen: u64 = st.byte_view_len;
     transition bvlen > byte_views.length {
         true -> ScVregResult { status: SC_ERR_CAPACITY, vreg: 0u32 },
         false -> {
-            let fv: FindByteViewResult = match op.is_whole && op.path_is_empty {
-                true -> find_byte_view_loop(byte_views, bvlen, 0u64, op.place),
+            let fv: FindByteViewResult = match operation.is_whole && operation.path_is_empty {
+                true -> find_byte_view_loop(byte_views, bvlen, 0u64, operation.place),
                 false ->
                     FindByteViewResult {
                         found: false,
@@ -870,16 +870,16 @@ public machine emit_concat_operand_pointer(
                         }
                     }
             };
-            let mode: u64 = |sc|::plan_concat_operand_pointer(op.is_whole, op.path_is_empty, fv.found);
+            let mode: u64 = |sc|::plan_concat_operand_pointer(operation.is_whole, operation.path_is_empty, fv.found);
             transition mode == |sc|::CONCAT_PTR_FIELD_PAYLOAD {
-                true -> ScVregResult { status: SC_OK, vreg: op.field_payload_vreg },
+                true -> ScVregResult { status: SC_OK, vreg: operation.field_payload_vreg },
                 false -> {
                     transition mode == |sc|::CONCAT_PTR_PROJECTED_BACKING {
-                        true -> ScVregResult { status: SC_OK, vreg: op.projected_backing_vreg },
+                        true -> ScVregResult { status: SC_OK, vreg: operation.projected_backing_vreg },
                         false -> {
                             transition mode == |sc|::CONCAT_PTR_VIEW_OFFSET {
                                 true -> emit_bva(st, insts, fv.entry.backing_pointer, fv.entry.byte_offset),
-                                false -> ScVregResult { status: SC_OK, vreg: op.direct_backing_vreg }
+                                false -> ScVregResult { status: SC_OK, vreg: operation.direct_backing_vreg }
                             }
                         }
                     }
@@ -893,33 +893,33 @@ machine emit_concat_read_spans_loop(
     st: @mutable ScEmitState,
     fps: @mutable [ScEmittedFootprint],
     roots: @[ScSpanRoot],
-    idx: u64,
+    index: u64,
     offset: u32,
     obligation: u64,
     accepted_fact: u64
 ) -> u8
-    requires idx <= roots.length
-    terminates by roots.length - idx {
-    transition idx >= roots.length {
+    requires index <= roots.length
+    terminates by roots.length - index {
+    transition index >= roots.length {
         true -> SC_OK,
         false -> {
-            let r: ScSpanRoot = roots[idx];
-            let p: u8 = push_fp(
+            let range_value: ScSpanRoot = roots[index];
+            let position: u8 = push_fp(
                 st,
                 fps,
                 ScEmittedFootprint {
                     role: SCFP_READ_BYTE_SPAN,
-                    place: r.root_place,
+                    place: range_value.root_place,
                     byte_offset: offset,
                     byte_count: 0u32,
-                    length_value: r.length_value,
+                    length_value: range_value.length_value,
                     obligation: obligation,
                     accepted_fact: accepted_fact
                 }
             );
-            transition p != SC_OK {
-                true -> p,
-                false -> emit_concat_read_spans_loop(st, fps, roots, idx + 1u64, offset, obligation, accepted_fact)
+            transition position != SC_OK {
+                true -> position,
+                false -> emit_concat_read_spans_loop(st, fps, roots, index + 1u64, offset, obligation, accepted_fact)
             }
         }
     }
@@ -929,7 +929,7 @@ machine emit_concat_copy(
     st: @mutable ScEmitState,
     insts: @mutable [ScEmittedInst],
     fps: @mutable [ScEmittedFootprint],
-    op: ConcatOperandSpec,
+    operation: ConcatOperandSpec,
     roots: @[ScSpanRoot],
     src_ptr: u32,
     dst_ptr: u32,
@@ -940,10 +940,10 @@ machine emit_concat_copy(
 ) -> u8 {
     let keys: ScConstraintKeys = st.keys;
     let span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(
-        op.is_whole,
-        op.is_bounded_owned,
-        op.geometry_offset as u64,
-        op.field_offset as u64
+        operation.is_whole,
+        operation.is_bounded_owned,
+        operation.geometry_offset as u64,
+        operation.field_offset as u64
     );
     transition !span.valid || span.byte_offset > 4294967295u64 || !keys.has_copy_bytes {
         true -> SC_ERR_INVALID,
@@ -957,10 +957,10 @@ machine emit_concat_copy(
                         fps,
                         ScEmittedFootprint {
                             role: SCFP_READ_BYTE_SPAN,
-                            place: op.place,
+                            place: operation.place,
                             byte_offset: off32,
                             byte_count: 0u32,
-                            length_value: op.length_value,
+                            length_value: operation.length_value,
                             obligation: obligation,
                             accepted_fact: accepted_fact
                         }
@@ -979,9 +979,9 @@ machine emit_concat_copy(
                     accepted_fact: 0u64
                 }
             );
-            let cur: ScVregResult = alloc_vreg(st);
+            let current: ScVregResult = alloc_vreg(st);
             let byt: ScVregResult = alloc_vreg(st);
-            transition fp_r != SC_OK || fp_w != SC_OK || cur.status != SC_OK || byt.status != SC_OK {
+            transition fp_r != SC_OK || fp_w != SC_OK || current.status != SC_OK || byt.status != SC_OK {
                 true -> SC_ERR_CAPACITY,
                 false ->
                     push_inst(
@@ -996,8 +996,8 @@ machine emit_concat_copy(
                             op_count: 5u8,
                             op0: src_ptr,
                             op1: dst_ptr,
-                            op2: op.length_vreg,
-                            op3: cur.vreg,
+                            op2: operation.length_vreg,
+                            op3: current.vreg,
                             op4: byt.vreg
                         }
                     )

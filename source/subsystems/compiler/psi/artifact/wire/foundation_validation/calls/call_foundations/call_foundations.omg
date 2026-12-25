@@ -152,32 +152,32 @@ public data RegisterInputSpec [copy] {
 machine has_duplicate_from(
     items: @[u64],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> false,
         false ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> has_duplicate_from(items, needle, idx + 1u64)
+                false -> has_duplicate_from(items, needle, index + 1u64)
             }
     }
 }
 
 machine all_distinct_loop(
     items: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> true,
         false ->
-            match has_duplicate_from(items, items[idx], idx + 1u64) {
+            match has_duplicate_from(items, items[index], index + 1u64) {
                 true -> false,
-                false -> all_distinct_loop(items, idx + 1u64)
+                false -> all_distinct_loop(items, index + 1u64)
             }
     }
 }
@@ -189,55 +189,55 @@ public machine all_distinct_u64(
 }
 
 machine slices_equal_u64_loop(
-    a: @[u64],
+    left_slice: @[u64],
     a_start: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires a_start <= a.length && len <= a.length - a_start
-    requires b_start <= b.length && len <= b.length - b_start
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires a_start <= left_slice.length && byte_length <= left_slice.length - a_start
+    requires b_start <= bytes.length && byte_length <= bytes.length - b_start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true ->
-            match a[a_start + off] == b[b_start + off] {
+            match left_slice[a_start + offset] == bytes[b_start + offset] {
                 false -> false,
-                true -> slices_equal_u64_loop(a, a_start, b, b_start, len, off + 1u64)
+                true -> slices_equal_u64_loop(left_slice, a_start, bytes, b_start, byte_length, offset + 1u64)
             }
     }
 }
 
 machine slices_equal_u64(
-    a: @[u64],
+    left_slice: @[u64],
     a_start: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_start: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8 {
-    match a_start <= a.length && rem <= a.length - a_start && b_start <= b.length && rem <= b.length - b_start {
+    match a_start <= left_slice.length && remaining <= left_slice.length - a_start && b_start <= bytes.length && remaining <= bytes.length - b_start {
         false -> false,
-        true -> slices_equal_u64_loop(a, a_start, b, b_start, rem, 0u64)
+        true -> slices_equal_u64_loop(left_slice, a_start, bytes, b_start, remaining, 0u64)
     }
 }
 
 machine slice_contains_u64_loop(
     items: @[u64],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     needle: u64
 ) -> bool8
-    requires start <= items.length && len <= items.length - start && off <= len
-    terminates by len - off {
-    match off < len {
+    requires start <= items.length && byte_length <= items.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> false,
         true ->
-            match items[start + off] == needle {
+            match items[start + offset] == needle {
                 true -> true,
-                false -> slice_contains_u64_loop(items, start, len, off + 1u64, needle)
+                false -> slice_contains_u64_loop(items, start, byte_length, offset + 1u64, needle)
             }
     }
 }
@@ -245,28 +245,28 @@ machine slice_contains_u64_loop(
 machine slice_contains_u64(
     items: @[u64],
     start: u64,
-    rem: u64,
+    remaining: u64,
     needle: u64
 ) -> bool8 {
-    match start <= items.length && rem <= items.length - start {
+    match start <= items.length && remaining <= items.length - start {
         false -> false,
-        true -> slice_contains_u64_loop(items, start, rem, 0u64, needle)
+        true -> slice_contains_u64_loop(items, start, remaining, 0u64, needle)
     }
 }
 
 machine strictly_increasing_u64(
     items: @[u64],
-    idx: u64,
+    index: u64,
     prev: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> true,
         false ->
-            match items[idx] <= prev {
+            match items[index] <= prev {
                 true -> false,
-                false -> strictly_increasing_u64(items, idx + 1u64, items[idx])
+                false -> strictly_increasing_u64(items, index + 1u64, items[index])
             }
     }
 }
@@ -287,11 +287,11 @@ machine binary_search_u64(
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let v: u64 = items[mid];
-                    match v == needle {
+                    let value: u64 = items[mid];
+                    match value == needle {
                         true -> true,
                         false ->
-                            match v < needle {
+                            match value < needle {
                                 true -> binary_search_u64(items, needle, mid + 1u64, hi),
                                 false -> binary_search_u64(items, needle, lo, mid)
                             }
@@ -305,17 +305,17 @@ machine binary_search_u64(
 machine check_transfers_in_bounds(
     transfers: @[ClaimTransferEntry],
     formal_struct_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= transfers.length
-    terminates by transfers.length - idx {
-    match idx >= transfers.length {
+    requires index <= transfers.length
+    terminates by transfers.length - index {
+    match index >= transfers.length {
         true -> true,
         false -> {
-            let arg_idx: u64 = transfers[idx].argument_index as u64;
+            let arg_idx: u64 = transfers[index].argument_index as u64;
             match arg_idx >= formal_struct_count {
                 true -> false,
-                false -> check_transfers_in_bounds(transfers, formal_struct_count, idx + 1u64)
+                false -> check_transfers_in_bounds(transfers, formal_struct_count, index + 1u64)
             }
         }
     }
@@ -427,22 +427,22 @@ public machine validate_call_unit(
 
 machine transfer_matches_entry_list(
     entry_transfers: @[ClaimTransferEntry],
-    t: ClaimTransferEntry,
-    idx: u64
+    target: ClaimTransferEntry,
+    index: u64
 ) -> bool8
-    requires idx <= entry_transfers.length
-    terminates by entry_transfers.length - idx {
-    match idx >= entry_transfers.length {
+    requires index <= entry_transfers.length
+    terminates by entry_transfers.length - index {
+    match index >= entry_transfers.length {
         true -> false,
         false -> {
-            let e: ClaimTransferEntry = entry_transfers[idx];
-            match e.argument_index == t.argument_index {
+            let entry: ClaimTransferEntry = entry_transfers[index];
+            match entry.argument_index == target.argument_index {
                 true ->
-                    match e.target_key == t.target_key {
+                    match entry.target_key == target.target_key {
                         true -> true,
-                        false -> transfer_matches_entry_list(entry_transfers, t, idx + 1u64)
+                        false -> transfer_matches_entry_list(entry_transfers, target, index + 1u64)
                     },
-                false -> transfer_matches_entry_list(entry_transfers, t, idx + 1u64)
+                false -> transfer_matches_entry_list(entry_transfers, target, index + 1u64)
             }
         }
     }
@@ -451,16 +451,16 @@ machine transfer_matches_entry_list(
 machine all_transfers_match_contract(
     actual: @[ClaimTransferEntry],
     expected: @[ClaimTransferEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= actual.length
-    terminates by actual.length - idx {
-    match idx >= actual.length {
+    requires index <= actual.length
+    terminates by actual.length - index {
+    match index >= actual.length {
         true -> true,
         false ->
-            match transfer_matches_entry_list(expected, actual[idx], 0u64) {
+            match transfer_matches_entry_list(expected, actual[index], 0u64) {
                 false -> false,
-                true -> all_transfers_match_contract(actual, expected, idx + 1u64)
+                true -> all_transfers_match_contract(actual, expected, index + 1u64)
             }
     }
 }
@@ -468,32 +468,32 @@ machine all_transfers_match_contract(
 machine result_binding_keys_distinct_from(
     bindings: @[ResultClaimEntry],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> true,
         false ->
-            match bindings[idx].target_key == needle {
+            match bindings[index].target_key == needle {
                 true -> false,
-                false -> result_binding_keys_distinct_from(bindings, needle, idx + 1u64)
+                false -> result_binding_keys_distinct_from(bindings, needle, index + 1u64)
             }
     }
 }
 
 machine result_binding_keys_distinct(
     bindings: @[ResultClaimEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> true,
         false ->
-            match result_binding_keys_distinct_from(bindings, bindings[idx].target_key, idx + 1u64) {
+            match result_binding_keys_distinct_from(bindings, bindings[index].target_key, index + 1u64) {
                 false -> false,
-                true -> result_binding_keys_distinct(bindings, idx + 1u64)
+                true -> result_binding_keys_distinct(bindings, index + 1u64)
             }
     }
 }
@@ -501,16 +501,16 @@ machine result_binding_keys_distinct(
 machine all_result_claims_in_sorted_expected(
     bindings: @[ResultClaimEntry],
     expected_keys: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> true,
         false ->
-            match binary_search_u64(expected_keys, bindings[idx].target_key, 0u64, expected_keys.length) {
+            match binary_search_u64(expected_keys, bindings[index].target_key, 0u64, expected_keys.length) {
                 false -> false,
-                true -> all_result_claims_in_sorted_expected(bindings, expected_keys, idx + 1u64)
+                true -> all_result_claims_in_sorted_expected(bindings, expected_keys, index + 1u64)
             }
     }
 }
@@ -595,20 +595,20 @@ machine all_expected_in_actual_loop(
     expected: @[u64],
     e_start: u64,
     e_len: u64,
-    off: u64,
+    offset: u64,
     actual: @[u64],
     a_start: u64,
     a_count: u64
 ) -> bool8
-    requires e_start <= expected.length && e_len <= expected.length - e_start && off <= e_len
+    requires e_start <= expected.length && e_len <= expected.length - e_start && offset <= e_len
     requires a_start <= actual.length && a_count <= actual.length - a_start
-    terminates by e_len - off {
-    match off < e_len {
+    terminates by e_len - offset {
+    match offset < e_len {
         false -> true,
         true ->
-            match slice_contains_u64(actual, a_start, a_count, expected[e_start + off]) {
+            match slice_contains_u64(actual, a_start, a_count, expected[e_start + offset]) {
                 false -> false,
-                true -> all_expected_in_actual_loop(expected, e_start, e_len, off + 1u64, actual, a_start, a_count)
+                true -> all_expected_in_actual_loop(expected, e_start, e_len, offset + 1u64, actual, a_start, a_count)
             }
     }
 }
@@ -631,25 +631,25 @@ machine has_extra_unpreserved_loop(
     actual: @[u64],
     a_start: u64,
     a_len: u64,
-    off: u64,
+    offset: u64,
     expected: @[u64],
     e_start: u64,
     e_count: u64,
     preserved: @[u64]
 ) -> bool8
-    requires a_start <= actual.length && a_len <= actual.length - a_start && off <= a_len
+    requires a_start <= actual.length && a_len <= actual.length - a_start && offset <= a_len
     requires e_start <= expected.length && e_count <= expected.length - e_start
-    terminates by a_len - off {
-    match off < a_len {
+    terminates by a_len - offset {
+    match offset < a_len {
         false -> false,
         true -> {
-            let row: u64 = actual[a_start + off];
+            let row: u64 = actual[a_start + offset];
             match slice_contains_u64(expected, e_start, e_count, row) {
-                true -> has_extra_unpreserved_loop(actual, a_start, a_len, off + 1u64, expected, e_start, e_count, preserved),
+                true -> has_extra_unpreserved_loop(actual, a_start, a_len, offset + 1u64, expected, e_start, e_count, preserved),
                 false ->
                     match slice_contains_u64(preserved, 0u64, preserved.length, row) {
                         false -> true,
-                        true -> has_extra_unpreserved_loop(actual, a_start, a_len, off + 1u64, expected, e_start, e_count, preserved)
+                        true -> has_extra_unpreserved_loop(actual, a_start, a_len, offset + 1u64, expected, e_start, e_count, preserved)
                     }
             }
         }
@@ -746,48 +746,48 @@ public machine validate_call_structural(
 machine claims_ids_distinct_from(
     claims: @[ResultClaimEntry],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> true,
         false ->
-            match claims[idx].claim_id == needle {
+            match claims[index].claim_id == needle {
                 true -> false,
-                false -> claims_ids_distinct_from(claims, needle, idx + 1u64)
+                false -> claims_ids_distinct_from(claims, needle, index + 1u64)
             }
     }
 }
 
 machine claims_ids_distinct(
     claims: @[ResultClaimEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> true,
         false ->
-            match claims_ids_distinct_from(claims, claims[idx].claim_id, idx + 1u64) {
+            match claims_ids_distinct_from(claims, claims[index].claim_id, index + 1u64) {
                 false -> false,
-                true -> claims_ids_distinct(claims, idx + 1u64)
+                true -> claims_ids_distinct(claims, index + 1u64)
             }
     }
 }
 
 machine any_whole_root_claim(
     claims: @[ResultClaimEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> false,
         false ->
-            match claims[idx].is_whole_root {
+            match claims[index].is_whole_root {
                 true -> true,
-                false -> any_whole_root_claim(claims, idx + 1u64)
+                false -> any_whole_root_claim(claims, index + 1u64)
             }
     }
 }
@@ -970,20 +970,20 @@ public machine validate_port_write(
 
 machine check_register_inputs(
     inputs: @[RegisterInputSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= inputs.length
-    terminates by inputs.length - idx {
-    match idx >= inputs.length {
+    requires index <= inputs.length
+    terminates by inputs.length - index {
+    match index >= inputs.length {
         true -> true,
         false -> {
-            let inp: RegisterInputSpec = inputs[idx];
+            let inp: RegisterInputSpec = inputs[index];
             match inp.is_unsigned_non_addr {
                 false -> false,
                 true ->
                     match inp.actual_bits == inp.expected_bits {
                         false -> false,
-                        true -> check_register_inputs(inputs, idx + 1u64)
+                        true -> check_register_inputs(inputs, index + 1u64)
                     }
             }
         }
@@ -1043,20 +1043,20 @@ machine check_outcome_subjects_loop(
     prop_arg_count: u64,
     scalar_param_count: u64,
     struct_param_count: u64,
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_pos: u32
 ) -> u32
-    requires idx <= subjects.length
-    terminates by subjects.length - idx {
-    match idx >= subjects.length {
+    requires index <= subjects.length
+    terminates by subjects.length - index {
+    match index >= subjects.length {
         true -> OK,
         false -> {
-            let s: OutcomeSubjectEntry = subjects[idx];
-            let arg_pos_u64: u64 = s.argument_position as u64;
+            let state: OutcomeSubjectEntry = subjects[index];
+            let arg_pos_u64: u64 = state.argument_position as u64;
             let pos_bad: bool8 = match has_prev {
                 true ->
-                    match prev_pos >= s.argument_position {
+                    match prev_pos >= state.argument_position {
                         true -> true,
                         false -> arg_pos_u64 >= prop_arg_count
                     },
@@ -1065,19 +1065,27 @@ machine check_outcome_subjects_loop(
             match pos_bad {
                 true -> ERR_OUTCOME_SUBJECT_POSITIONS,
                 false -> {
-                    let param_pos_u64: u64 = s.parameter_position as u64;
-                    let valid: bool8 = match s.is_structural {
-                        false -> param_pos_u64 < scalar_param_count,
-                        true ->
-                            match param_pos_u64 < struct_param_count {
-                                false -> false,
-                                true -> s.structural_field_projection_valid
-                            }
-                    };
+                    let param_pos_u64: u64 = state.parameter_position as u64;
+                    let valid: bool8 = match
+                    state.is_structural {
+                        false -> param_pos_u64 < scalar_param_count, true -> match param_pos_u64 < struct_param_count {
+                            false -> false,
+                            true -> state.structural_field_projection_valid
+                        }
+                    }
+                    ;
                     match valid {
                         false -> ERR_OUTCOME_SUBJECT_PROJECTION,
                         true ->
-                            check_outcome_subjects_loop(subjects, prop_arg_count, scalar_param_count, struct_param_count, idx + 1u64, true, s.argument_position)
+                            check_outcome_subjects_loop(
+                                subjects,
+                                prop_arg_count,
+                                scalar_param_count,
+                                struct_param_count,
+                                index + 1u64,
+                                true,
+                                state.argument_position
+                            )
                     }
                 }
             }

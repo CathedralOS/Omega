@@ -243,11 +243,11 @@ machine scan_applied_impl_headers_loop(
                 selected_targets: selected
             },
         true -> {
-            let h: AppliedImplHeaderSpec = headers[cursor];
-            transition h.argument_count == 0u64 {
+            let handle: AppliedImplHeaderSpec = headers[cursor];
+            transition handle.argument_count == 0u64 {
                 true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty + 1u64, selected),
                 false -> {
-                    let keep: bool8 = h.has_generic_conformance_arg && !h.has_lifetime_args && h.is_closed_arg;
+                    let keep: bool8 = handle.has_generic_conformance_arg && !handle.has_lifetime_args && handle.is_closed_arg;
                     transition keep {
                         true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected + 1u64),
                         false -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected)

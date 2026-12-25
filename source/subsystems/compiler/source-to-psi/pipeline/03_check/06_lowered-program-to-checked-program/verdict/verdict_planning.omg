@@ -80,15 +80,15 @@ machine unsupported_contains(
     notes: @[UnsupportedNote],
     count: u64,
     machine_id: u32,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= count, count <= notes.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count, count <= notes.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition notes[i].machine_id == machine_id {
+            transition notes[index].machine_id == machine_id {
                 true -> true,
-                _ -> unsupported_contains(notes, count, machine_id, i + 1u64)
+                _ -> unsupported_contains(notes, count, machine_id, index + 1u64)
             }
         },
         _ -> false
@@ -124,7 +124,7 @@ public machine unsupported_note(
 machine reduce_affine_loop(
     outcomes: @[AffineOutcome],
     notes: @mutable [UnsupportedNote],
-    i: u64,
+    index: u64,
     unsup_count: u64,
     has_unsup: bool8,
     first_unsup_machine: u32,
@@ -133,17 +133,17 @@ machine reduce_affine_loop(
     borrow_count: u64,
     claim_count: u64
 ) -> AffineSummary
-    requires i <=
+    requires index <=
     outcomes.length
     requires unsup_count <= notes.length
-    requires unsup_total <= i
-    requires borrow_count <= i
-    requires claim_count <= i
+    requires unsup_total <= index
+    requires borrow_count <= index
+    requires claim_count <= index
     terminates by
-    outcomes.length - i {
-    transition i < outcomes.length {
+    outcomes.length - index {
+    transition index < outcomes.length {
         true -> {
-            let item: AffineOutcome = outcomes[i];
+            let item: AffineOutcome = outcomes[index];
             transition {
                 item.kind == AFFINE_OK -> {
                     let next_claims: u64 = claim_count + 1u64;
@@ -154,7 +154,7 @@ machine reduce_affine_loop(
                     reduce_affine_loop(
                         outcomes,
                         notes,
-                        i + 1u64,
+                        index + 1u64,
                         unsup_count,
                         has_unsup,
                         first_unsup_machine,
@@ -179,7 +179,7 @@ machine reduce_affine_loop(
                             reduce_affine_loop(
                                 outcomes,
                                 notes,
-                                i + 1u64,
+                                index + 1u64,
                                 next_unsup,
                                 true,
                                 next_first_m,
@@ -262,11 +262,11 @@ machine witness_task_precedes(
 }
 
 machine sift_down_witness_tasks(
-    buf: @mutable [WitnessTask],
+    buffer: @mutable [WitnessTask],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -275,14 +275,14 @@ machine sift_down_witness_tasks(
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_length - tail_count;
-            let largest_with_left: u64 = match witness_task_precedes(buf[root_index], buf[left_child]) {
+            let largest_with_left: u64 = match witness_task_precedes(buffer[root_index], buffer[left_child]) {
                 true -> left_child,
                 false -> root_index
             };
             let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match witness_task_precedes(buf[largest_with_left], buf[right_child]) {
+                    match witness_task_precedes(buffer[largest_with_left], buffer[right_child]) {
                         true -> right_child,
                         false -> largest_with_left
                     }
@@ -291,10 +291,10 @@ machine sift_down_witness_tasks(
             };
             match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 true -> {
-                    let saved_root: WitnessTask = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_witness_tasks(buf, heap_length, largest_index)
+                    let saved_root: WitnessTask = buffer[root_index];
+                    buffer[root_index] = buffer[largest_index];
+                    buffer[largest_index] = saved_root;
+                    sift_down_witness_tasks(buffer, heap_length, largest_index)
                 },
                 false -> {}
             }
@@ -303,52 +303,52 @@ machine sift_down_witness_tasks(
 }
 
 machine build_witness_tasks_heap(
-    buf: @mutable [WitnessTask],
+    buffer: @mutable [WitnessTask],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_witness_tasks(buf, heap_length, root_index);
-            build_witness_tasks_heap(buf, heap_length, root_index)
+            sift_down_witness_tasks(buffer, heap_length, root_index);
+            build_witness_tasks_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_witness_tasks_heap(
-    buf: @mutable [WitnessTask],
+    buffer: @mutable [WitnessTask],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_task: WitnessTask = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_task;
-            sift_down_witness_tasks(buf, last_index, 0u64);
-            extract_witness_tasks_heap(buf, last_index)
+            let top_task: WitnessTask = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_task;
+            sift_down_witness_tasks(buffer, last_index, 0u64);
+            extract_witness_tasks_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_witness_tasks_heapsort(
-    buf: @mutable [WitnessTask],
+    buffer: @mutable [WitnessTask],
     task_count: u64
 )
-    requires task_count <= buf.length {
+    requires task_count <= buffer.length {
     match task_count <= 1u64 {
         true -> {},
         false -> {
-            build_witness_tasks_heap(buf, task_count, task_count / 2u64);
-            extract_witness_tasks_heap(buf, task_count);
+            build_witness_tasks_heap(buffer, task_count, task_count / 2u64);
+            extract_witness_tasks_heap(buffer, task_count);
         }
     }
 }
@@ -357,23 +357,23 @@ machine bucket_witnesses_loop(
     block_counts: @[u64],
     small: @mutable [WitnessTask],
     large: @mutable [WitnessTask],
-    i: u64,
+    index: u64,
     small_count: u64,
     large_count: u64
 ) -> ScheduleCounts
-    requires i <= block_counts.length, small_count <= small.length, large_count <= large.length
+    requires index <= block_counts.length, small_count <= small.length, large_count <= large.length
     ensures result.small_count <= small.length, result.large_count <= large.length
-    terminates by block_counts.length - i {
-    transition i < block_counts.length {
+    terminates by block_counts.length - index {
+    transition index < block_counts.length {
         true -> {
-            let blocks: u64 = block_counts[i];
-            let task: WitnessTask = WitnessTask { input_index: i, blocks: blocks };
+            let blocks: u64 = block_counts[index];
+            let task: WitnessTask = WitnessTask { input_index: index, blocks: blocks };
             transition blocks >= LARGE_WITNESS_BLOCKS {
                 true -> {
                     transition large_count < large.length {
                         true -> {
                             large[large_count] = task;
-                            bucket_witnesses_loop(block_counts, small, large, i + 1u64, small_count, large_count + 1u64)
+                            bucket_witnesses_loop(block_counts, small, large, index + 1u64, small_count, large_count + 1u64)
                         },
                         _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
                     }
@@ -382,7 +382,7 @@ machine bucket_witnesses_loop(
                     transition small_count < small.length {
                         true -> {
                             small[small_count] = task;
-                            bucket_witnesses_loop(block_counts, small, large, i + 1u64, small_count + 1u64, large_count)
+                            bucket_witnesses_loop(block_counts, small, large, index + 1u64, small_count + 1u64, large_count)
                         },
                         _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
                     }
@@ -436,8 +436,8 @@ machine bsearch_template_start(
                 false -> low_index,
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let cur: FormTemplateEntry = forms[mid];
-                    transition template_lt(cur.template_index, cur.template_gen, target_idx, target_gen) {
+                    let current: FormTemplateEntry = forms[mid];
+                    transition template_lt(current.template_index, current.template_gen, target_idx, target_gen) {
                         true -> {
                             let next_low: u64 = mid + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;
@@ -457,28 +457,28 @@ machine bsearch_template_start(
 machine count_matching_templates(
     forms: @[FormTemplateEntry],
     count: u64,
-    pos: u64,
+    position: u64,
     target_idx: u32,
     target_gen: u32,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires pos <= count, count <= forms.length
-    terminates by count - pos {
-    transition pos < count {
+    requires position <= count, count <= forms.length
+    terminates by count - position {
+    transition position < count {
         true -> {
-            let cur: FormTemplateEntry = forms[pos];
-            transition cur.template_index == target_idx && cur.template_gen == target_gen {
+            let current: FormTemplateEntry = forms[position];
+            transition current.template_index == target_idx && current.template_gen == target_gen {
                 true -> {
-                    let next_acc: u64 = match acc < 0xffffffffffffffffu64 {
-                        true -> acc + 1u64,
-                        _ -> acc
+                    let next_acc: u64 = match accumulator < 0xffffffffffffffffu64 {
+                        true -> accumulator + 1u64,
+                        _ -> accumulator
                     };
-                    count_matching_templates(forms, count, pos + 1u64, target_idx, target_gen, next_acc)
+                    count_matching_templates(forms, count, position + 1u64, target_idx, target_gen, next_acc)
                 },
-                _ -> acc
+                _ -> accumulator
             }
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -489,12 +489,12 @@ public machine partition_template_forms(
     target_idx: u32,
     target_gen: u32
 ) -> TemplateRange {
-    let lim: u64 = match count <= sorted_forms.length {
+    let limit: u64 = match count <= sorted_forms.length {
         true -> count,
         _ -> sorted_forms.length
     };
-    let start: u64 = bsearch_template_start(sorted_forms, 0u64, lim, lim, target_idx, target_gen);
-    let matched: u64 = count_matching_templates(sorted_forms, lim, start, target_idx, target_gen, 0u64);
+    let start: u64 = bsearch_template_start(sorted_forms, 0u64, limit, limit, target_idx, target_gen);
+    let matched: u64 = count_matching_templates(sorted_forms, limit, start, target_idx, target_gen, 0u64);
     TemplateRange { start: start, count: matched }
 }
 
@@ -592,11 +592,11 @@ machine bsearch_sorted_u64(
 }
 
 machine sift_down_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -605,14 +605,14 @@ machine sift_down_u64(
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_length - tail_count;
-            let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+            let largest_with_left: u64 = match buffer[root_index] < buffer[left_child] {
                 true -> left_child,
                 false -> root_index
             };
             let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match buf[largest_with_left] < buf[right_child] {
+                    match buffer[largest_with_left] < buffer[right_child] {
                         true -> right_child,
                         false -> largest_with_left
                     }
@@ -621,10 +621,10 @@ machine sift_down_u64(
             };
             match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_u64(buf, heap_length, largest_index)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_index];
+                    buffer[largest_index] = saved_root;
+                    sift_down_u64(buffer, heap_length, largest_index)
                 },
                 false -> {}
             }
@@ -633,52 +633,52 @@ machine sift_down_u64(
 }
 
 machine build_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index);
-            build_u64_heap(buf, heap_length, root_index)
+            sift_down_u64(buffer, heap_length, root_index);
+            build_u64_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_value: u64 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64);
-            extract_u64_heap(buf, last_index)
+            let top_value: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_value;
+            sift_down_u64(buffer, last_index, 0u64);
+            extract_u64_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_u64_heapsort(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length {
+    requires value_count <= buffer.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
-            build_u64_heap(buf, value_count, value_count / 2u64);
-            extract_u64_heap(buf, value_count);
+            build_u64_heap(buffer, value_count, value_count / 2u64);
+            extract_u64_heap(buffer, value_count);
         }
     }
 }
@@ -691,11 +691,11 @@ machine spanned_cand_precedes(
 }
 
 machine sift_down_spanned_cands(
-    buf: @mutable [SpannedCandidateRow],
+    buffer: @mutable [SpannedCandidateRow],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -704,14 +704,14 @@ machine sift_down_spanned_cands(
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_length - tail_count;
-            let largest_with_left: u64 = match spanned_cand_precedes(buf[root_index], buf[left_child]) {
+            let largest_with_left: u64 = match spanned_cand_precedes(buffer[root_index], buffer[left_child]) {
                 true -> left_child,
                 false -> root_index
             };
             let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match spanned_cand_precedes(buf[largest_with_left], buf[right_child]) {
+                    match spanned_cand_precedes(buffer[largest_with_left], buffer[right_child]) {
                         true -> right_child,
                         false -> largest_with_left
                     }
@@ -720,10 +720,10 @@ machine sift_down_spanned_cands(
             };
             match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 true -> {
-                    let saved_root: SpannedCandidateRow = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_spanned_cands(buf, heap_length, largest_index)
+                    let saved_root: SpannedCandidateRow = buffer[root_index];
+                    buffer[root_index] = buffer[largest_index];
+                    buffer[largest_index] = saved_root;
+                    sift_down_spanned_cands(buffer, heap_length, largest_index)
                 },
                 false -> {}
             }
@@ -732,52 +732,52 @@ machine sift_down_spanned_cands(
 }
 
 machine build_spanned_cands_heap(
-    buf: @mutable [SpannedCandidateRow],
+    buffer: @mutable [SpannedCandidateRow],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_spanned_cands(buf, heap_length, root_index);
-            build_spanned_cands_heap(buf, heap_length, root_index)
+            sift_down_spanned_cands(buffer, heap_length, root_index);
+            build_spanned_cands_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_spanned_cands_heap(
-    buf: @mutable [SpannedCandidateRow],
+    buffer: @mutable [SpannedCandidateRow],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_row: SpannedCandidateRow = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_row;
-            sift_down_spanned_cands(buf, last_index, 0u64);
-            extract_spanned_cands_heap(buf, last_index)
+            let top_row: SpannedCandidateRow = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_row;
+            sift_down_spanned_cands(buffer, last_index, 0u64);
+            extract_spanned_cands_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_spanned_cands_heapsort(
-    buf: @mutable [SpannedCandidateRow],
+    buffer: @mutable [SpannedCandidateRow],
     candidate_count: u64
 )
-    requires candidate_count <= buf.length {
+    requires candidate_count <= buffer.length {
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
-            build_spanned_cands_heap(buf, candidate_count, candidate_count / 2u64);
-            extract_spanned_cands_heap(buf, candidate_count);
+            build_spanned_cands_heap(buffer, candidate_count, candidate_count / 2u64);
+            extract_spanned_cands_heap(buffer, candidate_count);
         }
     }
 }
@@ -938,14 +938,14 @@ machine mark_earliest_spanned_keepers(
     match slot_index >= spanned_count {
         true -> {},
         false -> {
-            let cur: SpannedCandidateRow = spanned_cands[slot_index];
+            let current: SpannedCandidateRow = spanned_cands[slot_index];
             let is_first_for_span: bool8 = match slot_index == 0u64 {
                 true -> true,
-                false -> spanned_cands[slot_index - 1u64].span_key != cur.span_key
+                false -> spanned_cands[slot_index - 1u64].span_key != current.span_key
             };
-            match is_first_for_span && cur.branch_index < branch_count {
+            match is_first_for_span && current.branch_index < branch_count {
                 true -> {
-                    keep_flags[cur.branch_index] = true;
+                    keep_flags[current.branch_index] = true;
                 },
                 false -> {}
             };

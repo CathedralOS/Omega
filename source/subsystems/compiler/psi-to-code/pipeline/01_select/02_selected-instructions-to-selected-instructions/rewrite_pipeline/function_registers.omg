@@ -106,15 +106,17 @@ public machine for_function(
     }
 
     machine arguments(
-        regs: @[u64],
+        registers: @[u64],
         cursor: u64,
         highest: u64
     ) -> u64
-        requires cursor <= regs.length
-        terminates by regs.length - cursor {
-        transition cursor < regs.length {
+        requires cursor <=
+        registers.length
+        terminates by
+        registers.length - cursor {
+        transition cursor < registers.length {
             false -> highest,
-            true -> arguments(regs, cursor + 1, max_u64(highest, regs[cursor]))
+            true -> arguments(registers, cursor + 1, max_u64(highest, registers[cursor]))
         }
     }
 
@@ -129,7 +131,7 @@ public machine for_function(
         si_arg_param_bits: @[u16],
         cursor: u64,
         limit: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -141,11 +143,11 @@ public machine for_function(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - cursor {
         transition cursor < limit {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
                 let next_acc: u64 = max_u64(
-                    max_u64(acc, max_u64((inst.destination_vreg as u64), (inst.high_result_vreg as u64))),
+                    max_u64(accumulator, max_u64((inst.destination_vreg as u64), (inst.high_result_vreg as u64))),
                     max_u64((inst.source_left_vreg as u64), (inst.source_right_vreg as u64))
                 );
                 let span: |selected_ir|::CallArgumentSpan = inst.arguments;
@@ -200,7 +202,7 @@ public machine for_function(
         si_arg_param_bits: @[u16],
         cursor: u64,
         limit: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
         requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -212,13 +214,13 @@ public machine for_function(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - cursor {
         transition cursor < limit {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[cursor];
+                let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[cursor];
                 let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[cursor];
-                let with_term: u64 = max_u64(acc, max_u64(term.condition_vreg, term.high_result_vreg));
-                let istart: u64 = blk.instructions_start;
-                let ilen: u64 = blk.instructions_len;
+                let with_term: u64 = max_u64(accumulator, max_u64(term.condition_vreg, term.high_result_vreg));
+                let istart: u64 = block.instructions_start;
+                let ilen: u64 = block.instructions_len;
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     true ->
                         scan_blocks(

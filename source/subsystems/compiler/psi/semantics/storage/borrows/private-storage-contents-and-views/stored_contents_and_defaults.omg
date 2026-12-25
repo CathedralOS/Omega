@@ -44,9 +44,9 @@ public data UnderRes [copy] {
 }
 
 machine is_zero_or_pending_fill(
-    f: u64
+    field_value: u64
 ) -> bool8 {
-    f == FILL_ZERO || f == FILL_PENDING_PROVIDER || f == FILL_PENDING_OR_ZERO
+    field_value == FILL_ZERO || field_value == FILL_PENDING_PROVIDER || field_value == FILL_PENDING_OR_ZERO
 }
 
 /// 1:1 port of `FieldDefault::join`.
@@ -102,45 +102,45 @@ public machine case_key_admitted(
 
 machine contains_tag_loop(
     tags: @[u64],
-    idx: u64,
+    index: u64,
     target: u64
 ) -> bool8
-    requires idx <= tags.length
-    terminates by tags.length - idx {
-    transition (idx < tags.length) {
+    requires index <= tags.length
+    terminates by tags.length - index {
+    transition (index < tags.length) {
         false -> false,
         true -> {
-            transition (tags[idx] == target) {
+            transition (tags[index] == target) {
                 true -> true,
-                false -> contains_tag_loop(tags, idx + 1u64, target)
+                false -> contains_tag_loop(tags, index + 1u64, target)
             }
         }
     }
 }
 
 machine row_scalar_val(
-    r: AltRow
+    row: AltRow
 ) -> u64 {
-    transition (r.is_zero) {
+    transition (row.is_zero) {
         true -> 0u64,
-        false -> r.val
+        false -> row.val
     }
 }
 
 machine all_alts_equal_loop(
     alts: @[AltRow],
-    idx: u64,
+    index: u64,
     expected: u64
 ) -> bool8
-    requires idx <= alts.length
-    terminates by alts.length - idx {
-    transition (idx < alts.length) {
+    requires index <= alts.length
+    terminates by alts.length - index {
+    transition (index < alts.length) {
         false -> true,
         true -> {
-            let v: u64 = row_scalar_val(alts[idx]);
-            transition (v == expected) {
+            let value: u64 = row_scalar_val(alts[index]);
+            transition (value == expected) {
                 false -> false,
-                true -> all_alts_equal_loop(alts, idx + 1u64, expected)
+                true -> all_alts_equal_loop(alts, index + 1u64, expected)
             }
         }
     }
@@ -178,19 +178,19 @@ public machine stored_scalar_uniform(
 
 machine count_compatible_alts(
     alts: @[AltRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= alts.length
-    requires acc <= idx
-    terminates by alts.length - idx {
-    transition (idx < alts.length) {
-        false -> acc,
+    requires index <= alts.length
+    requires accumulator <= index
+    terminates by alts.length - index {
+    transition (index < alts.length) {
+        false -> accumulator,
         true -> {
-            let r: AltRow = alts[idx];
-            transition (r.compatible_with_path) {
-                true -> count_compatible_alts(alts, idx + 1u64, acc + 1u64),
-                false -> count_compatible_alts(alts, idx + 1u64, acc)
+            let row: AltRow = alts[index];
+            transition (row.compatible_with_path) {
+                true -> count_compatible_alts(alts, index + 1u64, accumulator + 1u64),
+                false -> count_compatible_alts(alts, index + 1u64, accumulator)
             }
         }
     }

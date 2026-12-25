@@ -26,55 +26,55 @@ public data AccessRegionProjectionResult [copy] {
 }
 
 machine slice_contains_u32_step(
-    arr: @[u32],
-    idx: u64,
-    len: u64,
+    array: @[u32],
+    index: u64,
+    byte_length: u64,
     target: u32
 ) -> bool8
-    requires idx <= len
-    requires len <= arr.length {
-    match idx == 0u64 && len > 0u64 {
+    requires index <= byte_length
+    requires byte_length <= array.length {
+    match index == 0u64 && byte_length > 0u64 {
         true -> {
             let t64: u64 = target as u64;
-            match t64 > 0u64 && t64 - 1u64 < len && arr[t64 - 1u64] == target {
+            match t64 > 0u64 && t64 - 1u64 < byte_length && array[t64 - 1u64] == target {
                 true -> true,
                 false ->
-                    match t64 < len && arr[t64] == target {
+                    match t64 < byte_length && array[t64] == target {
                         true -> true,
                         false -> {
-                            let first_id: u64 = arr[0u64] as u64;
+                            let first_id: u64 = array[0u64] as u64;
                             match t64 >= first_id {
                                 true -> {
                                     let delta: u64 = t64 - first_id;
-                                    match delta < len && arr[delta] == target {
+                                    match delta < byte_length && array[delta] == target {
                                         true -> true,
-                                        false -> scan(arr, 0u64, len, target)
+                                        false -> scan(array, 0u64, byte_length, target)
                                     }
                                 },
-                                false -> scan(arr, 0u64, len, target)
+                                false -> scan(array, 0u64, byte_length, target)
                             }
                         }
                     }
             }
         },
-        false -> scan(arr, idx, len, target)
+        false -> scan(array, index, byte_length, target)
     }
 
     machine scan(
         values: @[u32],
-        pos: u64,
+        position: u64,
         limit: u64,
         wanted: u32
     ) -> bool8
-        requires pos <= limit
+        requires position <= limit
         requires limit <= values.length
-        terminates by limit - pos {
-        transition pos == limit {
+        terminates by limit - position {
+        transition position == limit {
             true -> false,
             false -> {
-                transition values[pos] == wanted {
+                transition values[position] == wanted {
                     true -> true,
-                    false -> scan(values, pos + 1u64, limit, wanted)
+                    false -> scan(values, position + 1u64, limit, wanted)
                 }
             }
         }
@@ -83,56 +83,56 @@ machine slice_contains_u32_step(
 
 machine find_descriptor_step(
     descs: @[CallableDescriptorRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     descriptor_id: u32
 ) -> u64
-    requires idx <= len
-    requires len <= descs.length
+    requires index <= byte_length
+    requires byte_length <= descs.length
     ensures result <= descs.length {
-    match idx == 0u64 && len > 0u64 {
+    match index == 0u64 && byte_length > 0u64 {
         true -> {
             let d64: u64 = descriptor_id as u64;
-            match d64 > 0u64 && d64 - 1u64 < len && descs[d64 - 1u64].descriptor_id == descriptor_id {
+            match d64 > 0u64 && d64 - 1u64 < byte_length && descs[d64 - 1u64].descriptor_id == descriptor_id {
                 true -> d64 - 1u64,
                 false ->
-                    match d64 < len && descs[d64].descriptor_id == descriptor_id {
+                    match d64 < byte_length && descs[d64].descriptor_id == descriptor_id {
                         true -> d64,
                         false -> {
                             let first_id: u64 = descs[0u64].descriptor_id as u64;
                             match d64 >= first_id {
                                 true -> {
                                     let delta: u64 = d64 - first_id;
-                                    match delta < len && descs[delta].descriptor_id == descriptor_id {
+                                    match delta < byte_length && descs[delta].descriptor_id == descriptor_id {
                                         true -> delta,
-                                        false -> scan(descs, 0u64, len, descriptor_id)
+                                        false -> scan(descs, 0u64, byte_length, descriptor_id)
                                     }
                                 },
-                                false -> scan(descs, 0u64, len, descriptor_id)
+                                false -> scan(descs, 0u64, byte_length, descriptor_id)
                             }
                         }
                     }
             }
         },
-        false -> scan(descs, idx, len, descriptor_id)
+        false -> scan(descs, index, byte_length, descriptor_id)
     }
 
     machine scan(
         rows: @[CallableDescriptorRow],
-        pos: u64,
+        position: u64,
         limit: u64,
         wanted: u32
     ) -> u64
-        requires pos <= limit
+        requires position <= limit
         requires limit <= rows.length
         ensures result <= rows.length
-        terminates by limit - pos {
-        transition pos == limit {
+        terminates by limit - position {
+        transition position == limit {
             true -> rows.length,
             false -> {
-                transition rows[pos].descriptor_id == wanted {
-                    true -> pos,
-                    false -> scan(rows, pos + 1u64, limit, wanted)
+                transition rows[position].descriptor_id == wanted {
+                    true -> position,
+                    false -> scan(rows, position + 1u64, limit, wanted)
                 }
             }
         }
@@ -158,13 +158,13 @@ public machine selected_callable_machine(
             transition !slice_contains_u32_step(known_contracts, 0u64, known_contracts_len, expected_contract_id) {
                 true -> SelectedMachineResult { found: false, machine_id: 0u32 },
                 false -> {
-                    let pos: u64 = find_descriptor_step(descriptors, 0u64, descriptors_len, descriptor_id);
-                    transition pos < descriptors.length {
+                    let position: u64 = find_descriptor_step(descriptors, 0u64, descriptors_len, descriptor_id);
+                    transition position < descriptors.length {
                         false -> SelectedMachineResult { found: false, machine_id: 0u32 },
                         true -> {
-                            let d: CallableDescriptorRow = descriptors[pos];
-                            transition d.contract_id == expected_contract_id {
-                                true -> SelectedMachineResult { found: true, machine_id: d.machine_id },
+                            let depth: CallableDescriptorRow = descriptors[position];
+                            transition depth.contract_id == expected_contract_id {
+                                true -> SelectedMachineResult { found: true, machine_id: depth.machine_id },
                                 false -> SelectedMachineResult { found: false, machine_id: 0u32 }
                             }
                         }
@@ -289,19 +289,19 @@ machine copy_quals_into(
     target: @mutable [u32],
     base_len: u64,
     source: @[u32],
-    idx: u64,
+    index: u64,
     source_len: u64
 )
     requires source_len <= source.length
     requires base_len <= target.length
     requires source_len <= target.length - base_len
-    requires idx <= source_len
-    terminates by source_len - idx {
-    transition idx == source_len {
+    requires index <= source_len
+    terminates by source_len - index {
+    transition index == source_len {
         true -> {},
         false -> {
-            target [base_len + idx] = source[idx];
-            copy_quals_into(target, base_len, source, idx + 1u64, source_len)
+            target [base_len + index] = source[index];
+            copy_quals_into(target, base_len, source, index + 1u64, source_len)
         }
     }
 }
@@ -334,25 +334,25 @@ machine absorb_loop_step(
     target: @mutable [u32],
     target_len: u64,
     source: @[u32],
-    idx: u64,
+    index: u64,
     source_len: u64
 ) -> u64
     requires target_len <= target.length
-    requires idx <= source_len
+    requires index <= source_len
     requires source_len <= source.length
-    terminates by source_len - idx {
-    transition idx == source_len {
+    terminates by source_len - index {
+    transition index == source_len {
         true -> target_len,
         false -> {
-            let dom: u32 = source[idx];
+            let dom: u32 = source[index];
             transition slice_contains_u32_step(target, 0u64, target_len, dom) {
-                true -> absorb_loop_step(target, target_len, source, idx + 1u64, source_len),
+                true -> absorb_loop_step(target, target_len, source, index + 1u64, source_len),
                 false -> {
                     transition target_len < target.length {
                         false -> target_len,
                         true -> {
                             target [target_len] = dom;
-                            absorb_loop_step(target, target_len + 1u64, source, idx + 1u64, source_len)
+                            absorb_loop_step(target, target_len + 1u64, source, index + 1u64, source_len)
                         }
                     }
                 }
@@ -424,26 +424,26 @@ machine ev_u32_probe_contains(
 
 machine ev_u32_probe_insert(
     items: @[u32],
-    idx: u64,
-    val: u32,
+    index: u64,
+    value: u32,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < items.length && idx < EV_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let start: u64 = hash_ev_u32_slot(val, mask);
-    step(items, idx, val, slots, mask, start, 0u64);
+    requires index < items.length && index < EV_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_ev_u32_slot(value, mask);
+    step(items, index, value, slots, mask, start, 0u64);
 
     machine step(
         items: @[u32],
-        idx: u64,
-        val: u32,
+        index: u64,
+        value: u32,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < items.length
-            && idx < EV_PROBE_WIDE_CAP
+        requires index < items.length
+            && index < EV_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -454,13 +454,13 @@ machine ev_u32_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && items[stored] == val {
+                        match stored < index && items[stored] == value {
                             true -> {},
-                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -473,16 +473,16 @@ machine ev_u32_probe_insert(
 machine ev_u32_probe_seed(
     items: @[u32],
     count: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires count <= items.length && count <= EV_PROBE_WIDE_CAP && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= items.length && count <= EV_PROBE_WIDE_CAP && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            ev_u32_probe_insert(items, idx, items[idx], slots, mask);
-            ev_u32_probe_seed(items, count, idx + 1u64, slots, mask)
+            ev_u32_probe_insert(items, index, items[index], slots, mask);
+            ev_u32_probe_seed(items, count, index + 1u64, slots, mask)
         },
         false -> {}
     }
@@ -509,31 +509,31 @@ machine absorb_loop_with_slots(
         target: @mutable [u32],
         target_len: u64,
         source: @[u32],
-        idx: u64,
+        index: u64,
         source_len: u64,
         slots: @mutable [u16],
         mask: u64
     ) -> u64
         requires target_len <= target.length
             && target.length <= EV_PROBE_WIDE_CAP
-            && idx <= source_len
+            && index <= source_len
             && source_len <= source.length
             && slots.length > 0u64
             && mask == slots.length - 1u64
         ensures result <= target.length
-        terminates by source_len - idx {
-        transition idx < source_len {
+        terminates by source_len - index {
+        transition index < source_len {
             true -> {
-                let dom: u32 = source[idx];
+                let dom: u32 = source[index];
                 match ev_u32_probe_contains(@target [..], target_len, @slots[..], mask, dom) {
-                    true -> step(target, target_len, source, idx + 1u64, source_len, slots, mask),
+                    true -> step(target, target_len, source, index + 1u64, source_len, slots, mask),
                     false ->
                         match target_len < target.length {
                             false -> target_len,
                             true -> {
                                 target [target_len] = dom;
                                 ev_u32_probe_insert(@target [..], target_len, dom, slots, mask);
-                                step(target, target_len + 1u64, source, idx + 1u64, source_len, slots, mask)
+                                step(target, target_len + 1u64, source, index + 1u64, source_len, slots, mask)
                             }
                         }
                 }

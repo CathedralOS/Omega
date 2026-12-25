@@ -416,7 +416,7 @@ machine monomial_merge_sorted(
     }
 
     machine merge_loop(
-        acc: MathMonomial,
+        accumulator: MathMonomial,
         right: MathMonomial,
         right_len: u64,
         index: u64
@@ -424,9 +424,9 @@ machine monomial_merge_sorted(
         requires right_len <= MAX_MONOMIAL_FACTORS && index <= right_len
         terminates by right_len - index {
         transition index == right_len {
-            true -> MonomialMergeResult { ok: true, monomial: acc },
+            true -> MonomialMergeResult { ok: true, monomial: accumulator },
             false -> {
-                let inserted: MonomialMergeResult = monomial_insert_sorted(acc, right.factors[index]);
+                let inserted: MonomialMergeResult = monomial_insert_sorted(accumulator, right.factors[index]);
                 transition inserted.ok {
                     true -> merge_loop(inserted.monomial, right, right_len, index + 1u64),
                     false -> MonomialMergeResult { ok: false, monomial: empty_monomial() }

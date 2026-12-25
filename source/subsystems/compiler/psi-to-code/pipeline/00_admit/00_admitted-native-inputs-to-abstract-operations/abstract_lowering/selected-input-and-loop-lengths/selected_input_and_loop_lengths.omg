@@ -394,17 +394,17 @@ machine verify_latch_paths_loop(
 }
 
 machine clear_bool_prefix_loop(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_prefix_loop(buf, len, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_prefix_loop(buffer, byte_length, index + 1u64)
         }
     }
 }
@@ -636,17 +636,17 @@ public machine bind_native_scalar_applications(
 
     machine check_execution_machines(
         rows: @[ExecutionMachineClosureRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let row: ExecutionMachineClosureRow = rows[idx];
+                let row: ExecutionMachineClosureRow = rows[index];
                 match row.has_checked_declaration && !row.admitted_by_primary {
                     true -> false,
-                    false -> check_execution_machines(rows, idx + 1u64)
+                    false -> check_execution_machines(rows, index + 1u64)
                 }
             }
         }
@@ -654,14 +654,14 @@ public machine bind_native_scalar_applications(
 
     machine check_closure_inputs(
         rows: @[ClosureTargetInputRow],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> SCALAR_CLOSURE_OK,
             true -> {
-                let row: ClosureTargetInputRow = rows[idx];
+                let row: ClosureTargetInputRow = rows[index];
                 match row.has_deployment_target {
                     false -> SCALAR_CLOSURE_ERR_NO_DEPLOYMENT,
                     true -> {
@@ -672,7 +672,7 @@ public machine bind_native_scalar_applications(
                                     false -> SCALAR_CLOSURE_ERR_CARRIER_GEOMETRY,
                                     true -> {
                                         match row.has_address_model {
-                                            false -> check_closure_inputs(rows, idx + 1u64),
+                                            false -> check_closure_inputs(rows, index + 1u64),
                                             true -> {
                                                 match row.target_has_address_model {
                                                     false -> SCALAR_CLOSURE_ERR_UNAVAILABLE_ADDRESS_MODEL,
@@ -681,7 +681,7 @@ public machine bind_native_scalar_applications(
                                                             && row.address_model_version_matches && row.address_model_commitment_matches;
                                                         match model_ok {
                                                             false -> SCALAR_CLOSURE_ERR_ADDRESS_MODEL_MISMATCH,
-                                                            true -> check_closure_inputs(rows, idx + 1u64)
+                                                            true -> check_closure_inputs(rows, index + 1u64)
                                                         }
                                                     }
                                                 }
@@ -700,16 +700,16 @@ public machine bind_native_scalar_applications(
     machine contains_id(
         haystack: @[u64],
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= haystack.length
-        terminates by haystack.length - idx {
-        transition idx < haystack.length {
+        requires index <= haystack.length
+        terminates by haystack.length - index {
+        transition index < haystack.length {
             false -> false,
             true -> {
-                match haystack[idx] == needle {
+                match haystack[index] == needle {
                     true -> true,
-                    false -> contains_id(haystack, needle, idx + 1u64)
+                    false -> contains_id(haystack, needle, index + 1u64)
                 }
             }
         }
@@ -718,16 +718,16 @@ public machine bind_native_scalar_applications(
     machine all_ids_contained(
         needles: @[u64],
         haystack: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= needles.length
-        terminates by needles.length - idx {
-        transition idx < needles.length {
+        requires index <= needles.length
+        terminates by needles.length - index {
+        transition index < needles.length {
             false -> true,
             true -> {
-                match contains_id(haystack, needles[idx], 0u64) {
+                match contains_id(haystack, needles[index], 0u64) {
                     false -> false,
-                    true -> all_ids_contained(needles, haystack, idx + 1u64)
+                    true -> all_ids_contained(needles, haystack, index + 1u64)
                 }
             }
         }

@@ -306,8 +306,8 @@ public machine has_unbound_type_param_loop(
     match index >= param_count || index >= params.length {
         true -> false,
         false -> {
-            let p: StaticParamDecl = params[index];
-            let unbound: bool8 = (p.kind == param_kind_type()) && !scope_contains_binder_loop(scope, scope_count, 0u64, p.symbol);
+            let parameter: StaticParamDecl = params[index];
+            let unbound: bool8 = (parameter.kind == param_kind_type()) && !scope_contains_binder_loop(scope, scope_count, 0u64, parameter.symbol);
             match unbound {
                 true -> true,
                 false -> has_unbound_type_param_loop(params, param_count, index + 1u64, scope, scope_count)
@@ -361,16 +361,16 @@ public machine step_callable_param_binding(
     match found.count == 1u64 && found.matched_idx < bindings.length {
         false -> 201u64,
         true -> {
-            let b: StaticAppBinding = bindings[found.matched_idx];
+            let right: StaticAppBinding = bindings[found.matched_idx];
             match param.kind == param_kind_type() {
                 true ->
-                    match b.value_kind == binding_val_type() {
+                    match right.value_kind == binding_val_type() {
                         true -> {
-                            let cur: u64 = $supplied_type_count;
-                            match cur < supplied_types.length {
+                            let current: u64 = $supplied_type_count;
+                            match current < supplied_types.length {
                                 true -> {
-                                    supplied_types[cur] = ScopeEntry { binder: param.symbol, value_type: b.value_ref };
-                                    $supplied_type_count = cur + 1u64;
+                                    supplied_types[current] = ScopeEntry { binder: param.symbol, value_type: right.value_ref };
+                                    $supplied_type_count = current + 1u64;
                                     0u64
                                 },
                                 false -> 301u64
@@ -381,13 +381,13 @@ public machine step_callable_param_binding(
                 false ->
                     match param.kind == param_kind_const() || param.kind == param_kind_value() {
                         true ->
-                            match b.value_kind == binding_val_const() {
+                            match right.value_kind == binding_val_const() {
                                 true -> {
-                                    let cur: u64 = $value_arg_count;
-                                    match cur < value_args.length {
+                                    let current_index: u64 = $value_arg_count;
+                                    match current_index < value_args.length {
                                         true -> {
-                                            value_args[cur] = b.value_ref;
-                                            $value_arg_count = cur + 1u64;
+                                            value_args[current_index] = right.value_ref;
+                                            $value_arg_count = current_index + 1u64;
                                             0u64
                                         },
                                         false -> 301u64
@@ -598,15 +598,15 @@ public machine find_static_reach_owner_loop(
     match current == invalid_handle() || rem_unvisited == 0u64 {
         true -> ReachResult { found: false, position: 0u64 },
         false -> {
-            let idx: u64 = find_symbol_meta_loop(metas, meta_count, 0u64, current);
-            match idx >= metas.length || idx >= 64u64 {
+            let index: u64 = find_symbol_meta_loop(metas, meta_count, 0u64, current);
+            match index >= metas.length || index >= 64u64 {
                 true -> ReachResult { found: false, position: 0u64 },
                 false -> {
-                    let bit: u64 = 1u64 << idx;
+                    let bit: u64 = 1u64 << index;
                     match (visited_mask & bit) != 0u64 {
                         true -> ReachResult { found: false, position: 0u64 },
                         false -> {
-                            let meta: SymbolMeta = metas[idx];
+                            let meta: SymbolMeta = metas[index];
                             match meta.static_param_pos_valid {
                                 true -> ReachResult { found: true, position: meta.static_param_pos },
                                 false -> find_static_reach_owner_loop(metas, meta_count, meta.parent, visited_mask | bit, rem_unvisited - 1u64)
@@ -631,11 +631,11 @@ public machine extend_scope_loop(
     match index >= entry_count || index >= entries.length {
         true -> true,
         false -> {
-            let cur: u64 = $scope_count;
-            match cur < scope.length {
+            let current: u64 = $scope_count;
+            match current < scope.length {
                 true -> {
-                    scope[cur] = entries[index];
-                    $scope_count = cur + 1u64;
+                    scope[current] = entries[index];
+                    $scope_count = current + 1u64;
                     extend_scope_loop(scope, scope_count, entries, entry_count, index + 1u64)
                 },
                 false -> false
@@ -662,7 +662,7 @@ public data RigidLookupContext [copy] {
 
 public machine evaluate_rigid_call(
     inv: StaticInvocation,
-    ctx: RigidLookupContext,
+    context: RigidLookupContext,
     params: @[StaticParamDecl],
     param_count: u64,
     app: StaticApplication,
@@ -673,26 +673,26 @@ public machine evaluate_rigid_call(
     scope: @mutable [ScopeEntry],
     scope_count: @mutable u64
 ) -> RigidCallResult {
-    let source_kind: u64 = match ctx.has_record_req {
+    let source_kind: u64 = match context.has_record_req {
         true -> rigid_source_record_req(),
         false ->
-            match inv.receiver_valid && ctx.receiver_is_conformance_param {
+            match inv.receiver_valid && context.receiver_is_conformance_param {
                 true ->
-                    match ctx.evidence_bound_ok {
+                    match context.evidence_bound_ok {
                         true -> rigid_source_evidence(),
                         false -> 99u64
                     },
                 false ->
-                    match ctx.declared_req_error {
+                    match context.declared_req_error {
                         true -> 98u64,
                         false ->
-                            match ctx.has_declared_req {
+                            match context.has_declared_req {
                                 true -> rigid_source_declared_req(),
                                 false ->
-                                    match ctx.in_owner_static_param {
+                                    match context.in_owner_static_param {
                                         true -> rigid_source_static_param(),
                                         false ->
-                                            match ctx.retained_static_param {
+                                            match context.retained_static_param {
                                                 true -> 97u64,
                                                 false -> rigid_source_none()
                                             }
@@ -777,7 +777,7 @@ public machine evaluate_rigid_call(
                                             let arg_res: CallableParamArgsResult = match unbound {
                                                 true ->
                                                     read_callable_parameter_arguments(
-                                                        ctx.requirement_symbol,
+                                                        context.requirement_symbol,
                                                         params,
                                                         param_count,
                                                         app,
@@ -793,7 +793,7 @@ public machine evaluate_rigid_call(
                                                         status: status_ok(),
                                                         error_code: 0u64,
                                                         supplied_type_count: 0u64,
-                                                        value_arg_count: ctx.default_value_arg_count
+                                                        value_arg_count: context.default_value_arg_count
                                                     }
                                             };
                                             match arg_res.status != status_ok() {
@@ -817,14 +817,14 @@ public machine evaluate_rigid_call(
                                                         false -> true
                                                     };
                                                     let callee_id: u64 = match source_kind == rigid_source_record_req() {
-                                                        true -> ctx.record_callee_id,
+                                                        true -> context.record_callee_id,
                                                         false ->
                                                             match source_kind == rigid_source_evidence() {
-                                                                true -> ctx.evidence_callee_id,
+                                                                true -> context.evidence_callee_id,
                                                                 false ->
                                                                     match source_kind == rigid_source_static_param() {
-                                                                        true -> ctx.static_param_callee_id,
-                                                                        false -> ctx.declared_callee_id
+                                                                        true -> context.static_param_callee_id,
+                                                                        false -> context.declared_callee_id
                                                                     }
                                                             }
                                                     };

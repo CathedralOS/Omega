@@ -22,31 +22,31 @@ public data SiteLookupResult [copy] {
 }
 
 public machine cmp_source_site_key(
-    a: SourceSiteKey,
-    b: SourceSiteKey
+    left: SourceSiteKey,
+    right: SourceSiteKey
 ) -> i8 {
-    match a.caller_machine < b.caller_machine {
+    match left.caller_machine < right.caller_machine {
         true -> -1i8,
         _ ->
-            match a.caller_machine > b.caller_machine {
+            match left.caller_machine > right.caller_machine {
                 true -> 1i8,
                 _ ->
-                    match a.site_kind < b.site_kind {
+                    match left.site_kind < right.site_kind {
                         true -> -1i8,
                         _ ->
-                            match a.site_kind > b.site_kind {
+                            match left.site_kind > right.site_kind {
                                 true -> 1i8,
                                 _ ->
-                                    match a.edge_id < b.edge_id {
+                                    match left.edge_id < right.edge_id {
                                         true -> -1i8,
                                         _ ->
-                                            match a.edge_id > b.edge_id {
+                                            match left.edge_id > right.edge_id {
                                                 true -> 1i8,
                                                 _ ->
-                                                    match a.action_ordinal < b.action_ordinal {
+                                                    match left.action_ordinal < right.action_ordinal {
                                                         true -> -1i8,
                                                         _ ->
-                                                            match a.action_ordinal > b.action_ordinal {
+                                                            match left.action_ordinal > right.action_ordinal {
                                                                 true -> 1i8,
                                                                 _ -> 0i8
                                                             }
@@ -96,16 +96,16 @@ public machine lookup_unique_source_site(
 
     machine sites_non_decreasing(
         ss: @[SourceSiteKey],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires 1u64 <= idx && idx <= ss.length
-        terminates by ss.length - idx {
-        transition idx < ss.length {
+        requires 1u64 <= index && index <= ss.length
+        terminates by ss.length - index {
+        transition index < ss.length {
             false -> true,
             true ->
-                match cmp_source_site_key(ss[idx - 1u64], ss[idx]) > 0i8 {
+                match cmp_source_site_key(ss[index - 1u64], ss[index]) > 0i8 {
                     true -> false,
-                    _ -> sites_non_decreasing(ss, idx + 1u64)
+                    _ -> sites_non_decreasing(ss, index + 1u64)
                 }
         }
     }
@@ -113,26 +113,26 @@ public machine lookup_unique_source_site(
     machine lookup_linear(
         ss: @[SourceSiteKey],
         key: SourceSiteKey,
-        idx: u64,
+        entry_index: u64,
         seen: bool8,
         first_idx: u64
     ) -> SiteLookupResult
-        requires idx <= ss.length
-        terminates by ss.length - idx {
-        transition idx < ss.length {
+        requires entry_index <= ss.length
+        terminates by ss.length - entry_index {
+        transition entry_index < ss.length {
             false ->
                 match seen {
                     true -> SiteLookupResult { status: SITE_OK, index: first_idx },
                     _ -> SiteLookupResult { status: SITE_ABSENT, index: 0u64 }
                 },
             true ->
-                match cmp_source_site_key(ss[idx], key) == 0i8 {
+                match cmp_source_site_key(ss[entry_index], key) == 0i8 {
                     true ->
                         match seen {
                             true -> SiteLookupResult { status: SITE_AMBIGUOUS, index: first_idx },
-                            _ -> lookup_linear(ss, key, idx + 1u64, true, idx)
+                            _ -> lookup_linear(ss, key, entry_index + 1u64, true, entry_index)
                         },
-                    _ -> lookup_linear(ss, key, idx + 1u64, seen, first_idx)
+                    _ -> lookup_linear(ss, key, entry_index + 1u64, seen, first_idx)
                 }
         }
     }

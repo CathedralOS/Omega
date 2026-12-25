@@ -55,25 +55,25 @@ public machine build_completed_scalar_conditions(
     }
 
     machine copy_and_sort(
-        src: @[u64],
-        dst: @mutable [u64]
+        source: @[u64],
+        destination: @mutable [u64]
     )
-        requires src.length <= dst.length {
-        copy_slice(src, dst, 0u64);
-        |slice_ordering|::heapsort_u64_prefix_if_unsorted(dst, src.length);
+        requires source.length <= destination.length {
+        copy_slice(source, destination, 0u64);
+        |slice_ordering|::heapsort_u64_prefix_if_unsorted(destination, source.length);
     }
 
     machine copy_slice(
-        src: @[u64],
-        dst: @mutable [u64],
+        source: @[u64],
+        destination: @mutable [u64],
         element_index: u64
     )
-        requires src.length <= dst.length && element_index <= src.length
-        terminates by src.length - element_index {
-        transition element_index < src.length {
+        requires source.length <= destination.length && element_index <= source.length
+        terminates by source.length - element_index {
+        transition element_index < source.length {
             true -> {
-                dst[element_index] = src[element_index];
-                copy_slice(src, dst, element_index + 1u64)
+                destination[element_index] = source[element_index];
+                copy_slice(source, destination, element_index + 1u64)
             },
             false -> {}
         }

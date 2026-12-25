@@ -30,26 +30,26 @@ public data LookupResult [copy] {
 }
 
 public machine cmp_key32(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8; 32],
-        y: @[u8; 32],
-        i: u64
+        first_value: @[u8; 32],
+        second_value: @[u8; 32],
+        index: u64
     ) -> i8
-        requires i <= 32
-        terminates by 32 - i {
-        transition i < 32 {
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
             true ->
-                match x[i] < y[i] {
+                match first_value[index] < second_value[index] {
                     true -> -1i8,
                     false ->
-                        match x[i] > y[i] {
+                        match first_value[index] > second_value[index] {
                             true -> 1i8,
-                            false -> scan(x, y, i + 1)
+                            false -> scan(first_value, second_value, index + 1)
                         }
                 },
             false -> 0i8
@@ -67,19 +67,19 @@ public machine validate_sorted_private_bodies(
 
     machine scan(
         es: @[PrivateBodyEntry],
-        i: u64
+        index: u64
     ) -> u8
-        requires i >= 1u64 && i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index >= 1u64 && index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             true -> {
-                let cmp: i8 = cmp_key32(@es[i - 1].identity, @es[i].identity);
+                let cmp: i8 = cmp_key32(@es[index - 1].identity, @es[index].identity);
                 match cmp == 0i8 {
                     true -> REPLAY_DUPLICATE_PRIVATE,
                     false ->
                         match cmp > 0i8 {
                             true -> REPLAY_UNSORTED,
-                            false -> scan(es, i + 1)
+                            false -> scan(es, index + 1)
                         }
                 }
             },
@@ -147,19 +147,19 @@ public machine validate_sorted_components(
 
     machine scan(
         es: @[ComponentBodyEntry],
-        i: u64
+        index: u64
     ) -> u8
-        requires i >= 1u64 && i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index >= 1u64 && index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             true -> {
-                let cmp: i8 = cmp_key32(@es[i - 1].slot, @es[i].slot);
+                let cmp: i8 = cmp_key32(@es[index - 1].slot, @es[index].slot);
                 match cmp > 0i8 {
                     true -> REPLAY_UNSORTED,
                     false ->
-                        match cmp == 0i8 && has_same_encoding_before(es, i, es[i].encoding_id, i) {
+                        match cmp == 0i8 && has_same_encoding_before(es, index, es[index].encoding_id, index) {
                             true -> REPLAY_DUPLICATE_COMPONENT,
-                            false -> scan(es, i + 1)
+                            false -> scan(es, index + 1)
                         }
                 }
             },
@@ -169,21 +169,21 @@ public machine validate_sorted_components(
 
     machine has_same_encoding_before(
         es: @[ComponentBodyEntry],
-        cur: u64,
+        current: u64,
         enc_id: u64,
-        k: u64
+        key: u64
     ) -> bool8
-        requires cur < es.length
-        requires k <= cur
-        terminates by k {
-        transition k > 0 {
+        requires current < es.length
+        requires key <= current
+        terminates by key {
+        transition key > 0 {
             true -> {
-                let prev: u64 = k - 1;
-                match cmp_key32(@es[prev].slot, @es[cur].slot) == 0i8 {
+                let prev: u64 = key - 1;
+                match cmp_key32(@es[prev].slot, @es[current].slot) == 0i8 {
                     true ->
                         match es[prev].encoding_id == enc_id {
                             true -> true,
-                            false -> has_same_encoding_before(es, cur, enc_id, prev)
+                            false -> has_same_encoding_before(es, current, enc_id, prev)
                         },
                     false -> false
                 }
@@ -244,21 +244,21 @@ public machine lookup_component_body(
         key: @[u8; 32],
         phys_id: u64,
         enc_id: u64,
-        i: u64
+        entry_index: u64
     ) -> LookupResult
-        requires i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires entry_index <= es.length
+        terminates by es.length - entry_index {
+        transition entry_index < es.length {
             true ->
-                match cmp_key32(@es[i].slot, key) == 0i8 {
+                match cmp_key32(@es[entry_index].slot, key) == 0i8 {
                     true ->
-                        match es[i].physical_id == phys_id && es[i].encoding_id == enc_id {
-                            true -> LookupResult { found: true, index: i },
-                            false -> scan_run(es, key, phys_id, enc_id, i + 1)
+                        match es[entry_index].physical_id == phys_id && es[entry_index].encoding_id == enc_id {
+                            true -> LookupResult { found: true, index: entry_index },
+                            false -> scan_run(es, key, phys_id, enc_id, entry_index + 1)
                         },
-                    false -> LookupResult { found: false, index: i }
+                    false -> LookupResult { found: false, index: entry_index }
                 },
-            false -> LookupResult { found: false, index: i }
+            false -> LookupResult { found: false, index: entry_index }
         }
     }
 }

@@ -227,10 +227,10 @@ public machine select(
             let right_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, right);
             let lhs: bool8 = left_type.domain != 0;
             let rhs: bool8 = right_type.domain != 0;
-            let op: u8 = |exprs|::binary_spelling(expression.operator);
-            let shift: bool8 = is_shift(op);
+            let operation: u8 = |exprs|::binary_spelling(expression.operator);
+            let shift: bool8 = is_shift(operation);
             transition {
-                (!lhs && !rhs) || op == 255 -> 0,
+                (!lhs && !rhs) || operation == 255 -> 0,
                 shift -> {
                     let left_carrier: u32 = left_type.carrier;
                     let right_carrier: u32 = right_type.carrier;
@@ -247,7 +247,7 @@ public machine select(
                             let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
                                 owner: owner,
                                 right_owner: right_owner,
-                                spelling: op,
+                                spelling: operation,
                                 left: lhs,
                                 right: rhs
                             };
@@ -310,7 +310,7 @@ public machine select(
                             let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
                                 owner: owner,
                                 right_owner: 0,
-                                spelling: op,
+                                spelling: operation,
                                 left: lhs,
                                 right: rhs
                             };
@@ -331,7 +331,7 @@ public machine select(
                                                     typed.inferred_calls[slot] = applied;
                                                     typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
                                                     typed.call_targets[slot] = target;
-                                                    match comparison(op) {
+                                                    match comparison(operation) {
                                                         true -> {
                                                             let target_index: u64 = target as u64;
                                                             transition target_index > 0 && target_index <= typed.sym_types.length {
@@ -401,10 +401,10 @@ public machine local_operands(
     left: u32,
     right: u32
 ) -> bool8 {
-    let op: u8 = |exprs|::binary_spelling(operator);
+    let operation: u8 = |exprs|::binary_spelling(operator);
     transition {
-        comparison(op) -> scalar(|side|::type_kind(pool, left)) && scalar(|side|::type_kind(pool, right)),
-        op <= |semantics|::OP_BIT_XOR -> |side|::is_int_type(pool, left) && |side|::is_int_type(pool, right),
+        comparison(operation) -> scalar(|side|::type_kind(pool, left)) && scalar(|side|::type_kind(pool, right)),
+        operation <= |semantics|::OP_BIT_XOR -> |side|::is_int_type(pool, left) && |side|::is_int_type(pool, right),
         _ -> false
     }
 
@@ -438,12 +438,12 @@ public machine select_local(
     right_domain: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    let op: u8 = |exprs|::binary_spelling(expression.operator);
+    let operation: u8 = |exprs|::binary_spelling(expression.operator);
     transition {
         left_domain == 0 || right_domain == 0 || expression.policy != |numeric|::ARITH_EXACT -> 0,
         _ -> {
             let pattern: LocalPattern = LocalPattern {
-                spelling: op,
+                spelling: operation,
                 source_id: span.source_id as u64,
                 left: left,
                 right: right,

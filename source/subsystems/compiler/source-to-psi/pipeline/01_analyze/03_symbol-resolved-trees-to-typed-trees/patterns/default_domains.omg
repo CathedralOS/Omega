@@ -37,43 +37,43 @@ public machine eval_clauses_for_case(
         transition remaining > 0u64 {
             false -> vals[root],
             true -> {
-                let idx: u64 = nodes.length - remaining;
-                let n: ClauseNode = nodes[idx];
-                let v: u8 = match n.kind == 0u8 {
+                let index: u64 = nodes.length - remaining;
+                let count: ClauseNode = nodes[index];
+                let value: u8 = match count.kind == 0u8 {
                     true ->
-                        match n.bool_val {
+                        match count.bool_val {
                             true -> 2u8,
                             false -> 1u8
                         },
                     false ->
-                        match n.kind == 5u8 {
+                        match count.kind == 5u8 {
                             true ->
-                                match n.case_id == variant_case_id {
+                                match count.case_id == variant_case_id {
                                     true -> 2u8,
                                     false -> 1u8
                                 },
                             false ->
-                                match n.kind == 3u8 {
+                                match count.kind == 3u8 {
                                     true ->
-                                        match n.type_a == n.type_b {
+                                        match count.type_a == count.type_b {
                                             true -> 2u8,
                                             false -> 1u8
                                         },
                                     false ->
-                                        match n.kind == 4u8 {
+                                        match count.kind == 4u8 {
                                             true ->
-                                                match n.type_a != n.type_b {
+                                                match count.type_a != count.type_b {
                                                     true -> 2u8,
                                                     false -> 1u8
                                                 },
                                             false ->
-                                                match n.kind == 1u8 && n.left < idx && n.right < idx {
+                                                match count.kind == 1u8 && count.left < index && count.right < index {
                                                     true -> {
-                                                        let lv: u8 = vals[n.left];
+                                                        let lv: u8 = vals[count.left];
                                                         match lv == 1u8 {
                                                             true -> 1u8,
                                                             false -> {
-                                                                let rv: u8 = vals[n.right];
+                                                                let rv: u8 = vals[count.right];
                                                                 match rv == 1u8 {
                                                                     true -> 1u8,
                                                                     false ->
@@ -86,13 +86,13 @@ public machine eval_clauses_for_case(
                                                         }
                                                     },
                                                     false ->
-                                                        match n.kind == 2u8 && n.left < idx && n.right < idx {
+                                                        match count.kind == 2u8 && count.left < index && count.right < index {
                                                             true -> {
-                                                                let lv: u8 = vals[n.left];
+                                                                let lv: u8 = vals[count.left];
                                                                 match lv == 2u8 {
                                                                     true -> 2u8,
                                                                     false -> {
-                                                                        let rv: u8 = vals[n.right];
+                                                                        let rv: u8 = vals[count.right];
                                                                         match rv == 2u8 {
                                                                             true -> 2u8,
                                                                             false ->
@@ -111,7 +111,7 @@ public machine eval_clauses_for_case(
                                 }
                         }
                 };
-                vals[idx] = v;
+                vals[index] = value;
                 walk(nodes, vals, root, variant_case_id, remaining - 1u64)
             }
         }

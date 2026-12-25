@@ -165,47 +165,47 @@ public machine integer_admits(
 }
 
 machine int_spec_eq(
-    a: IntSpec,
-    b: IntSpec
+    left: IntSpec,
+    right: IntSpec
 ) -> bool8
     reaches none {
-    a.is_signed == b.is_signed && a.width_bits == b.width_bits
+    left.is_signed == right.is_signed && left.width_bits == right.width_bits
 }
 
 machine find_formal_zero_loop(
     formals: @[EntryFormalParam],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= formals.length
+    requires index <= formals.length
     ensures result <= formals.length
     reaches none
-    terminates by formals.length - idx {
-    match idx == formals.length {
+    terminates by formals.length - index {
+    match index == formals.length {
         true -> formals.length,
         false ->
-            match formals[idx].position == 0u32 {
-                true -> idx,
-                false -> find_formal_zero_loop(formals, idx + 1u64)
+            match formals[index].position == 0u32 {
+                true -> index,
+                false -> find_formal_zero_loop(formals, index + 1u64)
             }
     }
 }
 
 machine find_case_loop(
     cases: @[SchemaCaseDecl],
-    idx: u64,
+    index: u64,
     end: u64,
     variant_identity: u64
 ) -> u64
-    requires idx <= end && end <= cases.length
+    requires index <= end && end <= cases.length
     ensures result <= end
     reaches none
-    terminates by end - idx {
-    match idx == end {
+    terminates by end - index {
+    match index == end {
         true -> end,
         false ->
-            match cases[idx].identity == variant_identity {
-                true -> idx,
-                false -> find_case_loop(cases, idx + 1u64, end, variant_identity)
+            match cases[index].identity == variant_identity {
+                true -> index,
+                false -> find_case_loop(cases, index + 1u64, end, variant_identity)
             }
     }
 }
@@ -214,19 +214,19 @@ machine find_field_by_id_loop(
     fields: @[SchemaFieldDecl],
     base: u64,
     offset: u64,
-    len: u64,
+    byte_length: u64,
     field_id: u32
 ) -> u64
-    requires base <= fields.length && len <= fields.length - base && offset <= len
-    ensures result <= len
+    requires base <= fields.length && byte_length <= fields.length - base && offset <= byte_length
+    ensures result <= byte_length
     reaches none
-    terminates by len - offset {
-    match offset == len {
-        true -> len,
+    terminates by byte_length - offset {
+    match offset == byte_length {
+        true -> byte_length,
         false ->
             match fields[base + offset].field_id == field_id {
                 true -> offset,
-                false -> find_field_by_id_loop(fields, base, offset + 1u64, len, field_id)
+                false -> find_field_by_id_loop(fields, base, offset + 1u64, byte_length, field_id)
             }
     }
 }
@@ -259,15 +259,15 @@ machine resolve_clause_field(
             match version != VERSION_CURRENT || root != 1u32 {
                 true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_VERSION_OR_ROOT, val: 0i64 },
                 false -> {
-                    let pos: u64 = find_field_by_id_loop(fields, f_start, 0u64, f_len, field_id);
-                    match pos == f_len {
+                    let position: u64 = find_field_by_id_loop(fields, f_start, 0u64, f_len, field_id);
+                    match position == f_len {
                         true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_ABSENT_FIELD, val: 0i64 },
                         false -> {
-                            let decl: SchemaFieldDecl = fields[f_start + pos];
+                            let decl: SchemaFieldDecl = fields[f_start + position];
                             match decl.field_type_kind != FIELD_TYPE_SCALAR_INT || !int_spec_eq(decl.int_spec, expected_spec) {
                                 true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_FIELD_TYPE, val: 0i64 },
                                 false -> {
-                                    let v_idx: u64 = bindings[b_start + pos].value_idx as u64;
+                                    let v_idx: u64 = bindings[b_start + position].value_idx as u64;
                                     match v_idx >= values.length || values[v_idx].kind != VAL_INT || !integer_admits(expected_spec, values[v_idx].int_bits) {
                                         true -> ResolveFieldResult { error: SCHEMA_ERR_FIELD_VALUE, val: 0i64 },
                                         false -> ResolveFieldResult { error: SCHEMA_OK, val: values[v_idx].int_bits }
@@ -282,7 +282,7 @@ machine resolve_clause_field(
 }
 
 machine eval_cmp(
-    op: u8,
+    operation: u8,
     is_signed: bool8,
     lhs: i64,
     rhs: i64
@@ -290,7 +290,7 @@ machine eval_cmp(
     reaches none {
     match is_signed {
         true ->
-            match op {
+            match operation {
                 0u8 -> lhs == rhs,
                 1u8 -> lhs != rhs,
                 2u8 -> lhs < rhs,
@@ -302,7 +302,7 @@ machine eval_cmp(
         false -> {
             let u_lt: bool8 = (lhs >= 0i64 && rhs < 0i64) || ((lhs >= 0i64) == (rhs >= 0i64) && lhs < rhs);
             let u_gt: bool8 = (rhs >= 0i64 && lhs < 0i64) || ((lhs >= 0i64) == (rhs >= 0i64) && lhs > rhs);
-            match op {
+            match operation {
                 0u8 -> lhs == rhs,
                 1u8 -> lhs != rhs,
                 2u8 -> u_lt,
@@ -468,43 +468,43 @@ machine check_fields_loop(
     b_start: u64,
     values: @[SchemaValueNode],
     offset: u64,
-    len: u64,
+    byte_length: u64,
     work: @mutable [WorkEntry],
     w_len: u64
 ) -> CheckFieldsResult
     requires f_start <= fields.length
-        && len <= fields.length - f_start
+        && byte_length <= fields.length - f_start
         && b_start <= bindings.length
-        && len <= bindings.length - b_start
-        && offset <= len
+        && byte_length <= bindings.length - b_start
+        && offset <= byte_length
         && w_len <= work.length
     ensures result.next_w <= work.length
     reaches none
-    terminates by len - offset {
-    match offset == len {
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> CheckFieldsResult { error: SCHEMA_OK, next_w: w_len },
         false -> {
-            let f: SchemaFieldDecl = fields[f_start + offset];
-            let b: SchemaFieldBinding = bindings[b_start + offset];
-            match f.is_erased || f.identity != b.label_identity {
+            let field: SchemaFieldDecl = fields[f_start + offset];
+            let right: SchemaFieldBinding = bindings[b_start + offset];
+            match field.is_erased || field.identity != right.label_identity {
                 true -> CheckFieldsResult { error: SCHEMA_ERR_FIELD_IDENTITY, next_w: w_len },
                 false -> {
-                    let v_u64: u64 = b.value_idx as u64;
+                    let v_u64: u64 = right.value_idx as u64;
                     match v_u64 >= values.length {
                         true -> CheckFieldsResult { error: SCHEMA_ERR_FIELD_VALUE, next_w: w_len },
                         false ->
-                            match f.field_type_kind {
+                            match field.field_type_kind {
                                 0u8 ->
                                     match w_len >= work.length {
                                         true -> CheckFieldsResult { error: SCHEMA_ERR_CAPACITY, next_w: w_len },
                                         false -> {
-                                            work[w_len] = WorkEntry { ty_id: f.structural_type, val_idx: b.value_idx };
-                                            check_fields_loop(fields, f_start, bindings, b_start, values, offset + 1u64, len, work, w_len + 1u64)
+                                            work[w_len] = WorkEntry { ty_id: field.structural_type, val_idx: right.value_idx };
+                                            check_fields_loop(fields, f_start, bindings, b_start, values, offset + 1u64, byte_length, work, w_len + 1u64)
                                         }
                                     },
                                 1u8 ->
-                                    match values[v_u64].kind == VAL_INT && integer_admits(f.int_spec, values[v_u64].int_bits) {
-                                        true -> check_fields_loop(fields, f_start, bindings, b_start, values, offset + 1u64, len, work, w_len),
+                                    match values[v_u64].kind == VAL_INT && integer_admits(field.int_spec, values[v_u64].int_bits) {
+                                        true -> check_fields_loop(fields, f_start, bindings, b_start, values, offset + 1u64, byte_length, work, w_len),
                                         false -> CheckFieldsResult { error: SCHEMA_ERR_FIELD_VALUE, next_w: w_len }
                                     },
                                 _ -> CheckFieldsResult { error: SCHEMA_ERR_FIELD_VALUE, next_w: w_len }
@@ -640,7 +640,7 @@ machine check_fields_and_clauses(
 
 machine check_array_node(
     decl: SchemaTypeDecl,
-    val: SchemaValueNode,
+    value: SchemaValueNode,
     fields: @[SchemaFieldDecl],
     clauses: @[SchemaClause],
     values: @[SchemaValueNode],
@@ -652,9 +652,9 @@ machine check_array_node(
     requires pop_w <= work.length
     ensures result.next_w <= work.length
     reaches none {
-    let child_start: u64 = val.child_start;
-    let child_len: u64 = val.child_len;
-    let valid_array: bool8 = val.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == child_len && child_start <= array_items.length
+    let child_start: u64 = value.child_start;
+    let child_len: u64 = value.child_len;
+    let valid_array: bool8 = value.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == child_len && child_start <= array_items.length
         && child_len <= array_items.length - child_start;
     match valid_array {
         false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
@@ -699,7 +699,7 @@ machine check_array_node(
 
 machine check_case_node(
     decl: SchemaTypeDecl,
-    val: SchemaValueNode,
+    value: SchemaValueNode,
     cases: @[SchemaCaseDecl],
     fields: @[SchemaFieldDecl],
     clauses: @[SchemaClause],
@@ -714,11 +714,11 @@ machine check_case_node(
     let case_start: u64 = decl.case_start;
     let case_len: u64 = decl.case_len;
     match {
-        val.kind != VAL_CASE -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
+        value.kind != VAL_CASE -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
         !(case_start <= cases.length && case_len <= cases.length - case_start) -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
         _ -> {
             let case_end: u64 = case_start + case_len;
-            let case_idx: u64 = find_case_loop(cases, case_start, case_end, val.variant_identity);
+            let case_idx: u64 = find_case_loop(cases, case_start, case_end, value.variant_identity);
             match case_idx >= case_end || case_idx >= cases.length {
                 true -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
                 false -> {
@@ -728,8 +728,8 @@ machine check_case_node(
                         case_decl.field_start,
                         case_decl.field_len,
                         field_bindings,
-                        val.child_start,
-                        val.child_len,
+                        value.child_start,
+                        value.child_len,
                         clauses,
                         decl.requires_start,
                         decl.requires_len,
@@ -771,11 +771,11 @@ machine check_one_node(
             match not_plain {
                 true -> step_err(SCHEMA_ERR_NOT_PLAIN_DATA, pop_w),
                 false -> {
-                    let val: SchemaValueNode = values[v_u64];
+                    let value: SchemaValueNode = values[v_u64];
                     match decl.shape_kind {
-                        0u8 -> check_array_node(decl, val, fields, clauses, values, array_items, field_bindings, work, pop_w),
+                        0u8 -> check_array_node(decl, value, fields, clauses, values, array_items, field_bindings, work, pop_w),
                         1u8 ->
-                            match val.kind == VAL_INT && integer_admits(decl.prim_int_spec, val.int_bits) {
+                            match value.kind == VAL_INT && integer_admits(decl.prim_int_spec, value.int_bits) {
                                 false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
                                 true ->
                                     finish_node_clauses(
@@ -794,7 +794,7 @@ machine check_one_node(
                                     )
                             },
                         2u8 ->
-                            match val.kind != VAL_STRUCT {
+                            match value.kind != VAL_STRUCT {
                                 true -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
                                 false ->
                                     check_fields_and_clauses(
@@ -802,8 +802,8 @@ machine check_one_node(
                                         decl.field_start,
                                         decl.field_len,
                                         field_bindings,
-                                        val.child_start,
-                                        val.child_len,
+                                        value.child_start,
+                                        value.child_len,
                                         clauses,
                                         decl.requires_start,
                                         decl.requires_len,
@@ -812,7 +812,7 @@ machine check_one_node(
                                         pop_w
                                     )
                             },
-                        3u8 -> check_case_node(decl, val, cases, fields, clauses, values, field_bindings, work, pop_w),
+                        3u8 -> check_case_node(decl, value, cases, fields, clauses, values, field_bindings, work, pop_w),
                         _ -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w)
                     }
                 }
@@ -823,17 +823,17 @@ machine check_one_node(
 
 machine clear_visited_loop(
     visited: @mutable [Visit],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= visited.length && idx <= count
+    requires count <= visited.length && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            visited[idx] = Visit::Unseen;
-            clear_visited_loop(visited, idx + 1u64, count)
+            visited[index] = Visit::Unseen;
+            clear_visited_loop(visited, index + 1u64, count)
         }
     }
 }

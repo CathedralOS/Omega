@@ -71,13 +71,13 @@ public machine align_up(
     ensures result >= value && result <= value + alignment
     reaches none {
     let mask: u64 = alignment - 1u64;
-    let rem: u64 = match (alignment & mask) == 0u64 {
+    let remaining: u64 = match (alignment & mask) == 0u64 {
         true -> value & mask,
         false -> value % alignment
     };
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> value,
-        false -> value + (alignment - rem)
+        false -> value + (alignment - remaining)
     }
 }
 
@@ -134,57 +134,57 @@ public machine code_signature_size(
 
 machine write_be_u32_at(
     out: @mutable [u8],
-    pos: u64,
-    v: u32
+    position: u64,
+    value: u32
 ) -> u64
-    requires out.length >= 4u64 && pos <= out.length - 4u64
-    ensures result == pos + 4u64
+    requires out.length >= 4u64 && position <= out.length - 4u64
+    ensures result == position + 4u64
     reaches none {
-    out[pos] = ((v >> 24u32) & 0xffu32) as u8;
-    out[pos + 1u64] = ((v >> 16u32) & 0xffu32) as u8;
-    out[pos + 2u64] = ((v >> 8u32) & 0xffu32) as u8;
-    out[pos + 3u64] = (v & 0xffu32) as u8;
-    pos + 4u64
+    out[position] = ((value >> 24u32) & 0xffu32) as u8;
+    out[position + 1u64] = ((value >> 16u32) & 0xffu32) as u8;
+    out[position + 2u64] = ((value >> 8u32) & 0xffu32) as u8;
+    out[position + 3u64] = (value & 0xffu32) as u8;
+    position + 4u64
 }
 
 machine write_be_u64_at(
     out: @mutable [u8],
-    pos: u64,
-    v: u64
+    position: u64,
+    value: u64
 ) -> u64
-    requires out.length >= 8u64 && pos <= out.length - 8u64
-    ensures result == pos + 8u64
+    requires out.length >= 8u64 && position <= out.length - 8u64
+    ensures result == position + 8u64
     reaches none {
-    let hi: u32 = ((v >> 32u64) & 0xffffffffu64) as u32;
-    let lo: u32 = (v & 0xffffffffu64) as u32;
-    let p1: u64 = write_be_u32_at(out, pos, hi);
-    write_be_u32_at(out, p1, lo)
+    let hi: u32 = ((value >> 32u64) & 0xffffffffu64) as u32;
+    let lo: u32 = (value & 0xffffffffu64) as u32;
+    let second_param: u64 = write_be_u32_at(out, position, hi);
+    write_be_u32_at(out, second_param, lo)
 }
 
 machine copy_into(
-    src: @[u8],
-    dst: @mutable [u8],
-    pos: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    position: u64
 ) -> u64
-    requires src.length <= dst.length && pos <= dst.length - src.length
-    ensures src.length <= dst.length && pos <= dst.length - src.length && result == pos + src.length
+    requires source.length <= destination.length && position <= destination.length - source.length
+    ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
     reaches none {
-    loop (src, dst, pos, 0u64);
-    pos + src.length
+    loop (source, destination, position, 0u64);
+    position + source.length
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        index: u64
     )
-        requires i <= src.length && dst_pos <= dst.length
+        requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length && dst_pos < dst.length {
+        terminates by source.length - index {
+        transition index < source.length && dst_pos < destination.length {
             true -> {
-                dst[dst_pos] = src[i];
-                loop (src, dst, dst_pos + 1u64, i + 1u64)
+                destination[dst_pos] = source[index];
+                loop (source, destination, dst_pos + 1u64, index + 1u64)
             },
             false -> {}
         }
@@ -192,26 +192,26 @@ machine copy_into(
 }
 
 machine zero_fill(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= dst.length
+    requires start <= end && end <= destination.length
     reaches none {
-    loop (dst, start, end)
+    loop (destination, start, end)
 
     machine loop(
-        dst: @mutable [u8],
-        i: u64,
+        destination: @mutable [u8],
+        index: u64,
         end: u64
     )
-        requires i <= end && end <= dst.length
+        requires index <= end && end <= destination.length
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             true -> {
-                dst[i] = 0u8;
-                loop (dst, i + 1u64, end)
+                destination[index] = 0u8;
+                loop (destination, index + 1u64, end)
             },
             false -> {}
         }
@@ -309,17 +309,17 @@ public machine sha256_macho_page(
 
 machine ident_has_nul(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
+    requires index <= bytes.length
     reaches none
-    terminates by bytes.length - idx {
-    transition idx < bytes.length {
+    terminates by bytes.length - index {
+    transition index < bytes.length {
         false -> false,
         true ->
-            match bytes[idx] == 0u8 {
+            match bytes[index] == 0u8 {
                 true -> true,
-                false -> ident_has_nul(bytes, idx + 1u64)
+                false -> ident_has_nul(bytes, index + 1u64)
             }
     }
 }
@@ -348,9 +348,9 @@ public machine write_ad_hoc_code_signature(
         true -> 0u64,
         false -> {
             // SuperBlob header (36 bytes): magic, length, count=3, 3 index entries.
-            let p0: u64 = write_be_u32_at(out, 0u64, 0xfade0cc0u32);
-            let p1: u64 = write_be_u32_at(out, p0, layout.super_blob_length as u32);
-            let p2: u64 = write_be_u32_at(out, p1, 3u32);
+            let first_param: u64 = write_be_u32_at(out, 0u64, 0xfade0cc0u32);
+            let second_param: u64 = write_be_u32_at(out, first_param, layout.super_blob_length as u32);
+            let p2: u64 = write_be_u32_at(out, second_param, 3u32);
             let p3: u64 = write_be_u32_at(out, p2, 0u32);
             let p4: u64 = write_be_u32_at(out, p3, layout.code_directory_offset as u32);
             let p5: u64 = write_be_u32_at(out, p4, 2u32);
@@ -423,30 +423,30 @@ public machine write_ad_hoc_code_signature(
         page_count: u64,
         page_idx: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> u64
         requires page_size >= 1u64
             && page_size <= 16384u64
             && page_count <= 65536u64
             && page_idx <= page_count
             && code.length <= MAX_CODE_LIMIT
-            && pos <= out.length
+            && position <= out.length
         terminates by page_count - page_idx {
         transition page_idx < page_count {
-            false -> pos,
+            false -> position,
             true -> {
                 let start: u64 = page_idx * page_size;
-                match start <= code.length && out.length >= 32u64 && pos <= out.length - 32u64 {
-                    false -> pos,
+                match start <= code.length && out.length >= 32u64 && position <= out.length - 32u64 {
+                    false -> position,
                     true -> {
-                        let rem: u64 = code.length - start;
-                        let chunk: u64 = match rem < page_size {
-                            true -> rem,
+                        let remaining: u64 = code.length - start;
+                        let chunk: u64 = match remaining < page_size {
+                            true -> remaining,
                             false -> page_size
                         };
                         let end: u64 = start + chunk;
                         let dig: [u8; 32] = sha256_macho_page(sha_state, @code[start..end]);
-                        let next_pos: u64 = copy_into(@dig[..], out, pos);
+                        let next_pos: u64 = copy_into(@dig[..], out, position);
                         write_page_hashes(sha_state, code, page_size, page_count, page_idx + 1u64, out, next_pos)
                     }
                 }
@@ -475,25 +475,25 @@ machine read_le_u32(
 
 machine is_valid_utf8_range(
     bytes: @[u8],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
-    requires pos <= end && end <= bytes.length
+    requires position <= end && end <= bytes.length
     reaches none
-    terminates by end - pos {
-    transition pos < end {
+    terminates by end - position {
+    transition position < end {
         false -> true,
         true -> {
-            let b0: u8 = bytes[pos];
-            let p1: u64 = pos + 1u64;
+            let b0: u8 = bytes[position];
+            let second_param: u64 = position + 1u64;
             match b0 < 0x80u8 {
-                true -> is_valid_utf8_range(bytes, p1, end),
+                true -> is_valid_utf8_range(bytes, second_param, end),
                 false ->
-                    match p1 < end {
+                    match second_param < end {
                         false -> false,
                         true -> {
-                            let b1: u8 = bytes[p1];
-                            let p2: u64 = p1 + 1u64;
+                            let b1: u8 = bytes[second_param];
+                            let p2: u64 = second_param + 1u64;
                             match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
                                 true ->
                                     match (b1 & 0xc0u8) == 0x80u8 {
@@ -565,20 +565,20 @@ public machine parse_code_signature_identifier(
         bytes: @[u8],
         start: u64,
         end: u64,
-        i: u64
+        index: u64
     ) -> IdentifierSpanResult
-        requires start <= i && i <= end && end <= bytes.length
+        requires start <= index && index <= end && end <= bytes.length
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             true ->
-                match bytes[i] == 0u8 {
+                match bytes[index] == 0u8 {
                     true ->
-                        match is_valid_utf8_range(bytes, start, i) {
-                            true -> IdentifierSpanResult { found: true, start: start, len: i - start },
+                        match is_valid_utf8_range(bytes, start, index) {
+                            true -> IdentifierSpanResult { found: true, start: start, len: index - start },
                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
                         },
-                    false -> find_nul(bytes, start, end, i + 1u64)
+                    false -> find_nul(bytes, start, end, index + 1u64)
                 },
             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
         }
@@ -637,16 +637,16 @@ public machine parse_code_signature_identifier(
         bytes: @[u8],
         cmd_count: u64,
         commands_end: u64,
-        idx: u64,
+        index: u64,
         cursor: u64,
         has_sig: bool8,
         sig_off: u64,
         sig_size: u64
     ) -> IdentifierSpanResult
-        requires idx <= cmd_count && cursor <= commands_end && commands_end <= bytes.length
+        requires index <= cmd_count && cursor <= commands_end && commands_end <= bytes.length
         reaches none
-        terminates by cmd_count - idx {
-        transition idx < cmd_count {
+        terminates by cmd_count - index {
+        transition index < cmd_count {
             false ->
                 match has_sig && cursor == commands_end {
                     true -> parse_blob(bytes, sig_off, sig_size),
@@ -666,12 +666,12 @@ public machine parse_code_signature_identifier(
                                         match !has_sig && cmd_size >= 16u64 && commands_end >= 16u64 && cursor <= commands_end - 16u64 {
                                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                                             true -> {
-                                                let off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
-                                                let sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
-                                                scan_cmds(bytes, cmd_count, commands_end, idx + 1u64, cursor + cmd_size, true, off, sz)
+                                                let offset: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                                let size: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
+                                                scan_cmds(bytes, cmd_count, commands_end, index + 1u64, cursor + cmd_size, true, offset, size)
                                             }
                                         },
-                                    false -> scan_cmds(bytes, cmd_count, commands_end, idx + 1u64, cursor + cmd_size, has_sig, sig_off, sig_size)
+                                    false -> scan_cmds(bytes, cmd_count, commands_end, index + 1u64, cursor + cmd_size, has_sig, sig_off, sig_size)
                                 }
                         }
                     }
@@ -851,7 +851,7 @@ machine compress_page_block(
     state: @mutable |sha|::Sha256,
     empty: bool8
 ) {
-    let a0: u64 = state.h[0] as - |numeric_policy|::Wrapping as u64;
+    let first_arg: u64 = state.h[0] as - |numeric_policy|::Wrapping as u64;
     let b0: u64 = state.h[1] as - |numeric_policy|::Wrapping as u64;
     let c0: u64 = state.h[2] as - |numeric_policy|::Wrapping as u64;
     let d0: u64 = state.h[3] as - |numeric_policy|::Wrapping as u64;
@@ -860,50 +860,50 @@ machine compress_page_block(
     let g0: u64 = state.h[6] as - |numeric_policy|::Wrapping as u64;
     let h0: u64 = state.h[7] as - |numeric_policy|::Wrapping as u64;
     match empty {
-        true -> rounds_zero(state, @PAGE_ROUND_CONSTANTS, 0u64, a0, b0, c0, d0, e0, f0, g0, h0),
-        false -> rounds_data(state, @PAGE_ROUND_CONSTANTS, 0u64, a0, b0, c0, d0, e0, f0, g0, h0)
+        true -> rounds_zero(state, @PAGE_ROUND_CONSTANTS, 0u64, first_arg, b0, c0, d0, e0, f0, g0, h0),
+        false -> rounds_data(state, @PAGE_ROUND_CONSTANTS, 0u64, first_arg, b0, c0, d0, e0, f0, g0, h0)
     }
 
     machine rounds_data(
         state: @mutable |sha|::Sha256,
         constants: @[u32; 64],
         index: u64,
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64,
-        e: u64,
-        f: u64,
-        g: u64,
-        h: u64
+        left: u64,
+        right: u64,
+        count: u64,
+        depth: u64,
+        entry: u64,
+        field_value: u64,
+        group: u64,
+        handle: u64
     )
         requires index <= 64u64
         terminates by 64u64 - index {
         transition index <= 56u64 {
             true -> {
-                let em0: u64 = e & 0xffffffffu64;
-                let am0: u64 = a & 0xffffffffu64;
-                let t1_0: u64 = h +% (((((em0 as u32) >> 6u32) | ((em0 as u32) <<% 26u32)) ^ (((em0 as u32) >> 11u32) | ((em0 as u32) <<% 21u32)) ^ (((em0 as u32) >> 25u32) | ((em0 as u32) <<% 7u32))) as u64) +% (g ^ (e & (f ^ g))) +% (constants[index] as u64) +% (state.w[index] as - |numeric_policy|::Wrapping as u64);
-                let na0: u64 = t1_0 +% (((((am0 as u32) >> 2u32) | ((am0 as u32) <<% 30u32)) ^ (((am0 as u32) >> 13u32) | ((am0 as u32) <<% 19u32)) ^ (((am0 as u32) >> 22u32) | ((am0 as u32) <<% 10u32))) as u64) +% ((a & b) ^ (c & (a ^ b)));
-                let ne0: u64 = d +% t1_0;
+                let em0: u64 = entry & 0xffffffffu64;
+                let am0: u64 = left & 0xffffffffu64;
+                let t1_0: u64 = handle +% (((((em0 as u32) >> 6u32) | ((em0 as u32) <<% 26u32)) ^ (((em0 as u32) >> 11u32) | ((em0 as u32) <<% 21u32)) ^ (((em0 as u32) >> 25u32) | ((em0 as u32) <<% 7u32))) as u64) +% (group ^ (entry & (field_value ^ group))) +% (constants[index] as u64) +% (state.w[index] as - |numeric_policy|::Wrapping as u64);
+                let na0: u64 = t1_0 +% (((((am0 as u32) >> 2u32) | ((am0 as u32) <<% 30u32)) ^ (((am0 as u32) >> 13u32) | ((am0 as u32) <<% 19u32)) ^ (((am0 as u32) >> 22u32) | ((am0 as u32) <<% 10u32))) as u64) +% ((left & right) ^ (count & (left ^ right)));
+                let ne0: u64 = depth +% t1_0;
 
                 let em1: u64 = ne0 & 0xffffffffu64;
                 let am1: u64 = na0 & 0xffffffffu64;
-                let t1_1: u64 = g +% (((((em1 as u32) >> 6u32) | ((em1 as u32) <<% 26u32)) ^ (((em1 as u32) >> 11u32) | ((em1 as u32) <<% 21u32)) ^ (((em1 as u32) >> 25u32) | ((em1 as u32) <<% 7u32))) as u64) +% (f ^ (ne0 & (e ^ f))) +% (constants[index + 1u64] as u64) +% (state.w[index + 1u64] as - |numeric_policy|::Wrapping as u64);
-                let na1: u64 = t1_1 +% (((((am1 as u32) >> 2u32) | ((am1 as u32) <<% 30u32)) ^ (((am1 as u32) >> 13u32) | ((am1 as u32) <<% 19u32)) ^ (((am1 as u32) >> 22u32) | ((am1 as u32) <<% 10u32))) as u64) +% ((na0 & a) ^ (b & (na0 ^ a)));
-                let ne1: u64 = c +% t1_1;
+                let t1_1: u64 = group +% (((((em1 as u32) >> 6u32) | ((em1 as u32) <<% 26u32)) ^ (((em1 as u32) >> 11u32) | ((em1 as u32) <<% 21u32)) ^ (((em1 as u32) >> 25u32) | ((em1 as u32) <<% 7u32))) as u64) +% (field_value ^ (ne0 & (entry ^ field_value))) +% (constants[index + 1u64] as u64) +% (state.w[index + 1u64] as - |numeric_policy|::Wrapping as u64);
+                let na1: u64 = t1_1 +% (((((am1 as u32) >> 2u32) | ((am1 as u32) <<% 30u32)) ^ (((am1 as u32) >> 13u32) | ((am1 as u32) <<% 19u32)) ^ (((am1 as u32) >> 22u32) | ((am1 as u32) <<% 10u32))) as u64) +% ((na0 & left) ^ (right & (na0 ^ left)));
+                let ne1: u64 = count +% t1_1;
 
                 let em2: u64 = ne1 & 0xffffffffu64;
                 let am2: u64 = na1 & 0xffffffffu64;
-                let t1_2: u64 = f +% (((((em2 as u32) >> 6u32) | ((em2 as u32) <<% 26u32)) ^ (((em2 as u32) >> 11u32) | ((em2 as u32) <<% 21u32)) ^ (((em2 as u32) >> 25u32) | ((em2 as u32) <<% 7u32))) as u64) +% (e ^ (ne1 & (ne0 ^ e))) +% (constants[index + 2u64] as u64) +% (state.w[index + 2u64] as - |numeric_policy|::Wrapping as u64);
-                let na2: u64 = t1_2 +% (((((am2 as u32) >> 2u32) | ((am2 as u32) <<% 30u32)) ^ (((am2 as u32) >> 13u32) | ((am2 as u32) <<% 19u32)) ^ (((am2 as u32) >> 22u32) | ((am2 as u32) <<% 10u32))) as u64) +% ((na1 & na0) ^ (a & (na1 ^ na0)));
-                let ne2: u64 = b +% t1_2;
+                let t1_2: u64 = field_value +% (((((em2 as u32) >> 6u32) | ((em2 as u32) <<% 26u32)) ^ (((em2 as u32) >> 11u32) | ((em2 as u32) <<% 21u32)) ^ (((em2 as u32) >> 25u32) | ((em2 as u32) <<% 7u32))) as u64) +% (entry ^ (ne1 & (ne0 ^ entry))) +% (constants[index + 2u64] as u64) +% (state.w[index + 2u64] as - |numeric_policy|::Wrapping as u64);
+                let na2: u64 = t1_2 +% (((((am2 as u32) >> 2u32) | ((am2 as u32) <<% 30u32)) ^ (((am2 as u32) >> 13u32) | ((am2 as u32) <<% 19u32)) ^ (((am2 as u32) >> 22u32) | ((am2 as u32) <<% 10u32))) as u64) +% ((na1 & na0) ^ (left & (na1 ^ na0)));
+                let ne2: u64 = right +% t1_2;
 
                 let em3: u64 = ne2 & 0xffffffffu64;
                 let am3: u64 = na2 & 0xffffffffu64;
-                let t1_3: u64 = e +% (((((em3 as u32) >> 6u32) | ((em3 as u32) <<% 26u32)) ^ (((em3 as u32) >> 11u32) | ((em3 as u32) <<% 21u32)) ^ (((em3 as u32) >> 25u32) | ((em3 as u32) <<% 7u32))) as u64) +% (ne0 ^ (ne2 & (ne1 ^ ne0))) +% (constants[index + 3u64] as u64) +% (state.w[index + 3u64] as - |numeric_policy|::Wrapping as u64);
+                let t1_3: u64 = entry +% (((((em3 as u32) >> 6u32) | ((em3 as u32) <<% 26u32)) ^ (((em3 as u32) >> 11u32) | ((em3 as u32) <<% 21u32)) ^ (((em3 as u32) >> 25u32) | ((em3 as u32) <<% 7u32))) as u64) +% (ne0 ^ (ne2 & (ne1 ^ ne0))) +% (constants[index + 3u64] as u64) +% (state.w[index + 3u64] as - |numeric_policy|::Wrapping as u64);
                 let na3: u64 = t1_3 +% (((((am3 as u32) >> 2u32) | ((am3 as u32) <<% 30u32)) ^ (((am3 as u32) >> 13u32) | ((am3 as u32) <<% 19u32)) ^ (((am3 as u32) >> 22u32) | ((am3 as u32) <<% 10u32))) as u64) +% ((na2 & na1) ^ (na0 & (na2 ^ na1)));
-                let ne3: u64 = a +% t1_3;
+                let ne3: u64 = left +% t1_3;
 
                 let em4: u64 = ne3 & 0xffffffffu64;
                 let am4: u64 = na3 & 0xffffffffu64;
@@ -932,14 +932,14 @@ machine compress_page_block(
                 rounds_data(state, constants, index + 8u64, na7, na6, na5, na4, ne7, ne6, ne5, ne4)
             },
             false -> {
-                state.h[0] = state.h[0] + (((a & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[1] = state.h[1] + (((b & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[2] = state.h[2] + (((c & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[3] = state.h[3] + (((d & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[4] = state.h[4] + (((e & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[5] = state.h[5] + (((f & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[6] = state.h[6] + (((g & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[7] = state.h[7] + (((h & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[0] = state.h[0] + (((left & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[1] = state.h[1] + (((right & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[2] = state.h[2] + (((count & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[3] = state.h[3] + (((depth & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[4] = state.h[4] + (((entry & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[5] = state.h[5] + (((field_value & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[6] = state.h[6] + (((group & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[7] = state.h[7] + (((handle & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
             }
         }
     }
@@ -948,42 +948,42 @@ machine compress_page_block(
         state: @mutable |sha|::Sha256,
         constants: @[u32; 64],
         index: u64,
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64,
-        e: u64,
-        f: u64,
-        g: u64,
-        h: u64
+        left: u64,
+        right: u64,
+        count: u64,
+        depth: u64,
+        entry: u64,
+        field_value: u64,
+        group: u64,
+        handle: u64
     )
         requires index <= 64u64
         terminates by 64u64 - index {
         transition index <= 56u64 {
             true -> {
-                let em0: u64 = e & 0xffffffffu64;
-                let am0: u64 = a & 0xffffffffu64;
-                let t1_0: u64 = h +% (((((em0 as u32) >> 6u32) | ((em0 as u32) <<% 26u32)) ^ (((em0 as u32) >> 11u32) | ((em0 as u32) <<% 21u32)) ^ (((em0 as u32) >> 25u32) | ((em0 as u32) <<% 7u32))) as u64) +% (g ^ (e & (f ^ g))) +% (constants[index] as u64);
-                let na0: u64 = t1_0 +% (((((am0 as u32) >> 2u32) | ((am0 as u32) <<% 30u32)) ^ (((am0 as u32) >> 13u32) | ((am0 as u32) <<% 19u32)) ^ (((am0 as u32) >> 22u32) | ((am0 as u32) <<% 10u32))) as u64) +% ((a & b) ^ (c & (a ^ b)));
-                let ne0: u64 = d +% t1_0;
+                let em0: u64 = entry & 0xffffffffu64;
+                let am0: u64 = left & 0xffffffffu64;
+                let t1_0: u64 = handle +% (((((em0 as u32) >> 6u32) | ((em0 as u32) <<% 26u32)) ^ (((em0 as u32) >> 11u32) | ((em0 as u32) <<% 21u32)) ^ (((em0 as u32) >> 25u32) | ((em0 as u32) <<% 7u32))) as u64) +% (group ^ (entry & (field_value ^ group))) +% (constants[index] as u64);
+                let na0: u64 = t1_0 +% (((((am0 as u32) >> 2u32) | ((am0 as u32) <<% 30u32)) ^ (((am0 as u32) >> 13u32) | ((am0 as u32) <<% 19u32)) ^ (((am0 as u32) >> 22u32) | ((am0 as u32) <<% 10u32))) as u64) +% ((left & right) ^ (count & (left ^ right)));
+                let ne0: u64 = depth +% t1_0;
 
                 let em1: u64 = ne0 & 0xffffffffu64;
                 let am1: u64 = na0 & 0xffffffffu64;
-                let t1_1: u64 = g +% (((((em1 as u32) >> 6u32) | ((em1 as u32) <<% 26u32)) ^ (((em1 as u32) >> 11u32) | ((em1 as u32) <<% 21u32)) ^ (((em1 as u32) >> 25u32) | ((em1 as u32) <<% 7u32))) as u64) +% (f ^ (ne0 & (e ^ f))) +% (constants[index + 1u64] as u64);
-                let na1: u64 = t1_1 +% (((((am1 as u32) >> 2u32) | ((am1 as u32) <<% 30u32)) ^ (((am1 as u32) >> 13u32) | ((am1 as u32) <<% 19u32)) ^ (((am1 as u32) >> 22u32) | ((am1 as u32) <<% 10u32))) as u64) +% ((na0 & a) ^ (b & (na0 ^ a)));
-                let ne1: u64 = c +% t1_1;
+                let t1_1: u64 = group +% (((((em1 as u32) >> 6u32) | ((em1 as u32) <<% 26u32)) ^ (((em1 as u32) >> 11u32) | ((em1 as u32) <<% 21u32)) ^ (((em1 as u32) >> 25u32) | ((em1 as u32) <<% 7u32))) as u64) +% (field_value ^ (ne0 & (entry ^ field_value))) +% (constants[index + 1u64] as u64);
+                let na1: u64 = t1_1 +% (((((am1 as u32) >> 2u32) | ((am1 as u32) <<% 30u32)) ^ (((am1 as u32) >> 13u32) | ((am1 as u32) <<% 19u32)) ^ (((am1 as u32) >> 22u32) | ((am1 as u32) <<% 10u32))) as u64) +% ((na0 & left) ^ (right & (na0 ^ left)));
+                let ne1: u64 = count +% t1_1;
 
                 let em2: u64 = ne1 & 0xffffffffu64;
                 let am2: u64 = na1 & 0xffffffffu64;
-                let t1_2: u64 = f +% (((((em2 as u32) >> 6u32) | ((em2 as u32) <<% 26u32)) ^ (((em2 as u32) >> 11u32) | ((em2 as u32) <<% 21u32)) ^ (((em2 as u32) >> 25u32) | ((em2 as u32) <<% 7u32))) as u64) +% (e ^ (ne1 & (ne0 ^ e))) +% (constants[index + 2u64] as u64);
-                let na2: u64 = t1_2 +% (((((am2 as u32) >> 2u32) | ((am2 as u32) <<% 30u32)) ^ (((am2 as u32) >> 13u32) | ((am2 as u32) <<% 19u32)) ^ (((am2 as u32) >> 22u32) | ((am2 as u32) <<% 10u32))) as u64) +% ((na1 & na0) ^ (a & (na1 ^ na0)));
-                let ne2: u64 = b +% t1_2;
+                let t1_2: u64 = field_value +% (((((em2 as u32) >> 6u32) | ((em2 as u32) <<% 26u32)) ^ (((em2 as u32) >> 11u32) | ((em2 as u32) <<% 21u32)) ^ (((em2 as u32) >> 25u32) | ((em2 as u32) <<% 7u32))) as u64) +% (entry ^ (ne1 & (ne0 ^ entry))) +% (constants[index + 2u64] as u64);
+                let na2: u64 = t1_2 +% (((((am2 as u32) >> 2u32) | ((am2 as u32) <<% 30u32)) ^ (((am2 as u32) >> 13u32) | ((am2 as u32) <<% 19u32)) ^ (((am2 as u32) >> 22u32) | ((am2 as u32) <<% 10u32))) as u64) +% ((na1 & na0) ^ (left & (na1 ^ na0)));
+                let ne2: u64 = right +% t1_2;
 
                 let em3: u64 = ne2 & 0xffffffffu64;
                 let am3: u64 = na2 & 0xffffffffu64;
-                let t1_3: u64 = e +% (((((em3 as u32) >> 6u32) | ((em3 as u32) <<% 26u32)) ^ (((em3 as u32) >> 11u32) | ((em3 as u32) <<% 21u32)) ^ (((em3 as u32) >> 25u32) | ((em3 as u32) <<% 7u32))) as u64) +% (ne0 ^ (ne2 & (ne1 ^ ne0))) +% (constants[index + 3u64] as u64);
+                let t1_3: u64 = entry +% (((((em3 as u32) >> 6u32) | ((em3 as u32) <<% 26u32)) ^ (((em3 as u32) >> 11u32) | ((em3 as u32) <<% 21u32)) ^ (((em3 as u32) >> 25u32) | ((em3 as u32) <<% 7u32))) as u64) +% (ne0 ^ (ne2 & (ne1 ^ ne0))) +% (constants[index + 3u64] as u64);
                 let na3: u64 = t1_3 +% (((((am3 as u32) >> 2u32) | ((am3 as u32) <<% 30u32)) ^ (((am3 as u32) >> 13u32) | ((am3 as u32) <<% 19u32)) ^ (((am3 as u32) >> 22u32) | ((am3 as u32) <<% 10u32))) as u64) +% ((na2 & na1) ^ (na0 & (na2 ^ na1)));
-                let ne3: u64 = a +% t1_3;
+                let ne3: u64 = left +% t1_3;
 
                 let em4: u64 = ne3 & 0xffffffffu64;
                 let am4: u64 = na3 & 0xffffffffu64;
@@ -1012,14 +1012,14 @@ machine compress_page_block(
                 rounds_zero(state, constants, index + 8u64, na7, na6, na5, na4, ne7, ne6, ne5, ne4)
             },
             false -> {
-                state.h[0] = state.h[0] + (((a & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[1] = state.h[1] + (((b & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[2] = state.h[2] + (((c & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[3] = state.h[3] + (((d & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[4] = state.h[4] + (((e & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[5] = state.h[5] + (((f & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[6] = state.h[6] + (((g & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-                state.h[7] = state.h[7] + (((h & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[0] = state.h[0] + (((left & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[1] = state.h[1] + (((right & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[2] = state.h[2] + (((count & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[3] = state.h[3] + (((depth & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[4] = state.h[4] + (((entry & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[5] = state.h[5] + (((field_value & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[6] = state.h[6] + (((group & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+                state.h[7] = state.h[7] + (((handle & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
             }
         }
     }

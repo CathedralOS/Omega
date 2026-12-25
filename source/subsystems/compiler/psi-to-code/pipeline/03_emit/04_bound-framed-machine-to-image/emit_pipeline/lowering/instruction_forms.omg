@@ -44,7 +44,7 @@ machine encode_integer_form(
         false -> value
     };
     let x86: bool8 = arch == |machine_forms|::ARCH_X86_64;
-    let dst: u8 = inst.destination_preg;
+    let destination: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     let bad_form: |text|::EncodeCursor = |text|::EncodeCursor {
@@ -63,7 +63,7 @@ machine encode_integer_form(
         trapping && (site_info.psi_operation == 0 || form.operation >= |arithmetic|::TRAP_OP_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && value != operand)) ->
             bad_form,
         unary && ((form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED) != |arithmetic|::saturating_carrier_is_signed(operand)) -> bad_form,
-        !valid_reg(lhs, x86) || !valid_reg(dst, x86) || (unary && rhs != |bound_ir|::PHYS_REG_NONE) || (!unary && !valid_reg(rhs, x86)) || (pair && lhs == layout.right) || (!pair && (dst == layout.left || (!unary && (rhs == layout.left || dst == layout.right)) || ((x86 || !unary) && dst == layout.scratch))) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+        !valid_reg(lhs, x86) || !valid_reg(destination, x86) || (unary && rhs != |bound_ir|::PHYS_REG_NONE) || (!unary && !valid_reg(rhs, x86)) || (pair && lhs == layout.right) || (!pair && (destination == layout.left || (!unary && (rhs == layout.left || destination == layout.right)) || ((x86 || !unary) && destination == layout.scratch))) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -96,7 +96,7 @@ machine encode_integer_form(
                                 value,
                                 layout.left,
                                 layout.right,
-                                dst,
+                                destination,
                                 layout.scratch,
                                 @mutable workspace.instruction_scratch[..]
                             ),
@@ -110,10 +110,10 @@ machine encode_integer_form(
                                 carrier,
                                 layout.left,
                                 match unary {
-                                    true -> dst,
+                                    true -> destination,
                                     false -> layout.right
                                 },
-                                dst,
+                                destination,
                                 layout.scratch,
                                 @mutable workspace.instruction_scratch[..]
                             )
@@ -124,7 +124,7 @@ machine encode_integer_form(
                     };
                     |text|::finish_instruction(end, cursor, site)
                 },
-                x86 && lhs < 16 && dst < 16 && layout.left < 16 && layout.right < 16 && layout.scratch < 16 -> {
+                x86 && lhs < 16 && destination < 16 && layout.left < 16 && layout.right < 16 && layout.scratch < 16 -> {
                     let prepared: u64 = match {
                         unary -> |x86_integer|::append_x86_integer_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace),
                         rhs >= 16 -> |text|::INVALID_OFFSET,
@@ -156,11 +156,11 @@ machine encode_integer_form(
                     };
                     let result_reg: u8 = match pair {
                         true -> layout.left,
-                        false -> dst
+                        false -> destination
                     };
                     // Binary target forms start at Add. The x86 table reserves zero for Convert.
-                    let regs: [u8; 4] = match unary {
-                        true -> [layout.left, dst, layout.scratch, 0],
+                    let registers: [u8; 4] = match unary {
+                        true -> [layout.left, destination, layout.scratch, 0],
                         false -> [layout.left, layout.right, result_reg, layout.scratch]
                     };
                     let count: u64 = match unary {
@@ -191,7 +191,7 @@ machine encode_integer_form(
                         sat -> {
                             let kind: u8 = |x86_effects|::saturating_form_of(saturation.operation, value);
                             let length: u64 = |x86_effects|::saturating_form_operand_count(kind);
-                            |x86_scalar|::encode_saturating_form(saturation.operation, value, @regs[..length], @mutable workspace.instruction_scratch[..])
+                            |x86_scalar|::encode_saturating_form(saturation.operation, value, @registers[..length], @mutable workspace.instruction_scratch[..])
                         },
                         _ ->
                             |x86_scalar|::encode_trapping_integer_form(
@@ -201,7 +201,7 @@ machine encode_integer_form(
                                 },
                                 form.carrier,
                                 signed,
-                                @regs[..count],
+                                @registers[..count],
                                 @mutable workspace.instruction_scratch[..]
                             )
                     };
@@ -209,7 +209,7 @@ machine encode_integer_form(
                         true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, ready, text_store),
                         false -> |text|::INVALID_OFFSET
                     };
-                    |text|::finish_instruction(|x86_bytes|::append_x86_copy_i64(text_store, dst, result_reg, encoded, workspace), cursor, site)
+                    |text|::finish_instruction(|x86_bytes|::append_x86_copy_i64(text_store, destination, result_reg, encoded, workspace), cursor, site)
                 },
                 _ -> bad_form
             }
@@ -217,12 +217,12 @@ machine encode_integer_form(
     }
 
     machine valid_reg(
-        reg: u8,
+        register: u8,
         x86: bool8
     ) -> bool8 {
         match x86 {
-            true -> reg < 16 && reg != 4,
-            false -> reg <= 30
+            true -> register < 16 && register != 4,
+            false -> register <= 30
         }
     }
 }

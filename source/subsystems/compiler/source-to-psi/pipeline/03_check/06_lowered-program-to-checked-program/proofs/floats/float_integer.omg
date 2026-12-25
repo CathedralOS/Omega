@@ -211,9 +211,9 @@ public machine find_earliest_fact_by_key(
     target_key: u64
 ) -> u64
     requires row_count <= sorted_rows.length {
-    let pos: u64 = lower_bound_key_row(sorted_rows, row_count, target_key, 0u64, row_count);
-    match pos < row_count && sorted_rows[pos].key == target_key {
-        true -> sorted_rows[pos].fact_index,
+    let position: u64 = lower_bound_key_row(sorted_rows, row_count, target_key, 0u64, row_count);
+    match position < row_count && sorted_rows[position].key == target_key {
+        true -> sorted_rows[position].fact_index,
         false -> NO_FACT_INDEX
     }
 }

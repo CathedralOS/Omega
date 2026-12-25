@@ -170,17 +170,17 @@ machine find_param_step(
     block_id: u64,
     position: u64,
     place_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> params.length,
         true -> {
-            let p: StructuralParamDecl = params[idx];
-            match p.block_id == block_id && p.position == position && p.place_id == place_id {
-                true -> idx,
-                false -> find_param_step(params, block_id, position, place_id, idx + 1u64)
+            let parameter: StructuralParamDecl = params[index];
+            match parameter.block_id == block_id && parameter.position == position && parameter.place_id == place_id {
+                true -> index,
+                false -> find_param_step(params, block_id, position, place_id, index + 1u64)
             }
         }
     }
@@ -211,12 +211,12 @@ public machine resolve_root_type(
                         false ->
                             match decl.kind == ROOT_PARAMETER {
                                 true -> {
-                                    let idx: u64 = find_param_step(params, 0u64, decl.position, root_place, 0u64);
-                                    match idx < params.length {
+                                    let index: u64 = find_param_step(params, 0u64, decl.position, root_place, 0u64);
+                                    match index < params.length {
                                         true -> RootTypeResult {
                                                 valid: true,
                                                 refusal_code: REFUSAL_NONE,
-                                                type_id: params[idx].structural_type
+                                                type_id: params[index].structural_type
                                             },
                                         false -> root_type_err()
                                     }
@@ -235,12 +235,13 @@ public machine resolve_root_type(
                                         false ->
                                             match decl.kind == ROOT_BLOCK_PARAMETER {
                                                 true -> {
-                                                    let idx: u64 = find_param_step(params, decl.producer_or_block, decl.position, root_place, 0u64);
-                                                    match idx < params.length {
-                                                        true -> RootTypeResult {
+                                                    let entry_index: u64 = find_param_step(params, decl.producer_or_block, decl.position, root_place, 0u64);
+                                                    match entry_index < params.length {
+                                                        true ->
+                                                            RootTypeResult {
                                                                 valid: true,
                                                                 refusal_code: REFUSAL_NONE,
-                                                                type_id: params[idx].structural_type
+                                                                type_id: params[entry_index].structural_type
                                                             },
                                                         false -> root_type_err()
                                                     }
@@ -297,83 +298,83 @@ machine shape_for_type(
 
 machine find_field_in_range_step(
     fields: @[StructuralFieldDecl],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     step: u64,
     field_id: u64
 ) -> u64
-    requires step <= len
-    terminates by len - step {
-    match step < len && off <= fields.length && step < fields.length - off {
+    requires step <= byte_length
+    terminates by byte_length - step {
+    match step < byte_length && offset <= fields.length && step < fields.length - offset {
         false -> fields.length,
         true ->
-            match fields[off + step].field_id == field_id {
-                true -> off + step,
-                false -> find_field_in_range_step(fields, off, len, step + 1u64, field_id)
+            match fields[offset + step].field_id == field_id {
+                true -> offset + step,
+                false -> find_field_in_range_step(fields, offset, byte_length, step + 1u64, field_id)
             }
     }
 }
 
 machine find_case_in_range_step(
     cases: @[StructuralCaseDecl],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     step: u64,
     case_id: u64
 ) -> u64
-    requires step <= len
-    terminates by len - step {
-    match step < len && off <= cases.length && step < cases.length - off {
+    requires step <= byte_length
+    terminates by byte_length - step {
+    match step < byte_length && offset <= cases.length && step < cases.length - offset {
         false -> cases.length,
         true ->
-            match cases[off + step].case_id == case_id {
-                true -> off + step,
-                false -> find_case_in_range_step(cases, off, len, step + 1u64, case_id)
+            match cases[offset + step].case_id == case_id {
+                true -> offset + step,
+                false -> find_case_in_range_step(cases, offset, byte_length, step + 1u64, case_id)
             }
     }
 }
 
 machine resolve_field_decl_shape(
     fields: @[StructuralFieldDecl],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     field_id: u64
 ) -> ShapeValue {
-    let idx: u64 = find_field_in_range_step(fields, off, len, 0u64, field_id);
-    match idx < fields.length {
+    let index: u64 = find_field_in_range_step(fields, offset, byte_length, 0u64, field_id);
+    match index < fields.length {
         false -> shape_err(),
         true -> {
-            let f: StructuralFieldDecl = fields[idx];
-            match f.field_kind == FIELD_SCALAR {
+            let field: StructuralFieldDecl = fields[index];
+            match field.field_kind == FIELD_SCALAR {
                 true -> ShapeValue {
                         valid: true,
                         refusal_code: REFUSAL_NONE,
                         kind: SHAPE_SCALAR,
-                        id: f.target_id
+                        id: field.target_id
                     },
                 false ->
-                    match f.field_kind == FIELD_ATOMIC {
+                    match field.field_kind == FIELD_ATOMIC {
                         true -> ShapeValue {
                                 valid: true,
                                 refusal_code: REFUSAL_NONE,
                                 kind: SHAPE_ATOMIC,
-                                id: f.target_id
+                                id: field.target_id
                             },
                         false ->
-                            match f.field_kind == FIELD_STRUCTURAL {
+                            match field.field_kind == FIELD_STRUCTURAL {
                                 true -> ShapeValue {
                                         valid: true,
                                         refusal_code: REFUSAL_NONE,
                                         kind: SHAPE_TYPED,
-                                        id: f.target_id
+                                        id: field.target_id
                                     },
                                 false ->
-                                    match f.field_kind == FIELD_VIEW {
+                                    match field.field_kind == FIELD_VIEW {
                                         true -> ShapeValue {
                                                 valid: true,
                                                 refusal_code: REFUSAL_NONE,
                                                 kind: SHAPE_VIEW,
-                                                id: f.target_id
+                                                id: field.target_id
                                             },
                                         false -> shape_err()
                                     }
@@ -388,31 +389,31 @@ machine step_segment(
     types: @[StructuralTypeDecl],
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
-    cur: ShapeValue,
+    current: ShapeValue,
     seg: PathSegment
 ) -> ShapeValue {
-    match !cur.valid {
+    match !current.valid {
         true -> shape_err(),
         false ->
             match seg.kind == SEG_REPR_VIEW {
                 true ->
-                    match cur.kind == SHAPE_TYPED || cur.kind == SHAPE_SCALAR || cur.kind == SHAPE_ARRAY_WINDOW {
+                    match current.kind == SHAPE_TYPED || current.kind == SHAPE_SCALAR || current.kind == SHAPE_ARRAY_WINDOW {
                         true -> shape_for_type(types, seg.primary),
                         false -> shape_err()
                     },
                 false ->
-                    match cur.kind == SHAPE_PAYLOAD {
+                    match current.kind == SHAPE_PAYLOAD {
                         true ->
-                            match seg.kind == SEG_FIELD && cur.id < cases.length {
+                            match seg.kind == SEG_FIELD && current.id < cases.length {
                                 true -> {
-                                    let c: StructuralCaseDecl = cases[cur.id];
-                                    resolve_field_decl_shape(fields, c.fields_off, c.fields_len, seg.primary)
+                                    let count: StructuralCaseDecl = cases[current.id];
+                                    resolve_field_decl_shape(fields, count.fields_off, count.fields_len, seg.primary)
                                 },
                                 false -> shape_err()
                             },
                         false -> {
-                            let lk: TypeDeclLookup = lookup_declaration(types, cur.id);
-                            match cur.kind == SHAPE_TYPED && lk.found {
+                            let lk: TypeDeclLookup = lookup_declaration(types, current.id);
+                            match current.kind == SHAPE_TYPED && lk.found {
                                 false -> shape_err(),
                                 true -> {
                                     let td: StructuralTypeDecl = lk.decl;
@@ -500,7 +501,7 @@ machine resolve_shape_step(
     types: @[StructuralTypeDecl],
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
-    cur: ShapeValue,
+    current: ShapeValue,
     segments: @[PathSegment],
     seg_off: u64,
     seg_len: u64,
@@ -510,9 +511,9 @@ machine resolve_shape_step(
     requires step <= seg_len
     terminates by seg_len - step {
     match step < seg_len {
-        false -> cur,
+        false -> current,
         true -> {
-            let next: ShapeValue = step_segment(types, fields, cases, cur, segments[seg_off + step]);
+            let next: ShapeValue = step_segment(types, fields, cases, current, segments[seg_off + step]);
             match next.valid {
                 false -> shape_err(),
                 true -> resolve_shape_step(types, fields, cases, next, segments, seg_off, seg_len, step + 1u64)

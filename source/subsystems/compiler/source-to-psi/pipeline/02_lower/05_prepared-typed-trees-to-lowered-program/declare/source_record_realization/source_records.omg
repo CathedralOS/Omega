@@ -128,16 +128,16 @@ public machine same_formal_type(
 public machine formals_match_loop(
     supplied: @[FormalTypeRef],
     declared: @[FormalTypeRef],
-    idx: u64
+    index: u64
 ) -> bool8
     requires supplied.length == declared.length
-    requires idx <= supplied.length
-    terminates by supplied.length - idx {
-    match idx >= supplied.length {
+    requires index <= supplied.length
+    terminates by supplied.length - index {
+    match index >= supplied.length {
         true -> true,
         false ->
-            match same_formal_type(supplied[idx], declared[idx]) {
-                true -> formals_match_loop(supplied, declared, idx + 1u64),
+            match same_formal_type(supplied[index], declared[index]) {
+                true -> formals_match_loop(supplied, declared, index + 1u64),
                 false -> false
             }
     }

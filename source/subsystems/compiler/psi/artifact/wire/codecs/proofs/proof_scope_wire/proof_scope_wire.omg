@@ -89,75 +89,75 @@ public data DecodePlanFlags [copy] {
 }
 
 public machine write_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buf.length {
+    match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
-            buf[offset] = value;
+            buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
     }
 }
 
 public machine write_u32_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buf.length && 4u64 <= buf.length - offset {
+    match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
-            |byte_obs|::store_u32_le(buf, offset, value);
+            |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
     }
 }
 
 public machine read_u8(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buf.length {
+    match offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
-        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
 }
 
 public machine read_u32_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buf.length && 4u64 <= buf.length - offset {
+    match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
-                value: |byte_obs|::load_u32_le(buf, offset)
+                value: |byte_obs|::load_u32_le(buffer, offset)
             }
     }
 }
 
 public machine read_bounded_count(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32
     requires min_elem_bytes > 0u64 {
-    let r: ReadU32 = read_u32_le(buf, offset);
-    match r.code == OK {
-        false -> r,
+    let range_value: ReadU32 = read_u32_le(buffer, offset);
+    match range_value.code == OK {
+        false -> range_value,
         true ->
-            match r.offset > buf.length {
+            match range_value.offset > buffer.length {
                 true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
                 false -> {
-                    let count: u64 = r.value as u64;
-                    let rem: u64 = buf.length - r.offset;
-                    match count > rem / min_elem_bytes {
+                    let count: u64 = range_value.value as u64;
+                    let remaining: u64 = buffer.length - range_value.offset;
+                    match count > remaining / min_elem_bytes {
                         true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-                        false -> r
+                        false -> range_value
                     }
                 }
             }
@@ -192,44 +192,48 @@ public machine validate_authority_request_presence(
 }
 
 public machine encode_recursive_call(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     call: RecursiveCall
 ) -> WireCursor {
-    let r0: WireCursor = write_u32_le(buf, offset, call.caller);
-    match r0.code == OK {
-        false -> r0,
+    let first_value: WireCursor = write_u32_le(buffer, offset, call.caller);
+    match first_value.code == OK {
+        false -> first_value,
         true -> {
-            let r1: WireCursor = write_u32_le(buf, r0.offset, call.call_ordinal);
-            match r1.code == OK {
-                false -> r1,
-                true -> write_u32_le(buf, r1.offset, call.callee)
+            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, call.call_ordinal);
+            match second_value.code == OK {
+                false -> second_value,
+                true -> write_u32_le(buffer, second_value.offset, call.callee)
             }
         }
     }
 }
 
 public machine decode_recursive_call(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeRecursiveCall {
     let fallback: RecursiveCall = RecursiveCall { caller: 0u32, call_ordinal: 0u32, callee: 0u32 };
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code == OK {
-        false -> DecodeRecursiveCall { code: r0.code, offset: offset, value: fallback },
+    let first_value: ReadU32 = read_u32_le(buffer, offset);
+    match first_value.code == OK {
+        false -> DecodeRecursiveCall { code: first_value.code, offset: offset, value: fallback },
         true -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            match r1.code == OK {
-                false -> DecodeRecursiveCall { code: r1.code, offset: offset, value: fallback },
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code == OK {
+                false -> DecodeRecursiveCall { code: second_value.code, offset: offset, value: fallback },
                 true -> {
-                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
                     match r2.code == OK {
                         false -> DecodeRecursiveCall { code: r2.code, offset: offset, value: fallback },
                         true ->
                             DecodeRecursiveCall {
                                 code: OK,
                                 offset: r2.offset,
-                                value: RecursiveCall { caller: r0.value, call_ordinal: r1.value, callee: r2.value }
+                                value: RecursiveCall {
+                                    caller: first_value.value,
+                                    call_ordinal: second_value.value,
+                                    callee: r2.value
+                                }
                             }
                     }
                 }
@@ -239,44 +243,48 @@ public machine decode_recursive_call(
 }
 
 public machine encode_static_binding_row_header(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: StaticBindingRowHeader
 ) -> WireCursor {
-    let r0: WireCursor = write_u32_le(buf, offset, row.parameter);
-    match r0.code == OK {
-        false -> r0,
+    let first_value: WireCursor = write_u32_le(buffer, offset, row.parameter);
+    match first_value.code == OK {
+        false -> first_value,
         true -> {
-            let r1: WireCursor = write_u32_le(buf, r0.offset, row.selected);
-            match r1.code == OK {
-                false -> r1,
-                true -> write_u32_le(buf, r1.offset, row.arg_count)
+            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, row.selected);
+            match second_value.code == OK {
+                false -> second_value,
+                true -> write_u32_le(buffer, second_value.offset, row.arg_count)
             }
         }
     }
 }
 
 public machine decode_static_binding_row_header(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeStaticBindingRowHeader {
     let fallback: StaticBindingRowHeader = StaticBindingRowHeader { parameter: 0u32, selected: 0u32, arg_count: 0u32 };
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code == OK {
-        false -> DecodeStaticBindingRowHeader { code: r0.code, offset: offset, value: fallback },
+    let first_value: ReadU32 = read_u32_le(buffer, offset);
+    match first_value.code == OK {
+        false -> DecodeStaticBindingRowHeader { code: first_value.code, offset: offset, value: fallback },
         true -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            match r1.code == OK {
-                false -> DecodeStaticBindingRowHeader { code: r1.code, offset: offset, value: fallback },
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code == OK {
+                false -> DecodeStaticBindingRowHeader { code: second_value.code, offset: offset, value: fallback },
                 true -> {
-                    let r2: ReadU32 = read_bounded_count(buf, r1.offset, DECL_ID_BYTES);
+                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, DECL_ID_BYTES);
                     match r2.code == OK {
                         false -> DecodeStaticBindingRowHeader { code: r2.code, offset: offset, value: fallback },
                         true ->
                             DecodeStaticBindingRowHeader {
                                 code: OK,
                                 offset: r2.offset,
-                                value: StaticBindingRowHeader { parameter: r0.value, selected: r1.value, arg_count: r2.value }
+                                value: StaticBindingRowHeader {
+                                    parameter: first_value.value,
+                                    selected: second_value.value,
+                                    arg_count: r2.value
+                                }
                             }
                     }
                 }
@@ -286,44 +294,44 @@ public machine decode_static_binding_row_header(
 }
 
 public machine write_ref_entries_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     ids: @[u32],
-    idx: u64
+    index: u64
 ) -> WireCursor
-    requires idx <= ids.length
-    terminates by ids.length - idx {
-    match idx == ids.length {
+    requires index <= ids.length
+    terminates by ids.length - index {
+    match index == ids.length {
         true -> WireCursor { code: OK, offset: offset },
         false -> {
-            let r: WireCursor = write_u32_le(buf, offset, ids[idx]);
-            match r.code == OK {
-                false -> r,
-                true -> write_ref_entries_loop(buf, r.offset, ids, idx + 1u64)
+            let range_value: WireCursor = write_u32_le(buffer, offset, ids[index]);
+            match range_value.code == OK {
+                false -> range_value,
+                true -> write_ref_entries_loop(buffer, range_value.offset, ids, index + 1u64)
             }
         }
     }
 }
 
 public machine encode_reference_span(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     ids: @[u32]
 ) -> WireCursor {
     match ids.length > 4294967295u64 {
         true -> WireCursor { code: ERR_COLLECTION_TOO_LONG, offset: offset },
         false -> {
-            let r0: WireCursor = write_u32_le(buf, offset, ids.length as u32);
-            match r0.code == OK {
-                false -> r0,
-                true -> write_ref_entries_loop(buf, r0.offset, ids, 0u64)
+            let first_value: WireCursor = write_u32_le(buffer, offset, ids.length as u32);
+            match first_value.code == OK {
+                false -> first_value,
+                true -> write_ref_entries_loop(buffer, first_value.offset, ids, 0u64)
             }
         }
     }
 }
 
 public machine read_ref_entries_loop(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     out: @mutable [u32],
     filled: u64,
@@ -341,12 +349,12 @@ public machine read_ref_entries_loop(
             match filled >= out.length {
                 true -> DecodeRefSpanResult { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
                 false -> {
-                    let r: ReadU32 = read_u32_le(buf, offset);
-                    match r.code == OK {
-                        false -> DecodeRefSpanResult { code: r.code, offset: offset, count: 0u32 },
+                    let range_value: ReadU32 = read_u32_le(buffer, offset);
+                    match range_value.code == OK {
+                        false -> DecodeRefSpanResult { code: range_value.code, offset: offset, count: 0u32 },
                         true -> {
-                            out[filled] = r.value;
-                            read_ref_entries_loop(buf, r.offset, out, filled + 1u64, remaining - 1u64)
+                            out[filled] = range_value.value;
+                            read_ref_entries_loop(buffer, range_value.offset, out, filled + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -357,23 +365,23 @@ public machine read_ref_entries_loop(
 // Bounded streaming decoder for `read_references`: fast-paths empty spans
 // without touching `out`, and bounds count by `remaining / 4`.
 public machine decode_reference_span(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     out: @mutable [u32]
 ) -> DecodeRefSpanResult {
-    let r_cnt: ReadU32 = read_bounded_count(buf, offset, DECL_ID_BYTES);
+    let r_cnt: ReadU32 = read_bounded_count(buffer, offset, DECL_ID_BYTES);
     match r_cnt.code == OK {
         false -> DecodeRefSpanResult { code: r_cnt.code, offset: offset, count: 0u32 },
         true ->
             match r_cnt.value == 0u32 {
                 true -> DecodeRefSpanResult { code: OK, offset: r_cnt.offset, count: 0u32 },
-                false -> read_ref_entries_loop(buf, r_cnt.offset, out, 0u64, r_cnt.value as u64)
+                false -> read_ref_entries_loop(buffer, r_cnt.offset, out, 0u64, r_cnt.value as u64)
             }
     }
 }
 
 public machine encode_plan_flags(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     flags: PlanFlags
 ) -> WireCursor {
@@ -385,21 +393,21 @@ public machine encode_plan_flags(
         true -> 1u8,
         false -> 0u8
     };
-    let r0: WireCursor = write_u8(buf, offset, b0);
-    match r0.code == OK {
-        false -> r0,
+    let first_value: WireCursor = write_u8(buffer, offset, b0);
+    match first_value.code == OK {
+        false -> first_value,
         true -> {
-            let r1: WireCursor = write_u8(buf, r0.offset, b1);
-            match r1.code == OK {
-                false -> r1,
-                true -> write_u32_le(buf, r1.offset, flags.machine_count)
+            let second_value: WireCursor = write_u8(buffer, first_value.offset, b1);
+            match second_value.code == OK {
+                false -> second_value,
+                true -> write_u32_le(buffer, second_value.offset, flags.machine_count)
             }
         }
     }
 }
 
 public machine decode_plan_flags(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodePlanFlags {
     let fallback: PlanFlags = PlanFlags {
@@ -407,21 +415,21 @@ public machine decode_plan_flags(
         unscoped_recipe: false,
         machine_count: 0u32
     };
-    let r0: ReadU8 = read_u8(buf, offset);
-    match r0.code == OK {
-        false -> DecodePlanFlags { code: r0.code, offset: offset, value: fallback },
+    let first_value: ReadU8 = read_u8(buffer, offset);
+    match first_value.code == OK {
+        false -> DecodePlanFlags { code: first_value.code, offset: offset, value: fallback },
         true ->
-            match r0.value > 1u8 {
+            match first_value.value > 1u8 {
                 true -> DecodePlanFlags { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
                 false -> {
-                    let r1: ReadU8 = read_u8(buf, r0.offset);
-                    match r1.code == OK {
-                        false -> DecodePlanFlags { code: r1.code, offset: offset, value: fallback },
+                    let second_value: ReadU8 = read_u8(buffer, first_value.offset);
+                    match second_value.code == OK {
+                        false -> DecodePlanFlags { code: second_value.code, offset: offset, value: fallback },
                         true ->
-                            match r1.value > 1u8 {
+                            match second_value.value > 1u8 {
                                 true -> DecodePlanFlags { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
                                 false -> {
-                                    let r2: ReadU32 = read_bounded_count(buf, r1.offset, MIN_PLAN_MACHINE_BYTES);
+                                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, MIN_PLAN_MACHINE_BYTES);
                                     match r2.code == OK {
                                         false -> DecodePlanFlags { code: r2.code, offset: offset, value: fallback },
                                         true ->
@@ -429,8 +437,8 @@ public machine decode_plan_flags(
                                                 code: OK,
                                                 offset: r2.offset,
                                                 value: PlanFlags {
-                                                    has_obligations: r0.value == 1u8,
-                                                    unscoped_recipe: r1.value == 1u8,
+                                                    has_obligations: first_value.value == 1u8,
+                                                    unscoped_recipe: second_value.value == 1u8,
                                                     machine_count: r2.value
                                                 }
                                             }

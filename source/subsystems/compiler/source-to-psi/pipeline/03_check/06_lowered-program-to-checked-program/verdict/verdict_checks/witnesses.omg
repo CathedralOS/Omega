@@ -44,52 +44,52 @@ public data WitnessedRow [copy] {
 }
 
 machine witness_before(
-    a: WitnessItem,
-    b: WitnessItem
+    left: WitnessItem,
+    right: WitnessItem
 ) -> bool8 {
-    match a.blocks != b.blocks {
-        true -> a.blocks > b.blocks,
-        false -> a.orig_index < b.orig_index
+    match left.blocks != right.blocks {
+        true -> left.blocks > right.blocks,
+        false -> left.orig_index < right.orig_index
     }
 }
 
 machine witnesses_is_sorted_loop(
-    arr: @[WitnessItem],
+    array: @[WitnessItem],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= arr.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match idx > 0u64 && witness_before(arr[idx], arr[idx - 1u64]) {
+            match index > 0u64 && witness_before(array[index], array[index - 1u64]) {
                 true -> false,
-                false -> witnesses_is_sorted_loop(arr, count, idx + 1u64)
+                false -> witnesses_is_sorted_loop(array, count, index + 1u64)
             }
     }
 }
 
 machine witnesses_sift_down(
-    arr: @mutable [WitnessItem],
+    array: @mutable [WitnessItem],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_len <= array.length && root < heap_len
     terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
-            let best_left: u64 = match witness_before(arr[root], arr[left]) {
+            let best_left: u64 = match witness_before(array[root], array[left]) {
                 true -> left,
                 false -> root
             };
             let best: u64 = match tail_count > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (tail_count - 1u64);
-                    match witness_before(arr[best_left], arr[right]) {
+                    match witness_before(array[best_left], array[right]) {
                         true -> right,
                         false -> best_left
                     }
@@ -98,10 +98,10 @@ machine witnesses_sift_down(
             };
             match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
-                    let tmp: WitnessItem = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = tmp;
-                    witnesses_sift_down(arr, best, heap_len)
+                    let temporary: WitnessItem = array[root];
+                    array[root] = array[best];
+                    array[best] = temporary;
+                    witnesses_sift_down(array, best, heap_len)
                 },
                 false -> {}
             }
@@ -111,51 +111,51 @@ machine witnesses_sift_down(
 }
 
 machine witnesses_heapify_loop(
-    arr: @mutable [WitnessItem],
-    idx: u64,
+    array: @mutable [WitnessItem],
+    index: u64,
     count: u64
 )
-    requires count <= arr.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= array.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
-            witnesses_sift_down(arr, parent, count);
-            witnesses_heapify_loop(arr, parent, count)
+            let parent: u64 = index - 1u64;
+            witnesses_sift_down(array, parent, count);
+            witnesses_heapify_loop(array, parent, count)
         },
         false -> {}
     }
 }
 
 machine witnesses_extract_loop(
-    arr: @mutable [WitnessItem],
+    array: @mutable [WitnessItem],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: WitnessItem = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            witnesses_sift_down(arr, 0u64, last);
-            witnesses_extract_loop(arr, last)
+            let temporary: WitnessItem = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            witnesses_sift_down(array, 0u64, last);
+            witnesses_extract_loop(array, last)
         },
         false -> {}
     }
 }
 
 machine sort_desc_blocks(
-    arr: @mutable [WitnessItem],
+    array: @mutable [WitnessItem],
     _idx: u64,
     count: u64
 )
-    requires _idx <= count && count <= arr.length {
-    match count > 1u64 && !witnesses_is_sorted_loop(arr, count, 1u64) {
+    requires _idx <= count && count <= array.length {
+    match count > 1u64 && !witnesses_is_sorted_loop(array, count, 1u64) {
         true -> {
-            witnesses_heapify_loop(arr, count / 2u64, count);
-            witnesses_extract_loop(arr, count);
+            witnesses_heapify_loop(array, count / 2u64, count);
+            witnesses_extract_loop(array, count);
         },
         false -> {}
     }
@@ -163,36 +163,36 @@ machine sort_desc_blocks(
 
 machine partition_witnesses_step(
     block_counts: @[u64],
-    idx: u64,
+    index: u64,
     small: @mutable [WitnessItem],
     s_len: u64,
     large: @mutable [WitnessItem],
     l_len: u64
 ) -> SchedulePartition
-    requires idx <= block_counts.length
+    requires index <= block_counts.length
     requires s_len <= small.length && l_len <= large.length
     ensures result.small_count <= small.length && result.large_count <= large.length
-    terminates by block_counts.length - idx {
-    match idx < block_counts.length {
+    terminates by block_counts.length - index {
+    match index < block_counts.length {
         false -> SchedulePartition { small_count: s_len, large_count: l_len },
         true -> {
-            let blocks: u64 = block_counts[idx];
-            let item: WitnessItem = WitnessItem { orig_index: idx, blocks: blocks };
+            let blocks: u64 = block_counts[index];
+            let item: WitnessItem = WitnessItem { orig_index: index, blocks: blocks };
             match blocks >= LARGE_WITNESS_BLOCKS {
                 true ->
                     match l_len < large.length {
-                        false -> partition_witnesses_step(block_counts, idx + 1u64, small, s_len, large, l_len),
+                        false -> partition_witnesses_step(block_counts, index + 1u64, small, s_len, large, l_len),
                         true -> {
                             large[l_len] = item;
-                            partition_witnesses_step(block_counts, idx + 1u64, small, s_len, large, l_len + 1u64)
+                            partition_witnesses_step(block_counts, index + 1u64, small, s_len, large, l_len + 1u64)
                         }
                     },
                 false ->
                     match s_len < small.length {
-                        false -> partition_witnesses_step(block_counts, idx + 1u64, small, s_len, large, l_len),
+                        false -> partition_witnesses_step(block_counts, index + 1u64, small, s_len, large, l_len),
                         true -> {
                             small[s_len] = item;
-                            partition_witnesses_step(block_counts, idx + 1u64, small, s_len + 1u64, large, l_len)
+                            partition_witnesses_step(block_counts, index + 1u64, small, s_len + 1u64, large, l_len)
                         }
                     }
             }
@@ -228,17 +228,17 @@ public machine partition_witness_schedule(
 public machine has_examined_form(
     forms: @[GenericFormRow],
     template_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= forms.length
-    terminates by forms.length - idx {
-    match idx < forms.length {
+    requires index <= forms.length
+    terminates by forms.length - index {
+    match index < forms.length {
         false -> false,
         true -> {
-            let f: GenericFormRow = forms[idx];
-            match f.kind == FORM_EXAMINED && f.template_id == template_id {
+            let field_value: GenericFormRow = forms[index];
+            match field_value.kind == FORM_EXAMINED && field_value.template_id == template_id {
                 true -> true,
-                false -> has_examined_form(forms, template_id, idx + 1u64)
+                false -> has_examined_form(forms, template_id, index + 1u64)
             }
         }
     }
@@ -250,17 +250,17 @@ machine collect_witnessed_step(
     specializations: @[SpecEntry],
     links: @[SelectionWitnessLink],
     examined_ok: @[bool8],
-    idx: u64,
+    index: u64,
     out: @mutable [WitnessedRow],
     written: u64
 ) -> u64
-    requires idx <= links.length && written <= out.length
+    requires index <= links.length && written <= out.length
     ensures result <= out.length
-    terminates by links.length - idx {
-    match idx < links.length {
+    terminates by links.length - index {
+    match index < links.length {
         false -> written,
         true -> {
-            let link: SelectionWitnessLink = links[idx];
+            let link: SelectionWitnessLink = links[index];
             let valid: bool8 = match link.selection_idx < selections.length && link.witness_idx < examined_ok.length {
                 false -> false,
                 true -> {
@@ -280,9 +280,9 @@ machine collect_witnessed_step(
                         selection_idx: link.selection_idx,
                         witness_idx: link.witness_idx
                     };
-                    collect_witnessed_step(selections, forms, specializations, links, examined_ok, idx + 1u64, out, written + 1u64)
+                    collect_witnessed_step(selections, forms, specializations, links, examined_ok, index + 1u64, out, written + 1u64)
                 },
-                false -> collect_witnessed_step(selections, forms, specializations, links, examined_ok, idx + 1u64, out, written)
+                false -> collect_witnessed_step(selections, forms, specializations, links, examined_ok, index + 1u64, out, written)
             }
         }
     }
@@ -314,10 +314,10 @@ machine append_matching_forms(
     match f_idx < forms.length {
         false -> written,
         true -> {
-            let f: GenericFormRow = forms[f_idx];
-            match f.kind == FORM_EXAMINED && f.template_id == template_id && written < out_forms.length {
+            let field_value: GenericFormRow = forms[f_idx];
+            match field_value.kind == FORM_EXAMINED && field_value.template_id == template_id && written < out_forms.length {
                 true -> {
-                    out_forms[written] = f.form_id;
+                    out_forms[written] = field_value.form_id;
                     append_matching_forms(forms, template_id, f_idx + 1u64, out_forms, written + 1u64)
                 },
                 false -> append_matching_forms(forms, template_id, f_idx + 1u64, out_forms, written)

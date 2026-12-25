@@ -139,14 +139,15 @@ public machine is_pure_predicate(
     kind: u8,
     id: u64
 ) -> bool8 {
-    let idx: u64 = find_domain(domains, kind, id, 0u64);
-    match idx < domains.length {
+    let index: u64 = find_domain(domains, kind, id, 0u64);
+    match index < domains.length {
         true -> {
-            let d: DomainDecl = domains[idx];
+            let declaration: DomainDecl = domains[index];
             match kind == DOM_SCALAR {
-                true -> !d.has_establishment_routes && !d.has_required_memberships,
+                true -> !declaration.has_establishment_routes && !declaration.has_required_memberships,
                 false ->
-                    !d.has_establishment_routes && !d.has_required_memberships && d.complete_predicate_theory && !d.has_byte_predicate && !d.has_content_projection
+                    !declaration.has_establishment_routes && !declaration.has_required_memberships && declaration.complete_predicate_theory && !declaration.has_byte_predicate
+                        && !declaration.has_content_projection
             }
         },
         false -> false
@@ -166,20 +167,20 @@ public machine exact_issuer_establishes_result(
     match row.is_result && row.is_whole_location {
         false -> false,
         true -> {
-            let idx: u64 = find_domain(domains, row.domain_kind, row.domain_id, 0u64);
-            match idx < domains.length {
+            let index: u64 = find_domain(domains, row.domain_kind, row.domain_id, 0u64);
+            match index < domains.length {
                 false -> false,
                 true -> {
-                    let d: DomainDecl = domains[idx];
-                    let route_ok: bool8 = d.has_establishment_routes && d.exact_issuer_machine_id == machine_id;
+                    let declaration: DomainDecl = domains[index];
+                    let route_ok: bool8 = declaration.has_establishment_routes && declaration.exact_issuer_machine_id == machine_id;
                     match row.domain_kind == DOM_SCALAR {
                         true ->
-                            result_spec.kind == RESULT_SCALAR && row.subject_kind == SUBJ_VALUE && result_spec.id == row.subject_id && d.predicate_is_truth
-                                && !d.has_required_memberships && route_ok,
+                            result_spec.kind == RESULT_SCALAR && row.subject_kind == SUBJ_VALUE && result_spec.id == row.subject_id && declaration.predicate_is_truth
+                                && !declaration.has_required_memberships && route_ok,
                         false ->
                             result_spec.kind == RESULT_STRUCTURAL && row.subject_kind == SUBJ_STORAGE && row.version == VER_CURRENT && result_spec.id == row.subject_id
-                                && d.complete_predicate_theory && d.predicate_is_truth && !d.has_byte_predicate && !d.has_content_projection && !d.has_required_memberships
-                                && route_ok
+                                && declaration.complete_predicate_theory && declaration.predicate_is_truth && !declaration.has_byte_predicate
+                                && !declaration.has_content_projection && !declaration.has_required_memberships && route_ok
                     }
                 }
             }
@@ -202,14 +203,14 @@ public machine conserved_into_result(
             && row.subject_id == result_spec.id {
         false -> false,
         true -> {
-            let idx: u64 = find_domain(domains, DOM_STRUCTURAL, row.domain_id, 0u64);
-            match idx < domains.length {
+            let index: u64 = find_domain(domains, DOM_STRUCTURAL, row.domain_id, 0u64);
+            match index < domains.length {
                 false -> false,
                 true -> {
-                    let d: DomainDecl = domains[idx];
-                    match d.has_content_projection {
+                    let declaration: DomainDecl = domains[index];
+                    match declaration.has_content_projection {
                         false -> false,
-                        true -> any_law_conserves(laws, terms, params, d.content_projection_id, result_spec.id, row.domain_id, 0u64)
+                        true -> any_law_conserves(laws, terms, params, declaration.content_projection_id, result_spec.id, row.domain_id, 0u64)
                     }
                 }
             }
@@ -225,9 +226,9 @@ public machine boundary_establishes_row(
     match row.from_boundary_id == 0u64 || !row.is_result || row.domain_kind != DOM_STRUCTURAL || row.version != VER_CURRENT {
         true -> false,
         false -> {
-            let idx: u64 = find_domain(domains, DOM_STRUCTURAL, row.domain_id, 0u64);
-            match idx < domains.length {
-                true -> domains[idx].authorizes_boundary_id == row.from_boundary_id,
+            let index: u64 = find_domain(domains, DOM_STRUCTURAL, row.domain_id, 0u64);
+            match index < domains.length {
+                true -> domains[index].authorizes_boundary_id == row.from_boundary_id,
                 false -> false
             }
         }
@@ -374,14 +375,14 @@ machine bfs_domains_into(
     match q_idx >= count || q_idx >= visited.length {
         true -> DomainSupplyResult { ok: true, supplies: false },
         false -> {
-            let cur: u64 = visited[q_idx];
-            let res: EdgeScanRes = scan_domain_edges(edges, kind, cur, required, visited, count, 0u64);
-            match res.found {
+            let current: u64 = visited[q_idx];
+            let outcome: EdgeScanRes = scan_domain_edges(edges, kind, current, required, visited, count, 0u64);
+            match outcome.found {
                 true -> DomainSupplyResult { ok: true, supplies: true },
                 false ->
-                    match res.overflow || res.count > visited.length {
+                    match outcome.overflow || outcome.count > visited.length {
                         true -> DomainSupplyResult { ok: false, supplies: false },
-                        false -> bfs_domains_into(edges, kind, required, visited, q_idx + 1u64, res.count)
+                        false -> bfs_domains_into(edges, kind, required, visited, q_idx + 1u64, outcome.count)
                     }
             }
         }
@@ -391,56 +392,56 @@ machine bfs_domains_into(
 machine scan_domain_edges(
     edges: @[DomainEdge],
     kind: u8,
-    cur: u64,
+    current: u64,
     required: u64,
     visited: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> EdgeScanRes
-    requires idx <= edges.length && count <= visited.length
+    requires index <= edges.length && count <= visited.length
     ensures result.count <= visited.length
-    terminates by edges.length - idx {
-    match idx >= edges.length {
+    terminates by edges.length - index {
+    match index >= edges.length {
         true -> EdgeScanRes { found: false, overflow: false, count: count },
         false -> {
-            let e: DomainEdge = edges[idx];
-            match e.domain_kind == kind && e.from_id == cur {
+            let edge: DomainEdge = edges[index];
+            match edge.domain_kind == kind && edge.from_id == current {
                 true ->
-                    match e.req_id == required {
+                    match edge.req_id == required {
                         true -> EdgeScanRes { found: true, overflow: false, count: count },
                         false ->
-                            match contains_u64_prefix(visited, count, e.req_id, 0u64) {
-                                true -> scan_domain_edges(edges, kind, cur, required, visited, count, idx + 1u64),
+                            match contains_u64_prefix(visited, count, edge.req_id, 0u64) {
+                                true -> scan_domain_edges(edges, kind, current, required, visited, count, index + 1u64),
                                 false ->
                                     match count < visited.length {
                                         true -> {
-                                            visited[count] = e.req_id;
-                                            scan_domain_edges(edges, kind, cur, required, visited, count + 1u64, idx + 1u64)
+                                            visited[count] = edge.req_id;
+                                            scan_domain_edges(edges, kind, current, required, visited, count + 1u64, index + 1u64)
                                         },
                                         false -> EdgeScanRes { found: false, overflow: true, count: count }
                                     }
                             }
                     },
-                false -> scan_domain_edges(edges, kind, cur, required, visited, count, idx + 1u64)
+                false -> scan_domain_edges(edges, kind, current, required, visited, count, index + 1u64)
             }
         }
     }
 }
 
 machine contains_u64_prefix(
-    arr: @[u64],
-    len: u64,
+    array: @[u64],
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match arr[idx] == target {
+            match array[index] == target {
                 true -> true,
-                false -> contains_u64_prefix(arr, len, target, idx + 1u64)
+                false -> contains_u64_prefix(array, byte_length, target, index + 1u64)
             }
     }
 }
@@ -451,20 +452,20 @@ machine check_required_loop_into(
     selected_declared_result: @[RefinementFact],
     edges: @[DomainEdge],
     visited: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> RefinementCheckResult
-    requires idx <= required.length
-    terminates by required.length - idx {
-    match idx >= required.length {
+    requires index <= required.length
+    terminates by required.length - index {
+    match index >= required.length {
         true -> RefinementCheckResult { ok: true, holds: true },
         false -> {
-            let req: RefinementFact = required[idx];
+            let req: RefinementFact = required[index];
             let exp_res: RefinementCheckResult = any_fact_proves_into(selected_explicit, edges, req, false, visited, 0u64);
             match !exp_res.ok {
                 true -> RefinementCheckResult { ok: false, holds: false },
                 false ->
                     match exp_res.holds {
-                        true -> check_required_loop_into(required, selected_explicit, selected_declared_result, edges, visited, idx + 1u64),
+                        true -> check_required_loop_into(required, selected_explicit, selected_declared_result, edges, visited, index + 1u64),
                         false ->
                             match req.is_result && !req.has_case_projection {
                                 true -> {
@@ -475,7 +476,14 @@ machine check_required_loop_into(
                                             match decl_res.holds {
                                                 false -> RefinementCheckResult { ok: true, holds: false },
                                                 true ->
-                                                    check_required_loop_into(required, selected_explicit, selected_declared_result, edges, visited, idx + 1u64)
+                                                    check_required_loop_into(
+                                                        required,
+                                                        selected_explicit,
+                                                        selected_declared_result,
+                                                        edges,
+                                                        visited,
+                                                        index + 1u64
+                                                    )
                                             }
                                     }
                                 },
@@ -493,30 +501,30 @@ machine any_fact_proves_into(
     query: RefinementFact,
     skip_case_projected: bool8,
     visited: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> RefinementCheckResult
-    requires idx <= facts.length
-    terminates by facts.length - idx {
-    match idx >= facts.length {
+    requires index <= facts.length
+    terminates by facts.length - index {
+    match index >= facts.length {
         true -> RefinementCheckResult { ok: true, holds: false },
         false -> {
-            let f: RefinementFact = facts[idx];
+            let field_value: RefinementFact = facts[index];
             let eligible: bool8 = match skip_case_projected {
-                true -> !f.has_case_projection,
+                true -> !field_value.has_case_projection,
                 false -> true
             };
-            let key_matches: bool8 = eligible && f.is_result == query.is_result && f.subject_kind == query.subject_kind && f.subject_id == query.subject_id
-                && f.domain_kind == query.domain_kind;
+            let key_matches: bool8 = eligible && field_value.is_result == query.is_result && field_value.subject_kind == query.subject_kind && field_value.subject_id == query.subject_id
+                && field_value.domain_kind == query.domain_kind;
             match key_matches {
-                false -> any_fact_proves_into(facts, edges, query, skip_case_projected, visited, idx + 1u64),
+                false -> any_fact_proves_into(facts, edges, query, skip_case_projected, visited, index + 1u64),
                 true -> {
-                    let sup: DomainSupplyResult = domain_supplies_into(edges, f.domain_kind, f.domain_id, query.domain_id, visited);
+                    let sup: DomainSupplyResult = domain_supplies_into(edges, field_value.domain_kind, field_value.domain_id, query.domain_id, visited);
                     match !sup.ok {
                         true -> RefinementCheckResult { ok: false, holds: false },
                         false ->
                             match sup.supplies {
                                 true -> RefinementCheckResult { ok: true, holds: true },
-                                false -> any_fact_proves_into(facts, edges, query, skip_case_projected, visited, idx + 1u64)
+                                false -> any_fact_proves_into(facts, edges, query, skip_case_projected, visited, index + 1u64)
                             }
                     }
                 }
@@ -529,17 +537,17 @@ machine find_domain(
     domains: @[DomainDecl],
     kind: u8,
     id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx >= domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index >= domains.length {
         true -> domains.length,
         false -> {
-            let d: DomainDecl = domains[idx];
-            match d.kind == kind && d.id == id {
-                true -> idx,
-                false -> find_domain(domains, kind, id, idx + 1u64)
+            let declaration: DomainDecl = domains[index];
+            match declaration.kind == kind && declaration.id == id {
+                true -> index,
+                false -> find_domain(domains, kind, id, index + 1u64)
             }
         }
     }
@@ -552,21 +560,21 @@ machine any_law_conserves(
     owner_proj: u64,
     result_place: u64,
     domain_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= laws.length
-    terminates by laws.length - idx {
-    match idx >= laws.length {
+    requires index <= laws.length
+    terminates by laws.length - index {
+    match index >= laws.length {
         true -> false,
         false -> {
-            let law: ConservationLaw = laws[idx];
+            let law: ConservationLaw = laws[index];
             let left_is_res: bool8 = side_is_result(terms, law.left_start, law.left_len, owner_proj, result_place);
             let right_is_in: bool8 = side_is_consumed_inputs(terms, params, law.right_start, law.right_len, owner_proj, domain_id);
             let right_is_res: bool8 = side_is_result(terms, law.right_start, law.right_len, owner_proj, result_place);
             let left_is_in: bool8 = side_is_consumed_inputs(terms, params, law.left_start, law.left_len, owner_proj, domain_id);
             match (left_is_res && right_is_in) || (right_is_res && left_is_in) {
                 true -> true,
-                false -> any_law_conserves(laws, terms, params, owner_proj, result_place, domain_id, idx + 1u64)
+                false -> any_law_conserves(laws, terms, params, owner_proj, result_place, domain_id, index + 1u64)
             }
         }
     }
@@ -575,18 +583,18 @@ machine any_law_conserves(
 machine side_is_result(
     terms: @[ConservationSideTerm],
     start: u64,
-    len: u64,
+    byte_length: u64,
     owner_proj: u64,
     result_place: u64
 ) -> bool8 {
-    match len == 1u64 {
+    match byte_length == 1u64 {
         false -> false,
         true ->
             match start < terms.length {
                 false -> false,
                 true -> {
-                    let t: ConservationSideTerm = terms[start];
-                    t.projection_id == owner_proj && !t.has_segments && t.version == VER_CURRENT && t.root_place == result_place
+                    let term: ConservationSideTerm = terms[start];
+                    term.projection_id == owner_proj && !term.has_segments && term.version == VER_CURRENT && term.root_place == result_place
                 }
             }
     }
@@ -596,16 +604,16 @@ machine side_is_consumed_inputs(
     terms: @[ConservationSideTerm],
     params: @[StructuralParamSpec],
     start: u64,
-    len: u64,
+    byte_length: u64,
     owner_proj: u64,
     domain_id: u64
 ) -> bool8 {
-    match len == 0u64 {
+    match byte_length == 0u64 {
         true -> false,
         false ->
-            match start <= terms.length && len <= terms.length - start {
+            match start <= terms.length && byte_length <= terms.length - start {
                 false -> false,
-                true -> all_terms_consumed(terms, params, start, start + len, owner_proj, domain_id)
+                true -> all_terms_consumed(terms, params, start, start + byte_length, owner_proj, domain_id)
             }
     }
 }
@@ -613,26 +621,26 @@ machine side_is_consumed_inputs(
 machine all_terms_consumed(
     terms: @[ConservationSideTerm],
     params: @[StructuralParamSpec],
-    cur: u64,
+    current: u64,
     end: u64,
     owner_proj: u64,
     domain_id: u64
 ) -> bool8
-    requires cur <= end && end <= terms.length
-    terminates by end - cur {
-    match cur >= end {
+    requires current <= end && end <= terms.length
+    terminates by end - current {
+    match current >= end {
         true -> true,
         false -> {
-            let t: ConservationSideTerm = terms[cur];
-            let ok: bool8 = t.projection_id == owner_proj && !t.has_segments && t.version == VER_ENTRY && has_owned_qualified_param(
+            let term: ConservationSideTerm = terms[current];
+            let ok: bool8 = term.projection_id == owner_proj && !term.has_segments && term.version == VER_ENTRY && has_owned_qualified_param(
                 params,
-                t.root_place,
+                term.root_place,
                 domain_id,
                 0u64
             );
             match ok {
                 false -> false,
-                true -> all_terms_consumed(terms, params, cur + 1u64, end, owner_proj, domain_id)
+                true -> all_terms_consumed(terms, params, current + 1u64, end, owner_proj, domain_id)
             }
         }
     }
@@ -642,17 +650,17 @@ machine has_owned_qualified_param(
     params: @[StructuralParamSpec],
     place_id: u64,
     domain_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> false,
         false -> {
-            let p: StructuralParamSpec = params[idx];
-            match p.place_id == place_id && p.access == ACCESS_OWNED && p.qual_domain_id == domain_id {
+            let parameter: StructuralParamSpec = params[index];
+            match parameter.place_id == place_id && parameter.access == ACCESS_OWNED && parameter.qual_domain_id == domain_id {
                 true -> true,
-                false -> has_owned_qualified_param(params, place_id, domain_id, idx + 1u64)
+                false -> has_owned_qualified_param(params, place_id, domain_id, index + 1u64)
             }
         }
     }
@@ -666,16 +674,16 @@ machine collect_loop_checked(
     terms: @[ConservationSideTerm],
     candidates: @[CandidatePromiseRow],
     out: @mutable [ReturnPromise],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> PromiseCollectResult
-    requires idx <= candidates.length && count <= out.length
+    requires index <= candidates.length && count <= out.length
     ensures result.count <= out.length
-    terminates by candidates.length - idx {
-    match idx >= candidates.length {
+    terminates by candidates.length - index {
+    match index >= candidates.length {
         true -> PromiseCollectResult { ok: true, count: count },
         false -> {
-            let row: CandidatePromiseRow = candidates[idx];
+            let row: CandidatePromiseRow = candidates[index];
             let skip_boundary: bool8 = boundary_establishes_row(domains, row);
             let skip_result: bool8 = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
                 domains,
@@ -686,7 +694,7 @@ machine collect_loop_checked(
             let skip_pure: bool8 = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
             let keep: bool8 = !skip_boundary && !skip_result && !skip_pure;
             match keep {
-                false -> collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, idx + 1u64, count),
+                false -> collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, index + 1u64, count),
                 true ->
                     match count < out.length {
                         false -> PromiseCollectResult { ok: false, count: 0u64 },
@@ -703,7 +711,7 @@ machine collect_loop_checked(
                                 domain_kind: row.domain_kind,
                                 domain_id: row.domain_id
                             };
-                            collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, idx + 1u64, count + 1u64)
+                            collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, index + 1u64, count + 1u64)
                         }
                     }
             }
@@ -712,24 +720,24 @@ machine collect_loop_checked(
 }
 
 machine promise_lt(
-    a: ReturnPromise,
-    b: ReturnPromise
+    left: ReturnPromise,
+    right: ReturnPromise
 ) -> bool8 {
-    match a.machine_id != b.machine_id {
-        true -> a.machine_id < b.machine_id,
+    match left.machine_id != right.machine_id {
+        true -> left.machine_id < right.machine_id,
         false ->
-            match a.promise_kind != b.promise_kind {
-                true -> a.promise_kind < b.promise_kind,
+            match left.promise_kind != right.promise_kind {
+                true -> left.promise_kind < right.promise_kind,
                 false ->
-                    match a.subject_kind != b.subject_kind {
-                        true -> a.subject_kind < b.subject_kind,
+                    match left.subject_kind != right.subject_kind {
+                        true -> left.subject_kind < right.subject_kind,
                         false ->
-                            match a.subject_id != b.subject_id {
-                                true -> a.subject_id < b.subject_id,
+                            match left.subject_id != right.subject_id {
+                                true -> left.subject_id < right.subject_id,
                                 false ->
-                                    match a.domain_kind != b.domain_kind {
-                                        true -> a.domain_kind < b.domain_kind,
-                                        false -> a.domain_id < b.domain_id
+                                    match left.domain_kind != right.domain_kind {
+                                        true -> left.domain_kind < right.domain_kind,
+                                        false -> left.domain_id < right.domain_id
                                     }
                             }
                     }
@@ -738,19 +746,19 @@ machine promise_lt(
 }
 
 machine promise_eq(
-    a: ReturnPromise,
-    b: ReturnPromise
+    left: ReturnPromise,
+    right: ReturnPromise
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.promise_kind == b.promise_kind && a.subject_kind == b.subject_kind && a.subject_id == b.subject_id && a.domain_kind == b.domain_kind
-        && a.domain_id == b.domain_id
+    left.machine_id == right.machine_id && left.promise_kind == right.promise_kind && left.subject_kind == right.subject_kind && left.subject_id == right.subject_id
+        && left.domain_kind == right.domain_kind && left.domain_id == right.domain_id
 }
 
 machine promise_sift_down(
-    arr: @mutable [ReturnPromise],
+    array: @mutable [ReturnPromise],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= arr.length && root_index < heap_size
+    requires heap_size <= array.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -761,20 +769,20 @@ machine promise_sift_down(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match promise_lt(arr[left_child], arr[right_child]) {
+                    match promise_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && promise_lt(arr[root_index], arr[largest_child]) {
+            transition heap_size - largest_child < heap_size - root_index && promise_lt(array[root_index], array[largest_child]) {
                 false -> {},
                 true -> {
-                    let saved_root: ReturnPromise = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    promise_sift_down(arr, largest_child, heap_size)
+                    let saved_root: ReturnPromise = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    promise_sift_down(array, largest_child, heap_size)
                 }
             }
         }
@@ -782,84 +790,84 @@ machine promise_sift_down(
 }
 
 machine promise_heapify(
-    arr: @mutable [ReturnPromise],
+    array: @mutable [ReturnPromise],
     heap_len: u64,
     remaining: u64
 )
-    requires heap_len <= arr.length && remaining <= heap_len
+    requires heap_len <= array.length && remaining <= heap_len
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
-            let idx: u64 = remaining - 1u64;
-            promise_sift_down(arr, idx, heap_len);
-            promise_heapify(arr, heap_len, idx)
+            let index: u64 = remaining - 1u64;
+            promise_sift_down(array, index, heap_len);
+            promise_heapify(array, heap_len, index)
         }
     }
 }
 
 machine promise_drain_heap(
-    arr: @mutable [ReturnPromise],
+    array: @mutable [ReturnPromise],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: ReturnPromise = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            promise_sift_down(arr, 0u64, last);
-            promise_drain_heap(arr, last)
+            let temporary: ReturnPromise = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            promise_sift_down(array, 0u64, last);
+            promise_drain_heap(array, last)
         }
     }
 }
 
 machine promise_heapsort(
-    arr: @mutable [ReturnPromise],
-    len: u64
+    array: @mutable [ReturnPromise],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    match len > 1u64 {
+    requires byte_length <= array.length {
+    match byte_length > 1u64 {
         false -> {},
         true -> {
-            promise_heapify(arr, len, len / 2u64);
-            promise_drain_heap(arr, len)
+            promise_heapify(array, byte_length, byte_length / 2u64);
+            promise_drain_heap(array, byte_length)
         }
     }
 }
 
 machine dedup_promises(
-    arr: @mutable [ReturnPromise],
-    len: u64
+    array: @mutable [ReturnPromise],
+    byte_length: u64
 ) -> u64
-    requires len <= arr.length {
-    match len <= 1u64 {
-        true -> len,
-        false -> dedup_loop(arr, len, 1u64, 1u64)
+    requires byte_length <= array.length {
+    match byte_length <= 1u64 {
+        true -> byte_length,
+        false -> dedup_loop(array, byte_length, 1u64, 1u64)
     }
 }
 
 machine dedup_loop(
-    arr: @mutable [ReturnPromise],
-    len: u64,
+    array: @mutable [ReturnPromise],
+    byte_length: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= arr.length && read_idx <= len && write_idx >= 1u64 && write_idx <= read_idx
-    terminates by len - read_idx {
-    match read_idx >= len {
+    requires byte_length <= array.length && read_idx <= byte_length && write_idx >= 1u64 && write_idx <= read_idx
+    terminates by byte_length - read_idx {
+    match read_idx >= byte_length {
         true -> write_idx,
         false -> {
-            let cur: ReturnPromise = arr[read_idx];
-            let prev: ReturnPromise = arr[write_idx - 1u64];
-            match promise_eq(cur, prev) {
-                true -> dedup_loop(arr, len, read_idx + 1u64, write_idx),
+            let current: ReturnPromise = array[read_idx];
+            let prev: ReturnPromise = array[write_idx - 1u64];
+            match promise_eq(current, prev) {
+                true -> dedup_loop(array, byte_length, read_idx + 1u64, write_idx),
                 false -> {
-                    arr[write_idx] = cur;
-                    dedup_loop(arr, len, read_idx + 1u64, write_idx + 1u64)
+                    array[write_idx] = current;
+                    dedup_loop(array, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -867,18 +875,18 @@ machine dedup_loop(
 }
 
 machine copy_u64_slice(
-    src: @[u64],
-    dst: @mutable [u64],
-    idx: u64,
+    source: @[u64],
+    destination: @mutable [u64],
+    index: u64,
     offset: u64
 ) -> u64
-    requires idx <= src.length && offset <= dst.length && src.length <= dst.length - offset
-    terminates by src.length - idx {
-    match idx >= src.length {
+    requires index <= source.length && offset <= destination.length && source.length <= destination.length - offset
+    terminates by source.length - index {
+    match index >= source.length {
         true -> 0u64,
         false -> {
-            dst[offset + idx] = src[idx];
-            copy_u64_slice(src, dst, idx + 1u64, offset)
+            destination[offset + index] = source[index];
+            copy_u64_slice(source, destination, index + 1u64, offset)
         }
     }
 }

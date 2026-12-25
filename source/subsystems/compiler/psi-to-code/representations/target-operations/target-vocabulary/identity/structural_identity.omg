@@ -327,13 +327,13 @@ public machine encode_field_type(
     transition {
         ft.kind == FTYPE_REFINED_SCALAR -> {
             let start: u64 = ft.refinement_pred_start as u64;
-            let len: u64 = ft.refinement_pred_len as u64;
-            transition start > pred_bytes.length || len > pred_bytes.length - start {
+            let byte_length: u64 = ft.refinement_pred_len as u64;
+            transition start > pred_bytes.length || byte_length > pred_bytes.length - start {
                 true -> false,
                 false -> {
                     |de|::dde_byte(enc, FTYPE_REFINED_SCALAR);
                     |idc|::encode_scalar_type(enc, ft.scalar_tag, ft.scalar_int, ft.scalar_float_fmt, ft.scalar_callable_contract);
-                    |de|::dde_bytes(enc, @pred_bytes[start..start + len]);
+                    |de|::dde_bytes(enc, @pred_bytes[start..start + byte_length]);
                     true
                 }
             }
@@ -408,22 +408,22 @@ machine encode_ieee_float_field_tag(
 machine encode_fragments_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     frags: @[WireBitFragment],
-    idx: u64,
+    index: u64,
     end: u64
 )
-    requires idx <= end
+    requires index <= end
     requires end <= frags.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> {},
         false -> {
-            let f: WireBitFragment = frags[idx];
-            |de|::dde_u32(enc, f.container_byte_offset);
-            |de|::dde_u16(enc, f.container_width_bits);
-            |de|::dde_u16(enc, f.destination_lsb);
-            |de|::dde_u16(enc, f.source_lsb);
-            |de|::dde_u16(enc, f.width);
-            encode_fragments_loop(enc, frags, idx + 1u64, end)
+            let field_value: WireBitFragment = frags[index];
+            |de|::dde_u32(enc, field_value.container_byte_offset);
+            |de|::dde_u16(enc, field_value.container_width_bits);
+            |de|::dde_u16(enc, field_value.destination_lsb);
+            |de|::dde_u16(enc, field_value.source_lsb);
+            |de|::dde_u16(enc, field_value.width);
+            encode_fragments_loop(enc, frags, index + 1u64, end)
         }
     }
 }
@@ -462,13 +462,13 @@ public machine encode_authored_field_storage(
         },
         stor.kind == FSTOR_FRAGMENTED -> {
             let start: u64 = stor.fragments_start as u64;
-            let len: u64 = stor.fragments_len as u64;
-            transition start > frags.length || len > frags.length - start {
+            let byte_length: u64 = stor.fragments_len as u64;
+            transition start > frags.length || byte_length > frags.length - start {
                 true -> false,
                 false -> {
                     |de|::dde_byte(enc, FSTOR_FRAGMENTED);
-                    |idc|::encode_len(enc, len);
-                    encode_fragments_loop(enc, frags, start, start + len);
+                    |idc|::encode_len(enc, byte_length);
+                    encode_fragments_loop(enc, frags, start, start + byte_length);
                     true
                 }
             }
@@ -481,24 +481,24 @@ machine encode_structural_fields_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     fields: @[WireStructuralField],
     pred_bytes: @[u8],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         false -> {
-            let f: WireStructuralField = fields[idx];
-            |de|::dde_u64(enc, f.id);
-            |de|::dde_u64(enc, f.identity);
-            |de|::dde_u64(enc, f.declaration_identity);
-            |idc|::encode_option_u64(enc, f.has_inline_carrier, f.inline_carrier);
-            |de|::dde_byte(enc, f.relevance);
-            transition !encode_field_type(enc, f.field_type, pred_bytes) {
+            let field: WireStructuralField = fields[index];
+            |de|::dde_u64(enc, field.id);
+            |de|::dde_u64(enc, field.identity);
+            |de|::dde_u64(enc, field.declaration_identity);
+            |idc|::encode_option_u64(enc, field.has_inline_carrier, field.inline_carrier);
+            |de|::dde_byte(enc, field.relevance);
+            transition !encode_field_type(enc, field.field_type, pred_bytes) {
                 true -> false,
-                false -> encode_structural_fields_loop(enc, fields, pred_bytes, idx + 1u64, end)
+                false -> encode_structural_fields_loop(enc, fields, pred_bytes, index + 1u64, end)
             }
         }
     }
@@ -508,14 +508,14 @@ public machine encode_structural_fields(
     enc: @mutable |de|::DomainDigestEncoder,
     fields: @[WireStructuralField],
     start: u64,
-    len: u64,
+    byte_length: u64,
     pred_bytes: @[u8]
 ) -> bool8 {
-    transition start > fields.length || len > fields.length - start {
+    transition start > fields.length || byte_length > fields.length - start {
         true -> false,
         false -> {
-            |idc|::encode_len(enc, len);
-            encode_structural_fields_loop(enc, fields, pred_bytes, start, start + len)
+            |idc|::encode_len(enc, byte_length);
+            encode_structural_fields_loop(enc, fields, pred_bytes, start, start + byte_length)
         }
     }
 }
@@ -524,18 +524,18 @@ machine encode_fields_storage_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     fields: @[WireStructuralField],
     frags: @[WireBitFragment],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         false -> {
-            transition !encode_authored_field_storage(enc, fields[idx].storage, frags) {
+            transition !encode_authored_field_storage(enc, fields[index].storage, frags) {
                 true -> false,
-                false -> encode_fields_storage_loop(enc, fields, frags, idx + 1u64, end)
+                false -> encode_fields_storage_loop(enc, fields, frags, index + 1u64, end)
             }
         }
     }
@@ -779,17 +779,17 @@ public machine encode_result_establishments(
     machine encode_est_loop(
         enc: @mutable |de|::DomainDigestEncoder,
         rows: @[WireResultEstablishment],
-        idx: u64
+        index: u64
     )
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx >= rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index >= rows.length {
             true -> {},
             false -> {
-                let r: WireResultEstablishment = rows[idx];
-                |de|::dde_u64(enc, r.domain_id);
-                |de|::dde_u32(enc, r.route);
-                encode_est_loop(enc, rows, idx + 1u64)
+                let range_value: WireResultEstablishment = rows[index];
+                |de|::dde_u64(enc, range_value.domain_id);
+                |de|::dde_u32(enc, range_value.route);
+                encode_est_loop(enc, rows, index + 1u64)
             }
         }
     }
@@ -844,19 +844,19 @@ public machine encode_ownership_ids_event(
 machine encode_sum_fields_range(
     enc: @mutable |de|::DomainDigestEncoder,
     fields: @[WireSumFieldOffset],
-    idx: u64,
+    index: u64,
     end: u64
 )
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> {},
         false -> {
-            let f: WireSumFieldOffset = fields[idx];
-            |idc|::encode_shape(enc, f.shape);
-            |de|::dde_u32(enc, f.byte_offset);
-            encode_sum_fields_range(enc, fields, idx + 1u64, end)
+            let field: WireSumFieldOffset = fields[index];
+            |idc|::encode_shape(enc, field.shape);
+            |de|::dde_u32(enc, field.byte_offset);
+            encode_sum_fields_range(enc, fields, index + 1u64, end)
         }
     }
 }
@@ -865,24 +865,24 @@ machine encode_sum_cases_range(
     enc: @mutable |de|::DomainDigestEncoder,
     cases: @[WireSumCaseSlice],
     case_fields: @[WireSumFieldOffset],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= cases.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         false -> {
-            let c: WireSumCaseSlice = cases[idx];
-            let s: u64 = c.fields_start as u64;
-            let l: u64 = c.fields_len as u64;
-            transition s > case_fields.length || l > case_fields.length - s {
+            let count: WireSumCaseSlice = cases[index];
+            let state: u64 = count.fields_start as u64;
+            let left_bound: u64 = count.fields_len as u64;
+            transition state > case_fields.length || left_bound > case_fields.length - state {
                 true -> false,
                 false -> {
-                    |idc|::encode_len(enc, l);
-                    encode_sum_fields_range(enc, case_fields, s, s + l);
-                    encode_sum_cases_range(enc, cases, case_fields, idx + 1u64, end)
+                    |idc|::encode_len(enc, left_bound);
+                    encode_sum_fields_range(enc, case_fields, state, state + left_bound);
+                    encode_sum_cases_range(enc, cases, case_fields, index + 1u64, end)
                 }
             }
         }
@@ -892,17 +892,17 @@ machine encode_sum_cases_range(
 machine encode_u64_slice_range(
     enc: @mutable |de|::DomainDigestEncoder,
     values: @[u64],
-    idx: u64,
+    index: u64,
     end: u64
 )
-    requires idx <= end
+    requires index <= end
     requires end <= values.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> {},
         false -> {
-            |de|::dde_u64(enc, values[idx]);
-            encode_u64_slice_range(enc, values, idx + 1u64, end)
+            |de|::dde_u64(enc, values[index]);
+            encode_u64_slice_range(enc, values, index + 1u64, end)
         }
     }
 }
@@ -945,14 +945,14 @@ machine encode_case_tags_if_present(
     discriminant: u8,
     case_tags: @[u64],
     start: u64,
-    len: u64
+    byte_length: u64
 )
     requires start <= case_tags.length
-    requires len <= case_tags.length - start {
+    requires byte_length <= case_tags.length - start {
     transition discriminant == SUM_DISC_TAGGED_WITH_VALUES {
         true -> {
-            |idc|::encode_len(enc, len);
-            encode_u64_slice_range(enc, case_tags, start, start + len);
+            |idc|::encode_len(enc, byte_length);
+            encode_u64_slice_range(enc, case_tags, start, start + byte_length);
         },
         false -> {}
     }
@@ -975,21 +975,21 @@ public machine encode_runtime_indices(
     machine encode_rt_loop(
         enc: @mutable |de|::DomainDigestEncoder,
         indices: @[WireRuntimeIndexOperand],
-        idx: u64
+        index: u64
     )
-        requires idx <= indices.length
-        terminates by indices.length - idx {
-        transition idx >= indices.length {
+        requires index <= indices.length
+        terminates by indices.length - index {
+        transition index >= indices.length {
             true -> {},
             false -> {
-                let row: WireRuntimeIndexOperand = indices[idx];
+                let row: WireRuntimeIndexOperand = indices[index];
                 |de|::dde_u64(enc, row.value_id);
                 |idc|::encode_scalar_type(enc, row.scalar_tag, row.scalar_int, row.scalar_float_fmt, row.scalar_callable_contract);
                 |de|::dde_u32(enc, row.stride);
                 |idc|::encode_option_u64(enc, row.has_extent, row.extent);
                 |de|::dde_u64(enc, row.obligation_id);
                 |de|::dde_raw(enc, @row.accepted_fact[..]);
-                encode_rt_loop(enc, indices, idx + 1u64)
+                encode_rt_loop(enc, indices, index + 1u64)
             }
         }
     }
@@ -1028,35 +1028,35 @@ public machine encode_access_call_bindings(
     machine encode_acb_loop(
         enc: @mutable |de|::DomainDigestEncoder,
         bindings: @[WireAccessCallBinding],
-        idx: u64
+        index: u64
     )
-        requires idx <= bindings.length
-        terminates by bindings.length - idx {
-        transition idx >= bindings.length {
+        requires index <= bindings.length
+        terminates by bindings.length - index {
+        transition index >= bindings.length {
             true -> {},
             false -> {
-                let b: WireAccessCallBinding = bindings[idx];
-                encode_access_input(enc, b.input);
-                |de|::dde_u32(enc, b.argument_index);
-                encode_access_assoc(enc, b);
-                encode_acb_loop(enc, bindings, idx + 1u64)
+                let right: WireAccessCallBinding = bindings[index];
+                encode_access_input(enc, right.input);
+                |de|::dde_u32(enc, right.argument_index);
+                encode_access_assoc(enc, right);
+                encode_acb_loop(enc, bindings, index + 1u64)
             }
         }
     }
 
     machine encode_access_assoc(
         enc: @mutable |de|::DomainDigestEncoder,
-        b: WireAccessCallBinding
+        right: WireAccessCallBinding
     ) {
-        transition b.assoc_kind == ACCESS_ASSOC_CAPTURED {
+        transition right.assoc_kind == ACCESS_ASSOC_CAPTURED {
             true -> {
                 |de|::dde_byte(enc, ACCESS_ASSOC_CAPTURED);
-                |de|::dde_u64(enc, b.captured_schema);
-                |de|::dde_u64(enc, b.captured_carrier);
+                |de|::dde_u64(enc, right.captured_schema);
+                |de|::dde_u64(enc, right.captured_carrier);
             },
             false -> {
                 |de|::dde_byte(enc, ACCESS_ASSOC_CALLER_FORMAL);
-                encode_access_input(enc, b.caller_formal);
+                encode_access_input(enc, right.caller_formal);
             }
         }
     }

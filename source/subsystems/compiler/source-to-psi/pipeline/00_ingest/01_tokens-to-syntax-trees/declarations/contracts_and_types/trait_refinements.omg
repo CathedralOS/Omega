@@ -166,11 +166,11 @@ machine matches_base(
             transition first > 0 && first <= table.used && first <= table.names.length && name.path.count == 1 && !|ids|::ident_is_source_backed(name.qualifier) {
                 false -> false,
                 true -> {
-                    let a: |spans|::SyntaxSpan = qualifier.source_span.span;
-                    let b: |spans|::SyntaxSpan = table.names[first - 1].source_span.span;
-                    a.start < a.end && a.end <= source.length && b.start < b.end && b.end <= source.length && |traits|::matches_refinement_qualifier(
-                        @source[(a.start as u64)..(a.end as u64)],
-                        @source[(b.start as u64)..(b.end as u64)]
+                    let left: |spans|::SyntaxSpan = qualifier.source_span.span;
+                    let right: |spans|::SyntaxSpan = table.names[first - 1].source_span.span;
+                    left.start < left.end && left.end <= source.length && right.start < right.end && right.end <= source.length && |traits|::matches_refinement_qualifier(
+                        @source[(left.start as u64)..(left.end as u64)],
+                        @source[(right.start as u64)..(right.end as u64)]
                     )
                 }
             }

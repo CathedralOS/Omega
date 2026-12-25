@@ -135,36 +135,36 @@ public data TailChainFusionOutcome [copy] {
 
 machine find_machine_index(
     nodes: @[MachineGraphNode],
-    idx: u64,
+    index: u64,
     machine_id: u64
 ) -> u64
-    requires idx <= nodes.length
+    requires index <= nodes.length
     ensures result == |lf|::NO_VAL_ID || result < nodes.length
-    terminates by nodes.length - idx {
-    match idx < nodes.length {
+    terminates by nodes.length - index {
+    match index < nodes.length {
         false -> |lf|::NO_VAL_ID,
         true ->
-            match nodes[idx].machine_id == machine_id {
-                true -> idx,
-                false -> find_machine_index(nodes, idx + 1u64, machine_id)
+            match nodes[index].machine_id == machine_id {
+                true -> index,
+                false -> find_machine_index(nodes, index + 1u64, machine_id)
             }
     }
 }
 
 machine fill_bool_slice(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64,
-    val: bool8
+    value: bool8
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_bool_slice(buf, idx + 1u64, count, val)
+            buffer[index] = value;
+            fill_bool_slice(buffer, index + 1u64, count, value)
         }
     }
 }
@@ -172,25 +172,25 @@ machine fill_bool_slice(
 machine mark_addr_targets(
     nodes: @[MachineGraphNode],
     targets: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     addr_taken: @mutable [bool8]
 )
     requires nodes.length <= addr_taken.length
     requires end <= targets.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> {},
         true -> {
-            let m_idx: u64 = find_machine_index(nodes, 0u64, targets[idx]);
+            let m_idx: u64 = find_machine_index(nodes, 0u64, targets[index]);
             match m_idx != |lf|::NO_VAL_ID {
                 true -> {
                     addr_taken[m_idx] = true;
                 },
                 false -> {}
             };
-            mark_addr_targets(nodes, targets, idx + 1u64, end, addr_taken)
+            mark_addr_targets(nodes, targets, index + 1u64, end, addr_taken)
         }
     }
 }
@@ -198,24 +198,24 @@ machine mark_addr_targets(
 machine scan_address_taken(
     nodes: @[MachineGraphNode],
     addr_targets: @[u64],
-    idx: u64,
+    index: u64,
     addr_taken: @mutable [bool8]
 )
     requires nodes.length <= addr_taken.length
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx < nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index < nodes.length {
         false -> {},
         true -> {
-            let n: MachineGraphNode = nodes[idx];
-            match n.has_select_machine {
+            let count: MachineGraphNode = nodes[index];
+            match count.has_select_machine {
                 true -> fill_bool_slice(addr_taken, 0u64, nodes.length, true),
                 false -> {
-                    match n.addr_targets_start <= addr_targets.length && n.addr_targets_len <= addr_targets.length - n.addr_targets_start {
-                        true -> mark_addr_targets(nodes, addr_targets, n.addr_targets_start, n.addr_targets_start + n.addr_targets_len, addr_taken),
+                    match count.addr_targets_start <= addr_targets.length && count.addr_targets_len <= addr_targets.length - count.addr_targets_start {
+                        true -> mark_addr_targets(nodes, addr_targets, count.addr_targets_start, count.addr_targets_start + count.addr_targets_len, addr_taken),
                         false -> {}
                     };
-                    scan_address_taken(nodes, addr_targets, idx + 1u64, addr_taken)
+                    scan_address_taken(nodes, addr_targets, index + 1u64, addr_taken)
                 }
             }
         }
@@ -225,7 +225,7 @@ machine scan_address_taken(
 machine enqueue_callees(
     nodes: @[MachineGraphNode],
     callees: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     reachable: @mutable [bool8],
     queue: @mutable [u64],
@@ -233,21 +233,21 @@ machine enqueue_callees(
 ) -> u64
     requires nodes.length <= reachable.length
     requires end <= callees.length
-    requires idx <= end
+    requires index <= end
     requires q_tail <= queue.length
     ensures result <= queue.length
-    terminates by end - idx {
-    match idx < end {
+    terminates by end - index {
+    match index < end {
         false -> q_tail,
         true -> {
-            let c_idx: u64 = find_machine_index(nodes, 0u64, callees[idx]);
+            let c_idx: u64 = find_machine_index(nodes, 0u64, callees[index]);
             match c_idx != |lf|::NO_VAL_ID && !reachable[c_idx] && q_tail < queue.length {
                 true -> {
                     reachable[c_idx] = true;
                     queue[q_tail] = c_idx;
-                    enqueue_callees(nodes, callees, idx + 1u64, end, reachable, queue, q_tail + 1u64)
+                    enqueue_callees(nodes, callees, index + 1u64, end, reachable, queue, q_tail + 1u64)
                 },
-                false -> enqueue_callees(nodes, callees, idx + 1u64, end, reachable, queue, q_tail)
+                false -> enqueue_callees(nodes, callees, index + 1u64, end, reachable, queue, q_tail)
             }
         }
     }
@@ -273,10 +273,10 @@ machine bfs_reachable(
             let next_tail: u64 = match cur_idx < nodes.length {
                 false -> q_tail,
                 true -> {
-                    let n: MachineGraphNode = nodes[cur_idx];
-                    match n.callees_start <= callees.length && n.callees_len <= callees.length - n.callees_start {
+                    let count: MachineGraphNode = nodes[cur_idx];
+                    match count.callees_start <= callees.length && count.callees_len <= callees.length - count.callees_start {
                         false -> q_tail,
-                        true -> enqueue_callees(nodes, callees, n.callees_start, n.callees_start + n.callees_len, reachable, queue, q_tail)
+                        true -> enqueue_callees(nodes, callees, count.callees_start, count.callees_start + count.callees_len, reachable, queue, q_tail)
                     }
                 }
             };
@@ -334,18 +334,18 @@ public machine is_noop_return_unit_machine(
 
 machine find_exit_block_row(
     rows: @[ExitChainBlockRow],
-    idx: u64,
+    index: u64,
     block_id: u64
 ) -> u64
-    requires idx <= rows.length
+    requires index <= rows.length
     ensures result == |lf|::NO_VAL_ID || result < rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> |lf|::NO_VAL_ID,
         true ->
-            match rows[idx].block_id == block_id {
-                true -> idx,
-                false -> find_exit_block_row(rows, idx + 1u64, block_id)
+            match rows[index].block_id == block_id {
+                true -> index,
+                false -> find_exit_block_row(rows, index + 1u64, block_id)
             }
     }
 }
@@ -376,8 +376,8 @@ public machine walk_machine_exit_chain(
                         callee_id: |lf|::NO_VAL_ID
                     },
                 false -> {
-                    let blk: ExitChainBlockRow = rows[r_idx];
-                    match blk.pred_count != 1u64 {
+                    let block: ExitChainBlockRow = rows[r_idx];
+                    match block.pred_count != 1u64 {
                         true -> ExitChainOutcome {
                                 kind: TC_EXIT_INVALID,
                                 exit_block: |lf|::NO_BLOCK_ID,
@@ -386,21 +386,21 @@ public machine walk_machine_exit_chain(
                             },
                         false ->
                             match {
-                                blk.term_is_clean_jump && blk.all_non_term_pure ->
-                                    walk_machine_exit_chain(rows, blk.jump_target, entry_block, header_block, body_block, steps - 1u64),
-                                blk.term_is_clean_return_unit && !blk.has_disallowed_op ->
-                                    match blk.has_valid_single_tail_call {
+                                block.term_is_clean_jump && block.all_non_term_pure ->
+                                    walk_machine_exit_chain(rows, block.jump_target, entry_block, header_block, body_block, steps - 1u64),
+                                block.term_is_clean_return_unit && !block.has_disallowed_op ->
+                                    match block.has_valid_single_tail_call {
                                         true ->
                                             ExitChainOutcome {
                                                 kind: TC_EXIT_TAIL_CALL,
-                                                exit_block: blk.block_id,
-                                                call_index: blk.tail_call_index,
-                                                callee_id: blk.tail_callee_id
+                                                exit_block: block.block_id,
+                                                call_index: block.tail_call_index,
+                                                callee_id: block.tail_callee_id
                                             },
                                         false ->
                                             ExitChainOutcome {
                                                 kind: TC_EXIT_RETURN_UNIT,
-                                                exit_block: blk.block_id,
+                                                exit_block: block.block_id,
                                                 call_index: 0u64,
                                                 callee_id: |lf|::NO_VAL_ID
                                             }
@@ -421,51 +421,51 @@ public machine walk_machine_exit_chain(
 
 machine tc_lookup_pair(
     pairs: @[|lf|::BindingPair],
-    idx: u64,
+    index: u64,
     key: u64
 ) -> u64
-    requires idx <= pairs.length
-    terminates by pairs.length - idx {
-    match idx < pairs.length {
+    requires index <= pairs.length
+    terminates by pairs.length - index {
+    match index < pairs.length {
         false -> |lf|::NO_VAL_ID,
         true ->
-            match pairs[idx].param_id == key {
-                true -> pairs[idx].arg_id,
-                false -> tc_lookup_pair(pairs, idx + 1u64, key)
+            match pairs[index].param_id == key {
+                true -> pairs[index].arg_id,
+                false -> tc_lookup_pair(pairs, index + 1u64, key)
             }
     }
 }
 
 machine tc_find_param_by_arg(
     pairs: @[|lf|::BindingPair],
-    idx: u64,
+    index: u64,
     arg: u64
 ) -> u64
-    requires idx <= pairs.length
-    terminates by pairs.length - idx {
-    match idx < pairs.length {
+    requires index <= pairs.length
+    terminates by pairs.length - index {
+    match index < pairs.length {
         false -> |lf|::NO_VAL_ID,
         true ->
-            match pairs[idx].arg_id == arg {
-                true -> pairs[idx].param_id,
-                false -> tc_find_param_by_arg(pairs, idx + 1u64, arg)
+            match pairs[index].arg_id == arg {
+                true -> pairs[index].param_id,
+                false -> tc_find_param_by_arg(pairs, index + 1u64, arg)
             }
     }
 }
 
 machine tc_find_u64_pos(
-    arr: @[u64],
-    idx: u64,
-    val: u64
+    array: @[u64],
+    index: u64,
+    value: u64
 ) -> u64
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    match idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    match index < array.length {
         false -> |lf|::NO_VAL_ID,
         true ->
-            match arr[idx] == val {
-                true -> idx,
-                false -> tc_find_u64_pos(arr, idx + 1u64, val)
+            match array[index] == value {
+                true -> index,
+                false -> tc_find_u64_pos(array, index + 1u64, value)
             }
     }
 }
@@ -479,15 +479,15 @@ data TcHeaderScan [copy] {
 
 machine tc_scan_header(
     ops: @[|lf|::LoopOpRow],
-    idx: u64,
+    index: u64,
     cond_val: u64,
     found: bool8,
     iv_h: u64,
     bound_h: u64
 ) -> TcHeaderScan
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> TcHeaderScan {
                 all_pure: true,
                 found_cond: found,
@@ -495,8 +495,8 @@ machine tc_scan_header(
                 bound_header: bound_h
             },
         true -> {
-            let op: |lf|::LoopOpRow = ops[idx];
-            match !|lf|::is_pure_header_op_kind(op.kind) {
+            let operation: |lf|::LoopOpRow = ops[index];
+            match !|lf|::is_pure_header_op_kind(operation.kind) {
                 true -> TcHeaderScan {
                         all_pure: false,
                         found_cond: false,
@@ -504,9 +504,9 @@ machine tc_scan_header(
                         bound_header: |lf|::NO_VAL_ID
                     },
                 false ->
-                    match op.kind == |lf|::OP_INTEGER_LESS_THAN && op.result_val == cond_val {
-                        true -> tc_scan_header(ops, idx + 1u64, cond_val, true, op.left_val, op.right_val),
-                        false -> tc_scan_header(ops, idx + 1u64, cond_val, found, iv_h, bound_h)
+                    match operation.kind == |lf|::OP_INTEGER_LESS_THAN && operation.result_val == cond_val {
+                        true -> tc_scan_header(ops, index + 1u64, cond_val, true, operation.left_val, operation.right_val),
+                        false -> tc_scan_header(ops, index + 1u64, cond_val, found, iv_h, bound_h)
                     }
             }
         }
@@ -515,18 +515,18 @@ machine tc_scan_header(
 
 machine tc_all_body_ops_allowed(
     body_ops: @[|lf|::LoopOpRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= body_ops.length
-    terminates by body_ops.length - idx {
-    match idx < body_ops.length {
+    requires index <= body_ops.length
+    terminates by body_ops.length - index {
+    match index < body_ops.length {
         false -> true,
         true -> {
-            let op: |lf|::LoopOpRow = body_ops[idx];
-            let ok: bool8 = (op.kind == OP_STRUCTURAL_LEAF_COPY && op.extra_sub_empty) || |lf|::is_allowed_body_op(op);
+            let operation: |lf|::LoopOpRow = body_ops[index];
+            let ok: bool8 = (operation.kind == OP_STRUCTURAL_LEAF_COPY && operation.extra_sub_empty) || |lf|::is_allowed_body_op(operation);
             match ok {
                 false -> false,
-                true -> tc_all_body_ops_allowed(body_ops, idx + 1u64)
+                true -> tc_all_body_ops_allowed(body_ops, index + 1u64)
             }
         }
     }
@@ -534,60 +534,64 @@ machine tc_all_body_ops_allowed(
 
 machine tc_is_one_const(
     consts: @[|lf|::IntConstRow],
-    idx: u64,
+    index: u64,
     val_id: u64
 ) -> bool8
-    requires idx <= consts.length
-    terminates by consts.length - idx {
-    match idx < consts.length {
+    requires index <= consts.length
+    terminates by consts.length - index {
+    match index < consts.length {
         false -> false,
         true ->
-            match consts[idx].val_id == val_id {
-                true -> consts[idx].bits == 1u64,
-                false -> tc_is_one_const(consts, idx + 1u64, val_id)
+            match consts[index].val_id == val_id {
+                true -> consts[index].bits == 1u64,
+                false -> tc_is_one_const(consts, index + 1u64, val_id)
             }
     }
 }
 
 machine tc_is_zero_const(
     consts: @[|lf|::IntConstRow],
-    idx: u64,
+    index: u64,
     val_id: u64
 ) -> bool8
-    requires idx <= consts.length
-    terminates by consts.length - idx {
-    match idx < consts.length {
+    requires index <= consts.length
+    terminates by consts.length - index {
+    match index < consts.length {
         false -> false,
         true ->
-            match consts[idx].val_id == val_id {
-                true -> consts[idx].bits == 0u64,
-                false -> tc_is_zero_const(consts, idx + 1u64, val_id)
+            match consts[index].val_id == val_id {
+                true -> consts[index].bits == 0u64,
+                false -> tc_is_zero_const(consts, index + 1u64, val_id)
             }
     }
 }
 
 machine tc_find_iv_inc(
     body_ops: @[|lf|::LoopOpRow],
-    idx: u64,
+    index: u64,
     iv_next: u64,
     iv_type: u32,
     iv_header: u64,
     iv_body: u64,
     consts: @[|lf|::IntConstRow]
 ) -> bool8
-    requires idx <= body_ops.length
-    terminates by body_ops.length - idx {
-    match idx < body_ops.length {
+    requires index <= body_ops.length
+    terminates by body_ops.length - index {
+    match index < body_ops.length {
         false -> false,
         true -> {
-            let op: |lf|::LoopOpRow = body_ops[idx];
-            let l_iv: bool8 = op.left_val == iv_body || op.left_val == iv_header;
-            let r_iv: bool8 = op.right_val == iv_body || op.right_val == iv_header;
-            let hit: bool8 = op.kind == |lf|::OP_INTEGER_ARITHMETIC && op.arith_op == |lf|::ARITH_OP_ADD && op.result_val == iv_next && op.result_scalar_type == iv_type
-                && ((l_iv && tc_is_one_const(consts, 0u64, op.right_val)) || (r_iv && tc_is_one_const(consts, 0u64, op.left_val)));
+            let operation: |lf|::LoopOpRow = body_ops[index];
+            let l_iv: bool8 = operation.left_val == iv_body || operation.left_val == iv_header;
+            let r_iv: bool8 = operation.right_val == iv_body || operation.right_val == iv_header;
+            let hit: bool8 = operation.kind == |lf|::OP_INTEGER_ARITHMETIC && operation.arith_op == |lf|::ARITH_OP_ADD && operation.result_val == iv_next
+                && operation.result_scalar_type == iv_type && ((l_iv && tc_is_one_const(consts, 0u64, operation.right_val)) || (r_iv && tc_is_one_const(
+                consts,
+                0u64,
+                operation.left_val
+            )));
             match hit {
                 true -> true,
-                false -> tc_find_iv_inc(body_ops, idx + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
+                false -> tc_find_iv_inc(body_ops, index + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
             }
         }
     }
@@ -595,19 +599,19 @@ machine tc_find_iv_inc(
 
 machine tc_check_header_scalar_params(
     header_params: @[|lf|::ScalarParamRow],
-    idx: u64,
+    index: u64,
     func_scalar_params: @[u64],
     iv_header: u64,
     entry_scalar_b: @[|lf|::BindingPair],
     h_to_b_scalar_b: @[|lf|::BindingPair],
     back_scalar_b: @[|lf|::BindingPair]
 ) -> bool8
-    requires idx <= header_params.length
-    terminates by header_params.length - idx {
-    match idx < header_params.length {
+    requires index <= header_params.length
+    terminates by header_params.length - index {
+    match index < header_params.length {
         false -> true,
         true -> {
-            let pv: u64 = header_params[idx].val_id;
+            let pv: u64 = header_params[index].val_id;
             let entry_arg: u64 = tc_lookup_pair(entry_scalar_b, 0u64, pv);
             let f_idx: u64 = match entry_arg != |lf|::NO_VAL_ID {
                 true -> tc_find_u64_pos(func_scalar_params, 0u64, entry_arg),
@@ -620,7 +624,7 @@ machine tc_check_header_scalar_params(
                         true ->
                             tc_check_header_scalar_params(
                                 header_params,
-                                idx + 1u64,
+                                index + 1u64,
                                 func_scalar_params,
                                 iv_header,
                                 entry_scalar_b,
@@ -642,7 +646,7 @@ machine tc_check_header_scalar_params(
                                         true ->
                                             tc_check_header_scalar_params(
                                                 header_params,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 func_scalar_params,
                                                 iv_header,
                                                 entry_scalar_b,
@@ -661,33 +665,33 @@ machine tc_check_header_scalar_params(
 
 machine tc_find_iv_param_info(
     header_params: @[|lf|::ScalarParamRow],
-    idx: u64,
+    index: u64,
     iv_header: u64
 ) -> u32
-    requires idx <= header_params.length
-    terminates by header_params.length - idx {
-    match idx < header_params.length {
+    requires index <= header_params.length
+    terminates by header_params.length - index {
+    match index < header_params.length {
         false -> |lf|::NO_SCALAR_TYPE,
         true ->
-            match header_params[idx].val_id == iv_header && header_params[idx].is_integer {
-                true -> header_params[idx].iv_type,
-                false -> tc_find_iv_param_info(header_params, idx + 1u64, iv_header)
+            match header_params[index].val_id == iv_header && header_params[index].is_integer {
+                true -> header_params[index].iv_type,
+                false -> tc_find_iv_param_info(header_params, index + 1u64, iv_header)
             }
     }
 }
 
 machine tc_check_header_homes_invariant(
     header_homes: @[u64],
-    idx: u64,
+    index: u64,
     home_to_sidx: @[|lf|::BindingPair],
     back_home_b: @[|lf|::BindingPair]
 ) -> bool8
-    requires idx <= header_homes.length
-    terminates by header_homes.length - idx {
-    match idx < header_homes.length {
+    requires index <= header_homes.length
+    terminates by header_homes.length - index {
+    match index < header_homes.length {
         false -> true,
         true -> {
-            let hp: u64 = header_homes[idx];
+            let hp: u64 = header_homes[index];
             let back_h: u64 = tc_lookup_pair(back_home_b, 0u64, hp);
             let hp_sidx: u64 = tc_lookup_pair(home_to_sidx, 0u64, hp);
             let back_sidx: u64 = match back_h != |lf|::NO_VAL_ID {
@@ -696,7 +700,7 @@ machine tc_check_header_homes_invariant(
             };
             match hp_sidx != |lf|::NO_VAL_ID && hp_sidx == back_sidx {
                 false -> false,
-                true -> tc_check_header_homes_invariant(header_homes, idx + 1u64, home_to_sidx, back_home_b)
+                true -> tc_check_header_homes_invariant(header_homes, index + 1u64, home_to_sidx, back_home_b)
             }
         }
     }
@@ -830,22 +834,22 @@ public machine recognize_single_loop_machine(
 
 machine all_callers_start_iv_zero(
     call_sites: @[CallSiteArgRow],
-    idx: u64,
+    index: u64,
     m1_id: u64,
     saw_any: bool8
 ) -> bool8
-    requires idx <= call_sites.length
-    terminates by call_sites.length - idx {
-    match idx < call_sites.length {
+    requires index <= call_sites.length
+    terminates by call_sites.length - index {
+    match index < call_sites.length {
         false -> saw_any,
         true -> {
-            let cs: CallSiteArgRow = call_sites[idx];
+            let cs: CallSiteArgRow = call_sites[index];
             match cs.callee_id != m1_id {
-                true -> all_callers_start_iv_zero(call_sites, idx + 1u64, m1_id, saw_any),
+                true -> all_callers_start_iv_zero(call_sites, index + 1u64, m1_id, saw_any),
                 false ->
                     match cs.iv_arg_is_zero_const {
                         false -> false,
-                        true -> all_callers_start_iv_zero(call_sites, idx + 1u64, m1_id, true)
+                        true -> all_callers_start_iv_zero(call_sites, index + 1u64, m1_id, true)
                     }
             }
         }
@@ -854,22 +858,22 @@ machine all_callers_start_iv_zero(
 
 machine map_f2_struct_args(
     args: @[TailStructArgRow],
-    idx: u64,
+    index: u64,
     l1_home_to_sidx: @[|lf|::BindingPair],
     f2_sidx_to_f1_sidx: @mutable [u64],
     used_f1_sidx: @mutable [bool8]
 ) -> bool8
-    requires idx <= args.length
+    requires index <= args.length
     requires args.length <= f2_sidx_to_f1_sidx.length
-    terminates by args.length - idx {
-    match idx < args.length {
+    terminates by args.length - index {
+    match index < args.length {
         false -> true,
         true -> {
-            let a: TailStructArgRow = args[idx];
-            match !a.sub_path_empty {
+            let left: TailStructArgRow = args[index];
+            match !left.sub_path_empty {
                 true -> false,
                 false -> {
-                    let f1_sidx: u64 = tc_lookup_pair(l1_home_to_sidx, 0u64, a.home_id);
+                    let f1_sidx: u64 = tc_lookup_pair(l1_home_to_sidx, 0u64, left.home_id);
                     match f1_sidx == |lf|::NO_VAL_ID || f1_sidx >= used_f1_sidx.length {
                         true -> false,
                         false ->
@@ -877,8 +881,8 @@ machine map_f2_struct_args(
                                 true -> false,
                                 false -> {
                                     used_f1_sidx[f1_sidx] = true;
-                                    f2_sidx_to_f1_sidx[idx] = f1_sidx;
-                                    map_f2_struct_args(args, idx + 1u64, l1_home_to_sidx, f2_sidx_to_f1_sidx, used_f1_sidx)
+                                    f2_sidx_to_f1_sidx[index] = f1_sidx;
+                                    map_f2_struct_args(args, index + 1u64, l1_home_to_sidx, f2_sidx_to_f1_sidx, used_f1_sidx)
                                 }
                             }
                     }
@@ -890,29 +894,30 @@ machine map_f2_struct_args(
 
 machine verify_f2_scalar_args_map(
     call_args: @[u64],
-    idx: u64,
+    index: u64,
     l2_iv_pidx: u64,
     l2_param_idx_to_bval: @[|lf|::BindingPair],
     l1_header_val_to_pidx: @[|lf|::BindingPair],
     l1_param_idx_to_bval: @[|lf|::BindingPair]
 ) -> bool8
-    requires idx <= call_args.length
-    terminates by call_args.length - idx {
-    match idx < call_args.length {
+    requires index <= call_args.length
+    terminates by call_args.length - index {
+    match index < call_args.length {
         false -> true,
         true -> {
-            let f2_bval: u64 = tc_lookup_pair(l2_param_idx_to_bval, 0u64, idx);
-            match f2_bval == |lf|::NO_VAL_ID || idx == l2_iv_pidx {
-                true -> verify_f2_scalar_args_map(call_args, idx + 1u64, l2_iv_pidx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval),
+            let f2_bval: u64 = tc_lookup_pair(l2_param_idx_to_bval, 0u64, index);
+            match f2_bval == |lf|::NO_VAL_ID || index == l2_iv_pidx {
+                true -> verify_f2_scalar_args_map(call_args, index + 1u64, l2_iv_pidx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval),
                 false -> {
-                    let f1_pidx: u64 = tc_lookup_pair(l1_header_val_to_pidx, 0u64, call_args[idx]);
+                    let f1_pidx: u64 = tc_lookup_pair(l1_header_val_to_pidx, 0u64, call_args[index]);
                     let f1_bval: u64 = match f1_pidx != |lf|::NO_VAL_ID {
                         true -> tc_lookup_pair(l1_param_idx_to_bval, 0u64, f1_pidx),
                         false -> |lf|::NO_VAL_ID
                     };
                     match f1_bval == |lf|::NO_VAL_ID {
                         true -> false,
-                        false -> verify_f2_scalar_args_map(call_args, idx + 1u64, l2_iv_pidx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval)
+                        false ->
+                            verify_f2_scalar_args_map(call_args, index + 1u64, l2_iv_pidx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval)
                     }
                 }
             }
@@ -930,20 +935,20 @@ public data TcHomeRow [copy] {
 
 machine tc_find_home_slot(
     table: @[TcHomeRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     root_home: u64
 ) -> u64
-    requires len <= table.length
-    requires idx <= len
-    ensures result == |lf|::NO_VAL_ID || result < len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= table.length
+    requires index <= byte_length
+    ensures result == |lf|::NO_VAL_ID || result < byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> |lf|::NO_VAL_ID,
         true ->
-            match table[idx].root_home == root_home {
-                true -> idx,
-                false -> tc_find_home_slot(table, len, idx + 1u64, root_home)
+            match table[index].root_home == root_home {
+                true -> index,
+                false -> tc_find_home_slot(table, byte_length, index + 1u64, root_home)
             }
     }
 }
@@ -988,33 +993,33 @@ data TcB1Scan [copy] {
 
 machine tc_scan_f1_body(
     ops: @[|lf|::LoopOpRow],
-    idx: u64,
+    index: u64,
     l1: SingleLoopMachineSummary,
     l1_home_to_sidx: @[|lf|::BindingPair],
     f1_struct_params: @[u64],
     table: @mutable [TcHomeRow],
     table_len: u64
 ) -> TcB1Scan
-    requires idx <= ops.length
+    requires index <= ops.length
     requires table_len <= table.length
     ensures result.table_len <= table.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> TcB1Scan { ok: true, table_len: table_len },
         true -> {
-            let op: |lf|::LoopOpRow = ops[idx];
-            match op.kind == OP_STRUCTURAL_LEAF_COPY {
-                true -> tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len),
+            let operation: |lf|::LoopOpRow = ops[index];
+            match operation.kind == OP_STRUCTURAL_LEAF_COPY {
+                true -> tc_scan_f1_body(ops, index + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len),
                 false -> {
-                    let root_h: u64 = tc_resolve_f1_home(op.mem_home, l1_home_to_sidx, f1_struct_params);
-                    let ma: |lf|::MemoryAccessOutcome = |lf|::classify_memory_access_op(op, l1.iv_header, l1.iv_body, root_h);
+                    let root_h: u64 = tc_resolve_f1_home(operation.mem_home, l1_home_to_sidx, f1_struct_params);
+                    let ma: |lf|::MemoryAccessOutcome = |lf|::classify_memory_access_op(operation, l1.iv_header, l1.iv_body, root_h);
                     match {
                         ma.status == |lf|::MEM_ACCESS_DISALLOWED -> TcB1Scan { ok: false, table_len: table_len },
-                        ma.status == |lf|::MEM_ACCESS_NONE -> tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len),
+                        ma.status == |lf|::MEM_ACCESS_NONE -> tc_scan_f1_body(ops, index + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len),
                         _ -> {
                             let bits: u8 = |lf|::loop1_access_flag_bits(ma.index_kind, ma.access_kind);
                             let slot: u64 = tc_find_home_slot(@table[..], table_len, 0u64, ma.root_home);
-                            let is_iv_wr: bool8 = ma.access_kind == |lf|::ACCESS_KIND_WRITE && ma.index_kind == |lf|::INDEX_KIND_IV && op.mem_written_val != |lf|::NO_VAL_ID;
+                            let is_iv_wr: bool8 = ma.access_kind == |lf|::ACCESS_KIND_WRITE && ma.index_kind == |lf|::INDEX_KIND_IV && operation.mem_written_val != |lf|::NO_VAL_ID;
                             let is_other_wr: bool8 = ma.access_kind == |lf|::ACCESS_KIND_WRITE && !is_iv_wr;
                             match slot != |lf|::NO_VAL_ID {
                                 true -> {
@@ -1028,15 +1033,15 @@ machine tc_scan_f1_body(
                                             _ -> prev.has_iv_write
                                         },
                                         written_val: match is_iv_wr {
-                                            true -> op.mem_written_val,
+                                            true -> operation.mem_written_val,
                                             false -> prev.written_val
                                         },
                                         written_type: match is_iv_wr {
-                                            true -> op.mem_written_type,
+                                            true -> operation.mem_written_type,
                                             false -> prev.written_type
                                         }
                                     };
-                                    tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len)
+                                    tc_scan_f1_body(ops, index + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len)
                                 },
                                 false ->
                                     match table_len < table.length {
@@ -1046,10 +1051,10 @@ machine tc_scan_f1_body(
                                                 root_home: ma.root_home,
                                                 flags: bits,
                                                 has_iv_write: is_iv_wr,
-                                                written_val: op.mem_written_val,
-                                                written_type: op.mem_written_type
+                                                written_val: operation.mem_written_val,
+                                                written_type: operation.mem_written_type
                                             };
-                                            tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len + 1u64)
+                                            tc_scan_f1_body(ops, index + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len + 1u64)
                                         }
                                     }
                             }
@@ -1069,7 +1074,7 @@ data TcB2ForwardScan [copy] {
 
 machine tc_scan_f2_body_dep_and_forward(
     ops: @[|lf|::LoopOpRow],
-    idx: u64,
+    index: u64,
     l2: SingleLoopMachineSummary,
     l2_home_to_sidx: @[|lf|::BindingPair],
     f2_sidx_to_f1_sidx: @[u64],
@@ -1081,25 +1086,25 @@ machine tc_scan_f2_body_dep_and_forward(
     fwd_count: u64,
     skip_count: u64
 ) -> TcB2ForwardScan
-    requires idx <= ops.length
+    requires index <= ops.length
     requires ops.length <= skip_flags.length
     requires f2_struct_count <= f2_sidx_to_f1_sidx.length
     requires table_len <= table.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> TcB2ForwardScan {
                 ok: true,
                 forwarded_count: fwd_count,
                 initial_skip_count: skip_count
             },
         true -> {
-            let op: |lf|::LoopOpRow = ops[idx];
-            match op.kind == OP_STRUCTURAL_LEAF_COPY || op.result_val == l2.iv_next {
+            let operation: |lf|::LoopOpRow = ops[index];
+            match operation.kind == OP_STRUCTURAL_LEAF_COPY || operation.result_val == l2.iv_next {
                 true -> {
-                    skip_flags[idx] = true;
+                    skip_flags[index] = true;
                     tc_scan_f2_body_dep_and_forward(
                         ops,
-                        idx + 1u64,
+                        index + 1u64,
                         l2,
                         l2_home_to_sidx,
                         f2_sidx_to_f1_sidx,
@@ -1113,8 +1118,8 @@ machine tc_scan_f2_body_dep_and_forward(
                     )
                 },
                 false -> {
-                    let root_h: u64 = tc_resolve_f2_home(op.mem_home, l2_home_to_sidx, f2_sidx_to_f1_sidx, f2_struct_count, f1_struct_params);
-                    let ma: |lf|::MemoryAccessOutcome = |lf|::classify_memory_access_op(op, l2.iv_header, l2.iv_body, root_h);
+                    let root_h: u64 = tc_resolve_f2_home(operation.mem_home, l2_home_to_sidx, f2_sidx_to_f1_sidx, f2_struct_count, f1_struct_params);
+                    let ma: |lf|::MemoryAccessOutcome = |lf|::classify_memory_access_op(operation, l2.iv_header, l2.iv_body, root_h);
                     match ma.status == |lf|::MEM_ACCESS_DISALLOWED {
                         true -> TcB2ForwardScan { ok: false, forwarded_count: 0u64, initial_skip_count: 0u64 },
                         false -> {
@@ -1132,13 +1137,13 @@ machine tc_scan_f2_body_dep_and_forward(
                                 false -> {
                                     let can_fwd: bool8 = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_READ && ma.index_kind == |lf|::INDEX_KIND_IV
                                         && slot != |lf|::NO_VAL_ID && table[slot].has_iv_write && table[slot].written_type != |lf|::NO_SCALAR_TYPE
-                                        && op.result_val != |lf|::NO_VAL_ID && table[slot].written_type == op.result_scalar_type;
+                                        && operation.result_val != |lf|::NO_VAL_ID && table[slot].written_type == operation.result_scalar_type;
                                     match can_fwd {
                                         true -> {
-                                            skip_flags[idx] = true;
+                                            skip_flags[index] = true;
                                             tc_scan_f2_body_dep_and_forward(
                                                 ops,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 l2,
                                                 l2_home_to_sidx,
                                                 f2_sidx_to_f1_sidx,
@@ -1167,7 +1172,7 @@ machine tc_scan_f2_body_dep_and_forward(
                                             };
                                             tc_scan_f2_body_dep_and_forward(
                                                 ops,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 l2,
                                                 l2_home_to_sidx,
                                                 f2_sidx_to_f1_sidx,
@@ -1193,19 +1198,19 @@ machine tc_scan_f2_body_dep_and_forward(
 
 machine tc_live_contains(
     live: @[u64],
-    len: u64,
-    idx: u64,
-    v: u64
+    byte_length: u64,
+    index: u64,
+    value: u64
 ) -> bool8
-    requires len <= live.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= live.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match live[idx] == v {
+            match live[index] == value {
                 true -> true,
-                false -> tc_live_contains(live, len, idx + 1u64, v)
+                false -> tc_live_contains(live, byte_length, index + 1u64, value)
             }
     }
 }
@@ -1217,24 +1222,24 @@ data LiveInsertResult [copy] {
 
 machine tc_live_insert(
     live: @mutable [u64],
-    len: u64,
-    v: u64,
+    byte_length: u64,
+    value: u64,
     already_overflowed: bool8
 ) -> LiveInsertResult
-    requires len <= live.length
+    requires byte_length <= live.length
     ensures result.len <= live.length {
     match already_overflowed {
-        true -> LiveInsertResult { len: len, overflowed: true },
+        true -> LiveInsertResult { len: byte_length, overflowed: true },
         false ->
-            match v == |lf|::NO_VAL_ID || tc_live_contains(@live[..], len, 0u64, v) {
-                true -> LiveInsertResult { len: len, overflowed: false },
+            match value == |lf|::NO_VAL_ID || tc_live_contains(@live[..], byte_length, 0u64, value) {
+                true -> LiveInsertResult { len: byte_length, overflowed: false },
                 false ->
-                    match len < live.length {
+                    match byte_length < live.length {
                         true -> {
-                            live[len] = v;
-                            LiveInsertResult { len: len + 1u64, overflowed: false }
+                            live[byte_length] = value;
+                            LiveInsertResult { len: byte_length + 1u64, overflowed: false }
                         },
-                        false -> LiveInsertResult { len: len, overflowed: true }
+                        false -> LiveInsertResult { len: byte_length, overflowed: true }
                     }
             }
     }
@@ -1255,29 +1260,29 @@ machine tc_backward_dce_f2(
     match remaining == 0u64 {
         true -> dead_count,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match skip_flags[idx] {
-                true -> tc_backward_dce_f2(ops, idx, skip_flags, live, live_len, dead_count),
+            let index: u64 = remaining - 1u64;
+            match skip_flags[index] {
+                true -> tc_backward_dce_f2(ops, index, skip_flags, live, live_len, dead_count),
                 false -> {
-                    let op: |lf|::LoopOpRow = ops[idx];
-                    match |lf|::is_pure_header_op_kind(op.kind) && op.result_val != |lf|::NO_VAL_ID && !tc_live_contains(
+                    let operation: |lf|::LoopOpRow = ops[index];
+                    match |lf|::is_pure_header_op_kind(operation.kind) && operation.result_val != |lf|::NO_VAL_ID && !tc_live_contains(
                             @live[..],
                             live_len,
                             0u64,
-                            op.result_val
+                            operation.result_val
                         ) {
                         true -> {
-                            skip_flags[idx] = true;
-                            tc_backward_dce_f2(ops, idx, skip_flags, live, live_len, dead_count +% 1u64)
+                            skip_flags[index] = true;
+                            tc_backward_dce_f2(ops, index, skip_flags, live, live_len, dead_count +% 1u64)
                         },
                         false -> {
-                            let r1: LiveInsertResult = tc_live_insert(live, live_len, op.left_val, false);
-                            let r2: LiveInsertResult = tc_live_insert(live, r1.len, op.right_val, r1.overflowed);
-                            let r3: LiveInsertResult = tc_live_insert(live, r2.len, op.mem_index_val, r2.overflowed);
-                            let r4: LiveInsertResult = tc_live_insert(live, r3.len, op.mem_written_val, r3.overflowed);
+                            let second_value: LiveInsertResult = tc_live_insert(live, live_len, operation.left_val, false);
+                            let r2: LiveInsertResult = tc_live_insert(live, second_value.len, operation.right_val, second_value.overflowed);
+                            let r3: LiveInsertResult = tc_live_insert(live, r2.len, operation.mem_index_val, r2.overflowed);
+                            let r4: LiveInsertResult = tc_live_insert(live, r3.len, operation.mem_written_val, r3.overflowed);
                             match r4.overflowed {
                                 true -> dead_count,
-                                false -> tc_backward_dce_f2(ops, idx, skip_flags, live, r4.len, dead_count)
+                                false -> tc_backward_dce_f2(ops, index, skip_flags, live, r4.len, dead_count)
                             }
                         }
                     }
@@ -1295,24 +1300,24 @@ data CloneCounts [copy] {
 machine tc_count_cloned_and_fresh_vals(
     ops: @[|lf|::LoopOpRow],
     skip_flags: @[bool8],
-    idx: u64,
+    index: u64,
     cloned: u64,
     fresh_v: u64
 ) -> CloneCounts
     requires ops.length <= skip_flags.length
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> CloneCounts { cloned_ops: cloned, fresh_vals: fresh_v },
         true ->
-            match skip_flags[idx] {
-                true -> tc_count_cloned_and_fresh_vals(ops, skip_flags, idx + 1u64, cloned, fresh_v),
+            match skip_flags[index] {
+                true -> tc_count_cloned_and_fresh_vals(ops, skip_flags, index + 1u64, cloned, fresh_v),
                 false -> {
-                    let has_def: u64 = match ops[idx].result_val != |lf|::NO_VAL_ID {
+                    let has_def: u64 = match ops[index].result_val != |lf|::NO_VAL_ID {
                         true -> 1u64,
                         false -> 0u64
                     };
-                    tc_count_cloned_and_fresh_vals(ops, skip_flags, idx + 1u64, cloned +% 1u64, fresh_v +% has_def)
+                    tc_count_cloned_and_fresh_vals(ops, skip_flags, index + 1u64, cloned +% 1u64, fresh_v +% has_def)
                 }
             }
     }

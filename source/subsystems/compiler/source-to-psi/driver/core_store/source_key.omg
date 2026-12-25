@@ -37,21 +37,21 @@ machine hash_units(
     units: @[UpstreamSourceSpan],
     paths: @[u8],
     sources: @[u8],
-    i: u64
+    index: u64
 ) -> PackageKey
-    requires i <= units.length
-    terminates by units.length - i {
-    transition i < units.length {
+    requires index <= units.length
+    terminates by units.length - index {
+    transition index < units.length {
         false -> PackageKey { ok: true, digest: |de|::dde_finish(enc) },
         true -> {
-            let unit: UpstreamSourceSpan = units[i];
+            let unit: UpstreamSourceSpan = units[index];
             transition unit.path_start <= paths.length && unit.path_len <= paths.length - unit.path_start && unit.source_start <= sources.length
                     && unit.source_len <= sources.length - unit.source_start {
                 false -> PackageKey { ok: false, .. },
                 true -> {
                     |artifact|::hash_segment(enc, @paths[unit.path_start..unit.path_start + unit.path_len]);
                     |artifact|::hash_segment(enc, @sources[unit.source_start..unit.source_start + unit.source_len]);
-                    hash_units(enc, units, paths, sources, i + 1u64)
+                    hash_units(enc, units, paths, sources, index + 1u64)
                 }
             }
         }
@@ -60,9 +60,9 @@ machine hash_units(
 
 machine compare(
     pool: @[u8],
-    a: u64,
+    first: u64,
     a_len: u64,
-    b: u64,
+    second: u64,
     b_len: u64
 ) -> i8
     terminates by a_len {
@@ -72,14 +72,14 @@ machine compare(
         b_len == 0u64 -> 1i8,
         // Invalid descriptors never produce a key. Avoid indexing them
         // during ordering, including when the other span is empty.
-        a >= pool.length || b >= pool.length -> 0i8,
+        first >= pool.length || second >= pool.length -> 0i8,
         _ -> {
-            let left: u8 = pool[a];
-            let right: u8 = pool[b];
+            let left: u8 = pool[first];
+            let right: u8 = pool[second];
             transition {
                 left < right -> -1i8,
                 left > right -> 1i8,
-                _ -> compare(pool, a + 1u64, a_len - 1u64, b + 1u64, b_len - 1u64)
+                _ -> compare(pool, first + 1u64, a_len - 1u64, second + 1u64, b_len - 1u64)
             }
         }
     }

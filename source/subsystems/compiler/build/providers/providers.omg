@@ -39,16 +39,17 @@ public data ProviderPhaseResult [copy] {
 machine settled_roster_matches(
     plans: @[|provider_selections|::SelectedPlanSummary],
     recovered: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= plans.length
-    terminates by plans.length - i {
+    requires index <= plans.length
+    terminates by plans.length - index {
     transition {
         recovered.length > plans.length -> false,
-        i == plans.length -> true,
-        plans[i].toolchain_settled != (i >= plans.length - recovered.length) -> false,
-        plans[i].toolchain_settled && !|settled_roster|::contains_u64(recovered, recovered.length, |provider_plans|::report_key(@plans[i].plan_digest)) -> false,
-        _ -> settled_roster_matches(plans, recovered, i + 1)
+        index == plans.length -> true,
+        plans[index].toolchain_settled != (index >= plans.length - recovered.length) -> false,
+        plans[index].toolchain_settled && !|settled_roster|::contains_u64(recovered, recovered.length, |provider_plans|::report_key(@plans[index].plan_digest)) ->
+            false,
+        _ -> settled_roster_matches(plans, recovered, index + 1)
     }
 }
 

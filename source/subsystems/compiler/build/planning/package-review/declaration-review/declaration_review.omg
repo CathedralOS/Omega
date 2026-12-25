@@ -301,12 +301,12 @@ public machine unique_declaration_by_key(
                 let half: u64 = span / 2u64;
                 match half < span {
                     true -> {
-                        let rem: u64 = span - half;
-                        match rem > 0u64 && half <= rs.length - lo {
+                        let remaining: u64 = span - half;
+                        match remaining > 0u64 && half <= rs.length - lo {
                             true -> {
                                 let mid: u64 = lo + half;
                                 match rs[mid].key_id < target {
-                                    true -> lower_bound(rs, target, mid + 1u64, rem - 1u64),
+                                    true -> lower_bound(rs, target, mid + 1u64, remaining - 1u64),
                                     false -> lower_bound(rs, target, lo, half)
                                 }
                             },
@@ -385,16 +385,16 @@ public machine reviewed_service_lookup(
                 let half: u64 = span / 2u64;
                 match half < span {
                     true -> {
-                        let rem: u64 = span - half;
-                        match rem > 0u64 && half <= rs.length - lo {
+                        let remaining: u64 = span - half;
+                        match remaining > 0u64 && half <= rs.length - lo {
                             true -> {
                                 let mid: u64 = lo + half;
-                                let cur: u32 = rs[mid].service_id;
-                                match cur == target {
+                                let current: u32 = rs[mid].service_id;
+                                match current == target {
                                     true -> ReviewedServiceLookup { found: true, slot: mid },
                                     false ->
-                                        match cur < target {
-                                            true -> search(rs, target, mid + 1u64, rem - 1u64),
+                                        match current < target {
+                                            true -> search(rs, target, mid + 1u64, remaining - 1u64),
                                             false -> search(rs, target, lo, half)
                                         }
                                 }
@@ -456,16 +456,16 @@ data ServiceDeclMatch [copy] {
 
 machine service_decls_are_sorted(
     decls: @[ReviewedServiceDeclarationSummary],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match decls.length > 1u64 && idx < decls.length - 1u64 {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match decls.length > 1u64 && index < decls.length - 1u64 {
         false -> true,
         true ->
-            match decls[idx].exact_identity_key <= decls[idx + 1u64].exact_identity_key {
+            match decls[index].exact_identity_key <= decls[index + 1u64].exact_identity_key {
                 false -> false,
-                true -> service_decls_are_sorted(decls, idx + 1u64)
+                true -> service_decls_are_sorted(decls, index + 1u64)
             }
     }
 }
@@ -486,13 +486,13 @@ machine service_decl_lower_bound(
             match half < span {
                 false -> lo,
                 true -> {
-                    let rem: u64 = span - half;
-                    match rem > 0u64 && half <= decls.length - lo {
+                    let remaining: u64 = span - half;
+                    match remaining > 0u64 && half <= decls.length - lo {
                         false -> lo,
                         true -> {
                             let mid: u64 = lo + half;
                             match decls[mid].exact_identity_key < target {
-                                true -> service_decl_lower_bound(decls, target, mid + 1u64, rem - 1u64),
+                                true -> service_decl_lower_bound(decls, target, mid + 1u64, remaining - 1u64),
                                 false -> service_decl_lower_bound(decls, target, lo, half)
                             }
                         }
@@ -507,17 +507,17 @@ machine lookup_service_decl_by_key(
     decls: @[ReviewedServiceDeclarationSummary],
     key: u64
 ) -> ServiceDeclMatch {
-    let pos: u64 = service_decl_lower_bound(decls, key, 0u64, decls.length);
-    match pos < decls.length && decls[pos].exact_identity_key == key {
+    let position: u64 = service_decl_lower_bound(decls, key, 0u64, decls.length);
+    match position < decls.length && decls[position].exact_identity_key == key {
         false -> ServiceDeclMatch { kind: 0u8, decl_index: 0u64 },
         true -> {
-            let has_dup: bool8 = match pos + 1u64 < decls.length {
-                true -> decls[pos + 1u64].exact_identity_key == key,
+            let has_dup: bool8 = match position + 1u64 < decls.length {
+                true -> decls[position + 1u64].exact_identity_key == key,
                 false -> false
             };
             match has_dup {
-                true -> ServiceDeclMatch { kind: 2u8, decl_index: pos },
-                false -> ServiceDeclMatch { kind: 1u8, decl_index: pos }
+                true -> ServiceDeclMatch { kind: 2u8, decl_index: position },
+                false -> ServiceDeclMatch { kind: 1u8, decl_index: position }
             }
         }
     }
@@ -528,19 +528,19 @@ machine prior_matched_schema_has_app(
     schemas: @[ServiceSchemaSurfaceRow],
     limit: u64,
     app_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= schemas.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> false,
         true -> {
-            let prior: ServiceSchemaSurfaceRow = schemas[idx];
+            let prior: ServiceSchemaSurfaceRow = schemas[index];
             let prior_match: ServiceDeclMatch = lookup_service_decl_by_key(decls, prior.declaration_key_id);
             match prior_match.kind != 0u8 && prior.application_id == app_id {
                 true -> true,
-                false -> prior_matched_schema_has_app(decls, schemas, limit, app_id, idx + 1u64)
+                false -> prior_matched_schema_has_app(decls, schemas, limit, app_id, index + 1u64)
             }
         }
     }
@@ -549,21 +549,21 @@ machine prior_matched_schema_has_app(
 machine validate_schemas_loop(
     decls: @[ReviewedServiceDeclarationSummary],
     schemas: @[ServiceSchemaSurfaceRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= schemas.length
-    terminates by schemas.length - idx {
-    transition idx < schemas.length {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
+    transition index < schemas.length {
         false -> SERVICE_JOIN_OK,
         true -> {
-            let schema: ServiceSchemaSurfaceRow = schemas[idx];
+            let schema: ServiceSchemaSurfaceRow = schemas[index];
             transition !schema.has_declaration_text {
                 true -> SERVICE_JOIN_ERR_MISSING_DECL_TEXT,
                 false -> {
                     let matched: ServiceDeclMatch = lookup_service_decl_by_key(decls, schema.declaration_key_id);
-                    transition matched.kind != 0u8 && prior_matched_schema_has_app(decls, schemas, idx, schema.application_id, 0u64) {
+                    transition matched.kind != 0u8 && prior_matched_schema_has_app(decls, schemas, index, schema.application_id, 0u64) {
                         true -> SERVICE_JOIN_ERR_DUPLICATE_SURFACE,
-                        false -> validate_schemas_loop(decls, schemas, idx + 1u64)
+                        false -> validate_schemas_loop(decls, schemas, index + 1u64)
                     }
                 }
             }
@@ -582,11 +582,11 @@ machine find_matched_surface_loop(
     decls: @[ReviewedServiceDeclarationSummary],
     schemas: @[ServiceSchemaSurfaceRow],
     app_id: u64,
-    idx: u64
+    index: u64
 ) -> MatchedSurfaceLookup
-    requires idx <= schemas.length
-    terminates by schemas.length - idx {
-    transition idx < schemas.length {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
+    transition index < schemas.length {
         false -> MatchedSurfaceLookup {
                 found: false,
                 root_application_matches: false,
@@ -594,7 +594,7 @@ machine find_matched_surface_loop(
                 decl_index: 0u64
             },
         true -> {
-            let schema: ServiceSchemaSurfaceRow = schemas[idx];
+            let schema: ServiceSchemaSurfaceRow = schemas[index];
             let matched: ServiceDeclMatch = lookup_service_decl_by_key(decls, schema.declaration_key_id);
             match matched.kind != 0u8 && schema.application_id == app_id {
                 true ->
@@ -604,7 +604,7 @@ machine find_matched_surface_loop(
                         decl_kind: matched.kind,
                         decl_index: matched.decl_index
                     },
-                false -> find_matched_surface_loop(decls, schemas, app_id, idx + 1u64)
+                false -> find_matched_surface_loop(decls, schemas, app_id, index + 1u64)
             }
         }
     }
@@ -614,14 +614,14 @@ machine validate_services_loop(
     decls: @[ReviewedServiceDeclarationSummary],
     schemas: @[ServiceSchemaSurfaceRow],
     services: @[ExportedServiceRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= services.length
-    terminates by services.length - idx {
-    transition idx < services.length {
+    requires index <= services.length
+    terminates by services.length - index {
+    transition index < services.length {
         false -> SERVICE_JOIN_OK,
         true -> {
-            let svc: ExportedServiceRow = services[idx];
+            let svc: ExportedServiceRow = services[index];
             let surface: MatchedSurfaceLookup = find_matched_surface_loop(decls, schemas, svc.identity_application_id, 0u64);
             transition !surface.found {
                 true -> SERVICE_JOIN_ERR_MISSING_SCHEMA,
@@ -634,7 +634,7 @@ machine validate_services_loop(
                                 false -> {
                                     transition surface.decl_kind != 1u8 || surface.decl_index >= decls.length {
                                         true -> SERVICE_JOIN_ERR_DUPLICATE_DECL,
-                                        false -> validate_services_loop(decls, schemas, services, idx + 1u64)
+                                        false -> validate_services_loop(decls, schemas, services, index + 1u64)
                                     }
                                 }
                             }
@@ -650,21 +650,21 @@ machine write_joined_services_loop(
     decls: @[ReviewedServiceDeclarationSummary],
     schemas: @[ServiceSchemaSurfaceRow],
     services: @[ExportedServiceRow],
-    idx: u64,
+    index: u64,
     out: @mutable [ReviewedServiceRow]
 )
     requires services.length <= out.length
-    requires idx <= services.length
-    terminates by services.length - idx {
-    transition idx < services.length {
+    requires index <= services.length
+    terminates by services.length - index {
+    transition index < services.length {
         false -> {},
         true -> {
-            let svc: ExportedServiceRow = services[idx];
+            let svc: ExportedServiceRow = services[index];
             let surface: MatchedSurfaceLookup = find_matched_surface_loop(decls, schemas, svc.identity_application_id, 0u64);
             match surface.found && surface.decl_kind == 1u8 && surface.decl_index < decls.length {
                 true -> {
                     let owner: ReviewedServiceDeclarationSummary = decls[surface.decl_index];
-                    out[idx] = ReviewedServiceRow {
+                    out[index] = ReviewedServiceRow {
                         service_id: svc.service_id,
                         owner_symbol: owner.owner_symbol,
                         is_applied: owner.is_applied
@@ -672,7 +672,7 @@ machine write_joined_services_loop(
                 },
                 false -> {}
             };
-            write_joined_services_loop(decls, schemas, services, idx + 1u64, out)
+            write_joined_services_loop(decls, schemas, services, index + 1u64, out)
         }
     }
 }

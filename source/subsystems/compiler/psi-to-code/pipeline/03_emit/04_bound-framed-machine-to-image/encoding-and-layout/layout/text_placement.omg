@@ -96,11 +96,11 @@ public machine padded_function_byte_count(
                 false -> 255u8
             }
     };
-    let res: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(tpv_arch, byte_count);
-    match res.status == |tpv|::TPV_OK {
-        true -> PaddedByteCountResult { status: TP_OK, byte_count: res.padded_bytes },
+    let outcome: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(tpv_arch, byte_count);
+    match outcome.status == |tpv|::TPV_OK {
+        true -> PaddedByteCountResult { status: TP_OK, byte_count: outcome.padded_bytes },
         false ->
-            match res.status == |tpv|::TPV_ERR_OVERFLOW {
+            match outcome.status == |tpv|::TPV_ERR_OVERFLOW {
                 true -> PaddedByteCountResult { status: TP_ERR_OVERFLOW, byte_count: 0u64 },
                 false -> PaddedByteCountResult { status: TP_ERR_SOURCE_SHAPE, byte_count: 0u64 }
             }
@@ -172,17 +172,17 @@ public machine place_function_offsets_dense(
     }
 
     machine clear_offsets(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     ) -> u64
-        requires idx <= buf.length
+        requires index <= buffer.length
         reaches none
-        terminates by buf.length - idx {
-        transition idx < buf.length {
-            false -> idx,
+        terminates by buffer.length - index {
+        transition index < buffer.length {
+            false -> index,
             true -> {
-                buf[idx] = OFFSET_UNSET;
-                clear_offsets(buf, idx + 1u64)
+                buffer[index] = OFFSET_UNSET;
+                clear_offsets(buffer, index + 1u64)
             }
         }
     }
@@ -195,21 +195,21 @@ public machine place_function_offsets_dense(
         lens: @[u64],
         out: @mutable [u64],
         by_id: @mutable [u64],
-        idx: u64,
+        index: u64,
         next_off: u64
     ) -> PlaceOffsetsResult
-        requires align > 0u64 && insn_align > 0u64 && ids.length == lens.length && out.length >= ids.length && idx <= ids.length
+        requires align > 0u64 && insn_align > 0u64 && ids.length == lens.length && out.length >= ids.length && index <= ids.length
         reaches none
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        terminates by ids.length - index {
+        transition index < ids.length {
             false -> PlaceOffsetsResult {
                     status: TP_OK,
                     total_bytes: next_off,
                     section_alignment: align
                 },
             true -> {
-                let mid: u64 = ids[idx] as u64;
-                let sz: u64 = lens[idx];
+                let mid: u64 = ids[index] as u64;
+                let size: u64 = lens[index];
                 match mid < by_id.length {
                     false -> PlaceOffsetsResult {
                             status: TP_ERR_CAPACITY,
@@ -224,14 +224,14 @@ public machine place_function_offsets_dense(
                                     section_alignment: align
                                 },
                             false ->
-                                match next_off % align != 0u64 || sz % insn_align != 0u64 {
+                                match next_off % align != 0u64 || size % insn_align != 0u64 {
                                     true -> PlaceOffsetsResult {
                                             status: TP_ERR_MISALIGNED,
                                             total_bytes: 0u64,
                                             section_alignment: align
                                         },
                                     false -> {
-                                        let padded: PaddedByteCountResult = padded_function_byte_count(arch, sz);
+                                        let padded: PaddedByteCountResult = padded_function_byte_count(arch, size);
                                         match padded.status != TP_OK {
                                             true -> PlaceOffsetsResult {
                                                     status: padded.status,
@@ -248,8 +248,8 @@ public machine place_function_offsets_dense(
                                                         },
                                                     false -> {
                                                         by_id[mid] = next_off;
-                                                        out[idx] = next_off;
-                                                        place_loop(arch, align, insn_align, ids, lens, out, by_id, idx + 1u64, sum.value)
+                                                        out[index] = next_off;
+                                                        place_loop(arch, align, insn_align, ids, lens, out, by_id, index + 1u64, sum.value)
                                                     }
                                                 }
                                             }
@@ -263,12 +263,12 @@ public machine place_function_offsets_dense(
     }
 
     machine checked_add_u64(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> |cb|::OptU64
         reaches none {
-        match a <= 18446744073709551615u64 - b {
-            true -> |cb|::OptU64 { some: true, value: a + b },
+        match left <= 18446744073709551615u64 - right {
+            true -> |cb|::OptU64 { some: true, value: left + right },
             false -> |cb|::OptU64 { some: false, value: 0u64 }
         }
     }
@@ -285,19 +285,19 @@ public machine resolve_trampoline_chain(
 
     machine find_next(
         pairs: @[TrampolinePair],
-        cur: u32,
-        idx: u64
+        current: u32,
+        index: u64
     ) -> u64
-        requires idx <= pairs.length
+        requires index <= pairs.length
         ensures result <= pairs.length
         reaches none
-        terminates by pairs.length - idx {
-        transition idx < pairs.length {
+        terminates by pairs.length - index {
+        transition index < pairs.length {
             false -> pairs.length,
             true ->
-                match pairs[idx].from_machine == cur {
-                    true -> idx,
-                    false -> find_next(pairs, cur, idx + 1u64)
+                match pairs[index].from_machine == current {
+                    true -> index,
+                    false -> find_next(pairs, current, index + 1u64)
                 }
         }
     }
@@ -305,15 +305,15 @@ public machine resolve_trampoline_chain(
     machine step(
         pairs: @[TrampolinePair],
         start: u32,
-        cur: u32,
+        current: u32,
         hops: u64
     ) -> u32
         requires hops <= pairs.length
         reaches none
         terminates by pairs.length - hops {
-        let found: u64 = find_next(pairs, cur, 0u64);
+        let found: u64 = find_next(pairs, current, 0u64);
         transition found < pairs.length {
-            false -> cur,
+            false -> current,
             true ->
                 match hops < pairs.length {
                     false -> start,
@@ -350,24 +350,25 @@ public machine patch_internal_machine_call(
     }
 
     machine patch_x64_call(
-        k: u8,
-        buf: @mutable [u8],
-        off: u64,
+        key: u8,
+        buffer: @mutable [u8],
+        offset: u64,
         sec_off: u64,
         callee_off: u64
     ) -> PatchCallResult
         reaches none {
-        let expected_op: u8 = match k == CALL_KIND_X86_CALL32 {
+        let expected_op: u8 = match key == CALL_KIND_X86_CALL32 {
             true -> 0xe8u8,
             false -> 0xe9u8
         };
-        match buf.length >= 5u64 && off <= buf.length - 5u64 && off <= 18446744073709551610u64 {
+        match buffer.length >= 5u64 && offset <= buffer.length - 5u64 && offset <= 18446744073709551610u64 {
             false -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
             true ->
-                match buf[off] != expected_op || buf[off + 1u64] != 0u8 || buf[off + 2u64] != 0u8 || buf[off + 3u64] != 0u8 || buf[off + 4u64] != 0u8 {
+                match buffer[offset] != expected_op || buffer[offset + 1u64] != 0u8 || buffer[offset + 2u64] != 0u8 || buffer[offset + 3u64] != 0u8
+                        || buffer[offset + 4u64] != 0u8 {
                     true -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
                     false -> {
-                        let ref_local: u64 = off + 5u64;
+                        let ref_local: u64 = offset + 5u64;
                         match sec_off <= 18446744073709551615u64 - ref_local {
                             false -> PatchCallResult { status: TP_ERR_OVERFLOW, displacement: 0i32 },
                             true -> {
@@ -379,11 +380,11 @@ public machine patch_internal_machine_call(
                                             true -> PatchCallResult { status: TP_ERR_OUT_OF_RANGE, displacement: 0i32 },
                                             false -> {
                                                 let raw: u32 = diff as u32;
-                                                let b: [u8; 4] = |cb|::u32_to_le_bytes(raw);
-                                                buf[off + 1u64] = b[0];
-                                                buf[off + 2u64] = b[1];
-                                                buf[off + 3u64] = b[2];
-                                                buf[off + 4u64] = b[3];
+                                                let bytes: [u8; 4] = |cb|::u32_to_le_bytes(raw);
+                                                buffer[offset + 1u64] = bytes[0];
+                                                buffer[offset + 2u64] = bytes[1];
+                                                buffer[offset + 3u64] = bytes[2];
+                                                buffer[offset + 4u64] = bytes[3];
                                                 PatchCallResult { status: TP_OK, displacement: diff as i32 }
                                             }
                                         }
@@ -394,11 +395,11 @@ public machine patch_internal_machine_call(
                                             true -> PatchCallResult { status: TP_ERR_OUT_OF_RANGE, displacement: 0i32 },
                                             false -> {
                                                 let raw: u32 = (4294967296u64 - back) as u32;
-                                                let b: [u8; 4] = |cb|::u32_to_le_bytes(raw);
-                                                buf[off + 1u64] = b[0];
-                                                buf[off + 2u64] = b[1];
-                                                buf[off + 3u64] = b[2];
-                                                buf[off + 4u64] = b[3];
+                                                let right_slice: [u8; 4] = |cb|::u32_to_le_bytes(raw);
+                                                buffer[offset + 1u64] = right_slice[0];
+                                                buffer[offset + 2u64] = right_slice[1];
+                                                buffer[offset + 3u64] = right_slice[2];
+                                                buffer[offset + 4u64] = right_slice[3];
                                                 let disp_i32: i32 = match back == 2147483648u64 {
                                                     true -> -2147483648i32,
                                                     false -> -(back as i32)
@@ -416,25 +417,25 @@ public machine patch_internal_machine_call(
     }
 
     machine patch_a64_call(
-        k: u8,
-        buf: @mutable [u8],
-        off: u64,
+        key: u8,
+        buffer: @mutable [u8],
+        offset: u64,
         sec_off: u64,
         callee_off: u64
     ) -> PatchCallResult
         reaches none {
-        let op_word: u32 = match k == CALL_KIND_AARCH64_BL26 {
+        let op_word: u32 = match key == CALL_KIND_AARCH64_BL26 {
             true -> 0x94000000u32,
             false -> 0x14000000u32
         };
-        match buf.length >= 4u64 && off <= buf.length - 4u64 && sec_off <= 18446744073709551615u64 - off {
+        match buffer.length >= 4u64 && offset <= buffer.length - 4u64 && sec_off <= 18446744073709551615u64 - offset {
             false -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
             true -> {
-                let word: u32 = |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]);
+                let word: u32 = |cb|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64]);
                 match word != op_word {
                     true -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
                     false -> {
-                        let call_sec: u64 = sec_off + off;
+                        let call_sec: u64 = sec_off + offset;
                         match callee_off >= call_sec {
                             true -> {
                                 let diff: u64 = callee_off - call_sec;
@@ -444,10 +445,10 @@ public machine patch_internal_machine_call(
                                     false -> {
                                         let imm: u32 = w_fwd as u32;
                                         let enc: [u8; 4] = |cb|::u32_to_le_bytes(op_word | imm);
-                                        buf[off] = enc[0];
-                                        buf[off + 1u64] = enc[1];
-                                        buf[off + 2u64] = enc[2];
-                                        buf[off + 3u64] = enc[3];
+                                        buffer[offset] = enc[0];
+                                        buffer[offset + 1u64] = enc[1];
+                                        buffer[offset + 2u64] = enc[2];
+                                        buffer[offset + 3u64] = enc[3];
                                         PatchCallResult { status: TP_OK, displacement: diff as i32 }
                                     }
                                 }
@@ -460,10 +461,10 @@ public machine patch_internal_machine_call(
                                     false -> {
                                         let imm: u32 = (67108864u64 - words_back) as u32;
                                         let enc: [u8; 4] = |cb|::u32_to_le_bytes(op_word | imm);
-                                        buf[off] = enc[0];
-                                        buf[off + 1u64] = enc[1];
-                                        buf[off + 2u64] = enc[2];
-                                        buf[off + 3u64] = enc[3];
+                                        buffer[offset] = enc[0];
+                                        buffer[offset + 1u64] = enc[1];
+                                        buffer[offset + 2u64] = enc[2];
+                                        buffer[offset + 3u64] = enc[3];
                                         PatchCallResult { status: TP_OK, displacement: -(back as i32) }
                                     }
                                 }
@@ -549,50 +550,50 @@ public machine validate_unchanged_bytes(
     }
 
     machine eq_range(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         lo: u64,
         hi: u64
     ) -> bool8
-        requires a.length == b.length && lo <= hi && hi <= a.length
+        requires left_slice.length == bytes.length && lo <= hi && hi <= left_slice.length
         reaches none
         terminates by hi - lo {
         transition lo < hi {
             false -> true,
             true ->
-                match a[lo] == b[lo] {
-                    true -> eq_range(a, b, lo + 1u64, hi),
+                match left_slice[lo] == bytes[lo] {
+                    true -> eq_range(left_slice, bytes, lo + 1u64, hi),
                     false -> false
                 }
         }
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         cand: @[u8],
         starts: @[u64],
         ends: @[u64],
-        idx: u64,
+        index: u64,
         cursor: u64
     ) -> u8
-        requires src.length == cand.length && starts.length == ends.length && idx <= starts.length && cursor <= src.length
+        requires source.length == cand.length && starts.length == ends.length && index <= starts.length && cursor <= source.length
         reaches none
-        terminates by starts.length - idx {
-        transition idx < starts.length {
+        terminates by starts.length - index {
+        transition index < starts.length {
             false ->
-                match eq_range(src, cand, cursor, src.length) {
+                match eq_range(source, cand, cursor, source.length) {
                     true -> TP_OK,
                     false -> TP_ERR_ARTIFACT_MISMATCH
                 },
             true -> {
-                let s: u64 = starts[idx];
-                let e: u64 = ends[idx];
-                match s >= cursor && s <= src.length && e >= s && e <= src.length {
+                let state: u64 = starts[index];
+                let entry: u64 = ends[index];
+                match state >= cursor && state <= source.length && entry >= state && entry <= source.length {
                     false -> TP_ERR_ARTIFACT_MISMATCH,
                     true ->
-                        match eq_range(src, cand, cursor, s) {
+                        match eq_range(source, cand, cursor, state) {
                             false -> TP_ERR_ARTIFACT_MISMATCH,
-                            true -> walk(src, cand, starts, ends, idx + 1u64, e)
+                            true -> walk(source, cand, starts, ends, index + 1u64, entry)
                         }
                 }
             }

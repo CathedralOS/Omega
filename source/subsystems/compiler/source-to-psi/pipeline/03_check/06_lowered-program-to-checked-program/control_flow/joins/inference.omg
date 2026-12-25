@@ -1045,14 +1045,14 @@ public data EdgeBoundsTakeResult [copy] {
 machine fill_empty_edge_slots(
     edge_count: u64,
     edge_slots: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires edge_count <= edge_slots.length && i <= edge_count
-    terminates by edge_count - i {
-    transition i < edge_count {
+    requires edge_count <= edge_slots.length && index <= edge_count
+    terminates by edge_count - index {
+    transition index < edge_count {
         true -> {
-            edge_slots[i] = EMPTY_EDGE_BOUND_SLOT_U32;
-            fill_empty_edge_slots(edge_count, edge_slots, i + 1u64)
+            edge_slots[index] = EMPTY_EDGE_BOUND_SLOT_U32;
+            fill_empty_edge_slots(edge_count, edge_slots, index + 1u64)
         },
         false -> {}
     }
@@ -1224,15 +1224,15 @@ public machine finalize_unreached_view_roots(
         tracked: @[bool8],
         has_arrival: @[bool8],
         roots: @mutable [ViewRootState],
-        i: u64
+        index: u64
     )
-        requires count <= tracked.length && count <= has_arrival.length && count <= roots.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= tracked.length && count <= has_arrival.length && count <= roots.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                mark_one(tracked[i], has_arrival[i], roots, i);
-                step(count, tracked, has_arrival, roots, i + 1u64)
+                mark_one(tracked[index], has_arrival[index], roots, index);
+                step(count, tracked, has_arrival, roots, index + 1u64)
             }
         }
     }
@@ -1241,12 +1241,12 @@ public machine finalize_unreached_view_roots(
         is_tracked: bool8,
         reached: bool8,
         roots: @mutable [ViewRootState],
-        i: u64
+        index: u64
     )
-        requires i < roots.length {
+        requires index < roots.length {
         transition is_tracked && !reached {
             true -> {
-                roots[i] = ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false };
+                roots[index] = ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false };
             },
             false -> {}
         }

@@ -13,9 +13,9 @@ public machine finite_reach(
 
 public machine lifetime_binders_check(
     binders: @[u64],
-    len: u64
+    length: u64
 ) -> u64 {
-    |shapes|::lifetime_binders_check(binders, len)
+    |shapes|::lifetime_binders_check(binders, length)
 }
 
 public machine record_has_borrowed_leaf(

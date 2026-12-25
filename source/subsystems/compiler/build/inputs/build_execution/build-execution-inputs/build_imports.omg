@@ -686,10 +686,10 @@ machine lookup_local_slices(
             true -> index,
             false -> {
                 let start: u64 = paths[index].start;
-                let len: u64 = paths[index].len;
-                let end: u64 = start +| len;
+                let byte_length: u64 = paths[index].len;
+                let end: u64 = start +| byte_length;
                 transition {
-                    start > end || end > pool.length || end - start != len -> INVALID_SLOT,
+                    start > end || end > pool.length || end - start != byte_length -> INVALID_SLOT,
                     index < owners.length && owners[index] == owner && matches_path(@pool[start..end], name, stem_only) -> index,
                     _ -> find(pool, paths, owners, owner, name, stem_only, index + 1)
                 }
@@ -729,16 +729,16 @@ public data Selection {
 }
 
 machine clear_bool_slice(
-    dst: @mutable [bool8],
+    destination: @mutable [bool8],
     index: u64,
     count: u64
 )
-    requires count <= dst.length && index <= count
+    requires count <= destination.length && index <= count
     terminates by count - index {
     transition index < count {
         true -> {
-            dst[index] = false;
-            clear_bool_slice(dst, index + 1u64, count)
+            destination[index] = false;
+            clear_bool_slice(destination, index + 1u64, count)
         },
         false -> {}
     }
@@ -795,14 +795,14 @@ public machine closure_slices(
         selection_header: @mutable SelectionHeader,
         selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= entry_header.count && entry_header.count <= entry_edges.length
-        terminates by entry_header.count - i {
-        transition i == entry_header.count {
+        requires index <= entry_header.count && entry_header.count <= entry_edges.length
+        terminates by entry_header.count - index {
+        transition index == entry_header.count {
             true -> true,
             false -> {
-                let edge: Occurrence = entry_edges[i];
+                let edge: Occurrence = entry_edges[index];
                 let valid: bool8 = match edge.target {
                     Target::Entry -> selection_header.product && entry_header.entry_length > 0,
                     Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && slot < FILE_COUNT,
@@ -811,7 +811,7 @@ public machine closure_slices(
                 let admitted: bool8 = valid && add(selection_header, selection_active, selection_edges, edge);
                 transition admitted {
                     false -> false,
-                    true -> add_entry(entry_header, entry_edges, selection_header, selection_active, selection_edges, i + 1)
+                    true -> add_entry(entry_header, entry_edges, selection_header, selection_active, selection_edges, index + 1)
                 }
             }
         }
@@ -863,14 +863,14 @@ public machine closure_slices(
         selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         slot: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= |optional_files|::IMPORT_COUNT
-        terminates by |optional_files|::IMPORT_COUNT - i {
-        transition i == |optional_files|::IMPORT_COUNT {
+        requires index <= |optional_files|::IMPORT_COUNT
+        terminates by |optional_files|::IMPORT_COUNT - index {
+        transition index == |optional_files|::IMPORT_COUNT {
             true -> true,
             false -> {
-                let edge: |core|::InstalledImport = |optional_files|::library_import(i);
+                let edge: |core|::InstalledImport = |optional_files|::library_import(index);
                 transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add_installed(
                         selection_header,
                         selection_active,
@@ -878,7 +878,7 @@ public machine closure_slices(
                         edge
                     )) {
                     false -> false,
-                    true -> add_imports(selection_header, selection_active, selection_edges, slot, i + 1)
+                    true -> add_imports(selection_header, selection_active, selection_edges, slot, index + 1)
                 }
             }
         }
@@ -889,14 +889,14 @@ public machine closure_slices(
         selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         importer: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= |core|::IMPORT_COUNT
-        terminates by |core|::IMPORT_COUNT - i {
-        transition i == |core|::IMPORT_COUNT {
+        requires index <= |core|::IMPORT_COUNT
+        terminates by |core|::IMPORT_COUNT - index {
+        transition index == |core|::IMPORT_COUNT {
             true -> true,
             false -> {
-                let edge: |core|::InstalledImport = |core|::installed_import(i);
+                let edge: |core|::InstalledImport = |core|::installed_import(index);
                 let needed: bool8 = importer == FILE_COUNT || importer == edge.importer_slot;
                 transition !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(
                         selection_header,
@@ -905,7 +905,7 @@ public machine closure_slices(
                         edge
                     )) {
                     false -> false,
-                    true -> add_core(selection_header, selection_active, selection_edges, importer, i + 1)
+                    true -> add_core(selection_header, selection_active, selection_edges, importer, index + 1)
                 }
             }
         }

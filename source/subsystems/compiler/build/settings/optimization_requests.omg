@@ -359,9 +359,9 @@ public machine rollback_receipt_format_display(
         mask: u128,
         tag: u8,
         emitted: bool8,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires tag >= 1u8 && tag <= PAST_RULES && acc <= 1000000u64
+        requires tag >= 1u8 && tag <= PAST_RULES && accumulator <= 1000000u64
         ensures result <= 1000000u64
         terminates by PAST_RULES - tag {
         transition tag <= LAST_RULE {
@@ -373,15 +373,15 @@ public machine rollback_receipt_format_display(
                             false -> 0u64
                         };
                         let name_len: u64 = |cat|::opt_name_len(tag);
-                        transition name_len <= 1024u64 && acc + sep_len + name_len <= 1000000u64 {
-                            true -> measure_selections(mask, tag + 1u8, true, acc + sep_len + name_len),
+                        transition name_len <= 1024u64 && accumulator + sep_len + name_len <= 1000000u64 {
+                            true -> measure_selections(mask, tag + 1u8, true, accumulator + sep_len + name_len),
                             false -> 1000000u64
                         }
                     },
-                    false -> measure_selections(mask, tag + 1u8, emitted, acc)
+                    false -> measure_selections(mask, tag + 1u8, emitted, accumulator)
                 }
             },
-            false -> acc
+            false -> accumulator
         }
     }
 
@@ -436,27 +436,27 @@ public machine rollback_receipt_format_display(
         copy_words(@mutable output[write_offset..write_offset + source_bytes.length], source_bytes, byte_index)
 
         machine copy_words(
-            dst: @mutable [u8],
-            src: @[u8],
+            destination: @mutable [u8],
+            source: @[u8],
             offset: u64
         )
-            requires src.length <= dst.length && offset <= src.length
-            terminates by src.length - offset {
-            transition offset < src.length {
+            requires source.length <= destination.length && offset <= source.length
+            terminates by source.length - offset {
+            transition offset < source.length {
                 false -> {},
                 true -> {
                     transition {
-                        src.length >= 8u64 && offset <= src.length - 8u64 -> {
-                            |byte_obs|::store_u64_le(dst, offset, |byte_obs|::load_u64_le(src, offset));
-                            copy_words(dst, src, offset + 8u64)
+                        source.length >= 8u64 && offset <= source.length - 8u64 -> {
+                            |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                            copy_words(destination, source, offset + 8u64)
                         },
-                        src.length >= 4u64 && offset <= src.length - 4u64 -> {
-                            |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(src, offset));
-                            copy_words(dst, src, offset + 4u64)
+                        source.length >= 4u64 && offset <= source.length - 4u64 -> {
+                            |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                            copy_words(destination, source, offset + 4u64)
                         },
                         _ -> {
-                            dst[offset] = src[offset];
-                            copy_words(dst, src, offset + 1u64)
+                            destination[offset] = source[offset];
+                            copy_words(destination, source, offset + 1u64)
                         }
                     }
                 }

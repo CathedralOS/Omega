@@ -63,15 +63,15 @@ machine selections_strictly_ascending(
 
     machine walk(
         rows: @[RequirementSelectionSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index >= 1u64 && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true ->
-                match rows[idx - 1u64].placeholder_symbol < rows[idx].placeholder_symbol {
-                    true -> walk(rows, idx + 1u64),
+                match rows[index - 1u64].placeholder_symbol < rows[index].placeholder_symbol {
+                    true -> walk(rows, index + 1u64),
                     false -> false
                 }
         }
@@ -303,14 +303,14 @@ machine lookup_formal_identity(
     machine scan(
         rows: @[FormalParamType],
         wanted: u32,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
-        terminates by rows.length - pos {
+        requires position <= rows.length
+        terminates by rows.length - position {
         transition {
-            pos == rows.length -> 0,
-            rows[pos].symbol == wanted -> rows[pos].type_identity,
-            _ -> scan(rows, wanted, pos + 1)
+            position == rows.length -> 0,
+            rows[position].symbol == wanted -> rows[position].type_identity,
+            _ -> scan(rows, wanted, position + 1)
         }
     }
 }
@@ -493,8 +493,8 @@ machine collect_projection_candidates_loop(
     transition cursor < nodes.length {
         false -> count,
         true -> {
-            let n: ProjectionNodeSpec = nodes[cursor];
-            transition n.is_projection {
+            let total_count: ProjectionNodeSpec = nodes[cursor];
+            transition total_count.is_projection {
                 false -> collect_projection_candidates_loop(nodes, cursor + 1u64, worklist, count),
                 true -> {
                     worklist[count] = cursor as u32;
@@ -509,28 +509,28 @@ machine run_projection_round_loop(
     nodes: @[ProjectionNodeSpec],
     round: u32,
     worklist: @mutable [u32],
-    len: u64,
+    byte_length: u64,
     cursor: u64,
     write_cursor: u64
 ) -> u64
-    requires len <= worklist.length
-    requires cursor <= len
+    requires byte_length <= worklist.length
+    requires cursor <= byte_length
     requires write_cursor <= cursor
-    ensures result <= len
-    terminates by len - cursor {
-    transition cursor < len {
+    ensures result <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor < byte_length {
         false -> write_cursor,
         true -> {
-            let idx: u64 = worklist[cursor] as u64;
-            let folds_now: bool8 = match idx < nodes.length {
-                true -> nodes[idx].folds_on_round == round,
+            let index: u64 = worklist[cursor] as u64;
+            let folds_now: bool8 = match index < nodes.length {
+                true -> nodes[index].folds_on_round == round,
                 false -> false
             };
             transition folds_now {
-                true -> run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor),
+                true -> run_projection_round_loop(nodes, round, worklist, byte_length, cursor + 1u64, write_cursor),
                 false -> {
-                    worklist[write_cursor] = idx as u32;
-                    run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor + 1u64)
+                    worklist[write_cursor] = index as u32;
+                    run_projection_round_loop(nodes, round, worklist, byte_length, cursor + 1u64, write_cursor + 1u64)
                 }
             }
         }

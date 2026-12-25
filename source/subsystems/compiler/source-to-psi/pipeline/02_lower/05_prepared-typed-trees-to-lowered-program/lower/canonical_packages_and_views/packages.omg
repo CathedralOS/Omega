@@ -51,13 +51,13 @@ public machine empty_package_state(
     machine_id: u64,
     value_count: u64
 ) -> PackageState {
-    let r: PackageOpeningRow = PackageOpeningRow {
+    let row: PackageOpeningRow = PackageOpeningRow {
         machine_id: 0u64,
         record_id: 0u64,
         subject_id: 0u64,
         witness_hash: 0u64
     };
-    let s: PackageSiteRow = PackageSiteRow {
+    let state: PackageSiteRow = PackageSiteRow {
         machine_id: 0u64,
         operation_id: 0u64,
         event_kind: 0u64,
@@ -67,48 +67,35 @@ public machine empty_package_state(
     PackageState {
         machine_id: machine_id,
         value_count: value_count,
-        openings: [r, r, r, r, r, r, r, r],
+        openings: [row, row, row, row, row, row, row, row],
         opening_count: 0u64,
         slot_present: [false, false, false, false, false, false, false, false],
         slot_handles: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         slot_openings: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        sites: [s, s, s, s, s, s, s, s, s, s, s, s, s, s, s, s],
+        sites: [
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state,
+            state
+        ],
         site_count: 0u64,
         descriptors: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ],
         descriptor_present: [
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false
+            false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
         ],
         descriptor_len: 0u64,
         rows_constructed: 0u64
@@ -176,18 +163,18 @@ machine push_site(
     opening_id: u64,
     field_id: u64
 ) -> bool8 {
-    let idx: u64 = state.site_count;
-    match idx < 16u64 {
+    let index: u64 = state.site_count;
+    match index < 16u64 {
         false -> false,
         true -> {
-            state.sites[idx] = PackageSiteRow {
+            state.sites[index] = PackageSiteRow {
                 machine_id: state.machine_id,
                 operation_id: operation_id,
                 event_kind: event_kind,
                 opening_id: opening_id,
                 field_id: field_id
             };
-            state.site_count = idx + 1u64;
+            state.site_count = index + 1u64;
             true
         }
     }
@@ -201,11 +188,11 @@ public machine package_store_site(
     field_id: u64,
     operation_id: u64
 ) -> u64 {
-    let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
-    match res.status != 0u64 {
-        true -> res.status,
+    let outcome: OpeningOutcome = package_opening(state, source, subject_id, record_id);
+    match outcome.status != 0u64 {
+        true -> outcome.status,
         false -> {
-            _ = push_site(state, operation_id, 0u64, res.opening_id, field_id);
+            _ = push_site(state, operation_id, 0u64, outcome.opening_id, field_id);
             0u64
         }
     }
@@ -221,11 +208,11 @@ public machine package_projection_site(
     has_descriptor: bool8,
     descriptor_val: u64
 ) -> u64 {
-    let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
-    match res.status != 0u64 {
-        true -> res.status,
+    let outcome: OpeningOutcome = package_opening(state, source, subject_id, record_id);
+    match outcome.status != 0u64 {
+        true -> outcome.status,
         false -> {
-            _ = push_site(state, operation_id, 1u64, res.opening_id, field_id);
+            _ = push_site(state, operation_id, 1u64, outcome.opening_id, field_id);
             match has_descriptor {
                 false -> 0u64,
                 true ->
@@ -233,7 +220,7 @@ public machine package_projection_site(
                         false -> 3u64,
                         true -> {
                             let d_idx: u64 = descriptor_val - 1u64;
-                            state.descriptors[d_idx] = res.opening_id;
+                            state.descriptors[d_idx] = outcome.opening_id;
                             state.descriptor_present[d_idx] = true;
                             match descriptor_val > state.descriptor_len {
                                 true -> {

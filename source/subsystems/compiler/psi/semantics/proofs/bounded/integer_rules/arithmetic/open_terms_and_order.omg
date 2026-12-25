@@ -58,10 +58,10 @@ machine reduce_coeff(
 ) -> i64 {
     match has_modulus && modulus > 0i64 && modulus <= COEFF_LIMIT && value >= -2000000000i64 && value <= 2000000000i64 {
         true -> {
-            let r: i64 = value % modulus;
-            match r < 0i64 && r >= -2000000000i64 {
-                true -> r + modulus,
-                false -> r
+            let range_value: i64 = value % modulus;
+            match range_value < 0i64 && range_value >= -2000000000i64 {
+                true -> range_value + modulus,
+                false -> range_value
             }
         },
         false -> value
@@ -73,15 +73,15 @@ machine reduce_coeff(
 public machine monomial_span_cmp(
     a_vars: @[u32],
     a_exps: @[u32],
-    a: MonomialSpan,
+    left: MonomialSpan,
     b_vars: @[u32],
     b_exps: @[u32],
-    b: MonomialSpan
+    right: MonomialSpan
 ) -> i8 {
-    match a_vars.length == a_exps.length && b_vars.length == b_exps.length && a.start <= a_vars.length && a.len <= a_vars.length - a.start && b.start <= b_vars.length
-            && b.len <= b_vars.length - b.start {
+    match a_vars.length == a_exps.length && b_vars.length == b_exps.length && left.start <= a_vars.length && left.len <= a_vars.length - left.start
+            && right.start <= b_vars.length && right.len <= b_vars.length - right.start {
         false -> 0i8,
-        true -> cmp_loop(a_vars, a_exps, a.start, a.len, b_vars, b_exps, b.start, b.len, 0u64)
+        true -> cmp_loop(a_vars, a_exps, left.start, left.len, b_vars, b_exps, right.start, right.len, 0u64)
     }
 
     machine cmp_loop(
@@ -93,31 +93,31 @@ public machine monomial_span_cmp(
         b_exps: @[u32],
         b_start: u64,
         b_len: u64,
-        i: u64
+        index: u64
     ) -> i8
         requires a_vars.length == a_exps.length && b_vars.length == b_exps.length
         requires a_start <= a_vars.length && a_len <= a_vars.length - a_start
         requires b_start <= b_vars.length && b_len <= b_vars.length - b_start
-        requires i <= a_len && i <= b_len
-        terminates by a_len - i {
-        transition i < a_len && i < b_len {
+        requires index <= a_len && index <= b_len
+        terminates by a_len - index {
+        transition index < a_len && index < b_len {
             true -> {
-                let av: u32 = a_vars[a_start + i];
-                let bv: u32 = b_vars[b_start + i];
+                let av: u32 = a_vars[a_start + index];
+                let bv: u32 = b_vars[b_start + index];
                 match av < bv {
                     true -> -1i8,
                     false ->
                         match av > bv {
                             true -> 1i8,
                             false -> {
-                                let ae: u32 = a_exps[a_start + i];
-                                let be: u32 = b_exps[b_start + i];
+                                let ae: u32 = a_exps[a_start + index];
+                                let be: u32 = b_exps[b_start + index];
                                 match ae < be {
                                     true -> -1i8,
                                     false ->
                                         match ae > be {
                                             true -> 1i8,
-                                            false -> cmp_loop(a_vars, a_exps, a_start, a_len, b_vars, b_exps, b_start, b_len, i + 1u64)
+                                            false -> cmp_loop(a_vars, a_exps, a_start, a_len, b_vars, b_exps, b_start, b_len, index + 1u64)
                                         }
                                 }
                             }
@@ -140,10 +140,10 @@ public machine monomial_span_cmp(
 public machine monomial_span_mul_into(
     a_vars: @[u32],
     a_exps: @[u32],
-    a: MonomialSpan,
+    left: MonomialSpan,
     b_vars: @[u32],
     b_exps: @[u32],
-    b: MonomialSpan,
+    right: MonomialSpan,
     out_vars: @mutable [u32],
     out_exps: @mutable [u32],
     out_start: u64
@@ -152,11 +152,11 @@ public machine monomial_span_mul_into(
         ok: false,
         span: MonomialSpan { start: out_start, len: 0u64 }
     };
-    match a_vars.length == a_exps.length && b_vars.length == b_exps.length && out_vars.length == out_exps.length && a.start <= a_vars.length && a.len <= a_vars.length - a.start
-            && b.start <= b_vars.length && b.len <= b_vars.length - b.start && out_start <= out_vars.length && a.len <= 9223372036854775807u64
-            && b.len <= 9223372036854775807u64 {
+    match a_vars.length == a_exps.length && b_vars.length == b_exps.length && out_vars.length == out_exps.length && left.start <= a_vars.length
+            && left.len <= a_vars.length - left.start && right.start <= b_vars.length && right.len <= b_vars.length - right.start && out_start <= out_vars.length
+            && left.len <= 9223372036854775807u64 && right.len <= 9223372036854775807u64 {
         false -> fail,
-        true -> merge_vars(a_vars, a_exps, a.start, a.len, b_vars, b_exps, b.start, b.len, out_vars, out_exps, out_start, out_start, 0u64, 0u64)
+        true -> merge_vars(a_vars, a_exps, left.start, left.len, b_vars, b_exps, right.start, right.len, out_vars, out_exps, out_start, out_start, 0u64, 0u64)
     }
 
     machine merge_vars(
@@ -349,23 +349,23 @@ machine copy_span_into(
         src_vars: @[u32],
         src_exps: @[u32],
         src_start: u64,
-        len: u64,
+        byte_length: u64,
         dst_vars: @mutable [u32],
         dst_exps: @mutable [u32],
         dst_start: u64,
-        i: u64
+        index: u64
     )
         requires src_vars.length == src_exps.length && dst_vars.length == dst_exps.length
-        requires src_start <= src_vars.length && len <= src_vars.length - src_start
-        requires dst_start <= dst_vars.length && len <= dst_vars.length - dst_start
-        requires i <= len
-        terminates by len - i {
-        transition i < len {
+        requires src_start <= src_vars.length && byte_length <= src_vars.length - src_start
+        requires dst_start <= dst_vars.length && byte_length <= dst_vars.length - dst_start
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                dst_vars[dst_start + i] = src_vars[src_start + i];
-                dst_exps[dst_start + i] = src_exps[src_start + i];
-                copy_loop(src_vars, src_exps, src_start, len, dst_vars, dst_exps, dst_start, i + 1u64)
+                dst_vars[dst_start + index] = src_vars[src_start + index];
+                dst_exps[dst_start + index] = src_exps[src_start + index];
+                copy_loop(src_vars, src_exps, src_start, byte_length, dst_vars, dst_exps, dst_start, index + 1u64)
             }
         }
     }
@@ -932,12 +932,12 @@ public machine nf_product_into(
     machine cmp_in_pool(
         vars: @mutable [u32],
         exps: @mutable [u32],
-        a: MonomialSpan,
-        b: MonomialSpan
+        left: MonomialSpan,
+        right: MonomialSpan
     ) -> i8 {
-        match vars.length == exps.length && a.start <= vars.length && a.len <= vars.length - a.start && b.start <= vars.length && b.len <= vars.length - b.start {
+        match vars.length == exps.length && left.start <= vars.length && left.len <= vars.length - left.start && right.start <= vars.length && right.len <= vars.length - right.start {
             false -> 0i8,
-            true -> loop_cmp(vars, exps, a.start, a.len, b.start, b.len, 0u64)
+            true -> loop_cmp(vars, exps, left.start, left.len, right.start, right.len, 0u64)
         }
 
         machine loop_cmp(
@@ -947,31 +947,31 @@ public machine nf_product_into(
             a_len: u64,
             b_start: u64,
             b_len: u64,
-            i: u64
+            index: u64
         ) -> i8
             requires vars.length == exps.length
             requires a_start <= vars.length && a_len <= vars.length - a_start
             requires b_start <= vars.length && b_len <= vars.length - b_start
-            requires i <= a_len && i <= b_len
-            terminates by a_len - i {
-            transition i < a_len && i < b_len {
+            requires index <= a_len && index <= b_len
+            terminates by a_len - index {
+            transition index < a_len && index < b_len {
                 true -> {
-                    let av: u32 = vars[a_start + i];
-                    let bv: u32 = vars[b_start + i];
+                    let av: u32 = vars[a_start + index];
+                    let bv: u32 = vars[b_start + index];
                     match av < bv {
                         true -> -1i8,
                         false ->
                             match av > bv {
                                 true -> 1i8,
                                 false -> {
-                                    let ae: u32 = exps[a_start + i];
-                                    let be: u32 = exps[b_start + i];
+                                    let ae: u32 = exps[a_start + index];
+                                    let be: u32 = exps[b_start + index];
                                     match ae < be {
                                         true -> -1i8,
                                         false ->
                                             match ae > be {
                                                 true -> 1i8,
-                                                false -> loop_cmp(vars, exps, a_start, a_len, b_start, b_len, i + 1u64)
+                                                false -> loop_cmp(vars, exps, a_start, a_len, b_start, b_len, index + 1u64)
                                             }
                                     }
                                 }
@@ -1026,18 +1026,18 @@ public machine nf_product_into(
     machine shift_left_out(
         out_terms: @mutable [MonomialSpan],
         out_coeffs: @mutable [i64],
-        pos: u64,
-        n: u64
+        position: u64,
+        count: u64
     )
         requires out_terms.length == out_coeffs.length
-        requires pos < n && n <= out_terms.length
-        terminates by n - pos {
-        transition pos + 1u64 < n {
+        requires position < count && count <= out_terms.length
+        terminates by count - position {
+        transition position + 1u64 < count {
             false -> {},
             true -> {
-                out_terms[pos] = out_terms[pos + 1u64];
-                out_coeffs[pos] = out_coeffs[pos + 1u64];
-                shift_left_out(out_terms, out_coeffs, pos + 1u64, n)
+                out_terms[position] = out_terms[position + 1u64];
+                out_coeffs[position] = out_coeffs[position + 1u64];
+                shift_left_out(out_terms, out_coeffs, position + 1u64, count)
             }
         }
     }
@@ -1045,18 +1045,18 @@ public machine nf_product_into(
     machine shift_right_out(
         out_terms: @mutable [MonomialSpan],
         out_coeffs: @mutable [i64],
-        pos: u64,
+        position: u64,
         stop: u64
     )
         requires out_terms.length == out_coeffs.length
-        requires stop <= pos && pos < out_terms.length
-        terminates by pos - stop {
-        transition pos > stop {
+        requires stop <= position && position < out_terms.length
+        terminates by position - stop {
+        transition position > stop {
             false -> {},
             true -> {
-                let prev: u64 = pos - 1u64;
-                out_terms[pos] = out_terms[prev];
-                out_coeffs[pos] = out_coeffs[prev];
+                let prev: u64 = position - 1u64;
+                out_terms[position] = out_terms[prev];
+                out_coeffs[position] = out_coeffs[prev];
                 shift_right_out(out_terms, out_coeffs, prev, stop)
             }
         }
@@ -1138,20 +1138,20 @@ public machine nf_product_into(
                                         match !mm.ok || mm.span.len > out_vars.length - factor_len {
                                             true -> fail,
                                             false -> {
-                                                let pos: u64 = lower_bound_term(out_terms, out_vars, out_exps, 0u64, out_count, out_count, mm.span);
-                                                match pos < out_count && cmp_in_pool(out_vars, out_exps, out_terms[pos], mm.span) == 0i8 {
+                                                let position: u64 = lower_bound_term(out_terms, out_vars, out_exps, 0u64, out_count, out_count, mm.span);
+                                                match position < out_count && cmp_in_pool(out_vars, out_exps, out_terms[position], mm.span) == 0i8 {
                                                     true -> {
-                                                        let cur: i64 = out_coeffs[pos];
-                                                        match cur < -COEFF_LIMIT || cur > COEFF_LIMIT {
+                                                        let current: i64 = out_coeffs[position];
+                                                        match current < -COEFF_LIMIT || current > COEFF_LIMIT {
                                                             true -> fail,
                                                             false -> {
-                                                                let sum: i64 = reduce_coeff(cur + prod_c, has_modulus, modulus);
+                                                                let sum: i64 = reduce_coeff(current + prod_c, has_modulus, modulus);
                                                                 match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
                                                                     true -> fail,
                                                                     false ->
                                                                         match sum == 0i64 {
                                                                             true -> {
-                                                                                shift_left_out(out_terms, out_coeffs, pos, out_count);
+                                                                                shift_left_out(out_terms, out_coeffs, position, out_count);
                                                                                 inner(
                                                                                     lm,
                                                                                     lc,
@@ -1174,7 +1174,7 @@ public machine nf_product_into(
                                                                                 )
                                                                             },
                                                                             false -> {
-                                                                                out_coeffs[pos] = sum;
+                                                                                out_coeffs[position] = sum;
                                                                                 inner(
                                                                                     lm,
                                                                                     lc,
@@ -1205,9 +1205,9 @@ public machine nf_product_into(
                                                         match out_count >= out_terms.length || out_count >= max_monomials {
                                                             true -> fail,
                                                             false -> {
-                                                                shift_right_out(out_terms, out_coeffs, out_count, pos);
-                                                                out_terms[pos] = mm.span;
-                                                                out_coeffs[pos] = prod_c;
+                                                                shift_right_out(out_terms, out_coeffs, out_count, position);
+                                                                out_terms[position] = mm.span;
+                                                                out_coeffs[position] = prod_c;
                                                                 inner(
                                                                     lm,
                                                                     lc,
@@ -1345,20 +1345,20 @@ public machine nf_eq_slice(
         b_coeffs: @[i64],
         b_vars: @[u32],
         b_exps: @[u32],
-        i: u64
+        index: u64
     ) -> bool8
         requires a_terms.length == a_coeffs.length && b_terms.length == b_coeffs.length && a_terms.length == b_terms.length
         requires a_vars.length == a_exps.length && b_vars.length == b_exps.length
-        requires i <= a_terms.length
-        terminates by a_terms.length - i {
-        transition i < a_terms.length {
+        requires index <= a_terms.length
+        terminates by a_terms.length - index {
+        transition index < a_terms.length {
             false -> true,
             true -> {
-                let sa: MonomialSpan = a_terms[i];
-                let sb: MonomialSpan = b_terms[i];
+                let sa: MonomialSpan = a_terms[index];
+                let sb: MonomialSpan = b_terms[index];
                 match sa.start <= a_vars.length && sa.len <= a_vars.length - sa.start && sb.start <= b_vars.length && sb.len <= b_vars.length - sb.start
-                        && a_coeffs[i] == b_coeffs[i] && monomial_span_cmp(a_vars, a_exps, sa, b_vars, b_exps, sb) == 0i8 {
-                    true -> check_i(a_terms, a_coeffs, a_vars, a_exps, b_terms, b_coeffs, b_vars, b_exps, i + 1u64),
+                        && a_coeffs[index] == b_coeffs[index] && monomial_span_cmp(a_vars, a_exps, sa, b_vars, b_exps, sb) == 0i8 {
+                    true -> check_i(a_terms, a_coeffs, a_vars, a_exps, b_terms, b_coeffs, b_vars, b_exps, index + 1u64),
                     false -> false
                 }
             }

@@ -152,14 +152,14 @@ public machine isa_cost_table_generic(
 public machine target_cost_model_for_arch(
     arch: u8
 ) -> TargetCostModel {
-    let t: IsaCostTable = isa_table_for_arch(arch);
+    let lookup_table: IsaCostTable = isa_table_for_arch(arch);
     TargetCostModel {
         arch: arch,
-        target_reg_budget: t.gpr_reg_budget,
-        spill_penalty_per_reg: t.gpr_spill_penalty_per_reg,
-        target_vec_reg_budget: t.vec_reg_budget,
-        vec_spill_penalty_per_reg: t.vec_spill_penalty_per_reg,
-        table: t
+        target_reg_budget: lookup_table.gpr_reg_budget,
+        spill_penalty_per_reg: lookup_table.gpr_spill_penalty_per_reg,
+        target_vec_reg_budget: lookup_table.vec_reg_budget,
+        vec_spill_penalty_per_reg: lookup_table.vec_spill_penalty_per_reg,
+        table: lookup_table
     }
 }
 
@@ -174,48 +174,48 @@ machine isa_table_for_arch(
 }
 
 machine nz_u32(
-    v: u64
+    value: u64
 ) -> u32 {
-    transition v != 0u64 {
+    transition value != 0u64 {
         true -> 1u32,
         _ -> 0u32
     }
 }
 
 machine min_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a <= b {
-        true -> a,
-        _ -> b
+    transition left <= right {
+        true -> left,
+        _ -> right
     }
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a >= b {
-        true -> a,
-        _ -> b
+    transition left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
 public machine const_materialize_cost(
     arch: u8,
-    c: u64
+    count: u64
 ) -> u32 {
     transition arch {
         0u8 -> {
-            transition c == 0u64 {
+            transition count == 0u64 {
                 true -> 1u32,
                 _ -> {
-                    let inv: u64 = c ^ 18446744073709551615u64;
-                    let c0: u32 = nz_u32(c & 65535u64);
-                    let c1: u32 = nz_u32((c >> 16u64) & 65535u64);
-                    let c2: u32 = nz_u32((c >> 32u64) & 65535u64);
-                    let c3: u32 = nz_u32((c >> 48u64) & 65535u64);
+                    let inv: u64 = count ^ 18446744073709551615u64;
+                    let c0: u32 = nz_u32(count & 65535u64);
+                    let c1: u32 = nz_u32((count >> 16u64) & 65535u64);
+                    let c2: u32 = nz_u32((count >> 32u64) & 65535u64);
+                    let c3: u32 = nz_u32((count >> 48u64) & 65535u64);
                     let i0: u32 = nz_u32(inv & 65535u64);
                     let i1: u32 = nz_u32((inv >> 16u64) & 65535u64);
                     let i2: u32 = nz_u32((inv >> 32u64) & 65535u64);
@@ -228,7 +228,7 @@ public machine const_materialize_cost(
         },
         1u8 -> {
             // Fits in u32 OR sign-extended i32 (top 33 bits all 1 => c >= 0xFFFF_FFFF_8000_0000)
-            let fits_32: bool8 = c <= 4294967295u64 || c >= 18446744071562067968u64;
+            let fits_32: bool8 = count <= 4294967295u64 || count >= 18446744071562067968u64;
             transition fits_32 {
                 true -> 1u32,
                 _ -> 2u32
@@ -243,7 +243,7 @@ public machine node_cost(
     op_tag: u8,
     const_val: u64
 ) -> OpCost {
-    let t: IsaCostTable = model.table;
+    let lookup_table: IsaCostTable = model.table;
     transition op_tag {
         0u8 -> OpCost { latency: 0u32, recip_throughput_q4: 0u16 },
         1u8 -> OpCost { latency: 0u32, recip_throughput_q4: 0u16 },
@@ -252,70 +252,70 @@ public machine node_cost(
             let tput: u16 = mul2_u16_capped(lat);
             OpCost { latency: lat, recip_throughput_q4: tput }
         },
-        3u8 -> t.alu,
-        4u8 -> t.lea_3op,
-        5u8 -> t.lea_3op,
-        6u8 -> t.shifted_alu,
-        7u8 -> t.shift_bitwise,
-        8u8 -> t.mul,
-        9u8 -> t.madd,
-        10u8 -> t.select,
-        11u8 -> t.vec_zero,
-        12u8 -> t.vec_int_alu,
-        13u8 -> t.vec_int_mul,
-        14u8 -> t.vec_int_fma,
-        15u8 -> t.vec_narrow,
+        3u8 -> lookup_table.alu,
+        4u8 -> lookup_table.lea_3op,
+        5u8 -> lookup_table.lea_3op,
+        6u8 -> lookup_table.shifted_alu,
+        7u8 -> lookup_table.shift_bitwise,
+        8u8 -> lookup_table.mul,
+        9u8 -> lookup_table.madd,
+        10u8 -> lookup_table.select,
+        11u8 -> lookup_table.vec_zero,
+        12u8 -> lookup_table.vec_int_alu,
+        13u8 -> lookup_table.vec_int_mul,
+        14u8 -> lookup_table.vec_int_fma,
+        15u8 -> lookup_table.vec_narrow,
         16u8 -> {
             transition model.arch == ARCH_AARCH64 {
                 true ->
                     OpCost {
-                        latency: sat_add_u32(t.vec_narrow.latency, t.vec_narrow.latency),
-                        recip_throughput_q4: sat_add_u16(t.vec_narrow.recip_throughput_q4, t.vec_narrow.recip_throughput_q4)
+                        latency: sat_add_u32(lookup_table.vec_narrow.latency, lookup_table.vec_narrow.latency),
+                        recip_throughput_q4: sat_add_u16(lookup_table.vec_narrow.recip_throughput_q4, lookup_table.vec_narrow.recip_throughput_q4)
                     },
-                _ -> t.vec_narrow
+                _ -> lookup_table.vec_narrow
             }
         },
-        17u8 -> t.vec_fp_alu,
-        18u8 -> t.vec_fp_mul,
-        19u8 -> t.vec_fp_fma,
-        20u8 -> t.mul,
-        21u8 -> t.shift_bitwise,
-        _ -> t.alu
+        17u8 -> lookup_table.vec_fp_alu,
+        18u8 -> lookup_table.vec_fp_mul,
+        19u8 -> lookup_table.vec_fp_fma,
+        20u8 -> lookup_table.mul,
+        21u8 -> lookup_table.shift_bitwise,
+        _ -> lookup_table.alu
     }
 }
 
 machine mul2_u16_capped(
-    v: u32
+    value: u32
 ) -> u16 {
-    transition v >= 32767u32 {
+    transition value >= 32767u32 {
         true -> 65535u16,
         _ -> {
-            let x: u16 = v as u16;
-            x + x
+            let first_value: u16 = value as u16;
+            first_value + first_value
         }
     }
 }
 
 public machine sat_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a > 4294967295u32 - b {
+    transition left > 4294967295u32 - right {
         true -> 4294967295u32,
         _ -> {
-            a + b
+            left + right
         }
     }
 }
 
 public machine sat_add_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a > 65535u16 - b {
+    transition left > 65535u16 - right {
         true -> 65535u16,
         _ -> {
-            a + b
+            left + right
         }
     }
 }
@@ -354,22 +354,22 @@ public machine node_tie_rank(
 }
 
 public machine max_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a >= b {
-        true -> a,
-        _ -> b
+    transition left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
 machine min_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a <= b {
-        true -> a,
-        _ -> b
+    transition left <= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -380,30 +380,30 @@ public machine sethi_ullman_regs3(
     r1_in: u16,
     r2_in: u16
 ) -> u16 {
-    let r0: u16 = max_u16(r0_in, 1u16);
-    let r1: u16 = max_u16(r1_in, 1u16);
+    let first_value: u16 = max_u16(r0_in, 1u16);
+    let second_value: u16 = max_u16(r1_in, 1u16);
     let r2: u16 = max_u16(r2_in, 1u16);
     transition arity {
         0u8 -> 1u16,
-        1u8 -> r0,
+        1u8 -> first_value,
         2u8 -> {
-            transition r0 == r1 {
-                true -> sat_add_u16(r0, 1u16),
-                _ -> max_u16(r0, r1)
+            transition first_value == second_value {
+                true -> sat_add_u16(first_value, 1u16),
+                _ -> max_u16(first_value, second_value)
             }
         },
         _ -> {
             // 3-element sorting network (descending: d0 >= d1 >= d2)
-            let a0: u16 = max_u16(r0, r1);
-            let a1: u16 = min_u16(r0, r1);
-            let d0: u16 = max_u16(a0, r2);
-            let b1: u16 = min_u16(a0, r2);
-            let d1: u16 = max_u16(a1, b1);
-            let d2: u16 = min_u16(a1, b1);
-            let p0: u16 = d0;
-            let p1: u16 = sat_add_u16(d1, 1u16);
+            let first_arg: u16 = max_u16(first_value, second_value);
+            let second_arg: u16 = min_u16(first_value, second_value);
+            let d0: u16 = max_u16(first_arg, r2);
+            let b1: u16 = min_u16(first_arg, r2);
+            let d1: u16 = max_u16(second_arg, b1);
+            let d2: u16 = min_u16(second_arg, b1);
+            let first_param: u16 = d0;
+            let second_param: u16 = sat_add_u16(d1, 1u16);
             let p2: u16 = sat_add_u16(d2, 2u16);
-            max_u16(max_u16(p0, p1), p2)
+            max_u16(max_u16(first_param, second_param), p2)
         }
     }
 }

@@ -34,13 +34,13 @@ public data A64SingleUseResult [copy] {
 public machine decode_movz_imm64(
     word: u32
 ) -> A64MovzImm {
-    let reg: u32 = word & 31u32;
-    match (word & 0xff80_0000u32) == 0xd280_0000u32 && reg != 31u32 {
+    let register_id: u32 = word & 31u32;
+    match (word & 0xff80_0000u32) == 0xd280_0000u32 && register_id != 31u32 {
         false -> A64MovzImm { matched: false, register: 0u32, value: 0u64 },
         true -> {
             let imm16: u64 = ((word >> 5u32) & 0xffffu32) as u64;
             let shift: u64 = (((word >> 21u32) & 3u32) as u64) * 16u64;
-            A64MovzImm { matched: true, register: reg, value: imm16 <<% shift }
+            A64MovzImm { matched: true, register: register_id, value: imm16 <<% shift }
         }
     }
 }
@@ -132,35 +132,35 @@ public machine collect_single_use_registers(
 
     machine scan(
         ws: @[u32],
-        idx: u64,
+        index: u64,
         input_bit: u32,
         reads: u32,
         writes: u32,
         repeated: u32
     ) -> A64SingleUseResult
-        requires idx <= ws.length
-        terminates by ws.length - idx {
-        transition idx < ws.length {
+        requires index <= ws.length
+        terminates by ws.length - index {
+        transition index < ws.length {
             false -> A64SingleUseResult {
                     valid: true,
                     single_use_mask: reads & writes & (repeated ^ 0xffff_ffffu32)
                 },
             true -> {
-                let w: u32 = ws[idx];
-                match w == |ldp|::WORD_ELIDED {
-                    true -> scan(ws, idx + 1u64, input_bit, reads, writes, repeated),
+                let width: u32 = ws[index];
+                match width == |ldp|::WORD_ELIDED {
+                    true -> scan(ws, index + 1u64, input_bit, reads, writes, repeated),
                     false -> {
-                        let d: |ldp|::A64Decoded = |ldp|::decode_aarch64(w);
-                        match d.is_barrier {
+                        let depth: |ldp|::A64Decoded = |ldp|::decode_aarch64(width);
+                        match depth.is_barrier {
                             true -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
                             false -> {
-                                let srcs: u32 = (d.reads & 0xffff_ffffu64) as u32;
-                                let dsts: u32 = (d.writes & 0xffff_ffffu64) as u32;
+                                let srcs: u32 = (depth.reads & 0xffff_ffffu64) as u32;
+                                let dsts: u32 = (depth.writes & 0xffff_ffffu64) as u32;
                                 match (dsts & input_bit) != 0u32 {
                                     true -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
                                     false -> {
                                         let next_rep: u32 = repeated | (reads & srcs) | (writes & dsts);
-                                        scan(ws, idx + 1u64, input_bit, reads | srcs, writes | dsts, next_rep)
+                                        scan(ws, index + 1u64, input_bit, reads | srcs, writes | dsts, next_rep)
                                     }
                                 }
                             }

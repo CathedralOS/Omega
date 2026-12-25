@@ -29,8 +29,8 @@ public machine sel_lookup_single_conformance_member_machine(
     query_name_hash: u64
 ) -> u32 {
     let catalog: [|sel_call|::ConformanceMemberCatalogRow; 1] = [|sel_call|::ConformanceMemberCatalogRow { owner_symbol: owner_symbol, member_name_hash: member_name_hash, realization_machine_symbol: realization_machine_symbol, realization_entry_symbol: 1u32, is_complete: true, is_ambiguous: false, is_visible_from_use: true }];
-    let res: |sel_call|::ConformanceMemberLookupResult = |sel_call|::lookup_conformance_member(@catalog[..], owner_symbol, query_name_hash);
-    res.realization_machine_symbol
+    let outcome: |sel_call|::ConformanceMemberLookupResult = |sel_call|::lookup_conformance_member(@catalog[..], owner_symbol, query_name_hash);
+    outcome.realization_machine_symbol
 }
 
 public machine sel_conformance_symbol_handle_valid(
@@ -68,9 +68,9 @@ public machine sel_plan_conformance_retention(
 }
 
 public machine sel_member_index_reset(
-    idx: @mutable |mi|::MemberIndex
+    index: @mutable |mi|::MemberIndex
 ) {
-    |mi|::mi_reset(idx);
+    |mi|::mi_reset(index);
 }
 
 public machine sel_expr_handle_key_is_valid(

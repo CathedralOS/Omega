@@ -73,14 +73,14 @@ machine nonempty(
 
 machine committed(
     bytes: [u8; 32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 32
-    terminates by 32 - i {
+    requires index <= 32
+    terminates by 32 - index {
     transition {
-        i == 32 -> false,
-        bytes[i] != 0 -> true,
-        _ -> committed(bytes, i + 1)
+        index == 32 -> false,
+        bytes[index] != 0 -> true,
+        _ -> committed(bytes, index + 1)
     }
 }
 
@@ -96,15 +96,15 @@ machine exact_formation(
     formations: @[NativeFormation],
     event: @ExecutedNativeBindingEvent,
     pool: @[u8],
-    i: u64,
+    index: u64,
     found: u64
 ) -> u64
-    requires i <= formations.length, found <= formations.length
-    terminates by formations.length - i {
-    transition i < formations.length {
+    requires index <= formations.length, found <= formations.length
+    terminates by formations.length - index {
+    transition index < formations.length {
         false -> found,
         true -> {
-            let candidate: NativeFormation = formations[i];
+            let candidate: NativeFormation = formations[index];
             let matches: bool8 = |st|::source_span_eq(candidate.origin.author, event.selecting_machine) && |st|::source_span_eq(
                 candidate.source,
                 event.request.source
@@ -114,9 +114,9 @@ machine exact_formation(
                 candidate.application
             ) && |custody|::text_span_eq(candidate.origin.requirement_path, pool, event.request.operand.path, pool);
             transition {
-                !matches -> exact_formation(formations, event, pool, i + 1, found),
+                !matches -> exact_formation(formations, event, pool, index + 1, found),
                 found != formations.length -> formations.length,
-                _ -> exact_formation(formations, event, pool, i + 1, i)
+                _ -> exact_formation(formations, event, pool, index + 1, index)
             }
         }
     }
@@ -127,21 +127,21 @@ machine exact_formation(
 machine conflicts(
     rows: @[|choices|::NativeBindingSelection],
     event: @ExecutedNativeBindingEvent,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> false,
         true -> {
-            let row: |choices|::NativeBindingSelection = rows[i];
+            let row: |choices|::NativeBindingSelection = rows[index];
             transition row.subject.raw == event.subject.raw && row.requirement.raw == event.requirement.raw && row.target == event.target && same_application(
                     event.request,
                     row.has_application,
                     row.application
                 ) {
                 true -> true,
-                false -> conflicts(rows, event, i + 1)
+                false -> conflicts(rows, event, index + 1)
             }
         }
     }
@@ -223,22 +223,22 @@ public machine collect_native_bindings(
         formations: @[NativeFormation],
         pool: @[u8],
         out: @mutable [|choices|::NativeBindingSelection],
-        i: u64
+        index: u64
     ) -> NativeBindingAdmissionOutcome
-        requires i <= events.length, i <= out.length
+        requires index <= events.length, index <= out.length
         ensures result.count <= out.length
-        terminates by events.length - i {
+        terminates by events.length - index {
         transition {
-            i == events.length -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: i },
-            i == out.length -> NativeBindingAdmissionOutcome { status: NATIVE_CAPACITY_EXCEEDED, count: 0 },
+            index == events.length -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: index },
+            index == out.length -> NativeBindingAdmissionOutcome { status: NATIVE_CAPACITY_EXCEEDED, count: 0 },
             _ -> {
-                let event: ExecutedNativeBindingEvent = events[i];
-                let bound: Materialized = materialize(supplier, @event, formations, pool, @out[0..i]);
+                let event: ExecutedNativeBindingEvent = events[index];
+                let bound: Materialized = materialize(supplier, @event, formations, pool, @out[0..index]);
                 transition bound.status == NATIVE_OK {
                     false -> NativeBindingAdmissionOutcome { status: bound.status, count: 0 },
                     true -> {
-                        out[i] = bound.selection;
-                        collect(supplier, events, formations, pool, out, i + 1)
+                        out[index] = bound.selection;
+                        collect(supplier, events, formations, pool, out, index + 1)
                     }
                 }
             }
@@ -327,29 +327,29 @@ public machine first_reached_default_binding(
     machine scan(
         defaults: @[BoundaryRequirement],
         lowered: @[BoundaryRequirement],
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= defaults.length
+        requires index <= defaults.length
         ensures result <= defaults.length
-        terminates by defaults.length - i {
+        terminates by defaults.length - index {
         transition {
-            i == defaults.length -> i,
-            reached(defaults[i], lowered, 0) -> i,
-            _ -> scan(defaults, lowered, i + 1)
+            index == defaults.length -> index,
+            reached(defaults[index], lowered, 0) -> index,
+            _ -> scan(defaults, lowered, index + 1)
         }
     }
 
     machine reached(
         candidate: BoundaryRequirement,
         lowered: @[BoundaryRequirement],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= lowered.length
-        terminates by lowered.length - i {
+        requires index <= lowered.length
+        terminates by lowered.length - index {
         transition {
-            i == lowered.length -> false,
-            candidate.owner.raw == lowered[i].owner.raw && candidate.signature == lowered[i].signature -> true,
-            _ -> reached(candidate, lowered, i + 1)
+            index == lowered.length -> false,
+            candidate.owner.raw == lowered[index].owner.raw && candidate.signature == lowered[index].signature -> true,
+            _ -> reached(candidate, lowered, index + 1)
         }
     }
 }

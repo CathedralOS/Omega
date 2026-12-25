@@ -19,7 +19,7 @@ public machine establish(
     carrier: u64,
     referent: u64,
     expected_access: u8,
-    op: u64,
+    operation: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let param: u64 = input.structural_param_count;
@@ -30,7 +30,7 @@ public machine establish(
         (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
             0,
         !matches_parameter(input, source.id, source.access, param) -> 0,
-        _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
+        _ -> |codec|::establish_reference(input, operation, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
     }
 
     machine matches_parameter(
@@ -52,14 +52,14 @@ public machine establish(
 // The consuming call, read or store retires the returned loan. Boundary
 // registrations have block scope and keep their original resident source.
 public machine temporary(
-    op: u8,
+    operation: u8,
     place: |projection|::Place,
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
     let first: u64 = place.first_seg as u64;
     transition {
         place.resident_source != 0 -> false,
-        (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
+        (operation != |ir|::OP_CALL && operation != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
         !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
         first >= input.path_seg_count || first >= input.path_segs.length -> false,
         _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
@@ -97,28 +97,28 @@ public machine consumer_slot(
             remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> 0,
             _ -> {
                 let inst: |ir|::LoweredInst = program.insts[slot];
-                let a: u64 = inst.arg_a as u64;
-                let b: u64 = inst.arg_b as u64;
+                let left: u64 = inst.arg_a as u64;
+                let right: u64 = inst.arg_b as u64;
                 let referent: u32 = |types|::type_data_a(@typed.pool, reference);
                 transition {
                     inst.op == |ir|::OP_CONST_INT || inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_BOOL || inst.op == |ir|::OP_CONST_INTEGER128 ->
                         follow(typed, program, reference, access, value, local, slot + 1, remaining - 1),
                     inst.op == |ir|::OP_CALL || inst.op == |ir|::OP_BOUNDARY_CALL ->
-                        match value != 0 && !structural(typed, inst.type_id as u32) && consumes_once(typed, program, value, slot, b, inst.imm_u64, false) {
+                        match value != 0 && !structural(typed, inst.type_id as u32) && consumes_once(typed, program, value, slot, right, inst.imm_u64, false) {
                             true -> slot,
                             false -> 0
                         },
-                    inst.op == |ir|::OP_DEREF && access != |tags|::ACCESS_WRITE_ONLY_BORROW && value != 0 && a == value && inst.type_id == referent -> slot,
+                    inst.op == |ir|::OP_DEREF && access != |tags|::ACCESS_WRITE_ONLY_BORROW && value != 0 && left == value && inst.type_id == referent -> slot,
                     inst.op != |ir|::OP_STORE_LOCAL && inst.op != |ir|::OP_LOAD_LOCAL -> 0,
-                    a == 0 || a > program.locals.length || a > program.local_count as u64 || program.locals[a - 1].is_param || program.locals[a - 1].type_id != reference || inst.imm_u64 != 0 ->
+                    left == 0 || left > program.locals.length || left > program.local_count as u64 || program.locals[left - 1].is_param || program.locals[left - 1].type_id != reference || inst.imm_u64 != 0 ->
                         0,
                     inst.op == |ir|::OP_LOAD_LOCAL ->
-                        match a == local && value == 0 && b == 0 && inst.type_id == reference {
+                        match left == local && value == 0 && right == 0 && inst.type_id == reference {
                             true -> follow(typed, program, reference, access, slot + 1, local, slot + 1, remaining - 1),
                             false -> 0
                         },
-                    inst.type_id == reference && value != 0 && b == value -> follow(typed, program, reference, access, 0, a, slot + 1, remaining - 1),
-                    a == local && !program.locals[a - 1].is_mutable && writable(access) && inst.type_id == referent && b > 0 && b <= slot -> slot,
+                    inst.type_id == reference && value != 0 && right == value -> follow(typed, program, reference, access, 0, left, slot + 1, remaining - 1),
+                    left == local && !program.locals[left - 1].is_mutable && writable(access) && inst.type_id == referent && right > 0 && right <= slot -> slot,
                     _ -> 0
                 }
             }

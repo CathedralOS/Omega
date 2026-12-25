@@ -114,25 +114,25 @@ public machine read(
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
-            let len: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = layout.sections.semantic_len;
             let count: u64 = layout.identity_count;
-            let cap: u64 = identities.length;
+            let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || len > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                len == 0u64 ->
+                byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
                         status: |codec|::CODEC_ERR_UNEXPECTED_END,
                         failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
                         failed_offset: 0u64
                     },
-                count > cap -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 _ -> {
-                    let scratch_start: u64 = cap - count;
+                    let scratch_start: u64 = capacity - count;
                     transition {
                         count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, len);
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
                             let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
                             transition {
                                 charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
@@ -141,7 +141,7 @@ public machine read(
                                 _ ->
                                     close_module_in_tables(
                                         bytes,
-                                        @bytes[start..start + len],
+                                        @bytes[start..start + byte_length],
                                         layout,
                                         charged.account,
                                         identities,
@@ -239,25 +239,25 @@ public machine read_indexed(
     match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
-            let len: u64 = layout.sections.semantic_len;
+            let byte_length: u64 = layout.sections.semantic_len;
             let count: u64 = layout.identity_count;
-            let cap: u64 = identities.length;
+            let capacity: u64 = identities.length;
             transition {
-                start > bytes.length || len > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
                 layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                len == 0u64 ->
+                byte_length == 0u64 ->
                     ModuleInspection::InvalidCatalog {
                         status: |codec|::CODEC_ERR_UNEXPECTED_END,
                         failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
                         failed_offset: 0u64
                     },
-                count > cap -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 _ -> {
-                    let scratch_start: u64 = cap - count;
+                    let scratch_start: u64 = capacity - count;
                     transition {
                         count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, len);
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
                             let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
                             transition {
                                 charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
@@ -266,7 +266,7 @@ public machine read_indexed(
                                 _ ->
                                     close_module(
                                         bytes,
-                                        @bytes[start..start + len],
+                                        @bytes[start..start + byte_length],
                                         goals,
                                         layout,
                                         charged.account,
@@ -450,9 +450,9 @@ public machine validate_attached_publication_with_scratch(
         transition remaining == 0u64 {
             true -> {},
             _ -> {
-                let i: u64 = remaining - 1u64;
-                known[i] = tables.machines[i].body.machine_id;
-                collect_machine_ids(tables, known, i)
+                let index: u64 = remaining - 1u64;
+                known[index] = tables.machines[index].body.machine_id;
+                collect_machine_ids(tables, known, index)
             }
         }
     }
@@ -620,11 +620,11 @@ public machine validate_attached_publication_with_scratch(
             transition read_index < limit {
                 false -> write_index,
                 true -> {
-                    let cur: u32 = rows[read_index];
-                    match cur == rows[write_index - 1u64] {
+                    let current: u32 = rows[read_index];
+                    match current == rows[write_index - 1u64] {
                         true -> dedup_sorted_u32(rows, limit, read_index + 1u64, write_index),
                         false -> {
-                            rows[write_index] = cur;
+                            rows[write_index] = current;
                             dedup_sorted_u32(rows, limit, read_index + 1u64, write_index + 1u64)
                         }
                     }
@@ -653,9 +653,9 @@ public machine identity_slot(
     identity_count: u64,
     index: u32
 ) -> |prefix|::IdentitySlot {
-    let idx: u64 = index as u64;
+    let entry_index: u64 = index as u64;
     transition {
-        idx < identity_count && idx < identities.length -> identities[idx],
+        entry_index < identity_count && entry_index < identities.length -> identities[entry_index],
         _ -> |prefix|::IdentitySlot { start: 0u64, end: 0u64 }
     }
 }

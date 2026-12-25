@@ -65,9 +65,9 @@ public data QueryMatchOutcome [copy] {
 }
 
 public machine bool_to_tristate(
-    v: bool8
+    value: bool8
 ) -> u64 {
-    match v {
+    match value {
         true -> TRISTATE_TRUE,
         false -> TRISTATE_FALSE
     }

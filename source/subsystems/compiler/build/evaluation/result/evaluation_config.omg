@@ -109,19 +109,19 @@ public data EvaluatedBuildSummary [copy] {
 }
 
 machine same_dep_preparations(
-    a: ComputedBuildConfigSummary,
-    b: ComputedBuildConfigSummary
+    left: ComputedBuildConfigSummary,
+    right: ComputedBuildConfigSummary
 ) -> bool8 {
-    match a.dependency_preparations_id != 0u64 {
+    match left.dependency_preparations_id != 0u64 {
         true ->
-            match a.dependency_preparations_id == b.dependency_preparations_id {
+            match left.dependency_preparations_id == right.dependency_preparations_id {
                 true -> true,
                 false -> {
-                    a.dependency_preparations_hash == b.dependency_preparations_hash
+                    left.dependency_preparations_hash == right.dependency_preparations_hash
                 }
             },
         false -> {
-            a.dependency_preparations_hash == b.dependency_preparations_hash
+            left.dependency_preparations_hash == right.dependency_preparations_hash
         }
     }
 }
@@ -130,67 +130,67 @@ machine same_dep_preparations(
 // custody handles (`accepted_builds_count`) or reporting different storage peaks
 // (`evaluation_usage`).
 public machine same_computed_config_observations(
-    a: ComputedBuildConfigSummary,
-    b: ComputedBuildConfigSummary
+    left: ComputedBuildConfigSummary,
+    right: ComputedBuildConfigSummary
 ) -> bool8 {
-    match a.config_identity != 0u64 {
+    match left.config_identity != 0u64 {
         true ->
-            match a.config_identity == b.config_identity {
+            match left.config_identity == right.config_identity {
                 true -> true,
-                false -> same_computed_config_fields(a, b)
+                false -> same_computed_config_fields(left, right)
             },
-        false -> same_computed_config_fields(a, b)
+        false -> same_computed_config_fields(left, right)
     }
 }
 
 machine same_computed_config_fields(
-    a: ComputedBuildConfigSummary,
-    b: ComputedBuildConfigSummary
+    left: ComputedBuildConfigSummary,
+    right: ComputedBuildConfigSummary
 ) -> bool8 {
-    let basic_eq: bool8 = a.enabled_unsafe_mask == b.enabled_unsafe_mask && same_dep_preparations(a, b) && a.build_config_hash == b.build_config_hash
-        && a.root_binding_requests_hash == b.root_binding_requests_hash && a.declared_product_selections_hash == b.declared_product_selections_hash
-        && a.product_selection_requests_hash == b.product_selection_requests_hash;
+    let basic_eq: bool8 = left.enabled_unsafe_mask == right.enabled_unsafe_mask && same_dep_preparations(left, right) && left.build_config_hash == right.build_config_hash
+        && left.root_binding_requests_hash == right.root_binding_requests_hash && left.declared_product_selections_hash == right.declared_product_selections_hash
+        && left.product_selection_requests_hash == right.product_selection_requests_hash;
     match basic_eq {
         true -> {
-            a.native_formations_hash == b.native_formations_hash && a.native_binding_requests_hash == b.native_binding_requests_hash && a.native_export_requests_hash == b.native_export_requests_hash
-                && a.behavior_exclusion_requests_hash == b.behavior_exclusion_requests_hash && a.project_declaration_hash == b.project_declaration_hash
-                && a.optimization_report_hash == b.optimization_report_hash && a.observation_summary_hash == b.observation_summary_hash && a.executed_entry_hash == b.executed_entry_hash
-                && a.generated_sources_hash == b.generated_sources_hash
+            left.native_formations_hash == right.native_formations_hash && left.native_binding_requests_hash == right.native_binding_requests_hash
+                && left.native_export_requests_hash == right.native_export_requests_hash && left.behavior_exclusion_requests_hash == right.behavior_exclusion_requests_hash
+                && left.project_declaration_hash == right.project_declaration_hash && left.optimization_report_hash == right.optimization_report_hash
+                && left.observation_summary_hash == right.observation_summary_hash && left.executed_entry_hash == right.executed_entry_hash && left.generated_sources_hash == right.generated_sources_hash
         },
         false -> false
     }
 }
 
 public machine computed_config_eq(
-    a: ComputedBuildConfigSummary,
-    b: ComputedBuildConfigSummary
+    left: ComputedBuildConfigSummary,
+    right: ComputedBuildConfigSummary
 ) -> bool8 {
-    match same_computed_config_observations(a, b) {
+    match same_computed_config_observations(left, right) {
         true -> {
-            a.has_evaluation_usage == b.has_evaluation_usage && a.evaluation_usage_peak == b.evaluation_usage_peak
+            left.has_evaluation_usage == right.has_evaluation_usage && left.evaluation_usage_peak == right.evaluation_usage_peak
         },
         false -> false
     }
 }
 
 machine same_preparations_loop(
-    a: @[PreparationEntry],
-    b: @[PreparationEntry],
+    left_slice: @[PreparationEntry],
+    bytes: @[PreparationEntry],
     count: u64,
     entry_index: u64
 ) -> bool8
-    requires count <= a.length
-    requires count <= b.length
+    requires count <= left_slice.length
+    requires count <= bytes.length
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
         true -> {
-            let pa: PreparationEntry = a[entry_index];
-            let pb: PreparationEntry = b[entry_index];
+            let pa: PreparationEntry = left_slice[entry_index];
+            let pb: PreparationEntry = bytes[entry_index];
             match pa.entry_path_hash == pb.entry_path_hash {
                 true ->
                     match same_computed_config_observations(pa.config, pb.config) {
-                        true -> same_preparations_loop(a, b, count, entry_index + 1u64),
+                        true -> same_preparations_loop(left_slice, bytes, count, entry_index + 1u64),
                         false -> false
                     },
                 false -> false
@@ -201,24 +201,24 @@ machine same_preparations_loop(
 }
 
 machine same_dep_validations_loop(
-    a: @[DependencyValidationEntry],
-    b: @[DependencyValidationEntry],
+    left_slice: @[DependencyValidationEntry],
+    bytes: @[DependencyValidationEntry],
     count: u64,
     entry_index: u64
 ) -> bool8
-    requires count <= a.length
-    requires count <= b.length
+    requires count <= left_slice.length
+    requires count <= bytes.length
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
         true -> {
-            let da: DependencyValidationEntry = a[entry_index];
-            let db: DependencyValidationEntry = b[entry_index];
+            let da: DependencyValidationEntry = left_slice[entry_index];
+            let db: DependencyValidationEntry = bytes[entry_index];
             let head_eq: bool8 = da.purpose == db.purpose && da.inputs_hash == db.inputs_hash;
             match head_eq {
                 true ->
                     match same_computed_config_observations(da.config, db.config) {
-                        true -> same_dep_validations_loop(a, b, count, entry_index + 1u64),
+                        true -> same_dep_validations_loop(left_slice, bytes, count, entry_index + 1u64),
                         false -> false
                     },
                 false -> false
@@ -229,21 +229,21 @@ machine same_dep_validations_loop(
 }
 
 public machine same_evaluated_build_observations(
-    a: EvaluatedBuildSummary,
+    left: EvaluatedBuildSummary,
     a_preps: @[PreparationEntry],
     a_prep_count: u64,
     a_deps: @[DependencyValidationEntry],
     a_dep_count: u64,
-    b: EvaluatedBuildSummary,
+    right: EvaluatedBuildSummary,
     b_preps: @[PreparationEntry],
     b_prep_count: u64,
     b_deps: @[DependencyValidationEntry],
     b_dep_count: u64
 ) -> bool8 {
-    let scalar_eq: bool8 = same_computed_config_observations(a.configuration, b.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
-        && a.restricted_requests_hash == b.restricted_requests_hash && a.has_base_commitment == b.has_base_commitment && a.base_commitment_hash == b.base_commitment_hash
-        && a.subject_validation <= SUBJECT_CHECKED && a.subject_validation == b.subject_validation && a.constants_folded_under_providers == b.constants_folded_under_providers
-        && a.constants_read_hash == b.constants_read_hash && a.interpreter_providers_hash == b.interpreter_providers_hash;
+    let scalar_eq: bool8 = same_computed_config_observations(left.configuration, right.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
+        && left.restricted_requests_hash == right.restricted_requests_hash && left.has_base_commitment == right.has_base_commitment && left.base_commitment_hash == right.base_commitment_hash
+        && left.subject_validation <= SUBJECT_CHECKED && left.subject_validation == right.subject_validation && left.constants_folded_under_providers == right.constants_folded_under_providers
+        && left.constants_read_hash == right.constants_read_hash && left.interpreter_providers_hash == right.interpreter_providers_hash;
     match scalar_eq {
         true ->
             match a_prep_count <= a_preps.length {

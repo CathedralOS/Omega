@@ -189,7 +189,7 @@ public machine scan_wasm_sections(
     }
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         end_limit: u64,
         cursor: u64,
         budget: u64,
@@ -199,7 +199,7 @@ public machine scan_wasm_sections(
         type_off: u64,
         code_off: u64
     ) -> SectionScanResult
-        requires end_limit == buf.length
+        requires end_limit == buffer.length
         terminates by budget {
         transition (cursor >= end_limit) || (budget == 0u64) {
             true ->
@@ -224,7 +224,7 @@ public machine scan_wasm_sections(
                         }
                 },
             false -> {
-                let sec_id: u8 = buf[cursor];
+                let sec_id: u8 = buffer[cursor];
                 match sec_id > 12u8 {
                     true ->
                         SectionScanResult {
@@ -236,7 +236,7 @@ public machine scan_wasm_sections(
                             code_section_offset: code_off
                         },
                     false -> {
-                        let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf, cursor + 1u64);
+                        let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer, cursor + 1u64);
                         match len_dec.status != |leb|::CODEC_OK {
                             true ->
                                 SectionScanResult {
@@ -277,7 +277,7 @@ public machine scan_wasm_sections(
                                         };
                                         match sec_id == |mc|::SECTION_ID_CUSTOM {
                                             true -> {
-                                                let name_dec: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@buf[0u64..next_cursor], payload_start);
+                                                let name_dec: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@buffer[0u64..next_cursor], payload_start);
                                                 match name_dec.status != |leb|::CODEC_OK {
                                                     true ->
                                                         SectionScanResult {
@@ -290,7 +290,7 @@ public machine scan_wasm_sections(
                                                         },
                                                     false ->
                                                         step(
-                                                            buf,
+                                                            buffer,
                                                             end_limit,
                                                             next_cursor,
                                                             budget - 1u64,
@@ -328,7 +328,7 @@ public machine scan_wasm_sections(
                                                                 },
                                                             false ->
                                                                 step(
-                                                                    buf,
+                                                                    buffer,
                                                                     end_limit,
                                                                     next_cursor,
                                                                     budget - 1u64,

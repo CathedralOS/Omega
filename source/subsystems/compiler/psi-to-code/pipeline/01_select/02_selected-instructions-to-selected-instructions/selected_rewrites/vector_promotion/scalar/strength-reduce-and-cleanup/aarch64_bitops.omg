@@ -17,11 +17,11 @@ public const NO_TRANSFER: u32 = 4294967295u32;
 
 machine producer_at(
     producers: @[|cp|::ProducerEntry],
-    reg: u32,
+    register: u32,
     generation: u32,
     tag: u8
 ) -> |cp|::ProducerEntry {
-    let index: u64 = reg as u64;
+    let index: u64 = register as u64;
     let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
         stamp: 0u32,
         tag: 0u8,
@@ -147,7 +147,7 @@ public machine fold_packed_bitop(
 ) -> BitopRewrite
     requires generation != 0u32
     requires position != NO_TRANSFER {
-    let dst: u64 = row.dst as u64;
+    let destination: u64 = row.dst as u64;
     let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
         stamp: 0u32,
         tag: 0u8,
@@ -158,9 +158,9 @@ public machine fold_packed_bitop(
     };
     match !is_aarch64 || row.multi_def_any {
         true -> {
-            match dst < producers.length {
+            match destination < producers.length {
                 true -> {
-                    producers[dst] = empty;
+                    producers[destination] = empty;
                 },
                 false -> {}
             };
@@ -186,11 +186,11 @@ public machine fold_packed_bitop(
             };
             let all_ones: bool8 = row.kind == PACKED_INTEGER_EQ && row.op0 == row.op1;
             let single_use_bitop: bool8 = (row.kind == PACKED_XOR || row.kind == PACKED_AND) && row.single_use_dst && !row.has_edges;
-            match dst < producers.length {
+            match destination < producers.length {
                 true ->
                     match rewrite.transfer_first == NO_TRANSFER && (all_ones || single_use_bitop) {
                         true -> {
-                            producers[dst] = |cp|::ProducerEntry {
+                            producers[destination] = |cp|::ProducerEntry {
                                 stamp: generation,
                                 tag: row.kind,
                                 prod_idx: position,
@@ -200,7 +200,7 @@ public machine fold_packed_bitop(
                             };
                         },
                         false -> {
-                            producers[dst] = empty;
+                            producers[destination] = empty;
                         }
                     },
                 false -> {}

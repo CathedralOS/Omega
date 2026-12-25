@@ -118,11 +118,11 @@ public machine lookup_keyed_home(
                     false -> HomeLookupResult { found: false, index: low_index },
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let cur: u32 = ms[mid];
-                        match cur == target {
+                        let current: u32 = ms[mid];
+                        match current == target {
                             true -> HomeLookupResult { found: true, index: mid },
                             false ->
-                                match cur < target {
+                                match current < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;

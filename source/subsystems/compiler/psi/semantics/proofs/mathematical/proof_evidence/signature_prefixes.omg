@@ -78,14 +78,14 @@ machine trie_find_child(
         transition budget == 0u64 || child == NO_TRIE_NODE {
             true -> NO_TRIE_NODE,
             false -> {
-                let idx: u64 = child as u64;
-                match idx >= node_len {
+                let index: u64 = child as u64;
+                match index >= node_len {
                     true -> NO_TRIE_NODE,
                     false -> {
-                        let n: PrefixTrieNode = nodes[idx];
-                        match declaration_eq(n.declaration, decl) {
+                        let count: PrefixTrieNode = nodes[index];
+                        match declaration_eq(count.declaration, decl) {
                             true -> child,
-                            false -> scan_siblings(nodes, node_len, n.next_sibling, decl, budget - 1u64)
+                            false -> scan_siblings(nodes, node_len, count.next_sibling, decl, budget - 1u64)
                         }
                     }
                 }
@@ -134,22 +134,23 @@ public machine prefix_trie_find_longest(
                 match child == NO_TRIE_NODE {
                     true -> best,
                     false -> {
-                        let idx: u64 = child as u64;
-                        match idx >= node_len {
+                        let index: u64 = child as u64;
+                        match index >= node_len {
                             true -> best,
                             false -> {
-                                let n: PrefixTrieNode = nodes[idx];
-                                signature[depth] = n.entry;
-                                let next_best: PrefixTrieLookup = match n.is_block_end && signature_is_block_boundary(decls, depth + 1) {
-                                    true -> PrefixTrieLookup {
+                                let count: PrefixTrieNode = nodes[index];
+                                signature[depth] = count.entry;
+                                let next_best: PrefixTrieLookup = match count.is_block_end && signature_is_block_boundary(decls, depth + 1) {
+                                    true ->
+                                        PrefixTrieLookup {
                                             found: true,
                                             node_index: child,
                                             prefix_len: depth + 1u64,
-                                            owner_signature: n.owner_signature
+                                            owner_signature: count.owner_signature
                                         },
                                     false -> best
                                 };
-                                walk(nodes, node_len, decls, signature, n.first_child, depth + 1u64, next_best)
+                                walk(nodes, node_len, decls, signature, count.first_child, depth + 1u64, next_best)
                             }
                         }
                     }

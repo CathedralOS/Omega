@@ -22,10 +22,10 @@ public data ArtifactIdentity [copy] {
 }
 
 public machine artifact_identity_eq(
-    a: ArtifactIdentity,
-    b: ArtifactIdentity
+    left: ArtifactIdentity,
+    right: ArtifactIdentity
 ) -> bool8 {
-    a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
+    left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
 }
 
 public data SelectedProviderChoice [copy] {
@@ -101,13 +101,13 @@ public machine receive_target_provider_demand(
 }
 
 machine find_sorted_u32_slot(
-    buf: @[u32],
+    buffer: @[u32],
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64,
-    val: u32
+    value: u32
 ) -> u64
-    requires upper_bound <= buf.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    requires upper_bound <= buffer.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
     terminates by remaining_span {
     transition remaining_span == 0u64 {
@@ -118,16 +118,16 @@ machine find_sorted_u32_slot(
                 false -> low_index,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    transition buf[mid_index] < val {
+                    transition buffer[mid_index] < value {
                         true -> {
                             let next_low: u64 = mid_index + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                true -> find_sorted_u32_slot(buf, next_low, upper_bound, next_span, val),
+                                true -> find_sorted_u32_slot(buffer, next_low, upper_bound, next_span, value),
                                 false -> low_index
                             }
                         },
-                        false -> find_sorted_u32_slot(buf, low_index, upper_bound, half_span, val)
+                        false -> find_sorted_u32_slot(buffer, low_index, upper_bound, half_span, value)
                     }
                 }
             }
@@ -136,35 +136,35 @@ machine find_sorted_u32_slot(
 }
 
 machine is_strictly_sorted_u32(
-    buf: @[u32],
+    buffer: @[u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= buf.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match buf[idx - 1u64] < buf[idx] {
-                true -> is_strictly_sorted_u32(buf, count, idx + 1u64),
+            match buffer[index - 1u64] < buffer[index] {
+                true -> is_strictly_sorted_u32(buffer, count, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine is_non_decreasing_u32(
-    buf: @[u32],
+    buffer: @[u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= buf.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match buf[idx] < buf[idx - 1u64] {
+            match buffer[index] < buffer[index - 1u64] {
                 true -> false,
-                false -> is_non_decreasing_u32(buf, count, idx + 1u64)
+                false -> is_non_decreasing_u32(buffer, count, index + 1u64)
             }
     }
 }
@@ -242,23 +242,23 @@ machine extract_u32(
 }
 
 machine dedup_sorted_u32(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires count <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
-    ensures result <= count && result <= buf.length
+    requires count <= buffer.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    ensures result <= count && result <= buffer.length
     terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let val: u32 = buf[read_idx];
-            match val == buf[write_idx - 1u64] {
-                true -> dedup_sorted_u32(buf, count, read_idx + 1u64, write_idx),
+            let value: u32 = buffer[read_idx];
+            match value == buffer[write_idx - 1u64] {
+                true -> dedup_sorted_u32(buffer, count, read_idx + 1u64, write_idx),
                 false -> {
-                    buf[write_idx] = val;
-                    dedup_sorted_u32(buf, count, read_idx + 1u64, write_idx + 1u64)
+                    buffer[write_idx] = value;
+                    dedup_sorted_u32(buffer, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -266,55 +266,55 @@ machine dedup_sorted_u32(
 }
 
 machine compact_sorted_unique_u32(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64
 ) -> u64
-    requires count <= buf.length
-    ensures result <= buf.length {
+    requires count <= buffer.length
+    ensures result <= buffer.length {
     transition count <= 1u64 {
         true -> count,
         false ->
-            match is_strictly_sorted_u32(@buf[..], count, 1u64) {
+            match is_strictly_sorted_u32(@buffer[..], count, 1u64) {
                 true -> count,
                 false -> {
-                    match is_non_decreasing_u32(@buf[..], count, 1u64) {
+                    match is_non_decreasing_u32(@buffer[..], count, 1u64) {
                         true -> {},
                         false -> {
-                            heapify_u32(buf, count, count / 2u64);
-                            extract_u32(buf, count);
+                            heapify_u32(buffer, count, count / 2u64);
+                            extract_u32(buffer, count);
                         }
                     };
-                    dedup_sorted_u32(buf, count, 1u64, 1u64)
+                    dedup_sorted_u32(buffer, count, 1u64, 1u64)
                 }
             }
     }
 }
 
 machine push_buffered_u32(
-    buf: @mutable [u32],
-    len: u64,
-    val: u32
+    buffer: @mutable [u32],
+    byte_length: u64,
+    value: u32
 ) -> IndependentPackagesOutcome
-    requires len <= buf.length
-    ensures result.count <= buf.length {
-    match len > 0u64 && buf[len - 1u64] == val {
-        true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
+    requires byte_length <= buffer.length
+    ensures result.count <= buffer.length {
+    match byte_length > 0u64 && buffer[byte_length - 1u64] == value {
+        true -> IndependentPackagesOutcome { status: PUB_OK, count: byte_length },
         false ->
-            match len < buf.length {
+            match byte_length < buffer.length {
                 true -> {
-                    buf[len] = val;
-                    IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                    buffer[byte_length] = value;
+                    IndependentPackagesOutcome { status: PUB_OK, count: byte_length + 1u64 }
                 },
                 false -> {
-                    let compacted: u64 = compact_sorted_unique_u32(buf, len);
-                    match compacted < buf.length {
+                    let compacted: u64 = compact_sorted_unique_u32(buffer, byte_length);
+                    match compacted < buffer.length {
                         true -> {
-                            buf[compacted] = val;
+                            buffer[compacted] = value;
                             IndependentPackagesOutcome { status: PUB_OK, count: compacted + 1u64 }
                         },
                         false -> {
-                            let slot_index: u64 = find_sorted_u32_slot(@buf[..], 0u64, compacted, compacted, val);
-                            match slot_index < compacted && buf[slot_index] == val {
+                            let slot_index: u64 = find_sorted_u32_slot(@buffer[..], 0u64, compacted, compacted, value);
+                            match slot_index < compacted && buffer[slot_index] == value {
                                 true -> IndependentPackagesOutcome { status: PUB_OK, count: compacted },
                                 false -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: compacted }
                             }
@@ -328,23 +328,23 @@ machine push_buffered_u32(
 machine collect_independent_iter(
     providers: @[SelectedProviderChoice],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     out_packages: @mutable [u32],
     written: u64
 ) -> IndependentPackagesOutcome
-    requires start <= providers.length && len <= providers.length - start && off <= len && written <= out_packages.length
+    requires start <= providers.length && byte_length <= providers.length - start && offset <= byte_length && written <= out_packages.length
     ensures result.count <= out_packages.length
-    terminates by len - off {
-    transition (off >= len) {
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> IndependentPackagesOutcome {
                 status: PUB_OK,
                 count: compact_sorted_unique_u32(out_packages, written)
             },
         false -> {
-            let choice: SelectedProviderChoice = providers[start + off];
+            let choice: SelectedProviderChoice = providers[start + offset];
             transition {
-                choice.composition_mode == COMPOSITION_MERGED -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, written),
+                choice.composition_mode == COMPOSITION_MERGED -> collect_independent_iter(providers, start, byte_length, offset + 1u64, out_packages, written),
                 choice.composition_mode != COMPOSITION_INDEPENDENT -> IndependentPackagesOutcome { status: PUB_ERR_INVALID_COMPOSITION, count: 0 },
                 _ -> {
                     transition (!choice.has_provider_package) {
@@ -353,7 +353,7 @@ machine collect_independent_iter(
                             let ins: IndependentPackagesOutcome = push_buffered_u32(out_packages, written, choice.provider_package_id);
                             transition (ins.status != PUB_OK) {
                                 true -> ins,
-                                false -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, ins.count)
+                                false -> collect_independent_iter(providers, start, byte_length, offset + 1u64, out_packages, ins.count)
                             }
                         }
                     }
@@ -372,13 +372,13 @@ public machine independent_packages(
 ) -> IndependentPackagesOutcome
     ensures result.count <= out_packages.length {
     let start: u64 = demand.providers_start;
-    let len: u64 = demand.providers_len;
+    let byte_length: u64 = demand.providers_len;
     transition {
         demand.kind == DEMAND_UNSCOPED -> IndependentPackagesOutcome { status: PUB_OK, count: 0 },
         demand.kind != DEMAND_TARGET -> IndependentPackagesOutcome { status: PUB_ERR_INVALID_DEMAND, count: 0 },
-        start > providers.length || len > providers.length - start -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0 },
+        start > providers.length || byte_length > providers.length - start -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0 },
         _ -> {
-            let result_row: IndependentPackagesOutcome = collect_independent_iter(providers, start, len, 0u64, out_packages, 0u64);
+            let result_row: IndependentPackagesOutcome = collect_independent_iter(providers, start, byte_length, 0u64, out_packages, 0u64);
             match result_row.status == PUB_OK {
                 true -> result_row,
                 false -> IndependentPackagesOutcome { status: result_row.status, count: 0 }

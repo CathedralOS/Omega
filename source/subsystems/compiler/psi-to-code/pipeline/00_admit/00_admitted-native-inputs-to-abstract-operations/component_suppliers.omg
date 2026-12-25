@@ -50,11 +50,11 @@ machine find_supplier_loop(
     package_key: u64,
     lo: u64,
     hi: u64,
-    rem: u64
+    remaining: u64
 ) -> SupplierLookupResult
     requires lo <= hi && hi <= suppliers.length
-    terminates by rem {
-    match rem > 0u64 && lo < hi {
+    terminates by remaining {
+    match remaining > 0u64 && lo < hi {
         false -> SupplierLookupResult { found: false, component_id: 0u64 },
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -66,8 +66,8 @@ machine find_supplier_loop(
                         true -> SupplierLookupResult { found: true, component_id: row.component_id },
                         false ->
                             match row.package_key < package_key {
-                                true -> find_supplier_loop(suppliers, package_key, mid + 1u64, hi, rem - 1u64),
-                                false -> find_supplier_loop(suppliers, package_key, lo, mid, rem - 1u64)
+                                true -> find_supplier_loop(suppliers, package_key, mid + 1u64, hi, remaining - 1u64),
+                                false -> find_supplier_loop(suppliers, package_key, lo, mid, remaining - 1u64)
                             }
                     }
                 }
@@ -86,15 +86,15 @@ public machine find_sorted_supplier(
 
 machine clear_ordinals_loop(
     present: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= present.length
-    terminates by (present.length - idx) {
-    match idx < present.length {
+    requires index <= present.length
+    terminates by (present.length - index) {
+    match index < present.length {
         false -> true,
         true -> {
-            present[idx] = false;
-            clear_ordinals_loop(present, idx + 1u64)
+            present[index] = false;
+            clear_ordinals_loop(present, index + 1u64)
         }
     }
 }
@@ -105,18 +105,18 @@ machine populate_ordinals_loop(
     present: @mutable [bool8],
     native_out: @mutable [u32],
     populated: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= projections.length && formal_count <= present.length && formal_count <= native_out.length && populated <= formal_count
-    terminates by (projections.length - idx) {
-    match idx < projections.length {
+    requires index <= projections.length && formal_count <= present.length && formal_count <= native_out.length && populated <= formal_count
+    terminates by (projections.length - index) {
+    match index < projections.length {
         false ->
             match populated == formal_count {
                 true -> CS_OK,
                 false -> CS_ERR_ROSTER_MISMATCH
             },
         true -> {
-            let row: FormalProjectionRow = projections[idx];
+            let row: FormalProjectionRow = projections[index];
             match row.is_semantic_formal {
                 false -> CS_ERR_NON_SEMANTIC_FORMAL,
                 true ->
@@ -127,10 +127,10 @@ machine populate_ordinals_loop(
                             present[row.formal_ordinal] = true;
                             native_out[row.formal_ordinal] = row.native_ordinal;
                             match was_present {
-                                true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated, idx + 1u64),
+                                true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated, index + 1u64),
                                 false ->
                                     match populated < formal_count {
-                                        true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated + 1u64, idx + 1u64),
+                                        true -> populate_ordinals_loop(projections, formal_count, present, native_out, populated + 1u64, index + 1u64),
                                         false -> CS_ERR_ROSTER_MISMATCH
                                     }
                             }
@@ -162,11 +162,11 @@ machine upper_bound_placement_loop(
     placement: u32,
     lo: u64,
     hi: u64,
-    rem: u64
+    remaining: u64
 ) -> u64
     requires lo <= hi && hi <= positions.length
-    terminates by rem {
-    match rem > 0u64 && lo < hi {
+    terminates by remaining {
+    match remaining > 0u64 && lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -174,8 +174,8 @@ machine upper_bound_placement_loop(
                 false -> lo,
                 true ->
                     match positions[mid].placement_index <= placement {
-                        true -> upper_bound_placement_loop(positions, placement, mid + 1u64, hi, rem - 1u64),
-                        false -> upper_bound_placement_loop(positions, placement, lo, mid, rem - 1u64)
+                        true -> upper_bound_placement_loop(positions, placement, mid + 1u64, hi, remaining - 1u64),
+                        false -> upper_bound_placement_loop(positions, placement, lo, mid, remaining - 1u64)
                     }
             }
         }
@@ -201,15 +201,15 @@ public machine find_last_placement_body(
 }
 
 machine assumption_key_less(
-    a: AssumptionKey,
-    b: AssumptionKey
+    left: AssumptionKey,
+    right: AssumptionKey
 ) -> bool8 {
-    match a.entry_machine < b.entry_machine {
+    match left.entry_machine < right.entry_machine {
         true -> true,
         false ->
-            match a.entry_machine > b.entry_machine {
+            match left.entry_machine > right.entry_machine {
                 true -> false,
-                false -> a.installation_op < b.installation_op
+                false -> left.installation_op < right.installation_op
             }
     }
 }
@@ -220,11 +220,11 @@ machine lower_bound_assumption_loop(
     key: AssumptionKey,
     lo: u64,
     hi: u64,
-    rem: u64
+    remaining: u64
 ) -> u64
     requires lo <= hi && hi <= count && count <= keys.length
-    terminates by rem {
-    match rem > 0u64 && lo < hi {
+    terminates by remaining {
+    match remaining > 0u64 && lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -232,8 +232,8 @@ machine lower_bound_assumption_loop(
                 false -> lo,
                 true ->
                     match assumption_key_less(keys[mid], key) {
-                        true -> lower_bound_assumption_loop(keys, count, key, mid + 1u64, hi, rem - 1u64),
-                        false -> lower_bound_assumption_loop(keys, count, key, lo, mid, rem - 1u64)
+                        true -> lower_bound_assumption_loop(keys, count, key, mid + 1u64, hi, remaining - 1u64),
+                        false -> lower_bound_assumption_loop(keys, count, key, lo, mid, remaining - 1u64)
                     }
             }
         }
@@ -243,15 +243,15 @@ machine lower_bound_assumption_loop(
 machine shift_right_assumption_loop(
     keys: @mutable [AssumptionKey],
     insert_pos: u64,
-    cur: u64
+    current: u64
 ) -> bool8
-    requires insert_pos <= cur && cur < keys.length
-    terminates by (cur - insert_pos) {
-    match cur > insert_pos {
+    requires insert_pos <= current && current < keys.length
+    terminates by (current - insert_pos) {
+    match current > insert_pos {
         false -> true,
         true -> {
-            keys[cur] = keys[cur - 1u64];
-            shift_right_assumption_loop(keys, insert_pos, cur - 1u64)
+            keys[current] = keys[current - 1u64];
+            shift_right_assumption_loop(keys, insert_pos, current - 1u64)
         }
     }
 }
@@ -262,34 +262,34 @@ machine validate_assumptions_loop(
     b_count: u64,
     delivery: @mutable [AssumptionKey],
     d_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= assumptions.length && b_count <= bootstrap.length && d_count <= delivery.length
-    terminates by (assumptions.length - idx) {
-    match idx < assumptions.length {
+    requires index <= assumptions.length && b_count <= bootstrap.length && d_count <= delivery.length
+    terminates by (assumptions.length - index) {
+    match index < assumptions.length {
         false -> CS_OK,
         true -> {
-            let row: AssumptionRow = assumptions[idx];
+            let row: AssumptionRow = assumptions[index];
             let key: AssumptionKey = AssumptionKey {
                 entry_machine: row.entry_machine,
                 installation_op: row.installation_op
             };
             match row.kind == ASSUMPTION_BOOTSTRAP {
                 true -> {
-                    let pos: u64 = lower_bound_assumption_loop(@bootstrap[..], b_count, key, 0u64, b_count, b_count);
-                    let is_dup: bool8 = match pos < b_count && pos < bootstrap.length {
-                        true -> bootstrap[pos].entry_machine == key.entry_machine && bootstrap[pos].installation_op == key.installation_op,
+                    let position: u64 = lower_bound_assumption_loop(@bootstrap[..], b_count, key, 0u64, b_count, b_count);
+                    let is_dup: bool8 = match position < b_count && position < bootstrap.length {
+                        true -> bootstrap[position].entry_machine == key.entry_machine && bootstrap[position].installation_op == key.installation_op,
                         false -> false
                     };
                     match is_dup {
                         true -> CS_ERR_DUPLICATE_ASSUMPTION,
                         false ->
-                            match b_count < bootstrap.length && pos <= b_count {
+                            match b_count < bootstrap.length && position <= b_count {
                                 false -> CS_ERR_CAPACITY,
                                 true -> {
-                                    _ = shift_right_assumption_loop(bootstrap, pos, b_count);
-                                    bootstrap[pos] = key;
-                                    validate_assumptions_loop(assumptions, bootstrap, b_count + 1u64, delivery, d_count, idx + 1u64)
+                                    _ = shift_right_assumption_loop(bootstrap, position, b_count);
+                                    bootstrap[position] = key;
+                                    validate_assumptions_loop(assumptions, bootstrap, b_count + 1u64, delivery, d_count, index + 1u64)
                                 }
                             }
                     }
@@ -298,20 +298,21 @@ machine validate_assumptions_loop(
                     match row.kind == ASSUMPTION_DELIVERY {
                         false -> CS_ERR_INVALID_ASSUMPTION_KIND,
                         true -> {
-                            let pos: u64 = lower_bound_assumption_loop(@delivery[..], d_count, key, 0u64, d_count, d_count);
-                            let is_dup: bool8 = match pos < d_count && pos < delivery.length {
-                                true -> delivery[pos].entry_machine == key.entry_machine && delivery[pos].installation_op == key.installation_op,
+                            let cursor_position: u64 = lower_bound_assumption_loop(@delivery[..], d_count, key, 0u64, d_count, d_count);
+                            let is_dup: bool8 = match cursor_position < d_count && cursor_position < delivery.length {
+                                true ->
+                                    delivery[cursor_position].entry_machine == key.entry_machine && delivery[cursor_position].installation_op == key.installation_op,
                                 false -> false
                             };
                             match is_dup {
                                 true -> CS_ERR_DUPLICATE_ASSUMPTION,
                                 false ->
-                                    match d_count < delivery.length && pos <= d_count {
+                                    match d_count < delivery.length && cursor_position <= d_count {
                                         false -> CS_ERR_CAPACITY,
                                         true -> {
-                                            _ = shift_right_assumption_loop(delivery, pos, d_count);
-                                            delivery[pos] = key;
-                                            validate_assumptions_loop(assumptions, bootstrap, b_count, delivery, d_count + 1u64, idx + 1u64)
+                                            _ = shift_right_assumption_loop(delivery, cursor_position, d_count);
+                                            delivery[cursor_position] = key;
+                                            validate_assumptions_loop(assumptions, bootstrap, b_count, delivery, d_count + 1u64, index + 1u64)
                                         }
                                     }
                             }

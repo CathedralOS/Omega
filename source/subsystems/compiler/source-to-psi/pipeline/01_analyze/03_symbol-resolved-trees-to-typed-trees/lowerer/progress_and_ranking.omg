@@ -81,43 +81,43 @@ public machine apply_sorted_machine_progress_updates(
     machine walk(
         updates: @[SymbolUpdateRow],
         machines: @mutable [MachineProgressRow],
-        pos: u64,
+        position: u64,
         updated: u64,
         skipped: u64
     ) -> ProgressApplyResult
-        requires pos <= machines.length
-        terminates by machines.length - pos {
-        transition pos < machines.length {
+        requires position <= machines.length
+        terminates by machines.length - position {
+        transition position < machines.length {
             true -> {
-                let m: MachineProgressRow = machines[pos];
-                let hit: u64 = lookup_sorted_update(updates, m.symbol);
+                let machine_entry: MachineProgressRow = machines[position];
+                let hit: u64 = lookup_sorted_update(updates, machine_entry.symbol);
                 match hit < updates.length {
                     true -> {
-                        let u: SymbolUpdateRow = updates[hit];
-                        let same: bool8 = m.term_kind == u.term_kind && m.premise_hash == u.premise_hash;
+                        let unit_value: SymbolUpdateRow = updates[hit];
+                        let same: bool8 = machine_entry.term_kind == unit_value.term_kind && machine_entry.premise_hash == unit_value.premise_hash;
                         match same {
                             true -> {
                                 let ns: u64 = match skipped < 4294967295u64 {
                                     true -> skipped + 1u64,
                                     _ -> skipped
                                 };
-                                walk(updates, machines, pos + 1u64, updated, ns)
+                                walk(updates, machines, position + 1u64, updated, ns)
                             },
                             _ -> {
-                                machines[pos] = MachineProgressRow {
-                                    symbol: m.symbol,
-                                    term_kind: u.term_kind,
-                                    premise_hash: u.premise_hash
+                                machines[position] = MachineProgressRow {
+                                    symbol: machine_entry.symbol,
+                                    term_kind: unit_value.term_kind,
+                                    premise_hash: unit_value.premise_hash
                                 };
                                 let nu: u64 = match updated < 4294967295u64 {
                                     true -> updated + 1u64,
                                     _ -> updated
                                 };
-                                walk(updates, machines, pos + 1u64, nu, skipped)
+                                walk(updates, machines, position + 1u64, nu, skipped)
                             }
                         }
                     },
-                    _ -> walk(updates, machines, pos + 1u64, updated, skipped)
+                    _ -> walk(updates, machines, position + 1u64, updated, skipped)
                 }
             },
             _ -> ProgressApplyResult { updated_count: updated, unchanged_skipped: skipped }
@@ -133,16 +133,16 @@ public data ProgressPremiseRow [copy] {
 machine find_param_pos(
     params: @[u32],
     needle: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= params.length
+    requires index <= params.length
     ensures result <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    terminates by params.length - index {
+    transition index < params.length {
         true ->
-            match params[idx] == needle {
-                true -> idx,
-                _ -> find_param_pos(params, needle, idx + 1u64)
+            match params[index] == needle {
+                true -> index,
+                _ -> find_param_pos(params, needle, index + 1u64)
             },
         _ -> params.length
     }
@@ -161,25 +161,25 @@ public machine rebind_inherited_premises(
         req_params: @[u32],
         actual_params: @[u32],
         premises: @mutable [ProgressPremiseRow],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= premises.length
-        terminates by premises.length - idx {
-        transition idx < premises.length {
+        requires index <= premises.length
+        terminates by premises.length - index {
+        transition index < premises.length {
             true -> {
-                let p: ProgressPremiseRow = premises[idx];
-                let param_idx: u64 = find_param_pos(req_params, p.subject_root, 0u64);
+                let position: ProgressPremiseRow = premises[index];
+                let param_idx: u64 = find_param_pos(req_params, position.subject_root, 0u64);
                 match param_idx >= req_params.length {
                     true -> PREM_ERR_ROOT_NOT_IN_TELESCOPE,
                     _ ->
                         match param_idx >= actual_params.length {
                             true -> PREM_ERR_MISSING_ACTUAL_PARAM,
                             _ -> {
-                                premises[idx] = ProgressPremiseRow {
-                                    profile_id: p.profile_id,
+                                premises[index] = ProgressPremiseRow {
+                                    profile_id: position.profile_id,
                                     subject_root: actual_params[param_idx]
                                 };
-                                walk(req_params, actual_params, premises, idx + 1u64)
+                                walk(req_params, actual_params, premises, index + 1u64)
                             }
                         }
                 }

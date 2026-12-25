@@ -224,32 +224,32 @@ public machine check_tail_exit_provenance(
 }
 
 machine chain_entries_eq(
-    a: InlineChainEntry,
-    b: InlineChainEntry
+    left: InlineChainEntry,
+    right: InlineChainEntry
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id
 }
 
 machine chain_slice_eq(
-    a: @[InlineChainEntry],
+    left_slice: @[InlineChainEntry],
     a_start: u64,
-    b: @[InlineChainEntry],
+    bytes: @[InlineChainEntry],
     b_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires a_start <= a.length
-    requires len <= a.length - a_start
-    requires b_start <= b.length
-    requires len <= b.length - b_start
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires a_start <= left_slice.length
+    requires byte_length <= left_slice.length - a_start
+    requires b_start <= bytes.length
+    requires byte_length <= bytes.length - b_start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match chain_entries_eq(a[a_start + idx], b[b_start + idx]) {
+            match chain_entries_eq(left_slice[a_start + index], bytes[b_start + index]) {
                 false -> false,
-                true -> chain_slice_eq(a, a_start, b, b_start, len, idx + 1u64)
+                true -> chain_slice_eq(left_slice, a_start, bytes, b_start, byte_length, index + 1u64)
             }
     }
 }
@@ -278,19 +278,19 @@ public machine check_inline_chain_concat(
 }
 
 public machine check_tail_demotion(
-    d: DemotionAuditInput
+    depth: DemotionAuditInput
 ) -> u8 {
     let shape_ok: bool8 = match {
-        d.enclosing_kind == CALL_KIND_SCALAR ->
-            d.copied_kind == CALL_KIND_SCALAR && d.enclosing_def_count == 1u64 && d.constraint_matches_kind && d.copied_operand_count == d.original_operand_count +% 1u64
-                && d.copied_operand_count > d.original_operand_count && d.result_operand_matches && d.result_reg_unchanged,
-        d.enclosing_kind == CALL_KIND_UNIT ->
-            d.copied_kind == CALL_KIND_UNIT && d.enclosing_def_count == 0u64 && d.constraint_matches_kind && d.copied_operand_count == d.original_operand_count,
+        depth.enclosing_kind == CALL_KIND_SCALAR ->
+            depth.copied_kind == CALL_KIND_SCALAR && depth.enclosing_def_count == 1u64 && depth.constraint_matches_kind && depth.copied_operand_count == depth.original_operand_count +% 1u64
+                && depth.copied_operand_count > depth.original_operand_count && depth.result_operand_matches && depth.result_reg_unchanged,
+        depth.enclosing_kind == CALL_KIND_UNIT ->
+            depth.copied_kind == CALL_KIND_UNIT && depth.enclosing_def_count == 0u64 && depth.constraint_matches_kind && depth.copied_operand_count == depth.original_operand_count,
         _ -> false
     };
-    let row_ok: bool8 = d.constraint_row_found && d.row_operands_match && d.effects_match;
-    let cont_ok: bool8 = d.copy_term_is_jump && d.copied_is_last_instr && d.succ_block_matches_cont && d.succ_source_matches && d.succ_role_matches_op
-        && d.succ_extra_fields_empty;
+    let row_ok: bool8 = depth.constraint_row_found && depth.row_operands_match && depth.effects_match;
+    let cont_ok: bool8 = depth.copy_term_is_jump && depth.copied_is_last_instr && depth.succ_block_matches_cont && depth.succ_source_matches && depth.succ_role_matches_op
+        && depth.succ_extra_fields_empty;
     match !shape_ok || !row_ok {
         true -> AUDIT_ERR_DEMOTION,
         false ->
@@ -304,40 +304,40 @@ public machine check_tail_demotion(
 machine call_pair_reused_before(
     pairs: @[CopiedCallPairRow],
     limit: u64,
-    idx: u64,
+    index: u64,
     orig_id: u64,
     copy_id: u64
 ) -> bool8
     requires limit <= pairs.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> false,
         true ->
-            match pairs[idx].original_id == orig_id || pairs[idx].copied_id == copy_id {
+            match pairs[index].original_id == orig_id || pairs[index].copied_id == copy_id {
                 true -> true,
-                false -> call_pair_reused_before(pairs, limit, idx + 1u64, orig_id, copy_id)
+                false -> call_pair_reused_before(pairs, limit, index + 1u64, orig_id, copy_id)
             }
     }
 }
 
 machine audit_call_pairs_step(
     pairs: @[CopiedCallPairRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= pairs.length
-    terminates by pairs.length - idx {
-    match idx < pairs.length {
+    requires index <= pairs.length
+    terminates by pairs.length - index {
+    match index < pairs.length {
         false -> AUDIT_OK,
         true -> {
-            let p: CopiedCallPairRow = pairs[idx];
+            let position: CopiedCallPairRow = pairs[index];
             match {
-                call_pair_reused_before(pairs, idx, 0u64, p.original_id, p.copied_id) -> AUDIT_ERR_REUSED_CALL,
-                !p.before_owner_is_op || !p.after_owner_matches_outer -> AUDIT_ERR_INLINE_CHAIN,
-                !p.contract_unchanged -> AUDIT_ERR_CONTRACT_CHANGED,
-                !p.target_matches_machine || !p.copied_prov_op_matches -> AUDIT_ERR_CALL_TARGET_OR_OP,
-                !p.operands_and_regs_match -> AUDIT_ERR_OPERAND_OR_REG,
-                _ -> audit_call_pairs_step(pairs, idx + 1u64)
+                call_pair_reused_before(pairs, index, 0u64, position.original_id, position.copied_id) -> AUDIT_ERR_REUSED_CALL,
+                !position.before_owner_is_op || !position.after_owner_matches_outer -> AUDIT_ERR_INLINE_CHAIN,
+                !position.contract_unchanged -> AUDIT_ERR_CONTRACT_CHANGED,
+                !position.target_matches_machine || !position.copied_prov_op_matches -> AUDIT_ERR_CALL_TARGET_OR_OP,
+                !position.operands_and_regs_match -> AUDIT_ERR_OPERAND_OR_REG,
+                _ -> audit_call_pairs_step(pairs, index + 1u64)
             }
         }
     }
@@ -411,18 +411,18 @@ public machine check_receiver_origin_mapping(
 machine formal_view_repeated_before(
     formals: @[FormalParamAuditRow],
     limit: u64,
-    idx: u64,
+    index: u64,
     view: u32
 ) -> bool8
     requires limit <= formals.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> false,
         true ->
-            match formals[idx].has_entry_fixed_view && formals[idx].entry_fixed_view == view {
+            match formals[index].has_entry_fixed_view && formals[index].entry_fixed_view == view {
                 true -> true,
-                false -> formal_view_repeated_before(formals, limit, idx + 1u64, view)
+                false -> formal_view_repeated_before(formals, limit, index + 1u64, view)
             }
     }
 }
@@ -435,29 +435,29 @@ data ActualUseHit [copy] {
 
 machine find_unique_actual_use(
     uses: @[ActualUseOperandRow],
-    idx: u64,
+    index: u64,
     view: u32,
     count: u64,
     found_class: u8,
     found_vreg: u32
 ) -> ActualUseHit
-    requires idx <= uses.length
-    terminates by uses.length - idx {
-    match idx < uses.length {
+    requires index <= uses.length
+    terminates by uses.length - index {
+    match index < uses.length {
         false -> ActualUseHit {
                 count: count,
                 reg_class: found_class,
                 virtual_reg: found_vreg
             },
         true -> {
-            let u: ActualUseOperandRow = uses[idx];
-            match u.is_use && u.has_fixed_view && u.fixed_view == view {
+            let unit_value: ActualUseOperandRow = uses[index];
+            match unit_value.is_use && unit_value.has_fixed_view && unit_value.fixed_view == view {
                 true ->
                     match count == 0u64 {
-                        true -> find_unique_actual_use(uses, idx + 1u64, view, 1u64, u.reg_class, u.virtual_reg),
+                        true -> find_unique_actual_use(uses, index + 1u64, view, 1u64, unit_value.reg_class, unit_value.virtual_reg),
                         false -> ActualUseHit { count: 2u64, reg_class: 0u8, virtual_reg: 0u32 }
                     },
-                false -> find_unique_actual_use(uses, idx + 1u64, view, count, found_class, found_vreg)
+                false -> find_unique_actual_use(uses, index + 1u64, view, count, found_class, found_vreg)
             }
         }
     }
@@ -465,28 +465,28 @@ machine find_unique_actual_use(
 
 machine audit_formals_step(
     formals: @[FormalParamAuditRow],
-    idx: u64,
+    index: u64,
     actual_uses: @[ActualUseOperandRow],
     has_direct_copy_for_formal: @[bool8],
     has_f32_bits: bool8,
     has_f64_bits: bool8,
     expected_transfer_count: u64
 ) -> u64
-    requires idx <= formals.length
+    requires index <= formals.length
     requires formals.length <= has_direct_copy_for_formal.length
-    terminates by formals.length - idx {
-    match idx < formals.length {
+    terminates by formals.length - index {
+    match index < formals.length {
         false -> expected_transfer_count,
         true -> {
-            let f: FormalParamAuditRow = formals[idx];
-            match !f.has_entry_fixed_view {
+            let field_value: FormalParamAuditRow = formals[index];
+            match !field_value.has_entry_fixed_view {
                 true ->
-                    match f.origin_kind == ORIGIN_ENTRY_PARAM || f.origin_kind == ORIGIN_STRUCT_PARAM {
+                    match field_value.origin_kind == ORIGIN_ENTRY_PARAM || field_value.origin_kind == ORIGIN_STRUCT_PARAM {
                         true -> NO_U64,
                         false ->
                             audit_formals_step(
                                 formals,
-                                idx + 1u64,
+                                index + 1u64,
                                 actual_uses,
                                 has_direct_copy_for_formal,
                                 has_f32_bits,
@@ -495,14 +495,19 @@ machine audit_formals_step(
                             )
                     },
                 false ->
-                    match formal_view_repeated_before(formals, idx, 0u64, f.entry_fixed_view) {
+                    match formal_view_repeated_before(formals, index, 0u64, field_value.entry_fixed_view) {
                         true -> NO_U64,
                         false -> {
-                            let hit: ActualUseHit = find_unique_actual_use(actual_uses, 0u64, f.entry_fixed_view, 0u64, 0u8, 0u32);
-                            match hit.count != 1u64 || hit.reg_class != f.reg_class {
+                            let hit: ActualUseHit = find_unique_actual_use(actual_uses, 0u64, field_value.entry_fixed_view, 0u64, 0u8, 0u32);
+                            match hit.count != 1u64 || hit.reg_class != field_value.reg_class {
                                 true -> NO_U64,
                                 false -> {
-                                    let mode: u8 = derive_formal_transfer_mode(has_direct_copy_for_formal[idx], f.float_format, has_f32_bits, has_f64_bits);
+                                    let mode: u8 = derive_formal_transfer_mode(
+                                        has_direct_copy_for_formal[index],
+                                        field_value.float_format,
+                                        has_f32_bits,
+                                        has_f64_bits
+                                    );
                                     let step_count: u64 = match {
                                         mode == TRANSFER_MODE_DIRECT_COPY -> 1u64,
                                         mode == TRANSFER_MODE_FLOAT32_BITS || mode == TRANSFER_MODE_FLOAT64_BITS -> 2u64,
@@ -513,7 +518,7 @@ machine audit_formals_step(
                                         false ->
                                             audit_formals_step(
                                                 formals,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 actual_uses,
                                                 has_direct_copy_for_formal,
                                                 has_f32_bits,
@@ -564,12 +569,12 @@ public machine check_stack_extent(
     has_direct_width: bool8,
     direct_byte_width: u8
 ) -> u8 {
-    let w: u32 = match has_direct_width {
+    let width: u32 = match has_direct_width {
         true -> direct_byte_width as u32,
         false -> 0u32
     };
-    let max_offset: u32 = NO_U32 - w;
-    match offset <= max_offset && offset + w <= slot_byte_size {
+    let max_offset: u32 = NO_U32 - width;
+    match offset <= max_offset && offset + width <= slot_byte_size {
         true -> AUDIT_OK,
         false -> AUDIT_ERR_STACK_EXTENT
     }
@@ -578,19 +583,20 @@ public machine check_stack_extent(
 machine slot_prefix_matches(
     prior: @[StackSlotRow],
     after: @[StackSlotRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires prior.length <= after.length
-    requires idx <= prior.length
-    terminates by prior.length - idx {
-    match idx < prior.length {
+    requires index <= prior.length
+    terminates by prior.length - index {
+    match index < prior.length {
         false -> true,
         true -> {
-            let p: StackSlotRow = prior[idx];
-            let a: StackSlotRow = after[idx];
-            match p.slot_id == a.slot_id && p.is_inlined_kind == a.is_inlined_kind && p.byte_size == a.byte_size && p.alignment == a.alignment {
+            let position: StackSlotRow = prior[index];
+            let left: StackSlotRow = after[index];
+            match position.slot_id == left.slot_id && position.is_inlined_kind == left.is_inlined_kind && position.byte_size == left.byte_size
+                    && position.alignment == left.alignment {
                 false -> false,
-                true -> slot_prefix_matches(prior, after, idx + 1u64)
+                true -> slot_prefix_matches(prior, after, index + 1u64)
             }
         }
     }
@@ -598,18 +604,18 @@ machine slot_prefix_matches(
 
 machine count_slot_id_in(
     slots: @[StackSlotRow],
-    idx: u64,
+    index: u64,
     slot_id: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
-        false -> acc,
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
+        false -> accumulator,
         true ->
-            match slots[idx].slot_id == slot_id {
-                true -> count_slot_id_in(slots, idx + 1u64, slot_id, acc +% 1u64),
-                false -> count_slot_id_in(slots, idx + 1u64, slot_id, acc)
+            match slots[index].slot_id == slot_id {
+                true -> count_slot_id_in(slots, index + 1u64, slot_id, accumulator +% 1u64),
+                false -> count_slot_id_in(slots, index + 1u64, slot_id, accumulator)
             }
     }
 }
@@ -618,20 +624,25 @@ machine verify_callee_local_slots(
     after: @[StackSlotRow],
     base_idx: u64,
     callee_locals: @[StackSlotRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires base_idx <= after.length
     requires callee_locals.length <= after.length - base_idx
-    requires idx <= callee_locals.length
-    terminates by callee_locals.length - idx {
-    match idx < callee_locals.length {
+    requires index <= callee_locals.length
+    terminates by callee_locals.length - index {
+    match index < callee_locals.length {
         false -> true,
         true -> {
-            let s: StackSlotRow = after[base_idx + idx];
-            let c: StackSlotRow = callee_locals[idx];
-            match s.is_inlined_kind && s.byte_size == c.byte_size && s.alignment == c.alignment && count_slot_id_in(after, 0u64, s.slot_id, 0u64) == 1u64 {
+            let slot: StackSlotRow = after[base_idx + index];
+            let count: StackSlotRow = callee_locals[index];
+            match slot.is_inlined_kind && slot.byte_size == count.byte_size && slot.alignment == count.alignment && count_slot_id_in(
+                    after,
+                    0u64,
+                    slot.slot_id,
+                    0u64
+                ) == 1u64 {
                 false -> false,
-                true -> verify_callee_local_slots(after, base_idx, callee_locals, idx + 1u64)
+                true -> verify_callee_local_slots(after, base_idx, callee_locals, index + 1u64)
             }
         }
     }
@@ -641,20 +652,25 @@ machine verify_outgoing_arg_slots(
     after: @[StackSlotRow],
     base_idx: u64,
     outgoing: @[OutgoingArgSlotRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires base_idx <= after.length
     requires outgoing.length <= after.length - base_idx
-    requires idx <= outgoing.length
-    terminates by outgoing.length - idx {
-    match idx < outgoing.length {
+    requires index <= outgoing.length
+    terminates by outgoing.length - index {
+    match index < outgoing.length {
         false -> true,
         true -> {
-            let s: StackSlotRow = after[base_idx + idx];
-            let o: OutgoingArgSlotRow = outgoing[idx];
-            match s.is_inlined_kind && s.byte_size == o.byte_size && s.alignment == o.alignment && count_slot_id_in(after, 0u64, s.slot_id, 0u64) == 1u64 {
+            let slot: StackSlotRow = after[base_idx + index];
+            let offset: OutgoingArgSlotRow = outgoing[index];
+            match slot.is_inlined_kind && slot.byte_size == offset.byte_size && slot.alignment == offset.alignment && count_slot_id_in(
+                    after,
+                    0u64,
+                    slot.slot_id,
+                    0u64
+                ) == 1u64 {
                 false -> false,
-                true -> verify_outgoing_arg_slots(after, base_idx, outgoing, idx + 1u64)
+                true -> verify_outgoing_arg_slots(after, base_idx, outgoing, index + 1u64)
             }
         }
     }
@@ -700,29 +716,29 @@ data OutgoingMatchHit [copy] {
 
 machine find_matching_outgoing_arg(
     outgoing: @[OutgoingArgSlotRow],
-    idx: u64,
+    entry_index: u64,
     param_index: u32,
     abi_offset: u32,
     found_count: u64,
     found_idx: u64
 ) -> OutgoingMatchHit
-    requires idx <= outgoing.length
+    requires entry_index <= outgoing.length
     requires found_count == 0u64 || found_idx < outgoing.length
     ensures result.count != 1u64 || result.index < outgoing.length
-    terminates by outgoing.length - idx {
-    match idx < outgoing.length {
+    terminates by outgoing.length - entry_index {
+    match entry_index < outgoing.length {
         false -> OutgoingMatchHit { count: found_count, index: found_idx },
         true -> {
-            let s: OutgoingArgSlotRow = outgoing[idx];
-            let matches_arg: bool8 = s.role == OUTGOING_ROLE_ARGUMENT && s.argument_index == param_index && abi_offset >= s.abi_stack_byte_offset
-                && abi_offset - s.abi_stack_byte_offset < s.byte_size;
+            let slot: OutgoingArgSlotRow = outgoing[entry_index];
+            let matches_arg: bool8 = slot.role == OUTGOING_ROLE_ARGUMENT && slot.argument_index == param_index && abi_offset >= slot.abi_stack_byte_offset
+                && abi_offset - slot.abi_stack_byte_offset < slot.byte_size;
             match matches_arg {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_matching_outgoing_arg(outgoing, idx + 1u64, param_index, abi_offset, 1u64, idx),
+                        true -> find_matching_outgoing_arg(outgoing, entry_index + 1u64, param_index, abi_offset, 1u64, entry_index),
                         false -> OutgoingMatchHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_matching_outgoing_arg(outgoing, idx + 1u64, param_index, abi_offset, found_count, found_idx)
+                false -> find_matching_outgoing_arg(outgoing, entry_index + 1u64, param_index, abi_offset, found_count, found_idx)
             }
         }
     }
@@ -735,19 +751,19 @@ data StoreMatchHit [copy] {
 
 machine find_intersecting_outgoing_store(
     stores: @[OutgoingStoreRow],
-    idx: u64,
+    index: u64,
     slot_id: u64,
     load_offset: u32,
     load_width: u8,
     found_count: u64,
     exact_ok: bool8
 ) -> StoreMatchHit
-    requires idx <= stores.length
-    terminates by stores.length - idx {
-    match idx < stores.length {
+    requires index <= stores.length
+    terminates by stores.length - index {
+    match index < stores.length {
         false -> StoreMatchHit { count: found_count, exact_match: exact_ok },
         true -> {
-            let st: OutgoingStoreRow = stores[idx];
+            let st: OutgoingStoreRow = stores[index];
             let lw: u32 = load_width as u32;
             let sw: u32 = match st.has_direct_width {
                 true -> st.direct_byte_width as u32,
@@ -762,7 +778,7 @@ machine find_intersecting_outgoing_store(
                         true ->
                             find_intersecting_outgoing_store(
                                 stores,
-                                idx + 1u64,
+                                index + 1u64,
                                 slot_id,
                                 load_offset,
                                 load_width,
@@ -771,7 +787,7 @@ machine find_intersecting_outgoing_store(
                             ),
                         false -> StoreMatchHit { count: 2u64, exact_match: false }
                     },
-                false -> find_intersecting_outgoing_store(stores, idx + 1u64, slot_id, load_offset, load_width, found_count, exact_ok)
+                false -> find_intersecting_outgoing_store(stores, index + 1u64, slot_id, load_offset, load_width, found_count, exact_ok)
             }
         }
     }

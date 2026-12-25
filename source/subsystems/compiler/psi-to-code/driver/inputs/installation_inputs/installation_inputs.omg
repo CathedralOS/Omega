@@ -135,32 +135,32 @@ public machine stage_count(
 machine contains_u32(
     items: @[u32],
     target: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index < items.length {
         false -> false,
         true ->
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> contains_u32(items, target, idx + 1u64)
+                false -> contains_u32(items, target, index + 1u64)
             }
     }
 }
 
 machine u32_is_nondecreasing_loop(
     items: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx > 0u64 && idx <= items.length
-    terminates by items.length - idx {
-    match idx < items.length {
+    requires index > 0u64 && index <= items.length
+    terminates by items.length - index {
+    match index < items.length {
         false -> true,
         true ->
-            match items[idx] < items[idx - 1u64] {
+            match items[index] < items[index - 1u64] {
                 true -> false,
-                false -> u32_is_nondecreasing_loop(items, idx + 1u64)
+                false -> u32_is_nondecreasing_loop(items, index + 1u64)
             }
     }
 }
@@ -190,15 +190,15 @@ machine bsearch_u32_span(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = items[mid];
-                    match cur == target {
+                    let current: u32 = items[mid];
+                    match current == target {
                         true -> true,
                         false ->
-                            match cur < target {
+                            match current < target {
                                 true -> {
-                                    let rem: u64 = span - half;
-                                    match rem >= 1u64 {
-                                        true -> bsearch_u32_span(items, target, mid + 1u64, rem - 1u64),
+                                    let remaining: u64 = span - half;
+                                    match remaining >= 1u64 {
+                                        true -> bsearch_u32_span(items, target, mid + 1u64, remaining - 1u64),
                                         false -> false
                                     }
                                 },
@@ -223,20 +223,20 @@ machine contains_u32_fast(
 }
 
 machine key_pair_lt(
-    a: KeyPair,
-    b: KeyPair
+    left: KeyPair,
+    right: KeyPair
 ) -> bool8 {
-    match a.entry_id < b.entry_id {
+    match left.entry_id < right.entry_id {
         true -> true,
-        false -> a.entry_id == b.entry_id && a.installation_id < b.installation_id
+        false -> left.entry_id == right.entry_id && left.installation_id < right.installation_id
     }
 }
 
 machine key_pair_eq(
-    a: KeyPair,
-    b: KeyPair
+    left: KeyPair,
+    right: KeyPair
 ) -> bool8 {
-    a.entry_id == b.entry_id && a.installation_id == b.installation_id
+    left.entry_id == right.entry_id && left.installation_id == right.installation_id
 }
 
 data PairSearch [copy] {
@@ -245,18 +245,18 @@ data PairSearch [copy] {
 }
 
 machine key_pairs_nondecreasing_loop(
-    buf: @[KeyPair],
-    len: u64,
-    idx: u64
+    buffer: @[KeyPair],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length && idx > 0u64 && idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= buffer.length && index > 0u64 && index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match key_pair_lt(buf[idx], buf[idx - 1u64]) {
+            match key_pair_lt(buffer[index], buffer[index - 1u64]) {
                 true -> false,
-                false -> key_pairs_nondecreasing_loop(buf, len, idx + 1u64)
+                false -> key_pairs_nondecreasing_loop(buffer, byte_length, index + 1u64)
             }
     }
 }
@@ -334,39 +334,39 @@ machine key_pairs_extract_loop(
 }
 
 machine key_pairs_has_dup_loop(
-    buf: @[KeyPair],
-    len: u64,
-    idx: u64
+    buffer: @[KeyPair],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length && idx > 0u64 && idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= buffer.length && index > 0u64 && index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match key_pair_eq(buf[idx - 1u64], buf[idx]) {
+            match key_pair_eq(buffer[index - 1u64], buffer[index]) {
                 true -> true,
-                false -> key_pairs_has_dup_loop(buf, len, idx + 1u64)
+                false -> key_pairs_has_dup_loop(buffer, byte_length, index + 1u64)
             }
     }
 }
 
 // O(N) sorted fast-path + O(N log N) in-place max-heapsort + O(N) uniqueness check.
 machine sort_and_check_unique_key_pairs(
-    buf: @mutable [KeyPair],
-    len: u64
+    buffer: @mutable [KeyPair],
+    byte_length: u64
 ) -> bool8
-    requires len <= buf.length {
-    match len <= 1u64 {
+    requires byte_length <= buffer.length {
+    match byte_length <= 1u64 {
         true -> true,
         false -> {
-            match key_pairs_nondecreasing_loop(@buf[..], len, 1u64) {
+            match key_pairs_nondecreasing_loop(@buffer[..], byte_length, 1u64) {
                 true -> {},
                 false -> {
-                    key_pairs_heapify_loop(buf, len, len / 2u64);
-                    key_pairs_extract_loop(buf, len);
+                    key_pairs_heapify_loop(buffer, byte_length, byte_length / 2u64);
+                    key_pairs_extract_loop(buffer, byte_length);
                 }
             };
-            !key_pairs_has_dup_loop(@buf[..], len, 1u64)
+            !key_pairs_has_dup_loop(@buffer[..], byte_length, 1u64)
         }
     }
 }
@@ -380,26 +380,26 @@ machine validate_loop(
     interrupt_ops: @[u32],
     interrupts_sorted: bool8,
     assumptions: @[InstallationAssumptionRow],
-    idx: u64,
+    index: u64,
     bootstrap_keys: @mutable [KeyPair],
     boot_len: u64,
     delivery_keys: @mutable [KeyPair],
     deliv_len: u64
 ) -> ValidateResult
-    requires idx <= assumptions.length
+    requires index <= assumptions.length
     requires boot_len <= bootstrap_keys.length
     requires deliv_len <= delivery_keys.length
     ensures result.bootstrap_count <= bootstrap_keys.length
     ensures result.delivery_count <= delivery_keys.length
-    terminates by assumptions.length - idx {
-    match idx < assumptions.length {
+    terminates by assumptions.length - index {
+    match index < assumptions.length {
         false -> ValidateResult {
                 code: OK,
                 bootstrap_count: boot_len,
                 delivery_count: deliv_len
             },
         true -> {
-            let row: InstallationAssumptionRow = assumptions[idx];
+            let row: InstallationAssumptionRow = assumptions[index];
             match !row.description_valid {
                 true -> ValidateResult {
                         code: ERR_INVALID_DESCRIPTION,
@@ -457,7 +457,7 @@ machine validate_loop(
                                                                 interrupt_ops,
                                                                 interrupts_sorted,
                                                                 assumptions,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 bootstrap_keys,
                                                                 boot_len + 1u64,
                                                                 delivery_keys,
@@ -492,7 +492,7 @@ machine validate_loop(
                                                                         interrupt_ops,
                                                                         interrupts_sorted,
                                                                         assumptions,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         bootstrap_keys,
                                                                         boot_len,
                                                                         delivery_keys,
@@ -583,18 +583,18 @@ machine access_view_key_lt(
 
 machine access_views_nondecreasing_loop(
     access_views: @[AccessViewInputRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx > 0u64 && idx <= access_views.length
-    terminates by access_views.length - idx {
-    match idx < access_views.length {
+    requires index > 0u64 && index <= access_views.length
+    terminates by access_views.length - index {
+    match index < access_views.length {
         false -> true,
         true -> {
-            let cur: AccessViewInputRow = access_views[idx];
-            let prev: AccessViewInputRow = access_views[idx - 1u64];
-            match access_view_key_lt(cur.machine_id, cur.position, prev.machine_id, prev.position) {
+            let current: AccessViewInputRow = access_views[index];
+            let prev: AccessViewInputRow = access_views[index - 1u64];
+            match access_view_key_lt(current.machine_id, current.position, prev.machine_id, prev.position) {
                 true -> false,
-                false -> access_views_nondecreasing_loop(access_views, idx + 1u64)
+                false -> access_views_nondecreasing_loop(access_views, index + 1u64)
             }
         }
     }
@@ -632,9 +632,9 @@ machine bsearch_access_view_span(
                         false ->
                             match access_view_key_lt(row.machine_id, row.position, entry_id, position) {
                                 true -> {
-                                    let rem: u64 = span - half;
-                                    match rem >= 1u64 {
-                                        true -> bsearch_access_view_span(access_views, entry_id, position, mid + 1u64, rem - 1u64),
+                                    let remaining: u64 = span - half;
+                                    match remaining >= 1u64 {
+                                        true -> bsearch_access_view_span(access_views, entry_id, position, mid + 1u64, remaining - 1u64),
                                         false -> PairSearch { found: false, pos: 0u64 }
                                     }
                                 },
@@ -651,17 +651,17 @@ machine find_access_view_input(
     access_views: @[AccessViewInputRow],
     entry_id: u32,
     position: u32,
-    idx: u64
+    index: u64
 ) -> PairSearch
-    requires idx <= access_views.length
-    terminates by access_views.length - idx {
-    match idx < access_views.length {
+    requires index <= access_views.length
+    terminates by access_views.length - index {
+    match index < access_views.length {
         false -> PairSearch { found: false, pos: 0u64 },
         true -> {
-            let row: AccessViewInputRow = access_views[idx];
+            let row: AccessViewInputRow = access_views[index];
             match row.machine_id == entry_id && row.position == position {
-                true -> PairSearch { found: true, pos: idx },
-                false -> find_access_view_input(access_views, entry_id, position, idx + 1u64)
+                true -> PairSearch { found: true, pos: index },
+                false -> find_access_view_input(access_views, entry_id, position, index + 1u64)
             }
         }
     }
@@ -672,30 +672,30 @@ machine match_ram_loop(
     access_views: @[AccessViewInputRow],
     views_sorted: bool8,
     initializers: @[PrivateEntryRamInitRow],
-    idx: u64,
+    index: u64,
     matched_view_ids: @mutable [u32]
 ) -> MatchRamResult
-    requires idx <= initializers.length
-    terminates by initializers.length - idx {
-    match idx < initializers.length {
-        false -> MatchRamResult { code: OK, matched_count: idx },
+    requires index <= initializers.length
+    terminates by initializers.length - index {
+    match index < initializers.length {
+        false -> MatchRamResult { code: OK, matched_count: index },
         true -> {
-            let init: PrivateEntryRamInitRow = initializers[idx];
+            let init: PrivateEntryRamInitRow = initializers[index];
             let found: PairSearch = match views_sorted {
                 true -> bsearch_access_view_span(access_views, root_entry_id, init.position, 0u64, access_views.length),
                 false -> find_access_view_input(access_views, root_entry_id, init.position, 0u64)
             };
             match !found.found {
-                true -> MatchRamResult { code: ERR_PRIVATE_ENTRY_RAM_UNDECLARED, matched_count: idx },
+                true -> MatchRamResult { code: ERR_PRIVATE_ENTRY_RAM_UNDECLARED, matched_count: index },
                 false ->
                     match found.pos < access_views.length {
-                        false -> MatchRamResult { code: ERR_PRIVATE_ENTRY_RAM_UNDECLARED, matched_count: idx },
+                        false -> MatchRamResult { code: ERR_PRIVATE_ENTRY_RAM_UNDECLARED, matched_count: index },
                         true ->
-                            match idx < matched_view_ids.length {
-                                false -> MatchRamResult { code: ERR_CAPACITY_EXCEEDED, matched_count: idx },
+                            match index < matched_view_ids.length {
+                                false -> MatchRamResult { code: ERR_CAPACITY_EXCEEDED, matched_count: index },
                                 true -> {
-                                    matched_view_ids[idx] = access_views[found.pos].view_id;
-                                    match_ram_loop(root_entry_id, access_views, views_sorted, initializers, idx + 1u64, matched_view_ids)
+                                    matched_view_ids[index] = access_views[found.pos].view_id;
+                                    match_ram_loop(root_entry_id, access_views, views_sorted, initializers, index + 1u64, matched_view_ids)
                                 }
                             }
                     }

@@ -197,12 +197,12 @@ machine unwrap_fixed_array_scalar(
 
 machine select_u64(
     cond: bool8,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     transition (cond) {
-        true -> a,
-        false -> b
+        true -> left,
+        false -> right
     }
 }
 
@@ -272,20 +272,20 @@ public machine primitive_output_storage(
 public machine path_has_runtime_index(
     steps: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     step: u64
 ) -> bool8
     requires step <= steps.length
     terminates by steps.length - step {
-    transition (start > steps.length || len > steps.length - start) {
+    transition (start > steps.length || byte_length > steps.length - start) {
         true -> true,
         false -> {
-            transition (step < len && step < steps.length - start) {
+            transition (step < byte_length && step < steps.length - start) {
                 false -> false,
                 true -> {
                     transition (steps[start + step] == STEP_RUNTIME_INDEX) {
                         true -> true,
-                        false -> path_has_runtime_index(steps, start, len, step + 1u64)
+                        false -> path_has_runtime_index(steps, start, byte_length, step + 1u64)
                     }
                 }
             }
@@ -296,12 +296,12 @@ public machine path_has_runtime_index(
 machine path_is_static_only(
     steps: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     step: u64
 ) -> bool8
     requires step <= steps.length
     terminates by steps.length - step {
-    transition (step < len) {
+    transition (step < byte_length) {
         false -> {
             true
         },
@@ -323,7 +323,7 @@ machine path_is_static_only(
                                     false
                                 },
                                 true -> {
-                                    path_is_static_only(steps, start, len, step + 1u64)
+                                    path_is_static_only(steps, start, byte_length, step + 1u64)
                                 }
                             }
                         }
@@ -340,23 +340,23 @@ machine has_matching_machine_param(
     place: u64,
     formal_type: u64,
     arg_access: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires param_len <= params.length && idx <= params.length
-    terminates by params.length - idx {
-    transition (idx < param_len && idx < params.length) {
+    requires param_len <= params.length && index <= params.length
+    terminates by params.length - index {
+    transition (index < param_len && index < params.length) {
         false -> {
             false
         },
         true -> {
-            let p: MachineParamRow = params[idx];
-            let ok: bool8 = p.place == place && p.structural_type == formal_type && access_covers(p.access, arg_access);
+            let parameter: MachineParamRow = params[index];
+            let ok: bool8 = parameter.place == place && parameter.structural_type == formal_type && access_covers(parameter.access, arg_access);
             transition (ok) {
                 true -> {
                     true
                 },
                 false -> {
-                    has_matching_machine_param(params, param_len, place, formal_type, arg_access, idx + 1u64)
+                    has_matching_machine_param(params, param_len, place, formal_type, arg_access, index + 1u64)
                 }
             }
         }
@@ -388,9 +388,9 @@ public machine separate_primitive_input(
 public machine preserves_package_witness(
     subject_steps: @[u64],
     opened: OpenedSubject,
-    op: StoreOpCheck
+    operation: StoreOpCheck
 ) -> bool8 {
-    let is_field_store: bool8 = op.kind == OP_SCALAR_FIELD_STORE || op.kind == OP_STRUCTURAL_FIELD_STORE;
+    let is_field_store: bool8 = operation.kind == OP_SCALAR_FIELD_STORE || operation.kind == OP_STRUCTURAL_FIELD_STORE;
     transition (is_field_store) {
         false -> {
             false
@@ -401,12 +401,13 @@ public machine preserves_package_witness(
                     false
                 },
                 true -> {
-                    transition (op.site_kind != SITE_NONE) {
+                    transition (operation.site_kind != SITE_NONE) {
                         true -> {
-                            op.site_kind == SITE_STORE && op.site_opening_id == opened.opening_id
+                            operation.site_kind == SITE_STORE && operation.site_opening_id == opened.opening_id
                         },
                         false -> {
-                            op.kind == OP_SCALAR_FIELD_STORE && op.destination_place == opened.place && op.same_location_as_subject && op.is_non_erased_unopened_scalar_field
+                            operation.kind == OP_SCALAR_FIELD_STORE && operation.destination_place == opened.place && operation.same_location_as_subject
+                                && operation.is_non_erased_unopened_scalar_field
                         }
                     }
                 }
@@ -417,11 +418,11 @@ public machine preserves_package_witness(
 
 machine mask_has(
     mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8 {
-    transition (idx < 64u64) {
+    transition (index < 64u64) {
         true -> {
-            (mask & (1u64 << idx)) != 0u64
+            (mask & (1u64 << index)) != 0u64
         },
         false -> {
             false
@@ -542,22 +543,22 @@ machine straight_line_loop(
     subject_has_runtime_index: bool8,
     has_materialized: bool8,
     materialized_place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= between.length
-    terminates by between.length - idx {
-    transition (idx < between_len) {
+    requires index <= between.length
+    terminates by between.length - index {
+    transition (index < between_len) {
         false -> {
             true
         },
         true -> {
-            transition (idx < between.length) {
+            transition (index < between.length) {
                 false -> {
                     false
                 },
                 true -> {
-                    let op: BetweenOpRow = between[idx];
-                    transition (op.kind == OP_SCALAR_READ_OR_CONST) {
+                    let operation: BetweenOpRow = between[index];
+                    transition (operation.kind == OP_SCALAR_READ_OR_CONST) {
                         true -> {
                             straight_line_loop(
                                 types,
@@ -570,11 +571,11 @@ machine straight_line_loop(
                                 subject_has_runtime_index,
                                 has_materialized,
                                 materialized_place,
-                                idx + 1u64
+                                index + 1u64
                             )
                         },
                         false -> {
-                            transition (op.kind == OP_CALL_MACHINE && op.envelope_pure_non_blocking && op.same_opening_invoke_site) {
+                            transition (operation.kind == OP_CALL_MACHINE && operation.envelope_pure_non_blocking && operation.same_opening_invoke_site) {
                                 false -> false,
                                 true -> {
                                     transition (call_args_preserve_version(
@@ -582,8 +583,8 @@ machine straight_line_loop(
                                             params,
                                             param_len,
                                             args,
-                                            op.arg_start,
-                                            op.arg_len,
+                                            operation.arg_start,
+                                            operation.arg_len,
                                             opened,
                                             subject_has_runtime_index,
                                             has_materialized,
@@ -604,7 +605,7 @@ machine straight_line_loop(
                                                 subject_has_runtime_index,
                                                 has_materialized,
                                                 materialized_place,
-                                                idx + 1u64
+                                                index + 1u64
                                             )
                                         }
                                     }

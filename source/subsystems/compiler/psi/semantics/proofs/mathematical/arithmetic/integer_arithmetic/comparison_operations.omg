@@ -81,10 +81,10 @@ machine prove_nat_eq_bool_refl(
 
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, identity);
-    let z: u32 = |ico|::term_refl(arena, terms, two_type, two_one);
+    let third_value: u32 = |ico|::term_refl(arena, terms, two_type, two_one);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, identity, bound_0);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::TwoIdentity)
 }
@@ -208,14 +208,14 @@ machine prove_int_is_pos(
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let imotive: u32 = |ico|::term_lambda(arena, terms, constant_zero, two_type);
     let nmotive: u32 = |ico|::term_lambda(arena, terms, natural, two_type);
-    let z: u32 = |ico|::term_two_zero(arena, terms);
+    let third_value: u32 = |ico|::term_two_zero(arena, terms);
     let two_one: u32 = |ico|::term_two_one(arena, terms);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, two_one);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, nmotive, z, s, bound_0);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, nmotive, third_value, state, bound_0);
     let nonneg: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, z);
+    let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, third_value);
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four_2);
     |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
@@ -386,8 +386,8 @@ machine prove_int_eq_to_eq_bool_true(
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
-    let a1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_2, 0, 1);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, prior.int_eq_bool, a1, bound_0);
+    let second_arg: u32 = |ico|::term_shift(arena, terms, memo, work, bound_2, 0, 1);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, prior.int_eq_bool, second_arg, bound_0);
     let identity_3: u32 = |ico|::term_id(arena, terms, two_type, apply2_2, two_one);
     let pred: u32 = |ico|::term_lambda(arena, terms, integer, identity_3);
     let base_term: u32 = |ico|::term_apply1(arena, terms, prior.int_eq_bool_refl, bound_2);

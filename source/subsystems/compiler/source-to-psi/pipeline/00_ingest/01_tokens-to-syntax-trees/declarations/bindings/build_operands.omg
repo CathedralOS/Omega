@@ -170,14 +170,14 @@ machine mark_call(
         ends: @[u32],
         rows: @mutable [|uses|::Occurrence],
         start: u64,
-        i: u64
+        index: u64
     )
-        requires i <= ends.length
-        terminates by ends.length - i {
-        transition i < ends.length {
+        requires index <= ends.length
+        terminates by ends.length - index {
+        transition index < ends.length {
             true -> {
-                let end: u64 = ends[i] as u64;
-                let role: |ops|::ProductOperandRoleResult = |ops|::build_op_product_operand_role(operation, i);
+                let end: u64 = ends[index] as u64;
+                let role: |ops|::ProductOperandRoleResult = |ops|::build_op_product_operand_role(operation, index);
                 match role.found && end > start {
                     true -> {
                         let usage: |uses|::QualifierUse = match operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION {
@@ -188,7 +188,7 @@ machine mark_call(
                     },
                     false -> {}
                 };
-                arguments(operation, ends, rows, end, i + 1)
+                arguments(operation, ends, rows, end, index + 1)
             },
             false -> {}
         }

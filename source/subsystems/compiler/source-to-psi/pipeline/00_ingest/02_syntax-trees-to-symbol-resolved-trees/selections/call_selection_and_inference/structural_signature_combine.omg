@@ -162,16 +162,16 @@ public machine meet_same_stack_bytes(
 machine contains_u32_step(
     values: @[u32],
     target: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    match idx >= values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    match index >= values.length {
         true -> false,
         false -> {
-            match values[idx] == target {
+            match values[index] == target {
                 true -> true,
-                false -> contains_u32_step(values, target, idx + 1u64)
+                false -> contains_u32_step(values, target, index + 1u64)
             }
         }
     }
@@ -181,25 +181,25 @@ machine intersect_u32_step(
     left: @[u32],
     right: @[u32],
     out: @mutable [u32],
-    idx: u64,
+    index: u64,
     out_len: u64
 ) -> u64
-    requires idx <= left.length && out_len <= out.length
+    requires index <= left.length && out_len <= out.length
     ensures result <= out.length
-    terminates by left.length - idx {
-    match idx >= left.length {
+    terminates by left.length - index {
+    match index >= left.length {
         true -> out_len,
         false -> {
-            let item: u32 = left[idx];
+            let item: u32 = left[index];
             match contains_u32_step(right, item, 0u64) {
-                false -> intersect_u32_step(left, right, out, idx + 1u64, out_len),
+                false -> intersect_u32_step(left, right, out, index + 1u64, out_len),
                 true -> {
                     match out_len < out.length {
                         true -> {
                             out[out_len] = item;
-                            intersect_u32_step(left, right, out, idx + 1u64, out_len + 1u64)
+                            intersect_u32_step(left, right, out, index + 1u64, out_len + 1u64)
                         },
-                        false -> intersect_u32_step(left, right, out, idx + 1u64, out_len)
+                        false -> intersect_u32_step(left, right, out, index + 1u64, out_len)
                     }
                 }
             }
@@ -208,21 +208,21 @@ machine intersect_u32_step(
 }
 
 machine copy_u32_step(
-    src: @[u32],
+    source: @[u32],
     out: @mutable [u32],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= src.length && idx <= out.length
+    requires index <= source.length && index <= out.length
     ensures result <= out.length
-    terminates by src.length - idx {
-    match idx >= src.length {
-        true -> idx,
+    terminates by source.length - index {
+    match index >= source.length {
+        true -> index,
         false -> {
-            match idx < out.length {
-                false -> idx,
+            match index < out.length {
+                false -> index,
                 true -> {
-                    out[idx] = src[idx];
-                    copy_u32_step(src, out, idx + 1u64)
+                    out[index] = source[index];
+                    copy_u32_step(source, out, index + 1u64)
                 }
             }
         }
@@ -467,16 +467,16 @@ public machine combine_structural_axes(
 machine slices_u64_equal_step(
     left: @[u64],
     right: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx {
-    match idx >= left.length {
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index >= left.length {
         true -> true,
         false -> {
-            match left[idx] == right[idx] {
+            match left[index] == right[index] {
                 false -> false,
-                true -> slices_u64_equal_step(left, right, idx + 1u64)
+                true -> slices_u64_equal_step(left, right, index + 1u64)
             }
         }
     }
@@ -517,23 +517,23 @@ public machine merge_requires_facts(
 
 machine contains_postcondition_step(
     clauses: @[PostconditionClause],
-    len: u64,
+    byte_length: u64,
     target: PostconditionClause,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= clauses.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= clauses.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false -> {
-            let item: PostconditionClause = clauses[idx];
+            let item: PostconditionClause = clauses[index];
             let same: bool8 = match item.kind_tag == target.kind_tag {
                 true -> item.fact_hash == target.fact_hash,
                 false -> false
             };
             match same {
                 true -> true,
-                false -> contains_postcondition_step(clauses, len, target, idx + 1u64)
+                false -> contains_postcondition_step(clauses, byte_length, target, index + 1u64)
             }
         }
     }
@@ -542,25 +542,25 @@ machine contains_postcondition_step(
 machine append_unique_postconditions_step(
     incoming: @[PostconditionClause],
     out: @mutable [PostconditionClause],
-    idx: u64,
+    index: u64,
     out_len: u64,
     changed: bool8
 ) -> PostconditionMergeOutcome
-    requires idx <= incoming.length && out_len <= out.length
-    terminates by incoming.length - idx {
-    match idx >= incoming.length {
+    requires index <= incoming.length && out_len <= out.length
+    terminates by incoming.length - index {
+    match index >= incoming.length {
         true -> PostconditionMergeOutcome { changed: changed, total_count: out_len },
         false -> {
-            let clause: PostconditionClause = incoming[idx];
+            let clause: PostconditionClause = incoming[index];
             match contains_postcondition_step(out, out_len, clause, 0u64) {
-                true -> append_unique_postconditions_step(incoming, out, idx + 1u64, out_len, changed),
+                true -> append_unique_postconditions_step(incoming, out, index + 1u64, out_len, changed),
                 false -> {
                     match out_len < out.length {
                         true -> {
                             out[out_len] = clause;
-                            append_unique_postconditions_step(incoming, out, idx + 1u64, out_len + 1u64, true)
+                            append_unique_postconditions_step(incoming, out, index + 1u64, out_len + 1u64, true)
                         },
-                        false -> append_unique_postconditions_step(incoming, out, idx + 1u64, out_len, changed)
+                        false -> append_unique_postconditions_step(incoming, out, index + 1u64, out_len, changed)
                     }
                 }
             }
@@ -569,21 +569,21 @@ machine append_unique_postconditions_step(
 }
 
 machine copy_postconditions_step(
-    src: @[PostconditionClause],
+    source: @[PostconditionClause],
     out: @mutable [PostconditionClause],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= src.length && idx <= out.length
+    requires index <= source.length && index <= out.length
     ensures result <= out.length
-    terminates by src.length - idx {
-    match idx >= src.length {
-        true -> idx,
+    terminates by source.length - index {
+    match index >= source.length {
+        true -> index,
         false -> {
-            match idx < out.length {
-                false -> idx,
+            match index < out.length {
+                false -> index,
                 true -> {
-                    out[idx] = src[idx];
-                    copy_postconditions_step(src, out, idx + 1u64)
+                    out[index] = source[index];
+                    copy_postconditions_step(source, out, index + 1u64)
                 }
             }
         }
@@ -605,18 +605,18 @@ public machine merge_ensures_clauses(
 machine binders_kinds_match_step(
     left: @[BinderEntry],
     right: @[BinderEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx {
-    match idx >= left.length {
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index >= left.length {
         true -> true,
         false -> {
-            let l: BinderEntry = left[idx];
-            let r: BinderEntry = right[idx];
-            match l.kind_tag == r.kind_tag {
+            let left_bound: BinderEntry = left[index];
+            let range_value: BinderEntry = right[index];
+            match left_bound.kind_tag == range_value.kind_tag {
                 false -> false,
-                true -> binders_kinds_match_step(left, right, idx + 1u64)
+                true -> binders_kinds_match_step(left, right, index + 1u64)
             }
         }
     }
@@ -627,22 +627,22 @@ machine binders_pair_matches_step(
     right: @[BinderEntry],
     left_sym: u32,
     right_sym: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx {
-    match idx >= left.length {
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index >= left.length {
         true -> false,
         false -> {
-            let l: BinderEntry = left[idx];
-            let r: BinderEntry = right[idx];
-            let pair_ok: bool8 = match l.symbol == left_sym {
-                true -> r.symbol == right_sym,
+            let left_bound: BinderEntry = left[index];
+            let range_value: BinderEntry = right[index];
+            let pair_ok: bool8 = match left_bound.symbol == left_sym {
+                true -> range_value.symbol == right_sym,
                 false -> false
             };
             match pair_ok {
                 true -> true,
-                false -> binders_pair_matches_step(left, right, left_sym, right_sym, idx + 1u64)
+                false -> binders_pair_matches_step(left, right, left_sym, right_sym, index + 1u64)
             }
         }
     }
@@ -692,16 +692,16 @@ machine compare_type_ref_step(
         false -> {
             let l_id: u64 = peel_alias_step(arena, left_idx, 32u64);
             let r_id: u64 = peel_alias_step(arena, right_idx, 32u64);
-            let l: TypeRefEntry = arena[l_id];
-            let r: TypeRefEntry = arena[r_id];
-            match l.owner_decl != r.owner_decl {
+            let left_bound: TypeRefEntry = arena[l_id];
+            let range_value: TypeRefEntry = arena[r_id];
+            match left_bound.owner_decl != range_value.owner_decl {
                 true -> TypeCompareOutcome::DeferredOrUnsupported,
                 false -> {
-                    let l_deferred: bool8 = match l.kind {
+                    let l_deferred: bool8 = match left_bound.kind {
                         TypeRefKind::Deferred -> true,
                         _ -> false
                     };
-                    let r_deferred: bool8 = match r.kind {
+                    let r_deferred: bool8 = match range_value.kind {
                         TypeRefKind::Deferred -> true,
                         _ -> false
                     };
@@ -712,20 +712,20 @@ machine compare_type_ref_step(
                     match any_deferred {
                         true -> TypeCompareOutcome::DeferredOrUnsupported,
                         false -> {
-                            match l.kind {
+                            match left_bound.kind {
                                 TypeRefKind::Unit -> {
-                                    match r.kind {
+                                    match range_value.kind {
                                         TypeRefKind::Unit -> TypeCompareOutcome::Equal,
                                         _ -> TypeCompareOutcome::NotEqual
                                     }
                                 },
                                 TypeRefKind::Named -> {
-                                    match r.kind {
+                                    match range_value.kind {
                                         TypeRefKind::Named -> {
-                                            match l.symbol == r.symbol {
+                                            match left_bound.symbol == range_value.symbol {
                                                 true -> TypeCompareOutcome::Equal,
                                                 false -> {
-                                                    match binders_pair_matches_step(left_binders, right_binders, l.symbol, r.symbol, 0u64) {
+                                                    match binders_pair_matches_step(left_binders, right_binders, left_bound.symbol, range_value.symbol, 0u64) {
                                                         true -> TypeCompareOutcome::Equal,
                                                         false -> TypeCompareOutcome::NotEqual
                                                     }
@@ -736,21 +736,21 @@ machine compare_type_ref_step(
                                     }
                                 },
                                 TypeRefKind::Reference -> {
-                                    match r.kind {
+                                    match range_value.kind {
                                         TypeRefKind::Reference -> {
-                                            match l.access_tag != r.access_tag {
+                                            match left_bound.access_tag != range_value.access_tag {
                                                 true -> TypeCompareOutcome::NotEqual,
                                                 false -> {
-                                                    match l.child_index < arena.length {
+                                                    match left_bound.child_index < arena.length {
                                                         false -> TypeCompareOutcome::DeferredOrUnsupported,
                                                         true -> {
-                                                            match r.child_index < arena.length {
+                                                            match range_value.child_index < arena.length {
                                                                 false -> TypeCompareOutcome::DeferredOrUnsupported,
                                                                 true ->
                                                                     compare_type_ref_step(
                                                                         arena,
-                                                                        l.child_index,
-                                                                        r.child_index,
+                                                                        left_bound.child_index,
+                                                                        range_value.child_index,
                                                                         left_binders,
                                                                         right_binders,
                                                                         steps - 1u64
@@ -765,21 +765,21 @@ machine compare_type_ref_step(
                                     }
                                 },
                                 TypeRefKind::FixedArrayLiteral -> {
-                                    match r.kind {
+                                    match range_value.kind {
                                         TypeRefKind::FixedArrayLiteral -> {
-                                            match l.extent != r.extent {
+                                            match left_bound.extent != range_value.extent {
                                                 true -> TypeCompareOutcome::NotEqual,
                                                 false -> {
-                                                    match l.child_index < arena.length {
+                                                    match left_bound.child_index < arena.length {
                                                         false -> TypeCompareOutcome::DeferredOrUnsupported,
                                                         true -> {
-                                                            match r.child_index < arena.length {
+                                                            match range_value.child_index < arena.length {
                                                                 false -> TypeCompareOutcome::DeferredOrUnsupported,
                                                                 true ->
                                                                     compare_type_ref_step(
                                                                         arena,
-                                                                        l.child_index,
-                                                                        r.child_index,
+                                                                        left_bound.child_index,
+                                                                        range_value.child_index,
                                                                         left_binders,
                                                                         right_binders,
                                                                         steps - 1u64

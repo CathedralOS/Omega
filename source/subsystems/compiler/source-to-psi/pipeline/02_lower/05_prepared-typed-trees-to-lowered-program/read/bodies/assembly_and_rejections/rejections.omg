@@ -62,16 +62,16 @@ public data OpenParamResult [copy] {
 machine zero_open_visited(
     visited: @mutable [u64],
     word_count: u64,
-    idx: u64
+    index: u64
 )
     requires word_count <= visited.length
-    requires idx <= word_count
-    terminates by word_count - idx {
-    match idx < word_count {
+    requires index <= word_count
+    terminates by word_count - index {
+    match index < word_count {
         false -> {},
         true -> {
-            visited[idx] = 0u64;
-            zero_open_visited(visited, word_count, idx + 1u64)
+            visited[index] = 0u64;
+            zero_open_visited(visited, word_count, index + 1u64)
         }
     }
 }
@@ -99,13 +99,13 @@ machine peel_open_param_loop(
                         true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
                         false -> {
                             visited[word_idx] = visited[word_idx] | bit_mask;
-                            let el: OpenLeaf = leaves[exp_idx];
+                            let element: OpenLeaf = leaves[exp_idx];
                             let fl: OpenLeaf = leaves[found_idx];
-                            match el.kind == LEAF_REF && fl.kind == LEAF_REF && el.access == fl.access {
+                            match element.kind == LEAF_REF && fl.kind == LEAF_REF && element.access == fl.access {
                                 true ->
                                     peel_open_param_loop(
                                         leaves,
-                                        el.id_or_referent,
+                                        element.id_or_referent,
                                         fl.id_or_referent,
                                         unconstrained,
                                         has_rem_excluded,
@@ -114,18 +114,18 @@ machine peel_open_param_loop(
                                         rem_unvisited - 1u64
                                     ),
                                 false ->
-                                    match el.kind == LEAF_PARAM && fl.kind == LEAF_CONCRETE {
+                                    match element.kind == LEAF_PARAM && fl.kind == LEAF_CONCRETE {
                                         true ->
-                                            match unconstrained || (has_rem_excluded && rem_pos == el.id_or_referent) {
+                                            match unconstrained || (has_rem_excluded && rem_pos == element.id_or_referent) {
                                                 true -> OpenParamResult {
                                                         matched: true,
                                                         parameter_expected: true,
-                                                        param_id: el.id_or_referent
+                                                        param_id: element.id_or_referent
                                                     },
                                                 false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
                                             },
                                         false ->
-                                            match el.kind == LEAF_CONCRETE && fl.kind == LEAF_PARAM {
+                                            match element.kind == LEAF_CONCRETE && fl.kind == LEAF_PARAM {
                                                 true ->
                                                     match unconstrained || (has_rem_excluded && rem_pos == fl.id_or_referent) {
                                                         true -> OpenParamResult {
@@ -136,12 +136,12 @@ machine peel_open_param_loop(
                                                         false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
                                                     },
                                                 false ->
-                                                    match el.kind == LEAF_PARAM && fl.kind == LEAF_PARAM && el.id_or_referent != fl.id_or_referent
+                                                    match element.kind == LEAF_PARAM && fl.kind == LEAF_PARAM && element.id_or_referent != fl.id_or_referent
                                                             && unconstrained {
                                                         true -> OpenParamResult {
                                                                 matched: true,
                                                                 parameter_expected: true,
-                                                                param_id: el.id_or_referent
+                                                                param_id: element.id_or_referent
                                                             },
                                                         false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
                                                     }
@@ -188,22 +188,22 @@ public machine peel_open_parameter_mismatch_into(
 machine scan_region_rejection(
     expected_regs: @[RegionTag],
     found_regs: @[RegionTag],
-    idx: u64
+    index: u64
 ) -> u64
     requires expected_regs.length == found_regs.length
-    requires idx <= expected_regs.length
-    terminates by expected_regs.length - idx {
-    match idx < expected_regs.length {
+    requires index <= expected_regs.length
+    terminates by expected_regs.length - index {
+    match index < expected_regs.length {
         false -> REJ_UNSERVED,
         true -> {
-            let er: RegionTag = expected_regs[idx];
-            let fr: RegionTag = found_regs[idx];
+            let er: RegionTag = expected_regs[index];
+            let fr: RegionTag = found_regs[index];
             match er.kind == REG_INPUT && fr.kind == REG_LOCAL {
                 true -> REJ_LOCAL_LIFETIME,
                 false ->
                     match er.kind == REG_INPUT && (fr.kind == REG_VAR || (fr.kind == REG_INPUT && er.id != fr.id)) {
                         true -> REJ_UNRELATED_REGION,
-                        false -> scan_region_rejection(expected_regs, found_regs, idx + 1u64)
+                        false -> scan_region_rejection(expected_regs, found_regs, index + 1u64)
                     }
             }
         }

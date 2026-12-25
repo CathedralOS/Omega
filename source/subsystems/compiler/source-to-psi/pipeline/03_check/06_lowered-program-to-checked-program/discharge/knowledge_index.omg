@@ -138,7 +138,7 @@ public machine defined_value_of_row(
 }
 
 machine find_unique_op_result(
-    idx: u64,
+    index: u64,
     count: u64,
     op_id: u64,
     found_any: bool8,
@@ -146,13 +146,13 @@ machine find_unique_op_result(
     row_values: @[u64],
     value_origins: @[ValueOriginInfo]
 ) -> DefinedResult
-    requires idx <= count
+    requires index <= count
     requires count <= row_values.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> DefinedResult { has_def: found_any, val_id: found_val },
         false -> {
-            let val_id: u64 = row_values[idx];
+            let val_id: u64 = row_values[index];
             let matches_op: bool8 = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
                 true -> {
                     let info: ValueOriginInfo = value_origins[val_id - 1u64];
@@ -163,16 +163,16 @@ machine find_unique_op_result(
             match matches_op {
                 true -> {
                     match found_any {
-                        false -> find_unique_op_result(idx + 1u64, count, op_id, true, val_id, row_values, value_origins),
+                        false -> find_unique_op_result(index + 1u64, count, op_id, true, val_id, row_values, value_origins),
                         true -> {
                             match found_val == val_id {
-                                true -> find_unique_op_result(idx + 1u64, count, op_id, true, found_val, row_values, value_origins),
+                                true -> find_unique_op_result(index + 1u64, count, op_id, true, found_val, row_values, value_origins),
                                 false -> DefinedResult { has_def: false, val_id: 0u64 }
                             }
                         }
                     }
                 },
-                false -> find_unique_op_result(idx + 1u64, count, op_id, found_any, found_val, row_values, value_origins)
+                false -> find_unique_op_result(index + 1u64, count, op_id, found_any, found_val, row_values, value_origins)
             }
         }
     }
@@ -204,7 +204,7 @@ public machine build_strict_dom_counts(
 }
 
 machine strict_dom_step(
-    idx: u64,
+    index: u64,
     block_count: u64,
     preorder_slots: @[u64],
     doms: @[DominanceInterval],
@@ -213,7 +213,7 @@ machine strict_dom_step(
     strict_dom_block_count: @mutable [u64],
     strict_dom_edge_count: @mutable [u64]
 )
-    requires idx <= block_count
+    requires index <= block_count
     requires block_count <= 1048576u64
     requires block_count <= preorder_slots.length
     requires block_count <= doms.length
@@ -223,15 +223,15 @@ machine strict_dom_step(
     requires block_count <= edge_target_offsets.length - 1u64
     requires block_count <= strict_dom_block_count.length
     requires block_count <= strict_dom_edge_count.length
-    terminates by block_count - idx {
-    match idx >= block_count {
+    terminates by block_count - index {
+    match index >= block_count {
         true -> {},
         false -> {
-            let slot: u64 = preorder_slots[idx];
+            let slot: u64 = preorder_slots[index];
             match slot < block_count && slot < doms.length && slot < strict_dom_block_count.length && slot < strict_dom_edge_count.length {
                 true -> {
-                    let d: DominanceInterval = doms[slot];
-                    let parent: u64 = d.idom_slot;
+                    let depth: DominanceInterval = doms[slot];
+                    let parent: u64 = depth.idom_slot;
                     match parent < 1048576u64 {
                         true -> {
                             let next_p: u64 = parent + 1u64;
@@ -278,7 +278,7 @@ machine strict_dom_step(
                 false -> {}
             };
             strict_dom_step(
-                idx + 1u64,
+                index + 1u64,
                 block_count,
                 preorder_slots,
                 doms,
@@ -394,66 +394,66 @@ public machine build_cone_of_influence(
 }
 
 machine zero_u64(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     count: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[idx] = 0u64;
-            zero_u64(buf, idx + 1u64, count)
+            buffer[index] = 0u64;
+            zero_u64(buffer, index + 1u64, count)
         }
     }
 }
 
 machine zero_u8(
-    buf: @mutable [u8],
-    idx: u64,
+    buffer: @mutable [u8],
+    index: u64,
     count: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    transition count >= 32u64 && idx <= count - 32u64 {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    transition count >= 32u64 && index <= count - 32u64 {
         true -> {
-            |byte_obs|::store_u64_le(buf, idx, 0u64);
-            |byte_obs|::store_u64_le(buf, idx + 8u64, 0u64);
-            |byte_obs|::store_u64_le(buf, idx + 16u64, 0u64);
-            |byte_obs|::store_u64_le(buf, idx + 24u64, 0u64);
-            zero_u8(buf, idx + 32u64, count)
+            |byte_obs|::store_u64_le(buffer, index, 0u64);
+            |byte_obs|::store_u64_le(buffer, index + 8u64, 0u64);
+            |byte_obs|::store_u64_le(buffer, index + 16u64, 0u64);
+            |byte_obs|::store_u64_le(buffer, index + 24u64, 0u64);
+            zero_u8(buffer, index + 32u64, count)
         },
-        false -> zero_u8_tail(buf, idx, count)
+        false -> zero_u8_tail(buffer, index, count)
     }
 
     machine zero_u8_tail(
-        buf: @mutable [u8],
-        idx: u64,
+        buffer: @mutable [u8],
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        requires count <= buf.length
-        terminates by count - idx {
-        transition count >= 8u64 && idx <= count - 8u64 {
+        requires index <= count
+        requires count <= buffer.length
+        terminates by count - index {
+        transition count >= 8u64 && index <= count - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(buf, idx, 0u64);
-                zero_u8_tail(buf, idx + 8u64, count)
+                |byte_obs|::store_u64_le(buffer, index, 0u64);
+                zero_u8_tail(buffer, index + 8u64, count)
             },
             false ->
-                match count >= 4u64 && idx <= count - 4u64 {
+                match count >= 4u64 && index <= count - 4u64 {
                     true -> {
-                        |byte_obs|::store_u32_le(buf, idx, 0u32);
-                        zero_u8_tail(buf, idx + 4u64, count)
+                        |byte_obs|::store_u32_le(buffer, index, 0u32);
+                        zero_u8_tail(buffer, index + 4u64, count)
                     },
                     false ->
-                        match idx >= count {
+                        match index >= count {
                             true -> {},
                             false -> {
-                                buf[idx] = 0u8;
-                                zero_u8_tail(buf, idx + 1u64, count)
+                                buffer[index] = 0u8;
+                                zero_u8_tail(buffer, index + 1u64, count)
                             }
                         }
                 }
@@ -485,10 +485,10 @@ machine count_val_defs(
                         true -> {
                             match dv + 1u64 < val_def_offsets.length {
                                 true -> {
-                                    let cur: u64 = val_def_offsets[dv + 1u64];
-                                    match cur < 1048576u64 {
+                                    let current: u64 = val_def_offsets[dv + 1u64];
+                                    match current < 1048576u64 {
                                         true -> {
-                                            val_def_offsets[dv + 1u64] = cur + 1u64;
+                                            val_def_offsets[dv + 1u64] = current + 1u64;
                                         },
                                         false -> {}
                                     };
@@ -558,11 +558,11 @@ machine scatter_val_defs(
                     let dv: u64 = def_v as u64;
                     match dv < val_count && dv < val_def_cursor.length {
                         true -> {
-                            let pos: u64 = val_def_cursor[dv];
-                            match pos < val_def_rows.length && pos < 18446744073709551615u64 {
+                            let position: u64 = val_def_cursor[dv];
+                            match position < val_def_rows.length && position < 18446744073709551615u64 {
                                 true -> {
-                                    val_def_rows[pos] = row_idx as u32;
-                                    val_def_cursor[dv] = pos + 1u64;
+                                    val_def_rows[position] = row_idx as u32;
+                                    val_def_cursor[dv] = position + 1u64;
                                 },
                                 false -> {}
                             };
@@ -616,7 +616,7 @@ machine seed_constrained_rows(
 }
 
 machine mark_values_constrained(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     val_count: u64,
@@ -624,15 +624,15 @@ machine mark_values_constrained(
     val_constrained: @mutable [u8],
     work: @mutable [u32]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= row_vals.length
     requires val_count <= val_constrained.length
     requires val_count <= work.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> sp,
         false -> {
-            let dense_u32: u32 = row_vals[idx];
+            let dense_u32: u32 = row_vals[index];
             let dense: u64 = dense_u32 as u64;
             let next_sp: u64 = match dense < val_count && dense < val_constrained.length && sp < work.length {
                 true -> {
@@ -647,7 +647,7 @@ machine mark_values_constrained(
                 },
                 false -> sp
             };
-            mark_values_constrained(idx + 1u64, end, next_sp, val_count, row_vals, val_constrained, work)
+            mark_values_constrained(index + 1u64, end, next_sp, val_count, row_vals, val_constrained, work)
         }
     }
 }
@@ -727,7 +727,7 @@ machine propagate_constraints(
 }
 
 machine expand_def_rows(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     val_count: u64,
@@ -739,7 +739,7 @@ machine expand_def_rows(
     def_reaches_constraint: @mutable [u8],
     work: @mutable [u32]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= val_def_rows.length
     requires row_count <= 1048576u64
     requires row_val_offsets.length > 0u64
@@ -747,11 +747,11 @@ machine expand_def_rows(
     requires val_count <= val_constrained.length
     requires row_count <= def_reaches_constraint.length
     requires val_count <= work.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> sp,
         false -> {
-            let r_idx: u64 = val_def_rows[idx] as u64;
+            let r_idx: u64 = val_def_rows[index] as u64;
             let next_sp: u64 = match r_idx < row_count && r_idx < 1048576u64 && r_idx < def_reaches_constraint.length && r_idx < row_val_offsets.length
                     && r_idx + 1u64 < row_val_offsets.length {
                 true -> {
@@ -771,7 +771,7 @@ machine expand_def_rows(
                 false -> sp
             };
             expand_def_rows(
-                idx + 1u64,
+                index + 1u64,
                 end,
                 next_sp,
                 val_count,
@@ -835,7 +835,7 @@ machine filter_cone_values(
 }
 
 machine filter_one_val_cone(
-    idx: u64,
+    index: u64,
     end: u64,
     out_len: u64,
     dense_u32: u32,
@@ -845,15 +845,15 @@ machine filter_one_val_cone(
     val_rows: @[ValueRowRef],
     cone_val_rows: @mutable [ValueRowRef]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= val_rows.length
     requires row_count <= row_def_dense.length
     requires row_count <= def_reaches_constraint.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> out_len,
         false -> {
-            let entry: ValueRowRef = val_rows[idx];
+            let entry: ValueRowRef = val_rows[index];
             let r_idx: u64 = entry.row_idx as u64;
             let keep: bool8 = match r_idx < row_count && r_idx < row_def_dense.length && r_idx < def_reaches_constraint.length {
                 true -> {
@@ -869,7 +869,7 @@ machine filter_one_val_cone(
                 },
                 false -> out_len
             };
-            filter_one_val_cone(idx + 1u64, end, next_len, dense_u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows)
+            filter_one_val_cone(index + 1u64, end, next_len, dense_u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows)
         }
     }
 }
@@ -892,8 +892,8 @@ machine partition_val_rows(
             let next_lo: u64 = mid + 1u64;
             match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 true -> {
-                    let e: ValueRowRef = entries[mid];
-                    let le: bool8 = e.traversal_start < used_start || (e.traversal_start == used_start && e.pos <= used_pos);
+                    let entry: ValueRowRef = entries[mid];
+                    let le: bool8 = entry.traversal_start < used_start || (entry.traversal_start == used_start && entry.pos <= used_pos);
                     match le {
                         true -> partition_val_rows(entries, next_lo, hi, used_start, used_pos),
                         false -> partition_val_rows(entries, lo, mid, used_start, used_pos)
@@ -1131,12 +1131,12 @@ public machine count_dominating_rows(
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
+    match left <= 18446744073709551615u64 - right {
         true -> {
-            a + b
+            left + right
         },
         false -> 18446744073709551615u64
     }
@@ -1145,7 +1145,7 @@ machine saturating_add_u64(
 machine walk_idom_edge_rows(
     cur_block: u64,
     budget: u64,
-    acc: u64,
+    accumulator: u64,
     block_count: u64,
     query_kind: u8,
     used_block: u64,
@@ -1164,7 +1164,7 @@ machine walk_idom_edge_rows(
     requires block_count <= edge_target_offsets.length - 1u64
     terminates by budget {
     match budget == 0u64 || cur_block >= block_count {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let e_start: u64 = edge_target_offsets[cur_block];
             let e_end: u64 = edge_target_offsets[cur_block + 1u64];
@@ -1185,7 +1185,7 @@ machine walk_idom_edge_rows(
                     ),
                 false -> 0u64
             };
-            let next_acc: u64 = saturating_add_u64(acc, added);
+            let next_acc: u64 = saturating_add_u64(accumulator, added);
             let parent: u64 = doms[cur_block].idom_slot;
             walk_idom_edge_rows(
                 parent,
@@ -1207,9 +1207,9 @@ machine walk_idom_edge_rows(
 }
 
 machine count_dom_row_list(
-    idx: u64,
+    index: u64,
     end: u64,
-    acc: u64,
+    accumulator: u64,
     query_kind: u8,
     used_block: u64,
     used_pos: u64,
@@ -1219,14 +1219,14 @@ machine count_dom_row_list(
     row_locations: @[RowLocation],
     rows: @[u32]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= rows.length
     requires used_block < doms.length
-    terminates by end - idx {
-    match idx >= end {
-        true -> acc,
+    terminates by end - index {
+    match index >= end {
+        true -> accumulator,
         false -> {
-            let r_idx: u64 = rows[idx] as u64;
+            let r_idx: u64 = rows[index] as u64;
             let hit: u64 = match r_idx < row_locations.length {
                 true -> {
                     match row_dominates_query(row_locations[r_idx], query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms) {
@@ -1237,9 +1237,9 @@ machine count_dom_row_list(
                 false -> 0u64
             };
             count_dom_row_list(
-                idx + 1u64,
+                index + 1u64,
                 end,
-                saturating_add_u64(acc, hit),
+                saturating_add_u64(accumulator, hit),
                 query_kind,
                 used_block,
                 used_pos,
@@ -1254,25 +1254,25 @@ machine count_dom_row_list(
 }
 
 machine count_exact_edge_extra(
-    idx: u64,
+    index: u64,
     count: u64,
-    acc: u64,
+    accumulator: u64,
     used_edge: u64,
     used_block: u64,
     doms: @[DominanceInterval],
     row_locations: @[RowLocation],
     exact_edge_rows: @[ExactEdgeRow]
 ) -> u64
-    requires idx <= count
+    requires index <= count
     requires count <= exact_edge_rows.length
     requires used_block < doms.length
-    terminates by count - idx {
-    match idx >= count {
-        true -> acc,
+    terminates by count - index {
+    match index >= count {
+        true -> accumulator,
         false -> {
-            let row: ExactEdgeRow = exact_edge_rows[idx];
+            let row: ExactEdgeRow = exact_edge_rows[index];
             match row.edge_id != used_edge {
-                true -> acc,
+                true -> accumulator,
                 false -> {
                     let r_idx: u64 = row.row_idx as u64;
                     let already_counted: bool8 = match r_idx < row_locations.length {
@@ -1289,7 +1289,16 @@ machine count_exact_edge_extra(
                         true -> 0u64,
                         false -> 1u64
                     };
-                    count_exact_edge_extra(idx + 1u64, count, saturating_add_u64(acc, hit), used_edge, used_block, doms, row_locations, exact_edge_rows)
+                    count_exact_edge_extra(
+                        index + 1u64,
+                        count,
+                        saturating_add_u64(accumulator, hit),
+                        used_edge,
+                        used_block,
+                        doms,
+                        row_locations,
+                        exact_edge_rows
+                    )
                 }
             }
         }
@@ -1297,9 +1306,9 @@ machine count_exact_edge_extra(
 }
 
 machine count_dominating_cleanup(
-    idx: u64,
+    index: u64,
     count: u64,
-    acc: u64,
+    accumulator: u64,
     query_kind: u8,
     used_block: u64,
     used_pos: u64,
@@ -1309,11 +1318,11 @@ machine count_dominating_cleanup(
     row_locations: @[RowLocation],
     cleanup_rows: @[u32]
 ) -> u64
-    requires idx <= count
+    requires index <= count
     requires count <= cleanup_rows.length
     requires used_block < doms.length
-    terminates by count - idx {
-    count_dom_row_list(idx, count, acc, query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms, row_locations, cleanup_rows)
+    terminates by count - index {
+    count_dom_row_list(index, count, accumulator, query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms, row_locations, cleanup_rows)
 }
 
 // Stamped BFS connectedness filter over either full `val_row_offsets`/`val_rows`
@@ -1423,7 +1432,7 @@ public machine narrowed_bfs(
 }
 
 machine seed_goal_values(
-    idx: u64,
+    index: u64,
     sp: u64,
     goal_val_count: u64,
     val_count: u64,
@@ -1432,17 +1441,17 @@ machine seed_goal_values(
     visited_val: @mutable [u32],
     queue: @mutable [u32]
 ) -> u64
-    requires idx <= goal_val_count
+    requires index <= goal_val_count
     requires goal_val_count <= goal_dense_vals.length
     requires val_count <= visited_val.length
     requires val_count <= queue.length
-    terminates by goal_val_count - idx {
-    match idx >= goal_val_count {
+    terminates by goal_val_count - index {
+    match index >= goal_val_count {
         true -> sp,
         false -> {
-            let v_u32: u32 = goal_dense_vals[idx];
-            let v: u64 = v_u32 as u64;
-            let next_sp: u64 = match v < val_count && v < visited_val.length && sp < queue.length {
+            let v_u32: u32 = goal_dense_vals[index];
+            let value: u64 = v_u32 as u64;
+            let next_sp: u64 = match value < val_count && value < visited_val.length && sp < queue.length {
                 true -> {
                     let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(val_marks_header, visited_val, v_u32);
                     match marked.ok && marked.newly_marked {
@@ -1455,7 +1464,7 @@ machine seed_goal_values(
                 },
                 false -> sp
             };
-            seed_goal_values(idx + 1u64, next_sp, goal_val_count, val_count, goal_dense_vals, val_marks_header, visited_val, queue)
+            seed_goal_values(index + 1u64, next_sp, goal_val_count, val_count, goal_dense_vals, val_marks_header, visited_val, queue)
         }
     }
 }
@@ -1609,7 +1618,7 @@ machine run_stamped_bfs(
 }
 
 machine visit_adj_rows(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     kept_len: u64,
@@ -1632,7 +1641,7 @@ machine visit_adj_rows(
     queue: @mutable [u32],
     out_kept_rows: @mutable [u32]
 ) -> BfsStepOut
-    requires idx <= end
+    requires index <= end
     requires end <= adj_rows.length
     requires val_count <= 1048576u64
     requires row_count <= 1048576u64
@@ -1644,11 +1653,11 @@ machine visit_adj_rows(
     requires row_count <= visited_row.length
     requires val_count <= queue.length
     requires row_count <= out_kept_rows.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> BfsStepOut { sp: sp, kept_len: kept_len },
         false -> {
-            let entry: ValueRowRef = adj_rows[idx];
+            let entry: ValueRowRef = adj_rows[index];
             let r_idx: u64 = entry.row_idx as u64;
             let next_state: BfsStepOut = match r_idx < row_count && r_idx < 1048576u64 && r_idx < visited_row.length && r_idx < row_locations.length
                     && r_idx + 1u64 < row_val_offsets.length {
@@ -1683,7 +1692,7 @@ machine visit_adj_rows(
                 false -> BfsStepOut { sp: sp, kept_len: kept_len }
             };
             visit_adj_rows(
-                idx + 1u64,
+                index + 1u64,
                 end,
                 next_state.sp,
                 next_state.kept_len,
@@ -1711,7 +1720,7 @@ machine visit_adj_rows(
 }
 
 machine enqueue_row_vals(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     val_count: u64,
@@ -1720,17 +1729,17 @@ machine enqueue_row_vals(
     visited_val: @mutable [u32],
     queue: @mutable [u32]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= row_vals.length
     requires val_count <= visited_val.length
     requires val_count <= queue.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> sp,
         false -> {
-            let v_u32: u32 = row_vals[idx];
-            let v: u64 = v_u32 as u64;
-            let next_sp: u64 = match v < val_count && v < visited_val.length && sp < queue.length {
+            let v_u32: u32 = row_vals[index];
+            let value: u64 = v_u32 as u64;
+            let next_sp: u64 = match value < val_count && value < visited_val.length && sp < queue.length {
                 true -> {
                     let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(val_marks_header, visited_val, v_u32);
                     match marked.ok && marked.newly_marked {
@@ -1743,13 +1752,13 @@ machine enqueue_row_vals(
                 },
                 false -> sp
             };
-            enqueue_row_vals(idx + 1u64, end, next_sp, val_count, row_vals, val_marks_header, visited_val, queue)
+            enqueue_row_vals(index + 1u64, end, next_sp, val_count, row_vals, val_marks_header, visited_val, queue)
         }
     }
 }
 
 machine append_always_kept(
-    idx: u64,
+    index: u64,
     count: u64,
     kept_len: u64,
     row_count: u64,
@@ -1765,17 +1774,17 @@ machine append_always_kept(
     visited_row: @mutable [u32],
     out_kept_rows: @mutable [u32]
 ) -> u64
-    requires idx <= count
+    requires index <= count
     requires count <= always_kept.length
     requires used_block < doms.length
     requires row_count <= row_locations.length
     requires row_count <= visited_row.length
     requires row_count <= out_kept_rows.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> kept_len,
         false -> {
-            let r_u32: u32 = always_kept[idx];
+            let r_u32: u32 = always_kept[index];
             let r_idx: u64 = r_u32 as u64;
             let next_kept: u64 = match r_idx < row_count && r_idx < visited_row.length && r_idx < row_locations.length {
                 true -> {
@@ -1797,7 +1806,7 @@ machine append_always_kept(
                 false -> kept_len
             };
             append_always_kept(
-                idx + 1u64,
+                index + 1u64,
                 count,
                 next_kept,
                 row_count,
@@ -1818,30 +1827,30 @@ machine append_always_kept(
 }
 
 machine u32_is_sorted(
-    buf: @[u32],
+    buffer: @[u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= buf.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match buf[idx - 1u64] <= buf[idx] {
+            match buffer[index - 1u64] <= buffer[index] {
                 false -> false,
-                true -> u32_is_sorted(buf, count, idx + 1u64)
+                true -> u32_is_sorted(buffer, count, index + 1u64)
             }
     }
 }
 
 machine sift_down_u32(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= buf.length && root_index < heap_count
+    requires heap_count <= buffer.length && root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -1852,19 +1861,19 @@ machine sift_down_u32(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_count - (tail_count - 1u64);
-                    match buf[left_child] < buf[right_child] {
+                    match buffer[left_child] < buffer[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && buf[root_index] < buf[largest_child] {
+            transition heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
                 true -> {
-                    let saved_root: u32 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_u32(buf, heap_count, largest_child)
+                    let saved_root: u32 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_u32(buffer, heap_count, largest_child)
                 },
                 false -> {}
             }
@@ -1873,55 +1882,55 @@ machine sift_down_u32(
 }
 
 machine build_u32_heap(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     heap_count: u64,
     remaining: u64
 )
-    requires heap_count <= buf.length
+    requires heap_count <= buffer.length
     requires remaining <= heap_count
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u32(buf, heap_count, root);
-            build_u32_heap(buf, heap_count, root)
+            sift_down_u32(buffer, heap_count, root);
+            build_u32_heap(buffer, heap_count, root)
         }
     }
 }
 
 machine drain_u32_heap(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     remaining: u64
 )
-    requires remaining <= buf.length
+    requires remaining <= buffer.length
     terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
-            let top: u32 = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = top;
-            sift_down_u32(buf, last, 0u64);
-            drain_u32_heap(buf, last)
+            let top: u32 = buffer[0u64];
+            buffer[0u64] = buffer[last];
+            buffer[last] = top;
+            sift_down_u32(buffer, last, 0u64);
+            drain_u32_heap(buffer, last)
         }
     }
 }
 
 machine sort_u32_insertion(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64
 )
-    requires count <= buf.length {
+    requires count <= buffer.length {
     match count <= 1u64 {
         true -> {},
         false ->
-            match u32_is_sorted(@buf[..], count, 1u64) {
+            match u32_is_sorted(@buffer[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    build_u32_heap(buf, count, count / 2u64);
-                    drain_u32_heap(buf, count);
+                    build_u32_heap(buffer, count, count / 2u64);
+                    drain_u32_heap(buffer, count);
                 }
             }
     }

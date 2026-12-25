@@ -335,9 +335,9 @@ public machine completed_from_runtime(
 
 // Mirrors `CompletedProduct::retained_native_program`.
 public machine retained_native_program(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> RetainedNativeProgramRef {
-    let kind: u8 = match p.product_kind {
+    let kind: u8 = match position.product_kind {
         2u8 -> NATIVE_ID_DIRECT,
         4u8 -> NATIVE_ID_DYNAMIC_ELF,
         6u8 -> NATIVE_ID_WASM,
@@ -352,17 +352,17 @@ public machine retained_native_program(
             },
         _ -> RetainedNativeProgramRef {
                 identity_kind: kind,
-                identity_hash: p.native_identity_hash,
-                psi_manifest_hash: p.psi_manifest_hash
+                identity_hash: position.native_identity_hash,
+                psi_manifest_hash: position.psi_manifest_hash
             }
     }
 }
 
 // Mirrors `CompletedProduct::retain_psi_program` / `into_retained_psi_program` availability.
 public machine can_retain_psi_program(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> bool8 {
-    match p.product_kind {
+    match position.product_kind {
         0u8 -> true,
         1u8 -> true,
         2u8 -> true,
@@ -375,9 +375,9 @@ public machine can_retain_psi_program(
 
 // Mirrors `CompletedProduct::contained_artifact`.
 public machine has_contained_terminal_artifact(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> bool8 {
-    p.product_kind == PRODUCT_TERMINAL_ARTIFACT && p.has_contained_artifact
+    position.product_kind == PRODUCT_TERMINAL_ARTIFACT && position.has_contained_artifact
 }
 
 // Mirrors `CompletedProduct::package_is_consistent` and `NativePackagePublicationReceipt::binds_executable`.
@@ -394,38 +394,42 @@ public machine package_is_consistent(
 
 // Mirrors `CompletedProduct::checked_package_receipt`.
 public machine checked_package_receipt_ok(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> bool8 {
-    p.product_kind == PRODUCT_NATIVE_EXECUTABLE && p.has_executable && p.has_package && package_is_consistent(p.application, p.executable, p.package_receipt)
+    position.product_kind == PRODUCT_NATIVE_EXECUTABLE && position.has_executable && position.has_package && package_is_consistent(
+        position.application,
+        position.executable,
+        position.package_receipt
+    )
 }
 
 // Mirrors `CompletedProduct::checked_native_executable_path`.
 public machine checked_native_executable_path(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> CheckedPathResult {
-    match p.product_kind {
+    match position.product_kind {
         3u8 ->
-            match p.has_executable {
+            match position.has_executable {
                 false -> CheckedPathResult { ok: false, path_hash: 0u64 },
                 true ->
-                    match p.has_package && !package_is_consistent(p.application, p.executable, p.package_receipt) {
+                    match position.has_package && !package_is_consistent(position.application, position.executable, position.package_receipt) {
                         true -> CheckedPathResult { ok: false, path_hash: 0u64 },
-                        false -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash }
+                        false -> CheckedPathResult { ok: true, path_hash: position.executable.output_path_hash }
                     }
             },
         5u8 ->
-            match p.has_executable {
-                true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
+            match position.has_executable {
+                true -> CheckedPathResult { ok: true, path_hash: position.executable.output_path_hash },
                 false -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         7u8 ->
-            match p.has_executable {
-                true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
+            match position.has_executable {
+                true -> CheckedPathResult { ok: true, path_hash: position.executable.output_path_hash },
                 false -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         9u8 ->
-            match p.has_executable {
-                true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
+            match position.has_executable {
+                true -> CheckedPathResult { ok: true, path_hash: position.executable.output_path_hash },
                 false -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
@@ -434,28 +438,31 @@ public machine checked_native_executable_path(
 
 // Mirrors `CompletedProduct::checked_native_package_path`.
 public machine checked_native_package_path(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> CheckedPathResult {
-    match checked_package_receipt_ok(p) {
-        true -> CheckedPathResult { ok: true, path_hash: p.package_receipt.package_root_hash },
+    match checked_package_receipt_ok(position) {
+        true -> CheckedPathResult {
+                ok: true,
+                path_hash: position.package_receipt.package_root_hash
+            },
         false -> CheckedPathResult { ok: false, path_hash: 0u64 }
     }
 }
 
 // Mirrors `CompletedProduct::record_component_publications` format & runtime-provisions gate.
 public machine check_record_component_publications(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> u8 {
-    let format_ok: bool8 = match p.product_kind {
+    let format_ok: bool8 = match position.product_kind {
         4u8 -> true,
         6u8 -> true,
-        2u8 -> p.target_object_format == OBJ_FMT_MACHO || p.target_object_format == OBJ_FMT_COFF,
+        2u8 -> position.target_object_format == OBJ_FMT_MACHO || position.target_object_format == OBJ_FMT_COFF,
         _ -> false
     };
     match format_ok {
         false -> OUT_ERR_COMPONENT_UNSUPPORTED_FORMAT,
         true ->
-            match p.has_runtime_provisions {
+            match position.has_runtime_provisions {
                 true -> OUT_OK,
                 false -> OUT_ERR_MISSING_RUNTIME_PROVISIONS
             }
@@ -464,13 +471,13 @@ public machine check_record_component_publications(
 
 // Mirrors `CompletedProduct::validate_component_process_inputs`.
 public machine validate_component_process_inputs(
-    p: CompletedProductState,
+    position: CompletedProductState,
     executable_path_hash: u64
 ) -> u8 {
-    match !p.has_runtime_provisions || p.component_count == 0u64 {
+    match !position.has_runtime_provisions || position.component_count == 0u64 {
         true -> OUT_OK,
         false -> {
-            let checked: CheckedPathResult = checked_native_executable_path(p);
+            let checked: CheckedPathResult = checked_native_executable_path(position);
             match checked.ok && checked.path_hash == executable_path_hash {
                 true -> OUT_OK,
                 false -> OUT_ERR_PROCESS_ROOT_MISMATCH
@@ -482,26 +489,26 @@ public machine validate_component_process_inputs(
 // Mirrors `publication.rs::publish_executable` Apple `.app` packaging gate.
 // Every iOS application (Console or GUI) and every macOS GUI application packages as `.app`.
 public machine plan_apple_app_packaging(
-    p: CompletedProductState,
+    position: CompletedProductState,
     is_ios: bool8
 ) -> MacosPackagePlan {
-    let want_package: bool8 = p.target_object_format == OBJ_FMT_MACHO && (is_ios || p.application.intent == INTENT_GUI);
+    let want_package: bool8 = position.target_object_format == OBJ_FMT_MACHO && (is_ios || position.application.intent == INTENT_GUI);
     match want_package {
         false -> MacosPackagePlan { status: OUT_OK, package_as_app: false },
         true ->
-            match p.component_count > 0u64 {
+            match position.component_count > 0u64 {
                 true -> MacosPackagePlan {
                         status: OUT_ERR_MACOS_APP_NO_COMPANIONS,
                         package_as_app: false
                     },
                 false ->
-                    match !p.application.has_name {
+                    match !position.application.has_name {
                         true -> MacosPackagePlan {
                                 status: OUT_ERR_MACOS_APP_MISSING_NAME,
                                 package_as_app: false
                             },
                         false ->
-                            match !p.application.has_identifier {
+                            match !position.application.has_identifier {
                                 true -> MacosPackagePlan {
                                         status: OUT_ERR_MACOS_APP_MISSING_IDENTIFIER,
                                         package_as_app: false
@@ -515,41 +522,41 @@ public machine plan_apple_app_packaging(
 
 // Mirrors `CompletedProduct::record_native_publication`.
 public machine plan_macos_app_packaging(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> MacosPackagePlan {
-    plan_apple_app_packaging(p, false)
+    plan_apple_app_packaging(position, false)
 }
 
 public machine record_native_publication(
-    p: CompletedProductState,
+    position: CompletedProductState,
     exec: ExecutableReceiptMeta,
     has_package: bool8,
     pkg: PackageReceiptMeta
 ) -> ProductTransitionResult {
-    match p.product_kind != PRODUCT_RETAINED_NATIVE_ARTIFACT || p.wrote_output {
-        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+    match position.product_kind != PRODUCT_RETAINED_NATIVE_ARTIFACT || position.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: position },
         false ->
-            match has_package && !package_is_consistent(p.application, exec, pkg) {
-                true -> ProductTransitionResult { status: OUT_ERR_PACKAGE_DISAGREES, product: p },
+            match has_package && !package_is_consistent(position.application, exec, pkg) {
+                true -> ProductTransitionResult { status: OUT_ERR_PACKAGE_DISAGREES, product: position },
                 false ->
                     ProductTransitionResult {
                         status: OUT_OK,
                         product: CompletedProductState {
                             product_kind: PRODUCT_NATIVE_EXECUTABLE,
                             wrote_output: true,
-                            has_runtime_provisions: p.has_runtime_provisions,
-                            component_count: p.component_count,
-                            has_contained_artifact: p.has_contained_artifact,
-                            target_object_format: p.target_object_format,
-                            application: p.application,
+                            has_runtime_provisions: position.has_runtime_provisions,
+                            component_count: position.component_count,
+                            has_contained_artifact: position.has_contained_artifact,
+                            target_object_format: position.target_object_format,
+                            application: position.application,
                             has_executable: true,
                             executable: exec,
                             has_package: has_package,
                             package_receipt: pkg,
-                            native_identity_hash: p.native_identity_hash,
-                            psi_manifest_hash: p.psi_manifest_hash,
-                            psi_semantic_hash: p.psi_semantic_hash,
-                            psi_byte_len: p.psi_byte_len
+                            native_identity_hash: position.native_identity_hash,
+                            psi_manifest_hash: position.psi_manifest_hash,
+                            psi_semantic_hash: position.psi_semantic_hash,
+                            psi_byte_len: position.psi_byte_len
                         }
                     }
             }
@@ -558,30 +565,30 @@ public machine record_native_publication(
 
 // Mirrors `CompletedProduct::record_dynamic_elf_publication`.
 public machine record_dynamic_elf_publication(
-    p: CompletedProductState,
+    position: CompletedProductState,
     exec: ExecutableReceiptMeta
 ) -> ProductTransitionResult {
-    match p.product_kind != PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT || p.wrote_output {
-        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+    match position.product_kind != PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT || position.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: position },
         false ->
             ProductTransitionResult {
                 status: OUT_OK,
                 product: CompletedProductState {
                     product_kind: PRODUCT_DYNAMIC_ELF_EXECUTABLE,
                     wrote_output: true,
-                    has_runtime_provisions: p.has_runtime_provisions,
-                    component_count: p.component_count,
-                    has_contained_artifact: p.has_contained_artifact,
-                    target_object_format: p.target_object_format,
-                    application: p.application,
+                    has_runtime_provisions: position.has_runtime_provisions,
+                    component_count: position.component_count,
+                    has_contained_artifact: position.has_contained_artifact,
+                    target_object_format: position.target_object_format,
+                    application: position.application,
                     has_executable: true,
                     executable: exec,
                     has_package: false,
                     package_receipt: empty_package_receipt(),
-                    native_identity_hash: p.native_identity_hash,
-                    psi_manifest_hash: p.psi_manifest_hash,
-                    psi_semantic_hash: p.psi_semantic_hash,
-                    psi_byte_len: p.psi_byte_len
+                    native_identity_hash: position.native_identity_hash,
+                    psi_manifest_hash: position.psi_manifest_hash,
+                    psi_semantic_hash: position.psi_semantic_hash,
+                    psi_byte_len: position.psi_byte_len
                 }
             }
     }
@@ -589,30 +596,30 @@ public machine record_dynamic_elf_publication(
 
 // Mirrors `CompletedProduct::record_wasm_publication`.
 public machine record_wasm_publication(
-    p: CompletedProductState,
+    position: CompletedProductState,
     exec: ExecutableReceiptMeta
 ) -> ProductTransitionResult {
-    match p.product_kind != PRODUCT_RETAINED_WASM_ARTIFACT || p.wrote_output {
-        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+    match position.product_kind != PRODUCT_RETAINED_WASM_ARTIFACT || position.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: position },
         false ->
             ProductTransitionResult {
                 status: OUT_OK,
                 product: CompletedProductState {
                     product_kind: PRODUCT_WASM_EXECUTABLE,
                     wrote_output: true,
-                    has_runtime_provisions: p.has_runtime_provisions,
-                    component_count: p.component_count,
-                    has_contained_artifact: p.has_contained_artifact,
-                    target_object_format: p.target_object_format,
-                    application: p.application,
+                    has_runtime_provisions: position.has_runtime_provisions,
+                    component_count: position.component_count,
+                    has_contained_artifact: position.has_contained_artifact,
+                    target_object_format: position.target_object_format,
+                    application: position.application,
                     has_executable: true,
                     executable: exec,
                     has_package: false,
                     package_receipt: empty_package_receipt(),
-                    native_identity_hash: p.native_identity_hash,
-                    psi_manifest_hash: p.psi_manifest_hash,
-                    psi_semantic_hash: p.psi_semantic_hash,
-                    psi_byte_len: p.psi_byte_len
+                    native_identity_hash: position.native_identity_hash,
+                    psi_manifest_hash: position.psi_manifest_hash,
+                    psi_semantic_hash: position.psi_semantic_hash,
+                    psi_byte_len: position.psi_byte_len
                 }
             }
     }
@@ -621,36 +628,39 @@ public machine record_wasm_publication(
 // Mirrors `CompletedProduct::publish_native` Alpha tape branch (`RetainedAlphaTape` -> `PublishedAlphaTape`).
 // Refuses linked components (`component_count > 0`) and empty tape output (`byte_count == 0`).
 public machine record_alpha_tape_publication(
-    p: CompletedProductState,
+    position: CompletedProductState,
     exec: ExecutableReceiptMeta
 ) -> ProductTransitionResult {
-    match p.product_kind != PRODUCT_RETAINED_ALPHA_TAPE || p.wrote_output {
-        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+    match position.product_kind != PRODUCT_RETAINED_ALPHA_TAPE || position.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: position },
         false ->
-            match p.component_count > 0u64 {
-                true -> ProductTransitionResult { status: OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED, product: p },
+            match position.component_count > 0u64 {
+                true -> ProductTransitionResult {
+                        status: OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED,
+                        product: position
+                    },
                 false ->
                     match exec.byte_count == 0u64 {
-                        true -> ProductTransitionResult { status: OUT_ERR_EMPTY_ALPHA_TAPE, product: p },
+                        true -> ProductTransitionResult { status: OUT_ERR_EMPTY_ALPHA_TAPE, product: position },
                         false ->
                             ProductTransitionResult {
                                 status: OUT_OK,
                                 product: CompletedProductState {
                                     product_kind: PRODUCT_PUBLISHED_ALPHA_TAPE,
                                     wrote_output: true,
-                                    has_runtime_provisions: p.has_runtime_provisions,
-                                    component_count: p.component_count,
-                                    has_contained_artifact: p.has_contained_artifact,
-                                    target_object_format: p.target_object_format,
-                                    application: p.application,
+                                    has_runtime_provisions: position.has_runtime_provisions,
+                                    component_count: position.component_count,
+                                    has_contained_artifact: position.has_contained_artifact,
+                                    target_object_format: position.target_object_format,
+                                    application: position.application,
                                     has_executable: true,
                                     executable: exec,
                                     has_package: false,
                                     package_receipt: empty_package_receipt(),
-                                    native_identity_hash: p.native_identity_hash,
-                                    psi_manifest_hash: p.psi_manifest_hash,
-                                    psi_semantic_hash: p.psi_semantic_hash,
-                                    psi_byte_len: p.psi_byte_len
+                                    native_identity_hash: position.native_identity_hash,
+                                    psi_manifest_hash: position.psi_manifest_hash,
+                                    psi_semantic_hash: position.psi_semantic_hash,
+                                    psi_byte_len: position.psi_byte_len
                                 }
                             }
                     }
@@ -660,40 +670,40 @@ public machine record_alpha_tape_publication(
 
 // Mirrors `CompletedProduct::record_terminal_publication`.
 public machine record_terminal_publication(
-    p: CompletedProductState
+    position: CompletedProductState
 ) -> ProductTransitionResult {
-    match product_output_kind(p.product_kind) != OUTPUT_TERMINAL_ARTIFACT || p.wrote_output {
-        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+    match product_output_kind(position.product_kind) != OUTPUT_TERMINAL_ARTIFACT || position.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: position },
         false ->
             ProductTransitionResult {
                 status: OUT_OK,
                 product: CompletedProductState {
-                    product_kind: p.product_kind,
+                    product_kind: position.product_kind,
                     wrote_output: true,
-                    has_runtime_provisions: p.has_runtime_provisions,
-                    component_count: p.component_count,
-                    has_contained_artifact: p.has_contained_artifact,
-                    target_object_format: p.target_object_format,
-                    application: p.application,
-                    has_executable: p.has_executable,
-                    executable: p.executable,
-                    has_package: p.has_package,
-                    package_receipt: p.package_receipt,
-                    native_identity_hash: p.native_identity_hash,
-                    psi_manifest_hash: p.psi_manifest_hash,
-                    psi_semantic_hash: p.psi_semantic_hash,
-                    psi_byte_len: p.psi_byte_len
+                    has_runtime_provisions: position.has_runtime_provisions,
+                    component_count: position.component_count,
+                    has_contained_artifact: position.has_contained_artifact,
+                    target_object_format: position.target_object_format,
+                    application: position.application,
+                    has_executable: position.has_executable,
+                    executable: position.executable,
+                    has_package: position.has_package,
+                    package_receipt: position.package_receipt,
+                    native_identity_hash: position.native_identity_hash,
+                    psi_manifest_hash: position.psi_manifest_hash,
+                    psi_semantic_hash: position.psi_semantic_hash,
+                    psi_byte_len: position.psi_byte_len
                 }
             }
     }
 }
 
 machine ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 65u8 && b <= 90u8 {
-        true -> b + 32u8,
-        false -> b
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
     }
 }
 
@@ -718,20 +728,20 @@ public machine path_has_psi_extension(
     }
 
     machine find_last_sep(
-        p: @[u8],
-        i: u64,
+        position: @[u8],
+        index: u64,
         best: u64
     ) -> u64
-        requires i <= p.length
-        requires best <= p.length
-        terminates by p.length - i {
-        transition i < p.length {
+        requires index <= position.length
+        requires best <= position.length
+        terminates by position.length - index {
+        transition index < position.length {
             true -> {
-                let next_best: u64 = match p[i] == 47u8 || p[i] == 92u8 {
-                    true -> i,
+                let next_best: u64 = match position[index] == 47u8 || position[index] == 92u8 {
+                    true -> index,
                     false -> best
                 };
-                find_last_sep(p, i + 1u64, next_best)
+                find_last_sep(position, index + 1u64, next_best)
             },
             false -> best
         }
@@ -778,19 +788,19 @@ public machine admit_save_shared_psi(
         manifest_h: u64,
         semantic_h: u64,
         byte_len: u64,
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= prods.length
-        terminates by prods.length - i {
-        transition i < prods.length {
+        requires index <= prods.length
+        terminates by prods.length - index {
+        transition index < prods.length {
             true -> {
-                let p: CompletedProductState = prods[i];
-                match p.product_kind != PRODUCT_PUBLISHED_PSI || p.wrote_output {
+                let position: CompletedProductState = prods[index];
+                match position.product_kind != PRODUCT_PUBLISHED_PSI || position.wrote_output {
                     true -> OUT_ERR_NOT_UNPUBLISHED_PSI,
                     false ->
-                        match p.psi_manifest_hash != manifest_h || p.psi_semantic_hash != semantic_h || p.psi_byte_len != byte_len {
+                        match position.psi_manifest_hash != manifest_h || position.psi_semantic_hash != semantic_h || position.psi_byte_len != byte_len {
                             true -> OUT_ERR_SHARED_PSI_DISAGREE,
-                            false -> check_rest(prods, manifest_h, semantic_h, byte_len, i + 1u64)
+                            false -> check_rest(prods, manifest_h, semantic_h, byte_len, index + 1u64)
                         }
                 }
             },
@@ -800,14 +810,14 @@ public machine admit_save_shared_psi(
 
     machine mark_written(
         prods: @mutable [CompletedProductState],
-        i: u64
+        index: u64
     )
-        requires i <= prods.length
-        terminates by prods.length - i {
-        transition i < prods.length {
+        requires index <= prods.length
+        terminates by prods.length - index {
+        transition index < prods.length {
             true -> {
-                prods[i].wrote_output = true;
-                mark_written(prods, i + 1u64)
+                prods[index].wrote_output = true;
+                mark_written(prods, index + 1u64)
             },
             false -> done()
         }

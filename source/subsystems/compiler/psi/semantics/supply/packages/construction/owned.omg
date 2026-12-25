@@ -52,26 +52,26 @@ public data OriginTraceResult [copy] {
 
 // 1:1 with `owned::writes` (checking Owned + empty path before type equality).
 public machine classify_owner_write_op(
-    op: OwnerWriteOp
+    operation: OwnerWriteOp
 ) -> OwnerWriteResult {
-    transition op.is_opening_producer {
+    transition operation.is_opening_producer {
         true ->
             OwnerWriteResult {
                 kind: SOURCE_OPENING,
-                destination: op.dest_place,
+                destination: operation.dest_place,
                 source_place: 0u64,
-                opening_index: op.opening_index,
-                producer_op: op.producer_op
+                opening_index: operation.opening_index,
+                producer_op: operation.producer_op
             },
         false -> {
-            transition op.op_kind == OP_CALL_MACHINE {
+            transition operation.op_kind == OP_CALL_MACHINE {
                 true -> {
-                    transition op.arg_access == ACCESS_MUTABLE_BORROW && op.arg_path_empty {
+                    transition operation.arg_access == ACCESS_MUTABLE_BORROW && operation.arg_path_empty {
                         true ->
                             OwnerWriteResult {
                                 kind: SOURCE_MOVE,
-                                destination: op.arg_place,
-                                source_place: op.arg_place,
+                                destination: operation.arg_place,
+                                source_place: operation.arg_place,
                                 opening_index: 0u32,
                                 producer_op: 0u64
                             },
@@ -85,13 +85,13 @@ public machine classify_owner_write_op(
                     }
                 },
                 false -> {
-                    let is_move_or_store: bool8 = op.op_kind == OP_MOVE_VALUE || op.op_kind == OP_STORE_FIELD_TO_LOCAL;
-                    transition is_move_or_store && op.arg_access == ACCESS_OWNED && op.arg_path_empty && op.dest_and_input_same_type {
+                    let is_move_or_store: bool8 = operation.op_kind == OP_MOVE_VALUE || operation.op_kind == OP_STORE_FIELD_TO_LOCAL;
+                    transition is_move_or_store && operation.arg_access == ACCESS_OWNED && operation.arg_path_empty && operation.dest_and_input_same_type {
                         true ->
                             OwnerWriteResult {
                                 kind: SOURCE_MOVE,
-                                destination: op.dest_place,
-                                source_place: op.arg_place,
+                                destination: operation.dest_place,
+                                source_place: operation.arg_place,
                                 opening_index: 0u32,
                                 producer_op: 0u64
                             },
@@ -113,19 +113,19 @@ machine seen_contains_loop(
     seen_places: @[u64],
     seen_cuts: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     place: u64,
     cut: u64
 ) -> bool8
     requires count <= seen_places.length
     requires count <= seen_cuts.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition seen_places[idx] == place && seen_cuts[idx] == cut {
+            transition seen_places[index] == place && seen_cuts[index] == cut {
                 true -> true,
-                false -> seen_contains_loop(seen_places, seen_cuts, count, idx + 1u64, place, cut)
+                false -> seen_contains_loop(seen_places, seen_cuts, count, index + 1u64, place, cut)
             }
         },
         false -> false
@@ -134,27 +134,27 @@ machine seen_contains_loop(
 
 machine find_edge_loop(
     edges: @[ReachingEdge],
-    idx: u64,
+    index: u64,
     place: u64,
     cut: u64,
     found_any: bool8,
     found_idx: u64
 ) -> u64
-    requires idx <= edges.length
+    requires index <= edges.length
     requires !found_any || found_idx < edges.length
     ensures result <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
-            let e: ReachingEdge = edges[idx];
-            transition e.place == place && e.cut_pos == cut {
+            let edge: ReachingEdge = edges[index];
+            transition edge.place == place && edge.cut_pos == cut {
                 true -> {
                     transition found_any {
                         true -> edges.length,
-                        false -> find_edge_loop(edges, idx + 1u64, place, cut, true, idx)
+                        false -> find_edge_loop(edges, index + 1u64, place, cut, true, index)
                     }
                 },
-                false -> find_edge_loop(edges, idx + 1u64, place, cut, found_any, found_idx)
+                false -> find_edge_loop(edges, index + 1u64, place, cut, found_any, found_idx)
             }
         },
         false -> {
@@ -192,11 +192,11 @@ machine trace_origin_loop(
                                 true -> {
                                     seen_places[seen_len] = place;
                                     seen_cuts[seen_len] = cut;
-                                    let pos: u64 = find_edge_loop(edges, 0u64, place, cut, false, 0u64);
-                                    transition pos < edges.length {
+                                    let position: u64 = find_edge_loop(edges, 0u64, place, cut, false, 0u64);
+                                    transition position < edges.length {
                                         false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                                         true -> {
-                                            let edge: ReachingEdge = edges[pos];
+                                            let edge: ReachingEdge = edges[position];
                                             transition edge.unique_source {
                                                 false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                                                 true -> {

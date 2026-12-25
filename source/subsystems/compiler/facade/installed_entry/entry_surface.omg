@@ -103,12 +103,12 @@ machine before(
     left: u32,
     right: u32
 ) -> bool8 {
-    let a: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: left });
-    let b: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: right });
+    let first: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: left });
+    let second: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: right });
     transition {
-        a.len == 0 || b.len == 0 || a.start > table.pool.length || a.len > table.pool.length - a.start -> false,
-        b.start > table.pool.length || b.len > table.pool.length - b.start -> false,
-        _ -> |service|::cmp_bytes(@table.pool[..], a.start, a.len, b.start, b.len) == |service|::ORD_LESS
+        first.len == 0 || second.len == 0 || first.start > table.pool.length || first.len > table.pool.length - first.start -> false,
+        second.start > table.pool.length || second.len > table.pool.length - second.start -> false,
+        _ -> |service|::cmp_bytes(@table.pool[..], first.start, first.len, second.start, second.len) == |service|::ORD_LESS
     }
 }
 

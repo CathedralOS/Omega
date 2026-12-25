@@ -84,35 +84,35 @@ public machine is_spill_slot_reload_def(
 // ---------------------------------------------------------------------------
 
 machine zero_bools(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            buf[idx] = false;
-            zero_bools(buf, idx + 1u64, count)
+            buffer[index] = false;
+            zero_bools(buffer, index + 1u64, count)
         }
     }
 }
 
 machine zero_u32s(
-    buf: @mutable [u32],
-    idx: u64,
+    buffer: @mutable [u32],
+    index: u64,
     count: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            buf[idx] = 0u32;
-            zero_u32s(buf, idx + 1u64, count)
+            buffer[index] = 0u32;
+            zero_u32s(buffer, index + 1u64, count)
         }
     }
 }
@@ -183,15 +183,15 @@ machine bfs_reach_loop(
     match head < tail {
         false -> true,
         true -> {
-            let b: u64 = queue[head];
-            match b < block_count {
+            let right: u64 = queue[head];
+            match right < block_count {
                 false -> false,
                 true ->
-                    match stop_at_clobber && block_has_clobber[b] {
+                    match stop_at_clobber && block_has_clobber[right] {
                         true -> bfs_reach_loop(block_count, stop_at_clobber, block_has_clobber, succ_offsets, succ_targets, visited, queue, head + 1u64, tail),
                         false -> {
-                            let s0: u64 = succ_offsets[b];
-                            let s1: u64 = succ_offsets[b + 1u64];
+                            let s0: u64 = succ_offsets[right];
+                            let s1: u64 = succ_offsets[right + 1u64];
                             match s0 <= s1 && s1 <= succ_targets.length {
                                 false -> false,
                                 true -> {
@@ -222,7 +222,7 @@ machine bfs_reach_loop(
 
 machine seed_clobber_succs_loop(
     block_count: u64,
-    b: u64,
+    right: u64,
     call_free_entry: @[bool8],
     block_has_clobber: @[bool8],
     succ_offsets: @[u64],
@@ -236,19 +236,19 @@ machine seed_clobber_succs_loop(
     requires block_count <= via_clobber.length
     requires block_count <= queue.length
     requires block_count < succ_offsets.length
-    requires b <= block_count
+    requires right <= block_count
     requires tail <= block_count
     ensures result.tail <= block_count
-    terminates by block_count - b {
-    match b < block_count {
+    terminates by block_count - right {
+    match right < block_count {
         false -> PushRangeResult { ok: true, tail: tail },
         true ->
-            match call_free_entry[b] && block_has_clobber[b] {
+            match call_free_entry[right] && block_has_clobber[right] {
                 false ->
-                    seed_clobber_succs_loop(block_count, b + 1u64, call_free_entry, block_has_clobber, succ_offsets, succ_targets, via_clobber, queue, tail),
+                    seed_clobber_succs_loop(block_count, right + 1u64, call_free_entry, block_has_clobber, succ_offsets, succ_targets, via_clobber, queue, tail),
                 true -> {
-                    let s0: u64 = succ_offsets[b];
-                    let s1: u64 = succ_offsets[b + 1u64];
+                    let s0: u64 = succ_offsets[right];
+                    let s1: u64 = succ_offsets[right + 1u64];
                     match s0 <= s1 && s1 <= succ_targets.length {
                         false -> PushRangeResult { ok: false, tail: tail },
                         true -> {
@@ -258,7 +258,7 @@ machine seed_clobber_succs_loop(
                                 true ->
                                     seed_clobber_succs_loop(
                                         block_count,
-                                        b + 1u64,
+                                        right + 1u64,
                                         call_free_entry,
                                         block_has_clobber,
                                         succ_offsets,
@@ -300,8 +300,8 @@ public machine compute_call_boundary_reachability(
                     let phase1_ok: bool8 = match def_block_has_clobber_after_def {
                         true -> true,
                         false -> {
-                            let s: PushRangeResult = enqueue_succs_range(block_count, succ_targets, d0, d1, out_call_free_entry, queue_scratch, 0u64);
-                            match s.ok {
+                            let state: PushRangeResult = enqueue_succs_range(block_count, succ_targets, d0, d1, out_call_free_entry, queue_scratch, 0u64);
+                            match state.ok {
                                 false -> false,
                                 true ->
                                     bfs_reach_loop(
@@ -313,7 +313,7 @@ public machine compute_call_boundary_reachability(
                                         out_call_free_entry,
                                         queue_scratch,
                                         0u64,
-                                        s.tail
+                                        state.tail
                                     )
                             }
                         }
@@ -370,7 +370,7 @@ public machine compute_call_boundary_reachability(
 
 machine has_post_clobber_use_step(
     block_count: u64,
-    b: u64,
+    right: u64,
     def_block: u64,
     has_def_block_first_clobber: bool8,
     def_block_first_clobber: u32,
@@ -384,34 +384,34 @@ machine has_post_clobber_use_step(
     requires block_count <= call_free_entry.length
     requires block_count <= via_clobber_entry.length
     requires block_count <= summaries.length
-    requires b <= block_count
-    terminates by block_count - b {
-    match b < block_count {
+    requires right <= block_count
+    terminates by block_count - right {
+    match right < block_count {
         false -> false,
         true -> {
-            let s: BlockUseSummary = summaries[b];
-            let hit: bool8 = match s.has_any_use {
-                false -> false,
-                true ->
-                    match b == def_block {
-                        true ->
-                            (has_def_block_first_clobber && ((s.has_max_inst_use && s.max_inst_use_pos > def_block_first_clobber) || s.end_of_block))
-                                || (def_block_has_clobber_after_def && s.end_of_block),
-                        false ->
-                            match via_clobber_entry[b] {
-                                true -> true,
-                                false ->
-                                    call_free_entry[b] && first_clobber[b] != CB_NO_CLOBBER && ((s.has_max_inst_use && s.max_inst_use_pos > first_clobber[b])
-                                        || s.end_of_block)
-                            }
-                    }
-            };
+            let state: BlockUseSummary = summaries[right];
+            let hit: bool8 = match
+            state.has_any_use {
+                false -> false, true -> match right == def_block {
+                    true ->
+                        (has_def_block_first_clobber && ((state.has_max_inst_use && state.max_inst_use_pos > def_block_first_clobber) || state.end_of_block))
+                            || (def_block_has_clobber_after_def && state.end_of_block),
+                    false ->
+                        match via_clobber_entry[right] {
+                            true -> true,
+                            false ->
+                                call_free_entry[right] && first_clobber[right] != CB_NO_CLOBBER && ((state.has_max_inst_use && state.max_inst_use_pos > first_clobber[right])
+                                    || state.end_of_block)
+                        }
+                }
+            }
+            ;
             match hit {
                 true -> true,
                 false ->
                     has_post_clobber_use_step(
                         block_count,
-                        b + 1u64,
+                        right + 1u64,
                         def_block,
                         has_def_block_first_clobber,
                         def_block_first_clobber,
@@ -462,7 +462,7 @@ data RetainSitesResult [copy] {
 
 machine retain_block_unpinned_sites(
     sites: @[UnpinnedUseSite],
-    idx: u64,
+    index: u64,
     end: u64,
     is_def_block: bool8,
     def_start_idx: u32,
@@ -474,19 +474,19 @@ machine retain_block_unpinned_sites(
 ) -> RetainSitesResult
     requires end <= sites.length
     requires end <= out_site_retained.length
-    requires idx <= end
-    requires retained_count <= idx
+    requires index <= end
+    requires retained_count <= index
     ensures result.retained_count <= end
-    terminates by end - idx {
-    match idx < end && remaining > 1u64 {
+    terminates by end - index {
+    match index < end && remaining > 1u64 {
         false -> RetainSitesResult { retained_count: retained_count, remaining: remaining },
         true -> {
-            let site: UnpinnedUseSite = sites[idx];
+            let site: UnpinnedUseSite = sites[index];
             match is_def_block && site.inst_idx < def_start_idx {
                 true ->
                     retain_block_unpinned_sites(
                         sites,
-                        idx + 1u64,
+                        index + 1u64,
                         end,
                         is_def_block,
                         def_start_idx,
@@ -504,7 +504,7 @@ machine retain_block_unpinned_sites(
                                 false ->
                                     retain_block_unpinned_sites(
                                         sites,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         end,
                                         is_def_block,
                                         def_start_idx,
@@ -515,10 +515,10 @@ machine retain_block_unpinned_sites(
                                         remaining
                                     ),
                                 true -> {
-                                    out_site_retained[idx] = true;
+                                    out_site_retained[index] = true;
                                     retain_block_unpinned_sites(
                                         sites,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         end,
                                         is_def_block,
                                         def_start_idx,
@@ -538,7 +538,7 @@ machine retain_block_unpinned_sites(
 
 machine plan_retentions_block_loop(
     block_count: u64,
-    b: u64,
+    right: u64,
     def_block: u64,
     def_start_idx: u32,
     has_def_block_first_clobber: bool8,
@@ -563,9 +563,9 @@ machine plan_retentions_block_loop(
     requires block_count <= summaries.length
     requires block_count <= out_retained_end.length
     requires sites.length <= out_site_retained.length
-    requires b <= block_count
-    terminates by block_count - b {
-    match b < block_count && remaining > 1u64 {
+    requires right <= block_count
+    terminates by block_count - right {
+    match right < block_count && remaining > 1u64 {
         false ->
             RetentionPlanSummary {
                 ok: true,
@@ -574,12 +574,12 @@ machine plan_retentions_block_loop(
                 remaining_sites: remaining
             },
         true -> {
-            let eligible_block: bool8 = b == def_block || (call_free_entry[b] && !via_clobber_entry[b]);
+            let eligible_block: bool8 = right == def_block || (call_free_entry[right] && !via_clobber_entry[right]);
             match eligible_block {
                 false ->
                     plan_retentions_block_loop(
                         block_count,
-                        b + 1u64,
+                        right + 1u64,
                         def_block,
                         def_start_idx,
                         has_def_block_first_clobber,
@@ -598,8 +598,8 @@ machine plan_retentions_block_loop(
                         remaining
                     ),
                 true -> {
-                    let s: BlockUseSummary = summaries[b];
-                    match s.unpinned_start <= sites.length && s.unpinned_len <= sites.length - s.unpinned_start {
+                    let state: BlockUseSummary = summaries[right];
+                    match state.unpinned_start <= sites.length && state.unpinned_len <= sites.length - state.unpinned_start {
                         false ->
                             RetentionPlanSummary {
                                 ok: false,
@@ -608,23 +608,23 @@ machine plan_retentions_block_loop(
                                 remaining_sites: remaining
                             },
                         true -> {
-                            let has_limit: bool8 = match b == def_block {
+                            let has_limit: bool8 = match right == def_block {
                                 true -> has_def_block_first_clobber,
-                                false -> first_clobber[b] != CB_NO_CLOBBER
+                                false -> first_clobber[right] != CB_NO_CLOBBER
                             };
-                            let limit_idx: u32 = match b == def_block {
+                            let limit_idx: u32 = match right == def_block {
                                 true -> def_block_first_clobber,
-                                false -> first_clobber[b]
+                                false -> first_clobber[right]
                             };
-                            let can_retain_end: bool8 = match b == def_block {
+                            let can_retain_end: bool8 = match right == def_block {
                                 true -> !def_block_has_clobber_after_def,
-                                false -> !block_has_clobber[b]
+                                false -> !block_has_clobber[right]
                             };
-                            let r: RetainSitesResult = retain_block_unpinned_sites(
+                            let range_value: RetainSitesResult = retain_block_unpinned_sites(
                                 sites,
-                                s.unpinned_start,
-                                s.unpinned_start + s.unpinned_len,
-                                b == def_block,
+                                state.unpinned_start,
+                                state.unpinned_start + state.unpinned_len,
+                                right == def_block,
                                 def_start_idx,
                                 has_limit,
                                 limit_idx,
@@ -632,13 +632,13 @@ machine plan_retentions_block_loop(
                                 0u64,
                                 remaining
                             );
-                            let next_sites_total: u64 = total_sites_retained +| r.retained_count;
-                            match can_retain_end && r.remaining > 1u64 && s.end_of_block && s.can_retain_end_use {
+                            let next_sites_total: u64 = total_sites_retained +| range_value.retained_count;
+                            match can_retain_end && range_value.remaining > 1u64 && state.end_of_block && state.can_retain_end_use {
                                 true -> {
-                                    out_retained_end[b] = true;
+                                    out_retained_end[right] = true;
                                     plan_retentions_block_loop(
                                         block_count,
-                                        b + 1u64,
+                                        right + 1u64,
                                         def_block,
                                         def_start_idx,
                                         has_def_block_first_clobber,
@@ -654,13 +654,13 @@ machine plan_retentions_block_loop(
                                         out_retained_end,
                                         next_sites_total,
                                         total_ends_retained +| 1u64,
-                                        r.remaining - 1u64
+                                        range_value.remaining - 1u64
                                     )
                                 },
                                 false ->
                                     plan_retentions_block_loop(
                                         block_count,
-                                        b + 1u64,
+                                        right + 1u64,
                                         def_block,
                                         def_start_idx,
                                         has_def_block_first_clobber,
@@ -676,7 +676,7 @@ machine plan_retentions_block_loop(
                                         out_retained_end,
                                         next_sites_total,
                                         total_ends_retained,
-                                        r.remaining
+                                        range_value.remaining
                                     )
                             }
                         }
@@ -746,16 +746,16 @@ public machine plan_call_boundary_retentions(
 machine dom_query(
     dom_matrix: @[bool8],
     block_count: u64,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    match a < block_count && b < block_count && block_count <= 4294967295u64 {
+    match left < block_count && right < block_count && block_count <= 4294967295u64 {
         false -> false,
         true -> {
-            let idx: u64 = a *| block_count +| b;
-            match idx < dom_matrix.length {
+            let index: u64 = left *| block_count +| right;
+            match index < dom_matrix.length {
                 false -> false,
-                true -> dom_matrix[idx]
+                true -> dom_matrix[index]
             }
         }
     }
@@ -769,7 +769,7 @@ data StackPushResult [copy] {
 machine mark_depth_range(
     block_count: u64,
     nodes: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     stamp: u32,
     seen_stamp: @mutable [u32],
@@ -781,19 +781,19 @@ machine mark_depth_range(
     requires block_count <= loop_depth.length
     requires block_count <= stack.length
     requires end <= nodes.length
-    requires idx <= end
+    requires index <= end
     requires sp <= block_count
     ensures result.sp <= block_count
-    terminates by end - idx {
-    match idx < end {
+    terminates by end - index {
+    match index < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
-            let node: u64 = nodes[idx];
+            let node: u64 = nodes[index];
             match node < block_count {
                 false -> StackPushResult { ok: false, sp: sp },
                 true ->
                     match seen_stamp[node] == stamp {
-                        true -> mark_depth_range(block_count, nodes, idx + 1u64, end, stamp, seen_stamp, loop_depth, stack, sp),
+                        true -> mark_depth_range(block_count, nodes, index + 1u64, end, stamp, seen_stamp, loop_depth, stack, sp),
                         false ->
                             match sp < block_count {
                                 false -> StackPushResult { ok: false, sp: sp },
@@ -801,7 +801,7 @@ machine mark_depth_range(
                                     seen_stamp[node] = stamp;
                                     loop_depth[node] = loop_depth[node] +| 1u32;
                                     stack[sp] = node;
-                                    mark_depth_range(block_count, nodes, idx + 1u64, end, stamp, seen_stamp, loop_depth, stack, sp + 1u64)
+                                    mark_depth_range(block_count, nodes, index + 1u64, end, stamp, seen_stamp, loop_depth, stack, sp + 1u64)
                                 }
                             }
                     }
@@ -837,16 +837,16 @@ machine depth_dfs_loop(
                     match node < block_count {
                         false -> false,
                         true -> {
-                            let p0: u64 = pred_offsets[node];
-                            let p1: u64 = pred_offsets[node + 1u64];
-                            match p0 <= p1 && p1 <= pred_targets.length {
+                            let first_param: u64 = pred_offsets[node];
+                            let second_param: u64 = pred_offsets[node + 1u64];
+                            match first_param <= second_param && second_param <= pred_targets.length {
                                 false -> false,
                                 true -> {
                                     let pushed: StackPushResult = mark_depth_range(
                                         block_count,
                                         pred_targets,
-                                        p0,
-                                        p1,
+                                        first_param,
+                                        second_param,
                                         stamp,
                                         seen_stamp,
                                         loop_depth,
@@ -988,7 +988,7 @@ machine push_valid_loop_nodes(
     block_has_clobber: @[bool8],
     dom_matrix: @[bool8],
     nodes: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     stamp: u32,
     seen_stamp: @mutable [u32],
@@ -999,14 +999,14 @@ machine push_valid_loop_nodes(
     requires block_count <= seen_stamp.length
     requires block_count <= stack.length
     requires end <= nodes.length
-    requires idx <= end
+    requires index <= end
     requires sp <= block_count
     ensures result.sp <= block_count
-    terminates by end - idx {
-    match idx < end {
+    terminates by end - index {
+    match index < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
-            let node: u64 = nodes[idx];
+            let node: u64 = nodes[index];
             match node < block_count {
                 false -> StackPushResult { ok: false, sp: sp },
                 true ->
@@ -1019,7 +1019,7 @@ machine push_valid_loop_nodes(
                                 block_has_clobber,
                                 dom_matrix,
                                 nodes,
-                                idx + 1u64,
+                                index + 1u64,
                                 end,
                                 stamp,
                                 seen_stamp,
@@ -1042,7 +1042,7 @@ machine push_valid_loop_nodes(
                                                 block_has_clobber,
                                                 dom_matrix,
                                                 nodes,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 end,
                                                 stamp,
                                                 seen_stamp,
@@ -1092,9 +1092,9 @@ machine collect_loop_dfs(
                         false -> LoopCollectOutcome { valid: false, member_count: member_count },
                         true -> {
                             out_members[member_count] = node;
-                            let p0: u64 = pred_offsets[node];
-                            let p1: u64 = pred_offsets[node + 1u64];
-                            match p0 <= p1 && p1 <= pred_targets.length {
+                            let first_param: u64 = pred_offsets[node];
+                            let second_param: u64 = pred_offsets[node + 1u64];
+                            match first_param <= second_param && second_param <= pred_targets.length {
                                 false -> LoopCollectOutcome { valid: false, member_count: member_count + 1u64 },
                                 true -> {
                                     let pushed: StackPushResult = push_valid_loop_nodes(
@@ -1104,8 +1104,8 @@ machine collect_loop_dfs(
                                         block_has_clobber,
                                         dom_matrix,
                                         pred_targets,
-                                        p0,
-                                        p1,
+                                        first_param,
+                                        second_param,
                                         stamp,
                                         seen_stamp,
                                         stack,
@@ -1209,7 +1209,7 @@ public machine collect_call_free_natural_loop(
 machine collect_non_loop_preds_step(
     block_count: u64,
     pred_targets: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     seen_stamp: @[u32],
     member_stamp: u32,
@@ -1219,25 +1219,25 @@ machine collect_non_loop_preds_step(
     requires block_count <= seen_stamp.length
     requires block_count <= stack.length
     requires end <= pred_targets.length
-    requires idx <= end
+    requires index <= end
     requires sp <= block_count
     ensures result.sp <= block_count
-    terminates by end - idx {
-    match idx < end {
+    terminates by end - index {
+    match index < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
-            let p: u64 = pred_targets[idx];
-            match p < block_count {
+            let position: u64 = pred_targets[index];
+            match position < block_count {
                 false -> StackPushResult { ok: false, sp: sp },
                 true ->
-                    match seen_stamp[p] == member_stamp {
-                        true -> collect_non_loop_preds_step(block_count, pred_targets, idx + 1u64, end, seen_stamp, member_stamp, stack, sp),
+                    match seen_stamp[position] == member_stamp {
+                        true -> collect_non_loop_preds_step(block_count, pred_targets, index + 1u64, end, seen_stamp, member_stamp, stack, sp),
                         false ->
                             match sp < block_count {
                                 false -> StackPushResult { ok: false, sp: sp },
                                 true -> {
-                                    stack[sp] = p;
-                                    collect_non_loop_preds_step(block_count, pred_targets, idx + 1u64, end, seen_stamp, member_stamp, stack, sp + 1u64)
+                                    stack[sp] = position;
+                                    collect_non_loop_preds_step(block_count, pred_targets, index + 1u64, end, seen_stamp, member_stamp, stack, sp + 1u64)
                                 }
                             }
                     }
@@ -1249,7 +1249,7 @@ machine collect_non_loop_preds_step(
 machine find_idom_step(
     header: u64,
     block_count: u64,
-    d: u64,
+    depth: u64,
     seen_stamp: @[u32],
     member_stamp: u32,
     dom_matrix: @[bool8],
@@ -1257,15 +1257,15 @@ machine find_idom_step(
     cur_idom: u64
 ) -> PreheaderOutcome
     requires block_count <= seen_stamp.length
-    requires d <= block_count
-    terminates by block_count - d {
-    match d < block_count {
+    requires depth <= block_count
+    terminates by block_count - depth {
+    match depth < block_count {
         false -> PreheaderOutcome { found: has_idom, preheader_block: cur_idom },
         true -> {
-            let candidate: bool8 = d != header && seen_stamp[d] != member_stamp && dom_query(dom_matrix, block_count, d, header);
-            match candidate && (!has_idom || dom_query(dom_matrix, block_count, cur_idom, d)) {
-                true -> find_idom_step(header, block_count, d + 1u64, seen_stamp, member_stamp, dom_matrix, true, d),
-                false -> find_idom_step(header, block_count, d + 1u64, seen_stamp, member_stamp, dom_matrix, has_idom, cur_idom)
+            let candidate: bool8 = depth != header && seen_stamp[depth] != member_stamp && dom_query(dom_matrix, block_count, depth, header);
+            match candidate && (!has_idom || dom_query(dom_matrix, block_count, cur_idom, depth)) {
+                true -> find_idom_step(header, block_count, depth + 1u64, seen_stamp, member_stamp, dom_matrix, true, depth),
+                false -> find_idom_step(header, block_count, depth + 1u64, seen_stamp, member_stamp, dom_matrix, has_idom, cur_idom)
             }
         }
     }
@@ -1275,7 +1275,7 @@ machine push_idom_walk_preds(
     block_count: u64,
     idom: u64,
     pred_targets: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     walk_stamp_vec: @[u32],
     walk_stamp: u32,
@@ -1284,25 +1284,25 @@ machine push_idom_walk_preds(
 ) -> StackPushResult
     requires block_count <= walk_stamp_vec.length
     requires end <= pred_targets.length
-    requires idx <= end
+    requires index <= end
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by end - idx {
-    match idx < end {
+    terminates by end - index {
+    match index < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
-            let p: u64 = pred_targets[idx];
-            match p < block_count {
+            let position: u64 = pred_targets[index];
+            match position < block_count {
                 false -> StackPushResult { ok: false, sp: sp },
                 true ->
-                    match p == idom || walk_stamp_vec[p] == walk_stamp {
-                        true -> push_idom_walk_preds(block_count, idom, pred_targets, idx + 1u64, end, walk_stamp_vec, walk_stamp, stack, sp),
+                    match position == idom || walk_stamp_vec[position] == walk_stamp {
+                        true -> push_idom_walk_preds(block_count, idom, pred_targets, index + 1u64, end, walk_stamp_vec, walk_stamp, stack, sp),
                         false ->
                             match sp < stack.length {
                                 false -> StackPushResult { ok: false, sp: sp },
                                 true -> {
-                                    stack[sp] = p;
-                                    push_idom_walk_preds(block_count, idom, pred_targets, idx + 1u64, end, walk_stamp_vec, walk_stamp, stack, sp + 1u64)
+                                    stack[sp] = position;
+                                    push_idom_walk_preds(block_count, idom, pred_targets, index + 1u64, end, walk_stamp_vec, walk_stamp, stack, sp + 1u64)
                                 }
                             }
                     }
@@ -1335,11 +1335,11 @@ machine verify_idom_paths_call_free_dfs(
             match fuel == 0u64 {
                 true -> false,
                 false -> {
-                    let b: u64 = stack[sp - 1u64];
-                    match b < block_count {
+                    let right: u64 = stack[sp - 1u64];
+                    match right < block_count {
                         false -> false,
                         true ->
-                            match b == idom || walk_stamp_vec[b] == walk_stamp {
+                            match right == idom || walk_stamp_vec[right] == walk_stamp {
                                 true ->
                                     verify_idom_paths_call_free_dfs(
                                         block_count,
@@ -1355,21 +1355,21 @@ machine verify_idom_paths_call_free_dfs(
                                         fuel - 1u64
                                     ),
                                 false -> {
-                                    walk_stamp_vec[b] = walk_stamp;
-                                    match block_has_clobber[b] || !dom_query(dom_matrix, block_count, idom, b) {
+                                    walk_stamp_vec[right] = walk_stamp;
+                                    match block_has_clobber[right] || !dom_query(dom_matrix, block_count, idom, right) {
                                         true -> false,
                                         false -> {
-                                            let p0: u64 = pred_offsets[b];
-                                            let p1: u64 = pred_offsets[b + 1u64];
-                                            match p0 <= p1 && p1 <= pred_targets.length {
+                                            let first_param: u64 = pred_offsets[right];
+                                            let second_param: u64 = pred_offsets[right + 1u64];
+                                            match first_param <= second_param && second_param <= pred_targets.length {
                                                 false -> false,
                                                 true -> {
                                                     let pushed: StackPushResult = push_idom_walk_preds(
                                                         block_count,
                                                         idom,
                                                         pred_targets,
-                                                        p0,
-                                                        p1,
+                                                        first_param,
+                                                        second_param,
                                                         walk_stamp_vec,
                                                         walk_stamp,
                                                         stack,
@@ -1423,20 +1423,29 @@ public machine select_call_free_loop_preheader(
             || block_count > seen_stamp.length || block_count > walk_stamp_vec.length || block_count > stack_scratch.length || block_count + 1u64 > pred_offsets.length {
         true -> PreheaderOutcome { found: false, preheader_block: CB_NO_BLOCK },
         false -> {
-            let p0: u64 = pred_offsets[header];
-            let p1: u64 = pred_offsets[header + 1u64];
-            match p0 <= p1 && p1 <= pred_targets.length {
+            let first_param: u64 = pred_offsets[header];
+            let second_param: u64 = pred_offsets[header + 1u64];
+            match first_param <= second_param && second_param <= pred_targets.length {
                 false -> PreheaderOutcome { found: false, preheader_block: CB_NO_BLOCK },
                 true -> {
-                    let preds: StackPushResult = collect_non_loop_preds_step(block_count, pred_targets, p0, p1, seen_stamp, member_stamp, stack_scratch, 0u64);
+                    let preds: StackPushResult = collect_non_loop_preds_step(
+                        block_count,
+                        pred_targets,
+                        first_param,
+                        second_param,
+                        seen_stamp,
+                        member_stamp,
+                        stack_scratch,
+                        0u64
+                    );
                     match !preds.ok || preds.sp == 0u64 {
                         true -> PreheaderOutcome { found: false, preheader_block: CB_NO_BLOCK },
                         false ->
                             match preds.sp == 1u64 {
                                 true -> {
-                                    let p: u64 = stack_scratch[0u64];
-                                    match p < block_count && dom_query(dom_matrix, block_count, def_block, p) && block_loop_depth[p] < block_loop_depth[header] {
-                                        true -> PreheaderOutcome { found: true, preheader_block: p },
+                                    let position: u64 = stack_scratch[0u64];
+                                    match position < block_count && dom_query(dom_matrix, block_count, def_block, position) && block_loop_depth[position] < block_loop_depth[header] {
+                                        true -> PreheaderOutcome { found: true, preheader_block: position },
                                         false -> PreheaderOutcome { found: false, preheader_block: CB_NO_BLOCK }
                                     }
                                 },
@@ -1491,20 +1500,20 @@ public machine select_call_free_loop_preheader(
 
 machine any_member_claimed(
     members: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     claimed: @[bool8]
 ) -> bool8
     requires end <= members.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> false,
         true -> {
-            let b: u64 = members[idx];
-            match b >= claimed.length || claimed[b] {
+            let right: u64 = members[index];
+            match right >= claimed.length || claimed[right] {
                 true -> true,
-                false -> any_member_claimed(members, idx + 1u64, end, claimed)
+                false -> any_member_claimed(members, index + 1u64, end, claimed)
             }
         }
     }
@@ -1512,7 +1521,7 @@ machine any_member_claimed(
 
 machine hoist_members_uses_step(
     members: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     has_unpinned: @mutable [bool8],
     end_of_block: @mutable [bool8],
@@ -1520,30 +1529,30 @@ machine hoist_members_uses_step(
     hoisted_any: bool8
 ) -> bool8
     requires end <= members.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> hoisted_any,
         true -> {
-            let b: u64 = members[idx];
-            match b < has_unpinned.length && b < end_of_block.length && b < can_retain_end.length {
-                false -> hoist_members_uses_step(members, idx + 1u64, end, has_unpinned, end_of_block, can_retain_end, hoisted_any),
+            let right: u64 = members[index];
+            match right < has_unpinned.length && right < end_of_block.length && right < can_retain_end.length {
+                false -> hoist_members_uses_step(members, index + 1u64, end, has_unpinned, end_of_block, can_retain_end, hoisted_any),
                 true -> {
-                    let h1: bool8 = match has_unpinned[b] {
+                    let h1: bool8 = match has_unpinned[right] {
                         true -> {
-                            has_unpinned[b] = false;
+                            has_unpinned[right] = false;
                             true
                         },
                         false -> hoisted_any
                     };
-                    let h2: bool8 = match end_of_block[b] && can_retain_end[b] {
+                    let h2: bool8 = match end_of_block[right] && can_retain_end[right] {
                         true -> {
-                            end_of_block[b] = false;
+                            end_of_block[right] = false;
                             true
                         },
                         false -> h1
                     };
-                    hoist_members_uses_step(members, idx + 1u64, end, has_unpinned, end_of_block, can_retain_end, h2)
+                    hoist_members_uses_step(members, index + 1u64, end, has_unpinned, end_of_block, can_retain_end, h2)
                 }
             }
         }
@@ -1552,31 +1561,31 @@ machine hoist_members_uses_step(
 
 machine mark_members_claimed(
     members: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     claimed: @mutable [bool8]
 )
     requires end <= members.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> {},
         true -> {
-            let b: u64 = members[idx];
-            match b < claimed.length {
+            let right: u64 = members[index];
+            match right < claimed.length {
                 false -> {},
                 true -> {
-                    claimed[b] = true;
+                    claimed[right] = true;
                 }
             };
-            mark_members_claimed(members, idx + 1u64, end, claimed)
+            mark_members_claimed(members, index + 1u64, end, claimed)
         }
     }
 }
 
 machine claim_loops_step(
     candidates: @[CandidateLoopSpan],
-    idx: u64,
+    index: u64,
     member_pool: @[u64],
     claimed: @mutable [bool8],
     has_unpinned: @mutable [bool8],
@@ -1585,23 +1594,24 @@ machine claim_loops_step(
     out_accepted: @mutable [bool8],
     accepted_count: u64
 ) -> u64
-    requires idx <= candidates.length
+    requires index <= candidates.length
     requires candidates.length <= out_accepted.length
-    terminates by candidates.length - idx {
-    match idx < candidates.length {
+    terminates by candidates.length - index {
+    match index < candidates.length {
         false -> accepted_count,
         true -> {
-            let c: CandidateLoopSpan = candidates[idx];
-            match c.preheader_block < claimed.length && c.preheader_block < end_of_block.length && c.members_start <= member_pool.length && c.members_len <= member_pool.length - c.members_start {
+            let count: CandidateLoopSpan = candidates[index];
+            match count.preheader_block < claimed.length && count.preheader_block < end_of_block.length && count.members_start <= member_pool.length
+                    && count.members_len <= member_pool.length - count.members_start {
                 false ->
-                    claim_loops_step(candidates, idx + 1u64, member_pool, claimed, has_unpinned, end_of_block, can_retain_end, out_accepted, accepted_count),
+                    claim_loops_step(candidates, index + 1u64, member_pool, claimed, has_unpinned, end_of_block, can_retain_end, out_accepted, accepted_count),
                 true -> {
-                    let m_end: u64 = c.members_start + c.members_len;
-                    match claimed[c.preheader_block] || any_member_claimed(member_pool, c.members_start, m_end, claimed) {
+                    let m_end: u64 = count.members_start + count.members_len;
+                    match claimed[count.preheader_block] || any_member_claimed(member_pool, count.members_start, m_end, claimed) {
                         true ->
                             claim_loops_step(
                                 candidates,
-                                idx + 1u64,
+                                index + 1u64,
                                 member_pool,
                                 claimed,
                                 has_unpinned,
@@ -1611,12 +1621,20 @@ machine claim_loops_step(
                                 accepted_count
                             ),
                         false -> {
-                            let hoisted: bool8 = hoist_members_uses_step(member_pool, c.members_start, m_end, has_unpinned, end_of_block, can_retain_end, false);
+                            let hoisted: bool8 = hoist_members_uses_step(
+                                member_pool,
+                                count.members_start,
+                                m_end,
+                                has_unpinned,
+                                end_of_block,
+                                can_retain_end,
+                                false
+                            );
                             match hoisted {
                                 false ->
                                     claim_loops_step(
                                         candidates,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         member_pool,
                                         claimed,
                                         has_unpinned,
@@ -1626,12 +1644,12 @@ machine claim_loops_step(
                                         accepted_count
                                     ),
                                 true -> {
-                                    mark_members_claimed(member_pool, c.members_start, m_end, claimed);
-                                    end_of_block[c.preheader_block] = true;
-                                    out_accepted[idx] = true;
+                                    mark_members_claimed(member_pool, count.members_start, m_end, claimed);
+                                    end_of_block[count.preheader_block] = true;
+                                    out_accepted[index] = true;
                                     claim_loops_step(
                                         candidates,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         member_pool,
                                         claimed,
                                         has_unpinned,

@@ -212,8 +212,8 @@ machine check_runtime_callable_scopes(
     let scopes: [|s2_22|::CallableScopeRow; 0] = [];
     let pending: [|s2_22|::PendingContractScopeRow; 0] = [];
     mutable contracts: [|s2_22|::RuntimeCallableContractRow; 0] = [];
-    let res: |s2_22|::ScopeBindResult = |s2_22|::bind_runtime_callable_scopes(@scopes[..], @pending[..], @mutable contracts[..]);
-    res.status == |s2_22|::SCOPE_BIND_OK && res.bound_count == 0u32
+    let outcome: |s2_22|::ScopeBindResult = |s2_22|::bind_runtime_callable_scopes(@scopes[..], @pending[..], @mutable contracts[..]);
+    outcome.status == |s2_22|::SCOPE_BIND_OK && outcome.bound_count == 0u32
 }
 
 machine check_phase4_names_and_scopes(
@@ -332,6 +332,6 @@ public machine validate_stage02_resolve_envelope(
 
 public machine stage02_syntax_trees_to_symbol_resolved_trees_ready(
 ) -> bool8 {
-    let res: Stage02ResolveEnvelopeResult = validate_stage02_resolve_envelope(1u64);
-    res.status == STAGE02_OK && res.arg_resolution_active && res.checked_subpackages == 30u64
+    let outcome: Stage02ResolveEnvelopeResult = validate_stage02_resolve_envelope(1u64);
+    outcome.status == STAGE02_OK && outcome.arg_resolution_active && outcome.checked_subpackages == 30u64
 }

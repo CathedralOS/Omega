@@ -269,12 +269,12 @@ public machine full_prop_push_decl_identity_into(
 
 public machine value_set_contains_slice(
     ids: @[u64],
-    len: u64,
+    byte_length: u64,
     value_id: u64
 ) -> bool8 {
-    match len > ids.length {
+    match byte_length > ids.length {
         true -> false,
-        false -> scan(ids, value_id, 0u64, len)
+        false -> scan(ids, value_id, 0u64, byte_length)
     }
 
     machine scan(
@@ -298,21 +298,21 @@ public machine value_set_contains_slice(
 
 public machine value_set_insert_into(
     ids: @mutable [u64],
-    len: @mutable u64,
+    byte_length: @mutable u64,
     value_id: u64
 ) -> bool8 {
-    let cur: u64 = $len;
-    match cur > ids.length {
+    let current: u64 = $byte_length;
+    match current > ids.length {
         true -> false,
         false ->
-            match value_set_contains_slice(@ids[..], cur, value_id) {
+            match value_set_contains_slice(@ids[..], current, value_id) {
                 true -> true,
                 false ->
-                    match cur >= ids.length {
+                    match current >= ids.length {
                         true -> false,
                         false -> {
-                            ids[cur] = value_id;
-                            $len = cur + 1u64;
+                            ids[current] = value_id;
+                            $byte_length = current + 1u64;
                             true
                         }
                     }
@@ -384,26 +384,26 @@ machine vid_probe_contains(
 
 machine vid_probe_insert(
     ids: @[u64],
-    idx: u64,
-    val: u64,
+    index: u64,
+    value: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < ids.length && idx < VID_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let start: u64 = hash_vid_u64_slot(val, mask);
-    step(ids, idx, val, slots, mask, start, 0u64);
+    requires index < ids.length && index < VID_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_vid_u64_slot(value, mask);
+    step(ids, index, value, slots, mask, start, 0u64);
 
     machine step(
         ids: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < ids.length
-            && idx < VID_PROBE_WIDE_CAP
+        requires index < ids.length
+            && index < VID_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -414,13 +414,13 @@ machine vid_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && ids[stored] == val {
+                        match stored < index && ids[stored] == value {
                             true -> {},
-                            false -> step(ids, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(ids, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -433,16 +433,16 @@ machine vid_probe_insert(
 machine vid_probe_seed(
     ids: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires count <= ids.length && count <= VID_PROBE_WIDE_CAP && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= ids.length && count <= VID_PROBE_WIDE_CAP && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            vid_probe_insert(ids, idx, ids[idx], slots, mask);
-            vid_probe_seed(ids, count, idx + 1u64, slots, mask)
+            vid_probe_insert(ids, index, ids[index], slots, mask);
+            vid_probe_seed(ids, count, index + 1u64, slots, mask)
         },
         false -> {}
     }
@@ -482,20 +482,20 @@ machine value_set_union_with_slots(
         match entry_index < limit {
             false -> true,
             true -> {
-                let cur: u64 = $target_len;
-                match cur > target_ids.length {
+                let current: u64 = $target_len;
+                match current > target_ids.length {
                     true -> false,
                     false -> {
                         let candidate: u64 = other_ids[entry_index];
-                        match vid_probe_contains(@target_ids[..], cur, @slots[..], mask, candidate) {
+                        match vid_probe_contains(@target_ids[..], current, @slots[..], mask, candidate) {
                             true -> step(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask),
                             false ->
-                                match cur >= target_ids.length {
+                                match current >= target_ids.length {
                                     true -> false,
                                     false -> {
-                                        target_ids[cur] = candidate;
-                                        vid_probe_insert(@target_ids[..], cur, candidate, slots, mask);
-                                        $target_len = cur + 1u64;
+                                        target_ids[current] = candidate;
+                                        vid_probe_insert(@target_ids[..], current, candidate, slots, mask);
+                                        $target_len = current + 1u64;
                                         step(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask)
                                     }
                                 }
@@ -556,25 +556,30 @@ public machine value_set_union_slice_into_with_slots(
 
     machine vid_probe_insert_unbounded(
         ids: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires idx < ids.length && idx <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
-        let start: u64 = hash_vid_u64_slot(val, mask);
-        place_step(ids, idx, val, slots, mask, start, 0u64);
+        requires index < ids.length && index <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
+        let start: u64 = hash_vid_u64_slot(value, mask);
+        place_step(ids, index, value, slots, mask, start, 0u64);
 
         machine place_step(
             ids: @[u64],
-            idx: u64,
-            val: u64,
+            index: u64,
+            value: u64,
             slots: @mutable [u16],
             mask: u64,
             slot: u64,
             probes: u64
         )
-            requires idx < ids.length && idx <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            requires index < ids.length
+                && index <= 65534u64
+                && slots.length > 0u64
+                && mask == slots.length - 1u64
+                && slot < slots.length
+                && probes <= slots.length
             terminates by slots.length - probes {
             transition probes < slots.length {
                 false -> {},
@@ -582,13 +587,13 @@ public machine value_set_union_slice_into_with_slots(
                     let enc: u16 = slots[slot];
                     match enc > 0u16 {
                         false -> {
-                            slots[slot] = (idx as u16) + 1u16;
+                            slots[slot] = (index as u16) + 1u16;
                         },
                         true -> {
                             let stored: u64 = (enc - 1u16) as u64;
-                            match stored < idx && ids[stored] == val {
+                            match stored < index && ids[stored] == value {
                                 true -> {},
-                                false -> place_step(ids, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                false -> place_step(ids, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                             }
                         }
                     }
@@ -599,18 +604,18 @@ public machine value_set_union_slice_into_with_slots(
 
     machine vid_probe_seed_unbounded(
         ids: @[u64],
-        len: u64,
+        byte_length: u64,
         cursor: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires cursor <= len && len <= ids.length && len <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by len - cursor {
-        transition cursor < len {
+        requires cursor <= byte_length && byte_length <= ids.length && byte_length <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by byte_length - cursor {
+        transition cursor < byte_length {
             false -> {},
             true -> {
                 vid_probe_insert_unbounded(ids, cursor, ids[cursor], slots, mask);
-                vid_probe_seed_unbounded(ids, len, cursor + 1u64, slots, mask)
+                vid_probe_seed_unbounded(ids, byte_length, cursor + 1u64, slots, mask)
             }
         }
     }
@@ -629,20 +634,20 @@ public machine value_set_union_slice_into_with_slots(
         match entry_index < limit {
             false -> true,
             true -> {
-                let cur: u64 = $target_len;
-                match cur > target_ids.length {
+                let current: u64 = $target_len;
+                match current > target_ids.length {
                     true -> false,
                     false -> {
                         let candidate: u64 = other_ids[entry_index];
-                        match vid_probe_contains(@target_ids[..], cur, @slots[..], mask, candidate) {
+                        match vid_probe_contains(@target_ids[..], current, @slots[..], mask, candidate) {
                             true -> step_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask),
                             false ->
-                                match cur >= target_ids.length {
+                                match current >= target_ids.length {
                                     true -> false,
                                     false -> {
-                                        target_ids[cur] = candidate;
-                                        vid_probe_insert_unbounded(@target_ids[..], cur, candidate, slots, mask);
-                                        $target_len = cur + 1u64;
+                                        target_ids[current] = candidate;
+                                        vid_probe_insert_unbounded(@target_ids[..], current, candidate, slots, mask);
+                                        $target_len = current + 1u64;
                                         step_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask)
                                     }
                                 }
@@ -717,19 +722,19 @@ public machine value_set_union_slice_into(
 
 public machine remap_table_insert_into(
     entries: @mutable [ValueIdRemapEntry],
-    len: @mutable u64,
+    byte_length: @mutable u64,
     old_id: u64,
     new_id: u64
 ) -> bool8 {
-    let limit: u64 = $len;
+    let limit: u64 = $byte_length;
     match limit > entries.length {
         true -> false,
-        false -> scan(entries, len, old_id, new_id, 0u64, limit)
+        false -> scan(entries, byte_length, old_id, new_id, 0u64, limit)
     }
 
     machine scan(
         entries: @mutable [ValueIdRemapEntry],
-        len: @mutable u64,
+        byte_length: @mutable u64,
         old_id: u64,
         new_id: u64,
         entry_index: u64,
@@ -744,15 +749,15 @@ public machine remap_table_insert_into(
                         entries[entry_index].new_id = new_id;
                         true
                     },
-                    false -> scan(entries, len, old_id, new_id, entry_index + 1u64, limit)
+                    false -> scan(entries, byte_length, old_id, new_id, entry_index + 1u64, limit)
                 },
             false ->
-                match $len >= entries.length {
+                match $byte_length >= entries.length {
                     true -> false,
                     false -> {
-                        let slot: u64 = $len;
+                        let slot: u64 = $byte_length;
                         entries[slot] = ValueIdRemapEntry { old_id: old_id, new_id: new_id };
-                        $len = slot + 1u64;
+                        $byte_length = slot + 1u64;
                         true
                     }
                 }
@@ -767,7 +772,7 @@ public data RemapApplyResult [copy] {
 
 public machine remap_table_try_apply_slice(
     entries: @[ValueIdRemapEntry],
-    len: u64,
+    byte_length: u64,
     use_offset: bool8,
     add_offset: u64,
     value_id: u64
@@ -779,9 +784,12 @@ public machine remap_table_try_apply_slice(
                 false -> RemapApplyResult { ok: false, value: 0u64 }
             },
         false ->
-            match len > entries.length {
+            match byte_length > entries.length {
                 true -> RemapApplyResult { ok: false, value: 0u64 },
-                false -> RemapApplyResult { ok: true, value: lookup(entries, value_id, 0u64, len) }
+                false -> RemapApplyResult {
+                        ok: true,
+                        value: lookup(entries, value_id, 0u64, byte_length)
+                    }
             }
     }
 
@@ -806,12 +814,12 @@ public machine remap_table_try_apply_slice(
 
 public machine remap_table_apply_slice(
     entries: @[ValueIdRemapEntry],
-    len: u64,
+    length: u64,
     use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> u64 {
-    let applied: RemapApplyResult = remap_table_try_apply_slice(entries, len, use_offset, add_offset, value_id);
+    let applied: RemapApplyResult = remap_table_try_apply_slice(entries, length, use_offset, add_offset, value_id);
     match applied.ok {
         true -> applied.value,
         false ->
@@ -835,9 +843,9 @@ machine prop_child_span_valid_slice(
 ) -> PropChildSpan
     requires prop_idx < prop_nodes.length {
     let start: u16 = prop_nodes[prop_idx].child_start;
-    let len: u16 = prop_nodes[prop_idx].child_len;
+    let byte_length: u16 = prop_nodes[prop_idx].child_len;
     let start_u64: u64 = start as u64;
-    let len_u64: u64 = len as u64;
+    let len_u64: u64 = byte_length as u64;
     let end_u64: u64 = start_u64 + len_u64;
     match start_u64 <= prop_children_len && len_u64 <= prop_children_len - start_u64 && end_u64 <= 65535u64 {
         false -> PropChildSpan { ok: false, start: 0u16, end: 0u16 },
@@ -2299,8 +2307,8 @@ machine run_occurrence_walk_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < prop_scalar_refs.length {
+                let position: u64 = start + offset;
+                match position < prop_scalar_refs.length {
                     false -> stack_len,
                     true -> {
                         let next_len: u64 = push_pending_slice(
@@ -2309,7 +2317,7 @@ machine run_occurrence_walk_into(
                             stack_len,
                             WalkPendingItem {
                                 kind: PENDING_SCALAR,
-                                node_index: prop_scalar_refs[pos],
+                                node_index: prop_scalar_refs[position],
                                 list_cursor: 0u16,
                                 list_end: 0u16
                             }
@@ -2893,8 +2901,8 @@ machine run_occurrence_walk_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < scalar_arguments.length {
+                let position: u64 = start + offset;
+                match position < scalar_arguments.length {
                     false -> stack_len,
                     true -> {
                         let next_len: u64 = push_pending_slice(
@@ -2903,7 +2911,7 @@ machine run_occurrence_walk_into(
                             stack_len,
                             WalkPendingItem {
                                 kind: PENDING_SCALAR,
-                                node_index: scalar_arguments[pos],
+                                node_index: scalar_arguments[position],
                                 list_cursor: 0u16,
                                 list_end: 0u16
                             }
@@ -2930,11 +2938,11 @@ machine run_occurrence_walk_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < scalar_projections.length {
+                let position: u64 = start + offset;
+                match position < scalar_projections.length {
                     false -> stack_len,
                     true ->
-                        match scalar_projections[pos].kind == |scalar_terms|::PROJ_INDEX {
+                        match scalar_projections[position].kind == |scalar_terms|::PROJ_INDEX {
                             true -> {
                                 let next_len: u64 = push_pending_slice(
                                     pending,
@@ -2942,7 +2950,7 @@ machine run_occurrence_walk_into(
                                     stack_len,
                                     WalkPendingItem {
                                         kind: PENDING_SCALAR,
-                                        node_index: scalar_projections[pos].index_node,
+                                        node_index: scalar_projections[position].index_node,
                                         list_cursor: 0u16,
                                         list_end: 0u16
                                     }

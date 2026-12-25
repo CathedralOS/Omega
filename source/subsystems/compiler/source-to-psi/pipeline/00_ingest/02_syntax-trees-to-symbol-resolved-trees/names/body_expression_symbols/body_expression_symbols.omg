@@ -54,11 +54,11 @@ machine collect_receiver_chain_rev_loop(
     match remaining_budget == 0u32 {
         true -> ReceiverChainResult { valid: false, len: 0u64 },
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> ReceiverChainResult { valid: false, len: 0u64 },
                 true -> {
-                    let node: ReceiverExprNode = nodes[idx];
+                    let node: ReceiverExprNode = nodes[index];
                     let next_budget: u32 = remaining_budget - 1u32;
                     match node.kind == RECV_NODE_BORROW {
                         true -> collect_receiver_chain_rev_loop(nodes, node.child, out_segments, written, next_budget),
@@ -102,9 +102,9 @@ machine reverse_segments_loop(
     match remaining == 0u64 || left >= right || right >= segments.length {
         true -> 0u64,
         false -> {
-            let tmp: u32 = segments[left];
+            let temporary: u32 = segments[left];
             segments[left] = segments[right];
-            segments[right] = tmp;
+            segments[right] = temporary;
             reverse_segments_loop(segments, left + 1u64, right - 1u64, remaining - 1u64)
         }
     }

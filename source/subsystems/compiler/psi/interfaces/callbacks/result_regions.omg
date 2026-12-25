@@ -151,11 +151,11 @@ public machine structural_parameter_at(
     transition index < params_len {
         false -> StructuralParamLookup { found: false, structural_type: 0u64, access: 0u8 },
         true -> {
-            let p: StructuralParamSummary = params[index];
+            let parameter: StructuralParamSummary = params[index];
             StructuralParamLookup {
                 found: true,
-                structural_type: p.structural_type,
-                access: p.access
+                structural_type: parameter.structural_type,
+                access: parameter.access
             }
         }
     }

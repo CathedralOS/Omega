@@ -70,10 +70,10 @@ machine steps_strictly_ascending(
     match index == steps.length {
         true -> true,
         false -> {
-            let cur: u64 = steps[index].definition_axiom;
-            match cur <= prev_axiom {
+            let current: u64 = steps[index].definition_axiom;
+            match current <= prev_axiom {
                 true -> false,
-                false -> steps_strictly_ascending(steps, index + 1u64, cur)
+                false -> steps_strictly_ascending(steps, index + 1u64, current)
             }
         }
     }
@@ -126,8 +126,8 @@ machine seen_lower_bound(
             true -> lo,
             false -> {
                 let half: u64 = span / 2u64;
-                let rem: u64 = span - half;
-                match half < span && half <= limit - lo && rem >= 1u64 {
+                let remaining: u64 = span - half;
+                match half < span && half <= limit - lo && remaining >= 1u64 {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
@@ -135,7 +135,7 @@ machine seen_lower_bound(
                             false -> lo,
                             true ->
                                 match seen[mid] < target {
-                                    true -> search(seen, limit, mid + 1u64, rem - 1u64, target),
+                                    true -> search(seen, limit, mid + 1u64, remaining - 1u64, target),
                                     false -> search(seen, limit, lo, half, target)
                                 }
                         }
@@ -149,14 +149,14 @@ machine seen_lower_bound(
 machine seen_shift_right(
     seen: @mutable [u64],
     slot: u64,
-    cur: u64
+    current: u64
 )
-    requires slot <= cur && cur < seen.length
-    terminates by cur - slot {
-    transition cur > slot {
+    requires slot <= current && current < seen.length
+    terminates by current - slot {
+    transition current > slot {
         true -> {
-            seen[cur] = seen[cur - 1u64];
-            seen_shift_right(seen, slot, cur - 1u64)
+            seen[current] = seen[current - 1u64];
+            seen_shift_right(seen, slot, current - 1u64)
         },
         false -> {}
     }

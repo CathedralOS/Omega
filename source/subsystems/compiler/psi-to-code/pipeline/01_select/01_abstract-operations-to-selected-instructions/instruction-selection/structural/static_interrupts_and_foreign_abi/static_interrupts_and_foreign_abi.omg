@@ -51,7 +51,7 @@ public data ConstraintFamilyKind [copy] {
 }
 
 public machine plan_static_interrupt_op(
-    op: StaticInterruptOpKind,
+    operation: StaticInterruptOpKind,
     is_x86_64: bool8,
     has_scalar_result: bool8,
     token_readable: bool8,
@@ -71,7 +71,7 @@ public machine plan_static_interrupt_op(
     match !is_x86_64 || has_scalar_result {
         true -> invalid_plan,
         false ->
-            match op {
+            match operation {
                 StaticInterruptOpKind::Install -> invalid_plan,
                 StaticInterruptOpKind::FinishCompletion -> {
                     let ok: bool8 = token_readable && token_bytes == PERMIT_BYTES && token_alignment == INTERRUPT_ALIGNMENT && !has_structural_result
@@ -219,21 +219,21 @@ machine advance_private_to_at_least(
 
 machine strictly_ascending_bounded_loop(
     xs: @[u64],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
-    requires idx <= xs.length
-    terminates by xs.length - idx {
-    match idx >= xs.length {
+    requires index <= xs.length
+    terminates by xs.length - index {
+    match index >= xs.length {
         true -> true,
         false -> {
-            let cur: u64 = xs[idx];
-            let order_ok: bool8 = match idx == 0u64 {
+            let current: u64 = xs[index];
+            let order_ok: bool8 = match index == 0u64 {
                 true -> true,
-                false -> xs[idx - 1u64] < cur
+                false -> xs[index - 1u64] < current
             };
-            match order_ok && cur < limit {
-                true -> strictly_ascending_bounded_loop(xs, idx + 1u64, limit),
+            match order_ok && current < limit {
+                true -> strictly_ascending_bounded_loop(xs, index + 1u64, limit),
                 false -> false
             }
         }
@@ -243,25 +243,25 @@ machine strictly_ascending_bounded_loop(
 machine validate_scalar_order_loop(
     scalar_indices: @[u64],
     private_ordinals: @[u64],
-    idx: u64,
+    index: u64,
     priv_idx: u64,
     operand_count: u64
 ) -> bool8
-    requires idx <= scalar_indices.length
+    requires index <= scalar_indices.length
     requires priv_idx <= private_ordinals.length
-    terminates by scalar_indices.length - idx {
-    match idx >= scalar_indices.length {
+    terminates by scalar_indices.length - index {
+    match index >= scalar_indices.length {
         true -> true,
         false -> {
-            let pos: u64 = scalar_indices[idx];
-            let order_ok: bool8 = match idx == 0u64 {
+            let position: u64 = scalar_indices[index];
+            let order_ok: bool8 = match index == 0u64 {
                 true -> true,
-                false -> scalar_indices[idx - 1u64] < pos
+                false -> scalar_indices[index - 1u64] < position
             };
-            let next_priv: u64 = advance_private_to_at_least(private_ordinals, priv_idx, pos);
-            let in_private: bool8 = next_priv < private_ordinals.length && private_ordinals[next_priv] == pos;
-            match order_ok && pos < operand_count && !in_private {
-                true -> validate_scalar_order_loop(scalar_indices, private_ordinals, idx + 1u64, next_priv, operand_count),
+            let next_priv: u64 = advance_private_to_at_least(private_ordinals, priv_idx, position);
+            let in_private: bool8 = next_priv < private_ordinals.length && private_ordinals[next_priv] == position;
+            match order_ok && position < operand_count && !in_private {
+                true -> validate_scalar_order_loop(scalar_indices, private_ordinals, index + 1u64, next_priv, operand_count),
                 false -> false
             }
         }

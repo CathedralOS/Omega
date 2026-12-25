@@ -129,16 +129,16 @@ machine slice_mark_failed(
 machine slice_push_u8(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    b: u8
+    byte: u8
 ) {
     match cursor.failed {
         true -> {},
         false -> {
-            let n: u64 = cursor.len;
-            match n < out_bytes.length {
+            let count: u64 = cursor.len;
+            match count < out_bytes.length {
                 true -> {
-                    out_bytes[n] = b;
-                    cursor.len = n + 1u64;
+                    out_bytes[count] = byte;
+                    cursor.len = count + 1u64;
                 },
                 false -> slice_mark_failed(cursor)
             }
@@ -149,58 +149,58 @@ machine slice_push_u8(
 machine slice_push_u16_le(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    v: u16
+    value: u16
 ) {
-    slice_push_u8(out_bytes, cursor, (v & 255u16) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 8u16) & 255u16) as u8);
+    slice_push_u8(out_bytes, cursor, (value & 255u16) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 8u16) & 255u16) as u8);
 }
 
 machine slice_push_u32_le(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    v: u32
+    value: u32
 ) {
-    slice_push_u8(out_bytes, cursor, (v & 255u32) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 8u32) & 255u32) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 16u32) & 255u32) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 24u32) & 255u32) as u8);
+    slice_push_u8(out_bytes, cursor, (value & 255u32) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 8u32) & 255u32) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 16u32) & 255u32) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 24u32) & 255u32) as u8);
 }
 
 machine slice_push_u64_le(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    v: u64
+    value: u64
 ) {
-    slice_push_u8(out_bytes, cursor, (v & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 8u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 16u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 24u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 32u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 40u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 48u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((v >> 56u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, (value & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 8u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 16u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 24u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 32u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 40u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 48u64) & 255u64) as u8);
+    slice_push_u8(out_bytes, cursor, ((value >> 56u64) & 255u64) as u8);
 }
 
 machine slice_encode_u16_list(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    buf: @[u16]
+    buffer: @[u16]
 ) {
-    slice_push_u64_le(out_bytes, cursor, buf.length);
-    emit(out_bytes, cursor, buf, 0u64);
+    slice_push_u64_le(out_bytes, cursor, buffer.length);
+    emit(out_bytes, cursor, buffer, 0u64);
 
     machine emit(
         out_bytes: @mutable [u8],
         cursor: @mutable EncodedEffectSliceResult,
-        buf: @[u16],
-        i: u64
+        buffer: @[u16],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length && !cursor.failed {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length && !cursor.failed {
             true -> {
-                slice_push_u16_le(out_bytes, cursor, buf[i]);
-                emit(out_bytes, cursor, buf, i + 1u64)
+                slice_push_u16_le(out_bytes, cursor, buffer[index]);
+                emit(out_bytes, cursor, buffer, index + 1u64)
             },
             false -> {}
         }
@@ -212,161 +212,161 @@ public const MEM_ATOMIC_FORM_COUNT: u8 = 41u8;
 public machine encode_memory_effect_slice(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    m: EncodedMemoryEffect
+    mask: EncodedMemoryEffect
 ) {
-    match m.tag == 8u8 || m.tag == 29u8 || m.tag >= 39u8 || (m.tag == MEM_ATOMIC_POINTER && m.atomic_ordinal >= MEM_ATOMIC_FORM_COUNT) {
+    match mask.tag == 8u8 || mask.tag == 29u8 || mask.tag >= 39u8 || (mask.tag == MEM_ATOMIC_POINTER && mask.atomic_ordinal >= MEM_ATOMIC_FORM_COUNT) {
         true -> slice_mark_failed(cursor),
         false -> {
-            slice_push_u8(out_bytes, cursor, m.tag);
-            match m.tag {
+            slice_push_u8(out_bytes, cursor, mask.tag);
+            match mask.tag {
                 0u8 -> {},
                 18u8 -> {},
                 20u8 -> {},
                 28u8 -> {},
-                6u8 -> slice_push_u16_le(out_bytes, cursor, m.u16_0),
-                7u8 -> slice_push_u16_le(out_bytes, cursor, m.u16_0),
+                6u8 -> slice_push_u16_le(out_bytes, cursor, mask.u16_0),
+                7u8 -> slice_push_u16_le(out_bytes, cursor, mask.u16_0),
                 11u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u8(out_bytes, cursor, m.atomic_ordinal);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u8(out_bytes, cursor, mask.atomic_ordinal);
                 },
                 19u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u32_le(out_bytes, cursor, m.u32_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u32_le(out_bytes, cursor, mask.u32_0);
                 },
                 1u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 2u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 3u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 4u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 10u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 12u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 13u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 15u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 16u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 17u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 21u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 24u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 27u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 31u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 32u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 33u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 34u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 35u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 36u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 37u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
                 },
                 5u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
                 },
                 9u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
                 },
                 30u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
                 },
                 14u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_3);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_3);
                 },
                 25u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_3);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_3);
                 },
                 26u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_3);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_3);
                 },
                 38u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_3);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_3);
                 },
                 23u8 -> {
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_3);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_4);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_3);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_4);
                 },
                 _ -> {
                     // Tag 22u8 (`MEM_TASK_REGISTER_ACTIVATE`), the sole remaining tag < 39u8.
-                    slice_push_u16_le(out_bytes, cursor, m.u16_0);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_1);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_2);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_3);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_4);
-                    slice_push_u16_le(out_bytes, cursor, m.u16_5);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_0);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_1);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_2);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_3);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_4);
+                    slice_push_u16_le(out_bytes, cursor, mask.u16_5);
                 }
             }
         }
@@ -376,17 +376,17 @@ public machine encode_memory_effect_slice(
 public machine encode_stack_effect_slice(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    s: EncodedStackEffect
+    state: EncodedStackEffect
 ) {
-    match s.tag > STACK_TEMPORARY_BYTES {
+    match state.tag > STACK_TEMPORARY_BYTES {
         true -> slice_mark_failed(cursor),
         false -> {
-            slice_push_u8(out_bytes, cursor, s.tag);
-            match s.tag == STACK_UNCHANGED {
+            slice_push_u8(out_bytes, cursor, state.tag);
+            match state.tag == STACK_UNCHANGED {
                 true -> {},
                 false -> {
-                    slice_push_u16_le(out_bytes, cursor, s.stack_pointer);
-                    slice_push_u16_le(out_bytes, cursor, s.byte_count);
+                    slice_push_u16_le(out_bytes, cursor, state.stack_pointer);
+                    slice_push_u16_le(out_bytes, cursor, state.byte_count);
                 }
             }
         }
@@ -396,14 +396,14 @@ public machine encode_stack_effect_slice(
 public machine encode_control_effect_slice(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
-    c: EncodedControlEffect
+    count: EncodedControlEffect
 ) {
-    match c.tag == 8u8 || c.tag > CTRL_DIRECT_RELATIVE_TAIL_CALL {
+    match count.tag == 8u8 || count.tag > CTRL_DIRECT_RELATIVE_TAIL_CALL {
         true -> slice_mark_failed(cursor),
         false -> {
-            slice_push_u8(out_bytes, cursor, c.tag);
-            match c.tag == CTRL_RETURN_INDIRECT_REGISTER {
-                true -> slice_push_u16_le(out_bytes, cursor, c.target_view),
+            slice_push_u8(out_bytes, cursor, count.tag);
+            match count.tag == CTRL_RETURN_INDIRECT_REGISTER {
+                true -> slice_push_u16_le(out_bytes, cursor, count.target_view),
                 false -> {}
             }
         }

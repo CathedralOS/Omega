@@ -133,52 +133,52 @@ public machine find_pending_position(
 }
 
 machine clear_u8_prefix(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     index: u64,
     limit: u64
 ) -> u64
-    requires limit <= buf.length
+    requires limit <= buffer.length
     requires index <= limit
     terminates by limit - index {
     match index < limit {
         false -> index,
         true -> {
-            buf[index] = 0u8;
-            clear_u8_prefix(buf, index + 1u64, limit)
+            buffer[index] = 0u8;
+            clear_u8_prefix(buffer, index + 1u64, limit)
         }
     }
 }
 
 machine clear_u8_slice(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     index: u64
 ) -> u64
-    requires index <= buf.length
-    terminates by buf.length - index {
-    clear_u8_prefix(buf, index, buf.length)
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    clear_u8_prefix(buffer, index, buffer.length)
 }
 
 machine write_u8_at(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     index: u64,
     value: u8
 ) {
-    transition index < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[index] = value;
+            buffer[index] = value;
         },
         false -> {}
     }
 }
 
 machine write_u32_at(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     index: u64,
     value: u32
 ) {
-    transition index < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[index] = value;
+            buffer[index] = value;
         },
         false -> {}
     }
@@ -381,14 +381,14 @@ machine mark_selected_pending_loop(
         false -> MarkSelectedResult { ok: true, taken_count: taken_count },
         true -> {
             let sym: u32 = selected_symbols[index];
-            let pos: u64 = match pending_is_strictly_ascending {
+            let position: u64 = match pending_is_strictly_ascending {
                 true -> find_symbol_in_pending_sorted(pending_symbols, sym),
                 false -> find_symbol_in_pending(pending_symbols, sym, 0u64)
             };
-            match pos < pending_symbols.length && pos < taken_flags.length {
+            match position < pending_symbols.length && position < taken_flags.length {
                 false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
                 true ->
-                    match taken_flags[pos] != 0u8 {
+                    match taken_flags[position] != 0u8 {
                         true ->
                             mark_selected_pending_loop(
                                 pending_symbols,
@@ -403,7 +403,7 @@ machine mark_selected_pending_loop(
                             match taken_count < 4294967295u32 && (taken_count as u64) < out_taken.length {
                                 false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
                                 true -> {
-                                    taken_flags[pos] = 1u8;
+                                    taken_flags[position] = 1u8;
                                     out_taken[taken_count as u64] = sym;
                                     mark_selected_pending_loop(
                                         pending_symbols,

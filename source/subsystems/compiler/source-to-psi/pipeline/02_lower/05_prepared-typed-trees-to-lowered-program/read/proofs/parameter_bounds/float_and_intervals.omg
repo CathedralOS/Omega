@@ -59,7 +59,7 @@ machine float_bits_to_endpoint(
 machine parse_signed_float_bits(
     bytes: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     want_f64: bool8
 ) -> |source_lexer|::ParsedFloat {
     let invalid: |source_lexer|::ParsedFloat = |source_lexer|::ParsedFloat {
@@ -68,7 +68,7 @@ machine parse_signed_float_bits(
         suf_kind: |source_lexer|::FLT_SUF_NONE,
         ok: false
     };
-    transition len > 0u64 && start < bytes.length && len <= bytes.length - start {
+    transition byte_length > 0u64 && start < bytes.length && byte_length <= bytes.length - start {
         false -> invalid,
         true -> {
             let negative: bool8 = bytes[start] == 45u8;
@@ -77,8 +77,8 @@ machine parse_signed_float_bits(
                 false -> start
             };
             let body_len: u64 = match negative {
-                true -> len - 1u64,
-                false -> len
+                true -> byte_length - 1u64,
+                false -> byte_length
             };
             transition body_len == 0u64 {
                 true -> invalid,
@@ -268,14 +268,14 @@ public machine retain_result_binary(
                 program.result_binary[machine_index].left != 0 -> false,
                 _ -> {
                     let row: |ir|::LoweredMachine = program.machines[machine_index];
-                    let op: u8 = |binary|::opcode(pair.operator);
+                    let operation: u8 = |binary|::opcode(pair.operator);
                     let left: u32 = input_local(tables, resolved, program, row, pair.left);
                     let right: u32 = input_local(tables, resolved, program, row, pair.right);
                     transition {
                         row.sym_id == 0 || resolved.result_owner[name] != row.sym_id || left == 0 || right == 0 -> false,
-                        op < |ir|::OP_ADD || op > |ir|::OP_GE -> false,
+                        operation < |ir|::OP_ADD || operation > |ir|::OP_GE -> false,
                         _ -> {
-                            program.result_binary[machine_index] = |ir|::ResultBinary { left: left, right: right, op: op, suffix: pair.suffix };
+                            program.result_binary[machine_index] = |ir|::ResultBinary { left: left, right: right, op: operation, suffix: pair.suffix };
                             program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
                             true
                         }

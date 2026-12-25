@@ -64,23 +64,23 @@ machine is_strictly_sorted_init_map(
 machine binary_search_init_map(
     init_map: @[InitializerOwnerMap],
     lo: u64,
-    len: u64,
+    byte_length: u64,
     symbol: u32
 ) -> u32
     requires lo <= init_map.length
-    requires len <= init_map.length - lo
-    terminates by len {
-    transition len == 0u64 {
+    requires byte_length <= init_map.length - lo
+    terminates by byte_length {
+    transition byte_length == 0u64 {
         true -> symbol,
         false -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
             let entry: InitializerOwnerMap = init_map[mid];
             transition entry.eval_entry_symbol == symbol {
                 true -> entry.const_decl_symbol,
                 false -> {
                     transition entry.eval_entry_symbol < symbol {
-                        true -> binary_search_init_map(init_map, mid + 1u64, len - half - 1u64, symbol),
+                        true -> binary_search_init_map(init_map, mid + 1u64, byte_length - half - 1u64, symbol),
                         false -> {
                             match half <= init_map.length - lo {
                                 true -> binary_search_init_map(init_map, lo, half, symbol),
@@ -396,15 +396,17 @@ public machine validate_slice_element_domain_cast(
 ) -> u8
     reaches none {
     match (!is_slice_element_cast) {
-    true -> SLICE_CAST_NOT_SLICE_ELEMENT,
-    false -> match (removes_cleanup_domain) {
-    true -> SLICE_CAST_REMOVES_CLEANUP_DOMAIN,
-    false -> match (!element_geometry_unchanged) {
-    true -> SLICE_CAST_GEOMETRY_CHANGED,
-    false -> SLICE_CAST_OK
-}
-}
-}
+        true -> SLICE_CAST_NOT_SLICE_ELEMENT,
+        false ->
+            match (removes_cleanup_domain) {
+                true -> SLICE_CAST_REMOVES_CLEANUP_DOMAIN,
+                false ->
+                    match (!element_geometry_unchanged) {
+                        true -> SLICE_CAST_GEOMETRY_CHANGED,
+                        false -> SLICE_CAST_OK
+                    }
+            }
+    }
 }
 
 // Mirrors `#24345` `bodies/coercion.rs::coerce_literal_expression`:

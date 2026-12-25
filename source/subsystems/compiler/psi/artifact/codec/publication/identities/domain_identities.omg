@@ -8,17 +8,17 @@ machine has_duplicate_domain_carrier_semantic(
     limit: u64,
     carrier: u64,
     semantic_domain: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= limit, limit <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit, limit <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    terminates by limit - index {
+    transition index == limit {
         true -> false,
         false -> {
-            let row: |canon|::PublishedStructuralDomainSpec = input.structural_domains[idx];
+            let row: |canon|::PublishedStructuralDomainSpec = input.structural_domains[index];
             transition row.carrier == carrier && row.semantic_domain == semantic_domain {
                 true -> true,
-                false -> has_duplicate_domain_carrier_semantic(input, limit, carrier, semantic_domain, idx + 1u64)
+                false -> has_duplicate_domain_carrier_semantic(input, limit, carrier, semantic_domain, index + 1u64)
             }
         }
     }
@@ -28,18 +28,18 @@ machine find_domain_by_carrier_semantic(
     input: @|canon|::CanonicalPublishInput,
     carrier: u64,
     semantic_domain: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    requires index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     ensures result <= input.structural_domain_count
-    terminates by input.structural_domain_count - idx {
-    transition idx == input.structural_domain_count {
+    terminates by input.structural_domain_count - index {
+    transition index == input.structural_domain_count {
         true -> input.structural_domain_count,
         false -> {
-            let row: |canon|::PublishedStructuralDomainSpec = input.structural_domains[idx];
+            let row: |canon|::PublishedStructuralDomainSpec = input.structural_domains[index];
             transition row.carrier == carrier && row.semantic_domain == semantic_domain {
-                true -> idx,
-                false -> find_domain_by_carrier_semantic(input, carrier, semantic_domain, idx + 1u64)
+                true -> index,
+                false -> find_domain_by_carrier_semantic(input, carrier, semantic_domain, index + 1u64)
             }
         }
     }
@@ -83,24 +83,24 @@ machine validate_domain_route_slice(
     transition offset == count {
         true -> true,
         false -> {
-            let idx: u64 = first + offset;
-            let r: |canon|::PublishedStructuralDomainRoute = input.domain_routes[idx];
-            let tag_ok: bool8 = r.tag == |sdomain|::ROUTE_CHECKED_REQUIREMENT || r.tag == |sdomain|::ROUTE_EXACT_MACHINE || r.tag == |sdomain|::ROUTE_BOUNDARY_REQUIREMENT;
-            let ds: u64 = r.decl_name_start;
-            let dl: u64 = r.decl_name_len;
-            let ts: u64 = r.target_name_start;
-            let tl: u64 = r.target_name_len;
+            let index: u64 = first + offset;
+            let range_value: |canon|::PublishedStructuralDomainRoute = input.domain_routes[index];
+            let tag_ok: bool8 = range_value.tag == |sdomain|::ROUTE_CHECKED_REQUIREMENT || range_value.tag == |sdomain|::ROUTE_EXACT_MACHINE || range_value.tag == |sdomain|::ROUTE_BOUNDARY_REQUIREMENT;
+            let ds: u64 = range_value.decl_name_start;
+            let dl: u64 = range_value.decl_name_len;
+            let ts: u64 = range_value.target_name_start;
+            let tl: u64 = range_value.target_name_len;
             transition tag_ok && dl > 0u64 && ds <= input.name_len && dl <= input.name_len - ds && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
                 false -> false,
                 _ -> {
                     let decl_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ds..ds + dl]);
                     let target_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
-                    scratch.domain_route_decl_idx[idx] = decl_idx;
-                    scratch.domain_route_target_idx[idx] = target_idx;
-                    let ordered: bool8 = !has_prev || r.tag > prev_tag || (r.tag == prev_tag && (decl_idx > prev_decl || (decl_idx == prev_decl
+                    scratch.domain_route_decl_idx[index] = decl_idx;
+                    scratch.domain_route_target_idx[index] = target_idx;
+                    let ordered: bool8 = !has_prev || range_value.tag > prev_tag || (range_value.tag == prev_tag && (decl_idx > prev_decl || (decl_idx == prev_decl
                         && target_idx > prev_target)));
                     transition decl_idx != 0u32 && target_idx != 0u32 && ordered {
-                        true -> validate_domain_route_slice(input, scratch, first, count, offset + 1u64, true, r.tag, decl_idx, target_idx),
+                        true -> validate_domain_route_slice(input, scratch, first, count, offset + 1u64, true, range_value.tag, decl_idx, target_idx),
                         false -> false
                     }
                 }

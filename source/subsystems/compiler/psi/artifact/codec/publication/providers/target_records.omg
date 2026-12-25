@@ -108,11 +108,11 @@ machine intern(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u32 {
     transition {
-        len == 0 || input.name_len > input.name_pool.length || start > input.name_len || len > input.name_len - start -> 0,
-        _ -> |identity_table|::intern_identity(scratch, @input.name_pool[start..start + len])
+        byte_length == 0 || input.name_len > input.name_pool.length || start > input.name_len || byte_length > input.name_len - start -> 0,
+        _ -> |identity_table|::intern_identity(scratch, @input.name_pool[start..start + byte_length])
     }
 }
 

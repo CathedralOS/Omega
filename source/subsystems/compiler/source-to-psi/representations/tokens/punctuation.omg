@@ -74,9 +74,9 @@ public data PunctuationMatch [copy] {
 
 machine p_hit(
     kind: u8,
-    len: u64
+    length: u64
 ) -> PunctuationMatch {
-    PunctuationMatch { found: true, kind: kind, len: len }
+    PunctuationMatch { found: true, kind: kind, len: length }
 }
 
 machine p_miss(
@@ -86,20 +86,20 @@ machine p_miss(
 
 // First-byte dispatched longest-match prefix scanner (inspects only `src[1]`/`src[2]` after `src[0]`).
 public machine punctuation_matching_prefix(
-    src: @[u8]
+    source: @[u8]
 ) -> PunctuationMatch {
-    match src.length == 0u64 {
+    match source.length == 0u64 {
         true -> p_miss(),
         _ -> {
-            let b0: u8 = src[0u64];
-            let has1: bool8 = src.length >= 2u64;
+            let b0: u8 = source[0u64];
+            let has1: bool8 = source.length >= 2u64;
             let b1: u8 = match has1 {
-                true -> src[1u64],
+                true -> source[1u64],
                 false -> 0u8
             };
-            let has2: bool8 = src.length >= 3u64;
+            let has2: bool8 = source.length >= 3u64;
             let b2: u8 = match has2 {
-                true -> src[2u64],
+                true -> source[2u64],
                 false -> 0u8
             };
             match b0 {

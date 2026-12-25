@@ -41,15 +41,15 @@ public const CLOSURE_ERR_SCRATCH_TOO_SMALL: u8 = 11u8;
 
 // Lexicographical comparison of two 32-byte package digests: -1, 0, or 1.
 public machine digest_cmp(
-    a: @PackageKeyDigest,
-    b: @PackageKeyDigest
+    left: @PackageKeyDigest,
+    right: @PackageKeyDigest
 ) -> i8 {
-    digest_cmp_at(a, b, 0u64)
+    digest_cmp_at(left, right, 0u64)
 }
 
 machine digest_cmp_at(
-    a: @PackageKeyDigest,
-    b: @PackageKeyDigest,
+    left: @PackageKeyDigest,
+    right: @PackageKeyDigest,
     byte_index: u64
 ) -> i8
     requires byte_index <= 32u64
@@ -57,14 +57,14 @@ machine digest_cmp_at(
     transition byte_index < 32u64 {
         false -> 0i8,
         true -> {
-            let av: u8 = a.bytes[byte_index];
-            let bv: u8 = b.bytes[byte_index];
+            let av: u8 = left.bytes[byte_index];
+            let bv: u8 = right.bytes[byte_index];
             transition av < bv {
                 true -> -1i8,
                 false -> {
                     transition av > bv {
                         true -> 1i8,
-                        false -> digest_cmp_at(a, b, byte_index + 1u64)
+                        false -> digest_cmp_at(left, right, byte_index + 1u64)
                     }
                 }
             }
@@ -73,10 +73,10 @@ machine digest_cmp_at(
 }
 
 public machine digest_eq(
-    a: @PackageKeyDigest,
-    b: @PackageKeyDigest
+    left: @PackageKeyDigest,
+    right: @PackageKeyDigest
 ) -> bool8 {
-    digest_cmp(a, b) == 0i8
+    digest_cmp(left, right) == 0i8
 }
 
 // Lexicographical comparison of two byte spans inside `pool`.
@@ -100,18 +100,18 @@ public machine span_cmp(
 }
 
 machine bytes_cmp_at(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64
 ) -> i8
-    requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index {
-    transition byte_index < a.length && byte_index < b.length {
+    requires byte_index <= left_slice.length && byte_index <= bytes.length
+    terminates by left_slice.length - byte_index {
+    transition byte_index < left_slice.length && byte_index < bytes.length {
         false -> {
-            transition a.length < b.length {
+            transition left_slice.length < bytes.length {
                 true -> -1i8,
                 false -> {
-                    transition a.length > b.length {
+                    transition left_slice.length > bytes.length {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -119,14 +119,14 @@ machine bytes_cmp_at(
             }
         },
         true -> {
-            let av: u8 = a[byte_index];
-            let bv: u8 = b[byte_index];
+            let av: u8 = left_slice[byte_index];
+            let bv: u8 = bytes[byte_index];
             transition av < bv {
                 true -> -1i8,
                 false -> {
                     transition av > bv {
                         true -> 1i8,
-                        false -> bytes_cmp_at(a, b, byte_index + 1u64)
+                        false -> bytes_cmp_at(left_slice, bytes, byte_index + 1u64)
                     }
                 }
             }
@@ -188,15 +188,15 @@ public machine product_edge(
 }
 
 machine is_ascii_lower(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 97u8 && b <= 122u8
+    byte >= 97u8 && byte <= 122u8
 }
 
 machine is_ascii_digit(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 48u8 && b <= 57u8
+    byte >= 48u8 && byte <= 57u8
 }
 
 // Mirrors `construction.rs::is_snake_case` 1:1:
@@ -355,33 +355,33 @@ machine check_packages_strictly_sorted(
 }
 
 machine zero_u64_slice(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     element_index: u64
 )
     requires element_index <= count
     terminates by count - element_index {
-    transition element_index < count && element_index < buf.length {
+    transition element_index < count && element_index < buffer.length {
         false -> {},
         true -> {
-            buf[element_index] = 0u64;
-            zero_u64_slice(buf, count, element_index + 1u64)
+            buffer[element_index] = 0u64;
+            zero_u64_slice(buffer, count, element_index + 1u64)
         }
     }
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
     element_index: u64
 )
     requires element_index <= count
     terminates by count - element_index {
-    transition element_index < count && element_index < buf.length {
+    transition element_index < count && element_index < buffer.length {
         false -> {},
         true -> {
-            buf[element_index] = false;
-            zero_bool_slice(buf, count, element_index + 1u64)
+            buffer[element_index] = false;
+            zero_bool_slice(buffer, count, element_index + 1u64)
         }
     }
 }
@@ -403,21 +403,21 @@ machine validate_and_index_edges(
     transition edge_index < edges.length {
         false -> CLOSURE_OK,
         true -> {
-            let e: PackageDependencyEdge = edges[edge_index];
-            transition e.purpose != PURPOSE_PRODUCT {
+            let edge: PackageDependencyEdge = edges[edge_index];
+            transition edge.purpose != PURPOSE_PRODUCT {
                 true -> CLOSURE_ERR_NON_PRODUCT_EDGE,
                 false -> {
                     let order_ok: bool8 = match edge_index == 0u64 {
                         true -> true,
                         false -> {
                             let prev: PackageDependencyEdge = edges[edge_index - 1u64];
-                            let rcmp: i8 = digest_cmp(@prev.requester, @e.requester);
+                            let rcmp: i8 = digest_cmp(@prev.requester, @edge.requester);
                             match rcmp < 0i8 {
                                 true -> true,
                                 false ->
                                     match rcmp > 0i8 {
                                         true -> false,
-                                        false -> span_cmp(alias_pool, prev.alias_offset, prev.alias_len, e.alias_offset, e.alias_len) < 0i8
+                                        false -> span_cmp(alias_pool, prev.alias_offset, prev.alias_len, edge.alias_offset, edge.alias_len) < 0i8
                                     }
                             }
                         }
@@ -425,15 +425,15 @@ machine validate_and_index_edges(
                     transition order_ok {
                         false -> CLOSURE_ERR_UNSORTED_EDGES,
                         true -> {
-                            let alias_ok: bool8 = match e.alias_len <= alias_pool.length && e.alias_offset <= alias_pool.length - e.alias_len {
+                            let alias_ok: bool8 = match edge.alias_len <= alias_pool.length && edge.alias_offset <= alias_pool.length - edge.alias_len {
                                 false -> false,
-                                true -> is_snake_case(@alias_pool[e.alias_offset..e.alias_offset + e.alias_len])
+                                true -> is_snake_case(@alias_pool[edge.alias_offset..edge.alias_offset + edge.alias_len])
                             };
                             transition alias_ok {
                                 false -> CLOSURE_ERR_NON_CANONICAL_ALIAS,
                                 true -> {
-                                    let req_idx: u64 = binary_search_package(packages, @e.requester);
-                                    let tgt_idx: u64 = binary_search_package(packages, @e.target);
+                                    let req_idx: u64 = binary_search_package(packages, @edge.requester);
+                                    let tgt_idx: u64 = binary_search_package(packages, @edge.target);
                                     transition req_idx >= packages.length || tgt_idx >= packages.length {
                                         true -> CLOSURE_ERR_OPEN_EDGE,
                                         false -> {
@@ -477,10 +477,10 @@ machine prefix_sum_offsets(
         false -> {},
         true -> {
             let prev: u64 = offsets[vertex_index];
-            let cur: u64 = offsets[vertex_index + 1u64];
-            match prev <= 1048576u64 && cur <= 1048576u64 {
+            let current: u64 = offsets[vertex_index + 1u64];
+            match prev <= 1048576u64 && current <= 1048576u64 {
                 true -> {
-                    offsets[vertex_index + 1u64] = cur + prev;
+                    offsets[vertex_index + 1u64] = current + prev;
                 },
                 false -> {}
             };
@@ -546,12 +546,12 @@ machine reachability_dfs(
             transition top_idx < stack.length {
                 false -> reached,
                 true -> {
-                    let u: u64 = stack[top_idx];
-                    transition u < 1048576u64 && u + 1u64 < offsets.length {
+                    let unit_value: u64 = stack[top_idx];
+                    transition unit_value < 1048576u64 && unit_value + 1u64 < offsets.length {
                         false -> reached,
                         true -> {
-                            let start: u64 = offsets[u];
-                            let end: u64 = offsets[u + 1u64];
+                            let start: u64 = offsets[unit_value];
+                            let end: u64 = offsets[unit_value + 1u64];
                             let step: ReachStep = match start < end && start < targets.length {
                                 true -> push_unvisited_neighbors(targets, visited, stack, start, end, top_idx, reached),
                                 false -> ReachStep { sp: top_idx, reached: reached }
@@ -609,9 +609,9 @@ machine decrement_neighbors(
                 true ->
                     match inbound[tgt] > 0u64 {
                         true -> {
-                            let rem: u64 = inbound[tgt] - 1u64;
-                            inbound[tgt] = rem;
-                            match rem == 0u64 && next_sp < stack.length {
+                            let remaining: u64 = inbound[tgt] - 1u64;
+                            inbound[tgt] = remaining;
+                            match remaining == 0u64 && next_sp < stack.length {
                                 true -> {
                                     stack[next_sp] = tgt;
                                     next_sp = next_sp + 1u64;
@@ -645,12 +645,12 @@ machine kahn_toposort(
             transition top_idx < stack.length {
                 false -> ordered,
                 true -> {
-                    let u: u64 = stack[top_idx];
-                    transition u < 1048576u64 && u + 1u64 < offsets.length {
+                    let unit_value: u64 = stack[top_idx];
+                    transition unit_value < 1048576u64 && unit_value + 1u64 < offsets.length {
                         false -> ordered,
                         true -> {
-                            let start: u64 = offsets[u];
-                            let end: u64 = offsets[u + 1u64];
+                            let start: u64 = offsets[unit_value];
+                            let end: u64 = offsets[unit_value + 1u64];
                             let next_sp: u64 = match start < end && start < targets.length {
                                 true -> decrement_neighbors(targets, inbound, stack, start, end, top_idx),
                                 false -> top_idx
@@ -688,39 +688,39 @@ public machine validate_canonical_closure(
     transition root_role == DECL_WORKSPACE || root_role > DECL_SHARED_LIBRARY {
         true -> CLOSURE_ERR_WORKSPACE_ROOT,
         false -> {
-            let v: u64 = packages.length;
-            let e: u64 = edges.length;
-            transition v == 0u64 {
+            let value: u64 = packages.length;
+            let entry: u64 = edges.length;
+            transition value == 0u64 {
                 true -> CLOSURE_ERR_EMPTY_PACKAGES,
                 false -> {
-                    transition v > 1048576u64 || e > 1048576u64 || offsets.length < v + 1u64 || targets.length < e || inbound.length < v || visited.length < v
-                            || stack.length < v {
+                    transition value > 1048576u64 || entry > 1048576u64 || offsets.length < value + 1u64 || targets.length < entry || inbound.length < value
+                            || visited.length < value || stack.length < value {
                         true -> CLOSURE_ERR_SCRATCH_TOO_SMALL,
                         false -> {
                             transition check_packages_strictly_sorted(packages, 0u64) {
                                 false -> CLOSURE_ERR_UNSORTED_PACKAGES,
                                 true -> {
                                     let root_idx: u64 = binary_search_package(packages, root);
-                                    transition root_idx >= v {
+                                    transition root_idx >= value {
                                         true -> CLOSURE_ERR_MISSING_ROOT,
                                         false -> {
-                                            zero_u64_slice(offsets, v + 1u64, 0u64);
-                                            zero_u64_slice(inbound, v, 0u64);
+                                            zero_u64_slice(offsets, value + 1u64, 0u64);
+                                            zero_u64_slice(inbound, value, 0u64);
                                             let edge_err: u8 = validate_and_index_edges(packages, edges, alias_pool, offsets, targets, inbound, 0u64);
                                             transition edge_err != CLOSURE_OK {
                                                 true -> edge_err,
                                                 false -> {
-                                                    prefix_sum_offsets(offsets, v, 0u64);
-                                                    zero_bool_slice(visited, v, 0u64);
+                                                    prefix_sum_offsets(offsets, value, 0u64);
+                                                    zero_bool_slice(visited, value, 0u64);
                                                     visited[root_idx] = true;
                                                     stack[0u64] = root_idx;
-                                                    let reached: u64 = reachability_dfs(@offsets[..], @targets[..], visited, stack, 1u64, 1u64, v);
-                                                    transition reached != v {
+                                                    let reached: u64 = reachability_dfs(@offsets[..], @targets[..], visited, stack, 1u64, 1u64, value);
+                                                    transition reached != value {
                                                         true -> CLOSURE_ERR_UNREACHABLE_PACKAGE,
                                                         false -> {
-                                                            let init_sp: u64 = seed_zero_inbound(@inbound[..], v, stack, 0u64, 0u64);
+                                                            let init_sp: u64 = seed_zero_inbound(@inbound[..], value, stack, 0u64, 0u64);
                                                             let ordered: u64 = kahn_toposort(@offsets[..], @targets[..], inbound, stack, init_sp, 0u64);
-                                                            transition ordered != v {
+                                                            transition ordered != value {
                                                                 true -> CLOSURE_ERR_CYCLE,
                                                                 false -> CLOSURE_OK
                                                             }

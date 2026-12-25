@@ -145,18 +145,18 @@ public machine atomic_access_operation(
 }
 
 machine rmw_access_op(
-    op: u8
+    operation: u8
 ) -> u8 {
-    transition op == RMW_FETCH_ADD {
+    transition operation == RMW_FETCH_ADD {
         true -> ACCESS_OP_FETCH_ADD,
         false -> {
-            transition op == RMW_FETCH_SUB {
+            transition operation == RMW_FETCH_SUB {
                 true -> ACCESS_OP_FETCH_SUB,
                 false -> {
-                    transition op == RMW_FETCH_AND {
+                    transition operation == RMW_FETCH_AND {
                         true -> ACCESS_OP_FETCH_AND,
                         false -> {
-                            transition op == RMW_FETCH_OR {
+                            transition operation == RMW_FETCH_OR {
                                 true -> ACCESS_OP_FETCH_OR,
                                 false -> ACCESS_OP_FETCH_XOR
                             }

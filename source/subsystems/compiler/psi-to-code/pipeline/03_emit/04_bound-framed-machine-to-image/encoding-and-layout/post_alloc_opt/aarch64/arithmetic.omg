@@ -34,9 +34,9 @@ public machine shifted_operand(
     match rotate == 0u32 || rotate >= width {
         true -> |ldp|::OptWord { some: false, word: 0u32 },
         false -> {
-            let op: u32 = word & 0xffc0_0000u32;
-            let is_ubfm: bool8 = op == 0xd340_0000u32 || op == 0x5300_0000u32;
-            let is_sbfm: bool8 = op == 0x9340_0000u32 || op == 0x1300_0000u32;
+            let operation: u32 = word & 0xffc0_0000u32;
+            let is_ubfm: bool8 = operation == 0xd340_0000u32 || operation == 0x5300_0000u32;
+            let is_sbfm: bool8 = operation == 0x9340_0000u32 || operation == 0x1300_0000u32;
             match {
                 is_ubfm && (end + 1u32) == rotate -> |ldp|::OptWord { some: true, word: (width - rotate) <<% 10u32 },
                 is_ubfm && (end + 1u32) == width -> |ldp|::OptWord { some: true, word: (1u32 <<% 22u32) | (rotate <<% 10u32) },
@@ -219,20 +219,20 @@ machine empty_forward_slot(
 
 machine scan_forward_window(
     words: @mutable [u32],
-    pos: u64,
+    position: u64,
     seen: u64,
     slot0: @mutable ForwardSlot,
     slot1: @mutable ForwardSlot,
     changed: bool8
 ) -> bool8
-    requires pos <= words.length && seen <= S2L_WINDOW
-    terminates by words.length - pos {
-    transition pos >= words.length || seen >= S2L_WINDOW || (!slot0.active && !slot1.active) {
+    requires position <= words.length && seen <= S2L_WINDOW
+    terminates by words.length - position {
+    transition position >= words.length || seen >= S2L_WINDOW || (!slot0.active && !slot1.active) {
         true -> changed,
         false -> {
-            let word: u32 = words[pos];
+            let word: u32 = words[position];
             transition word == |ldp|::WORD_ELIDED {
-                true -> scan_forward_window(words, pos + 1u64, seen, slot0, slot1, changed),
+                true -> scan_forward_window(words, position + 1u64, seen, slot0, slot1, changed),
                 false -> {
                     let decoded: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
                     transition decoded.is_barrier {
@@ -262,7 +262,7 @@ machine scan_forward_window(
                                     };
                                     let next_changed: bool8 = match chosen.class_kind == |ldp|::SREG_X {
                                         true -> {
-                                            words[pos] = match load.rt == chosen.rt {
+                                            words[position] = match load.rt == chosen.rt {
                                                 true -> |ldp|::WORD_ELIDED,
                                                 false -> 0xaa00_03e0u32 | (chosen.rt <<% 16u32) | load.rt
                                             };
@@ -271,7 +271,7 @@ machine scan_forward_window(
                                         false ->
                                             match chosen.class_kind == |ldp|::SREG_W {
                                                 true -> {
-                                                    words[pos] = 0x2a00_03e0u32 | (chosen.rt <<% 16u32) | load.rt;
+                                                    words[position] = 0x2a00_03e0u32 | (chosen.rt <<% 16u32) | load.rt;
                                                     true
                                                 },
                                                 false -> changed
@@ -290,7 +290,7 @@ machine scan_forward_window(
                                         },
                                         false -> {}
                                     };
-                                    scan_forward_window(words, pos + 1u64, seen + 1u64, slot0, slot1, next_changed)
+                                    scan_forward_window(words, position + 1u64, seen + 1u64, slot0, slot1, next_changed)
                                 },
                                 false -> {
                                     let is_store: bool8 = decoded.mem.kind == |ldp|::A64_MEM_STORE;
@@ -312,7 +312,7 @@ machine scan_forward_window(
                                         },
                                         false -> {}
                                     };
-                                    scan_forward_window(words, pos + 1u64, seen + 1u64, slot0, slot1, changed)
+                                    scan_forward_window(words, position + 1u64, seen + 1u64, slot0, slot1, changed)
                                 }
                             }
                         }
@@ -425,28 +425,28 @@ public machine fold_store_to_load(
 // the region so newly formed `STP` pairs immediately forward/elide trailing `LDR` reloads.
 machine fold_sub_cmp_pairs(
     words: @mutable [u32],
-    idx: u64,
+    index: u64,
     changed: bool8
 ) -> bool8
-    requires idx <= words.length
-    terminates by words.length - idx {
-    transition words.length < 2u64 || idx >= words.length - 1u64 {
+    requires index <= words.length
+    terminates by words.length - index {
+    transition words.length < 2u64 || index >= words.length - 1u64 {
         true -> changed,
         false -> {
-            let sub_w: u32 = words[idx];
-            let cmp_w: u32 = words[idx + 1u64];
+            let sub_w: u32 = words[index];
+            let cmp_w: u32 = words[index + 1u64];
             transition sub_w == |ldp|::WORD_ELIDED || cmp_w == |ldp|::WORD_ELIDED {
-                true -> fold_sub_cmp_pairs(words, idx + 1u64, changed),
+                true -> fold_sub_cmp_pairs(words, index + 1u64, changed),
                 false -> {
                     // Case 1 only (exact same operands, exact identical NZCV flags, zero liveness assumptions).
                     let fused: |ldp|::OptWord = |ctl|::subtract_and_test(sub_w, cmp_w, false, false);
                     match fused.some {
                         true -> {
-                            words[idx] = fused.word;
-                            words[idx + 1u64] = |ldp|::WORD_ELIDED;
-                            fold_sub_cmp_pairs(words, idx + 2u64, true)
+                            words[index] = fused.word;
+                            words[index + 1u64] = |ldp|::WORD_ELIDED;
+                            fold_sub_cmp_pairs(words, index + 2u64, true)
                         },
-                        false -> fold_sub_cmp_pairs(words, idx + 1u64, changed)
+                        false -> fold_sub_cmp_pairs(words, index + 1u64, changed)
                     }
                 }
             }
@@ -471,11 +471,11 @@ machine find_tail_copy_start(
         },
         false -> {
             let prev: u64 = cursor - 1u64;
-            let w: u32 = words[prev];
-            match w == |ldp|::WORD_ELIDED {
+            let width: u32 = words[prev];
+            match width == |ldp|::WORD_ELIDED {
                 true -> find_tail_copy_start(words, prev, copy_count),
                 false -> {
-                    let cp: |arg|::A64CopyPair = |arg|::decode_tail_copy(w);
+                    let cp: |arg|::A64CopyPair = |arg|::decode_tail_copy(width);
                     match cp.matched {
                         true -> {
                             let next_count: u64 = match copy_count < 2u64 {

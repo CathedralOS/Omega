@@ -63,36 +63,36 @@ public data ProviderExecutionRow [copy] {
 }
 
 public machine settlement_key_eq(
-    a: SettlementKey,
-    b: SettlementKey
+    left: SettlementKey,
+    right: SettlementKey
 ) -> bool8 {
-    a.
+    left.
 
-    machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id && a.boundary == b.boundary && a.operation_ordinal == b.operation_ordinal
+    machine == right.machine && left.site_kind == right.site_kind && left.site_id == right.site_id && left.boundary == right.boundary && left.operation_ordinal == right.operation_ordinal
 }
 
 public machine foreign_key_eq(
-    a: ForeignCallKey,
-    b: ForeignCallKey
+    left: ForeignCallKey,
+    right: ForeignCallKey
 ) -> bool8 {
-    a.
+    left.
 
-    machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id
+    machine == right.machine && left.site_kind == right.site_kind && left.site_id == right.site_id
 }
 
 public machine occurrence_eq(
-    a: PhysicalOccurrence,
-    b: PhysicalOccurrence
+    left: PhysicalOccurrence,
+    right: PhysicalOccurrence
 ) -> bool8 {
-    a.role_tag == b.role_tag && a.identity == b.identity
+    left.role_tag == right.role_tag && left.identity == right.identity
 }
 
 public machine execution_row_eq(
-    a: ProviderExecutionRow,
-    b: ProviderExecutionRow
+    left: ProviderExecutionRow,
+    right: ProviderExecutionRow
 ) -> bool8 {
-    a.req_id == b.req_id && a.plan_report_id == b.plan_report_id && a.exec_report_id == b.exec_report_id && a.exec_fingerprint == b.exec_fingerprint
-        && a.root_report_id == b.root_report_id && a.contract_fingerprint == b.contract_fingerprint
+    left.req_id == right.req_id && left.plan_report_id == right.plan_report_id && left.exec_report_id == right.exec_report_id && left.exec_fingerprint == right.exec_fingerprint
+        && left.root_report_id == right.root_report_id && left.contract_fingerprint == right.contract_fingerprint
 }
 
 public machine validate_realization_uniqueness(
@@ -116,44 +116,44 @@ public machine validate_realization_uniqueness(
 }
 
 machine settlement_key_lt(
-    a: SettlementKey,
-    b: SettlementKey
+    left: SettlementKey,
+    right: SettlementKey
 ) -> bool8 {
-    a.
+    left.
 
-    machine < b.machine ||(
-        a.machine == b.machine && (a.site_kind < b.site_kind || (a.site_kind == b.site_kind && (a.site_id < b.site_id || (a.site_id == b.site_id && (a.boundary < b.boundary || (a.boundary == b.boundary && a.operation_ordinal < b.operation_ordinal))))))
+    machine < right.machine ||(
+        left.machine == right.machine && (left.site_kind < right.site_kind || (left.site_kind == right.site_kind && (left.site_id < right.site_id || (left.site_id == right.site_id && (left.boundary < right.boundary || (left.boundary == right.boundary && left.operation_ordinal < right.operation_ordinal))))))
     )
 }
 
 machine settlements_strictly_increasing(
     rows: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match settlement_key_lt(rows[i - 1u64], rows[i]) {
+            match settlement_key_lt(rows[index - 1u64], rows[index]) {
                 false -> false,
-                true -> settlements_strictly_increasing(rows, i + 1u64)
+                true -> settlements_strictly_increasing(rows, index + 1u64)
             }
     }
 }
 
 machine settlements_nondecreasing(
     rows: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match settlement_key_lt(rows[i], rows[i - 1u64]) {
+            match settlement_key_lt(rows[index], rows[index - 1u64]) {
                 true -> false,
-                false -> settlements_nondecreasing(rows, i + 1u64)
+                false -> settlements_nondecreasing(rows, index + 1u64)
             }
     }
 }
@@ -187,12 +187,12 @@ machine merge_settlements_loop(
     transition si < settlements.length {
         false -> EVIDENCE_OK,
         true -> {
-            let cur: SettlementKey = settlements[si];
-            let next_ei: u64 = advance_expected_settlement(expected, ei, cur);
+            let current: SettlementKey = settlements[si];
+            let next_ei: u64 = advance_expected_settlement(expected, ei, current);
             match next_ei < expected.length {
                 false -> EVIDENCE_STALE_SETTLEMENT,
                 true ->
-                    match settlement_key_eq(expected[next_ei], cur) {
+                    match settlement_key_eq(expected[next_ei], current) {
                         false -> EVIDENCE_STALE_SETTLEMENT,
                         true -> merge_settlements_loop(settlements, expected, si + 1u64, next_ei)
                     }
@@ -204,33 +204,33 @@ machine merge_settlements_loop(
 machine check_settlements_membership_linear(
     settlements: @[SettlementKey],
     expected_occurrences: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= settlements.length
-    terminates by settlements.length - i {
-    transition i < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    transition index < settlements.length {
         false -> EVIDENCE_OK,
         true ->
-            match has_settlement_from(expected_occurrences, 0u64, settlements[i]) {
+            match has_settlement_from(expected_occurrences, 0u64, settlements[index]) {
                 false -> EVIDENCE_STALE_SETTLEMENT,
-                true -> check_settlements_membership_linear(settlements, expected_occurrences, i + 1u64)
+                true -> check_settlements_membership_linear(settlements, expected_occurrences, index + 1u64)
             }
     }
 }
 
 machine has_settlement_from(
     rows: @[SettlementKey],
-    i: u64,
+    index: u64,
     needle: SettlementKey
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> false,
         true ->
-            match settlement_key_eq(rows[i], needle) {
+            match settlement_key_eq(rows[index], needle) {
                 true -> true,
-                false -> has_settlement_from(rows, i + 1u64, needle)
+                false -> has_settlement_from(rows, index + 1u64, needle)
             }
     }
 }
@@ -238,20 +238,20 @@ machine has_settlement_from(
 machine validate_settlements_loop(
     settlements: @[SettlementKey],
     expected_occurrences: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= settlements.length
-    terminates by settlements.length - i {
-    transition i < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    transition index < settlements.length {
         false -> EVIDENCE_OK,
         true -> {
-            let cur: SettlementKey = settlements[i];
-            match has_settlement_from(settlements, i + 1u64, cur) {
+            let current: SettlementKey = settlements[index];
+            match has_settlement_from(settlements, index + 1u64, current) {
                 true -> EVIDENCE_DUP_SETTLEMENT,
                 false ->
-                    match has_settlement_from(expected_occurrences, 0u64, cur) {
+                    match has_settlement_from(expected_occurrences, 0u64, current) {
                         false -> EVIDENCE_STALE_SETTLEMENT,
-                        true -> validate_settlements_loop(settlements, expected_occurrences, i + 1u64)
+                        true -> validate_settlements_loop(settlements, expected_occurrences, index + 1u64)
                     }
             }
         }
@@ -287,13 +287,13 @@ public machine validate_settlements(
 }
 
 machine foreign_key_lt(
-    a: ForeignCallKey,
-    b: ForeignCallKey
+    left: ForeignCallKey,
+    right: ForeignCallKey
 ) -> bool8 {
-    a.
+    left.
 
-    machine < b.machine ||(
-        a.machine == b.machine && (a.site_kind < b.site_kind || (a.site_kind == b.site_kind && a.site_id < b.site_id))
+    machine < right.machine ||(
+        left.machine == right.machine && (left.site_kind < right.site_kind || (left.site_kind == right.site_kind && left.site_id < right.site_id))
     )
 }
 
@@ -309,32 +309,32 @@ machine occ_foreign_key(
 
 machine foreign_calls_strictly_increasing(
     rows: @[ForeignCallKey],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match foreign_key_lt(rows[i - 1u64], rows[i]) {
+            match foreign_key_lt(rows[index - 1u64], rows[index]) {
                 false -> false,
-                true -> foreign_calls_strictly_increasing(rows, i + 1u64)
+                true -> foreign_calls_strictly_increasing(rows, index + 1u64)
             }
     }
 }
 
 machine expected_foreign_nondecreasing(
     rows: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match foreign_key_lt(occ_foreign_key(rows[i]), occ_foreign_key(rows[i - 1u64])) {
+            match foreign_key_lt(occ_foreign_key(rows[index]), occ_foreign_key(rows[index - 1u64])) {
                 true -> false,
-                false -> expected_foreign_nondecreasing(rows, i + 1u64)
+                false -> expected_foreign_nondecreasing(rows, index + 1u64)
             }
     }
 }
@@ -368,12 +368,12 @@ machine merge_foreign_calls_loop(
     transition fi < foreign_calls.length {
         false -> EVIDENCE_OK,
         true -> {
-            let cur: ForeignCallKey = foreign_calls[fi];
-            let next_ei: u64 = advance_expected_foreign(expected, ei, cur);
+            let current: ForeignCallKey = foreign_calls[fi];
+            let next_ei: u64 = advance_expected_foreign(expected, ei, current);
             match next_ei < expected.length {
                 false -> EVIDENCE_STALE_FOREIGN,
                 true ->
-                    match foreign_key_eq(occ_foreign_key(expected[next_ei]), cur) {
+                    match foreign_key_eq(occ_foreign_key(expected[next_ei]), current) {
                         false -> EVIDENCE_STALE_FOREIGN,
                         true -> merge_foreign_calls_loop(foreign_calls, expected, fi + 1u64, next_ei)
                     }
@@ -385,51 +385,51 @@ machine merge_foreign_calls_loop(
 machine check_foreign_membership_linear(
     foreign_calls: @[ForeignCallKey],
     expected_occurrences: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= foreign_calls.length
-    terminates by foreign_calls.length - i {
-    transition i < foreign_calls.length {
+    requires index <= foreign_calls.length
+    terminates by foreign_calls.length - index {
+    transition index < foreign_calls.length {
         false -> EVIDENCE_OK,
         true ->
-            match contains_foreign_in_occurrences(expected_occurrences, 0u64, foreign_calls[i]) {
+            match contains_foreign_in_occurrences(expected_occurrences, 0u64, foreign_calls[index]) {
                 false -> EVIDENCE_STALE_FOREIGN,
-                true -> check_foreign_membership_linear(foreign_calls, expected_occurrences, i + 1u64)
+                true -> check_foreign_membership_linear(foreign_calls, expected_occurrences, index + 1u64)
             }
     }
 }
 
 machine has_foreign_from(
     rows: @[ForeignCallKey],
-    i: u64,
+    index: u64,
     needle: ForeignCallKey
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> false,
         true ->
-            match foreign_key_eq(rows[i], needle) {
+            match foreign_key_eq(rows[index], needle) {
                 true -> true,
-                false -> has_foreign_from(rows, i + 1u64, needle)
+                false -> has_foreign_from(rows, index + 1u64, needle)
             }
     }
 }
 
 machine contains_foreign_in_occurrences(
     expected_occurrences: @[SettlementKey],
-    i: u64,
+    index: u64,
     needle: ForeignCallKey
 ) -> bool8
-    requires i <= expected_occurrences.length
-    terminates by expected_occurrences.length - i {
-    transition i < expected_occurrences.length {
+    requires index <= expected_occurrences.length
+    terminates by expected_occurrences.length - index {
+    transition index < expected_occurrences.length {
         false -> false,
         true -> {
-            let occ: SettlementKey = expected_occurrences[i];
+            let occ: SettlementKey = expected_occurrences[index];
             match occ.machine == needle.machine && occ.site_kind == needle.site_kind && occ.site_id == needle.site_id {
                 true -> true,
-                false -> contains_foreign_in_occurrences(expected_occurrences, i + 1u64, needle)
+                false -> contains_foreign_in_occurrences(expected_occurrences, index + 1u64, needle)
             }
         }
     }
@@ -438,20 +438,20 @@ machine contains_foreign_in_occurrences(
 machine validate_foreign_calls_loop(
     foreign_calls: @[ForeignCallKey],
     expected_occurrences: @[SettlementKey],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= foreign_calls.length
-    terminates by foreign_calls.length - i {
-    transition i < foreign_calls.length {
+    requires index <= foreign_calls.length
+    terminates by foreign_calls.length - index {
+    transition index < foreign_calls.length {
         false -> EVIDENCE_OK,
         true -> {
-            let cur: ForeignCallKey = foreign_calls[i];
-            match has_foreign_from(foreign_calls, i + 1u64, cur) {
+            let current: ForeignCallKey = foreign_calls[index];
+            match has_foreign_from(foreign_calls, index + 1u64, current) {
                 true -> EVIDENCE_DUP_FOREIGN,
                 false ->
-                    match contains_foreign_in_occurrences(expected_occurrences, 0u64, cur) {
+                    match contains_foreign_in_occurrences(expected_occurrences, 0u64, current) {
                         false -> EVIDENCE_STALE_FOREIGN,
-                        true -> validate_foreign_calls_loop(foreign_calls, expected_occurrences, i + 1u64)
+                        true -> validate_foreign_calls_loop(foreign_calls, expected_occurrences, index + 1u64)
                     }
             }
         }
@@ -488,35 +488,35 @@ public machine validate_foreign_calls(
 
 machine find_occurrence_from(
     expected: @[PhysicalOccurrence],
-    i: u64,
+    index: u64,
     needle: PhysicalOccurrence
 ) -> u64
-    requires i <= expected.length
+    requires index <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - i {
-    transition i < expected.length {
+    terminates by expected.length - index {
+    transition index < expected.length {
         false -> expected.length,
         true ->
-            match occurrence_eq(expected[i], needle) {
-                true -> i,
-                false -> find_occurrence_from(expected, i + 1u64, needle)
+            match occurrence_eq(expected[index], needle) {
+                true -> index,
+                false -> find_occurrence_from(expected, index + 1u64, needle)
             }
     }
 }
 
 machine has_duplicate_expected_loop(
     expected: @[PhysicalOccurrence],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= expected.length
-    terminates by expected.length - i {
-    transition i < expected.length {
+    requires index <= expected.length
+    terminates by expected.length - index {
+    transition index < expected.length {
         false -> false,
         true -> {
-            let found: u64 = find_occurrence_from(expected, i + 1u64, expected[i]);
+            let found: u64 = find_occurrence_from(expected, index + 1u64, expected[index]);
             match found < expected.length {
                 true -> true,
-                false -> has_duplicate_expected_loop(expected, i + 1u64)
+                false -> has_duplicate_expected_loop(expected, index + 1u64)
             }
         }
     }
@@ -525,38 +525,38 @@ machine has_duplicate_expected_loop(
 machine clear_seen_loop(
     seen: @mutable [u8],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= seen.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= seen.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            seen[i] = 0u8;
-            clear_seen_loop(seen, count, i + 1u64)
+            seen[index] = 0u8;
+            clear_seen_loop(seen, count, index + 1u64)
         }
     }
 }
 
 machine occurrence_lt(
-    a: PhysicalOccurrence,
-    b: PhysicalOccurrence
+    left: PhysicalOccurrence,
+    right: PhysicalOccurrence
 ) -> bool8 {
-    a.role_tag < b.role_tag || (a.role_tag == b.role_tag && a.identity < b.identity)
+    left.role_tag < right.role_tag || (left.role_tag == right.role_tag && left.identity < right.identity)
 }
 
 machine expected_strictly_increasing(
     expected: @[PhysicalOccurrence],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i >= 1u64 && i <= expected.length
-    terminates by expected.length - i {
-    transition i < expected.length {
+    requires index >= 1u64 && index <= expected.length
+    terminates by expected.length - index {
+    transition index < expected.length {
         false -> true,
         true ->
-            match occurrence_lt(expected[i - 1u64], expected[i]) {
+            match occurrence_lt(expected[index - 1u64], expected[index]) {
                 false -> false,
-                true -> expected_strictly_increasing(expected, i + 1u64)
+                true -> expected_strictly_increasing(expected, index + 1u64)
             }
     }
 }
@@ -565,21 +565,21 @@ machine binary_search_expected_direct(
     expected: @[PhysicalOccurrence],
     needle: PhysicalOccurrence,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires lo <= expected.length && len <= expected.length - lo
-    terminates by len {
-    transition len > 0u64 {
+    requires lo <= expected.length && byte_length <= expected.length - lo
+    terminates by byte_length {
+    transition byte_length > 0u64 {
         false -> expected.length,
         true -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
-            let cur: PhysicalOccurrence = expected[mid];
-            match occurrence_eq(cur, needle) {
+            let current: PhysicalOccurrence = expected[mid];
+            match occurrence_eq(current, needle) {
                 true -> mid,
                 false ->
-                    match occurrence_lt(cur, needle) {
-                        true -> binary_search_expected_direct(expected, needle, mid + 1u64, len - half - 1u64),
+                    match occurrence_lt(current, needle) {
+                        true -> binary_search_expected_direct(expected, needle, mid + 1u64, byte_length - half - 1u64),
                         false ->
                             match half <= expected.length - lo {
                                 true -> binary_search_expected_direct(expected, needle, lo, half),
@@ -596,36 +596,36 @@ machine check_children_sorted_loop(
     expected: @[PhysicalOccurrence],
     children: @[PhysicalChildCoord],
     seen: @mutable [u8],
-    i: u64,
+    index: u64,
     seen_count: u64
 ) -> u8
     requires expected.length <= seen.length
-    requires i <= children.length
-    requires seen_count <= i
-    terminates by children.length - i {
-    transition i < children.length {
+    requires index <= children.length
+    requires seen_count <= index
+    terminates by children.length - index {
+    transition index < children.length {
         false ->
             match seen_count == expected.length {
                 true -> EVIDENCE_OK,
                 false -> EVIDENCE_MISSING_OCCURRENCE
             },
         true -> {
-            let child: PhysicalChildCoord = children[i];
+            let child: PhysicalChildCoord = children[index];
             match child.projection_id == projection_id {
                 false -> EVIDENCE_DETACHED_PROJECTION,
                 true ->
                     match child.parent_role == child.occurrence.role_tag {
                         false -> EVIDENCE_ROLE_MISMATCH,
                         true -> {
-                            let idx: u64 = binary_search_expected_direct(expected, child.occurrence, 0u64, expected.length);
-                            match idx < expected.length {
+                            let entry_index: u64 = binary_search_expected_direct(expected, child.occurrence, 0u64, expected.length);
+                            match entry_index < expected.length {
                                 false -> EVIDENCE_ROLE_MISMATCH,
                                 true ->
-                                    match seen[idx] != 0u8 {
+                                    match seen[entry_index] != 0u8 {
                                         true -> EVIDENCE_DUP_OBSERVED,
                                         false -> {
-                                            seen[idx] = 1u8;
-                                            check_children_sorted_loop(projection_id, expected, children, seen, i + 1u64, seen_count + 1u64)
+                                            seen[entry_index] = 1u8;
+                                            check_children_sorted_loop(projection_id, expected, children, seen, index + 1u64, seen_count + 1u64)
                                         }
                                     }
                             }
@@ -641,36 +641,36 @@ machine check_children_loop(
     expected: @[PhysicalOccurrence],
     children: @[PhysicalChildCoord],
     seen: @mutable [u8],
-    i: u64,
+    index: u64,
     seen_count: u64
 ) -> u8
     requires expected.length <= seen.length
-    requires i <= children.length
-    requires seen_count <= i
-    terminates by children.length - i {
-    transition i < children.length {
+    requires index <= children.length
+    requires seen_count <= index
+    terminates by children.length - index {
+    transition index < children.length {
         false ->
             match seen_count == expected.length {
                 true -> EVIDENCE_OK,
                 false -> EVIDENCE_MISSING_OCCURRENCE
             },
         true -> {
-            let child: PhysicalChildCoord = children[i];
+            let child: PhysicalChildCoord = children[index];
             match child.projection_id == projection_id {
                 false -> EVIDENCE_DETACHED_PROJECTION,
                 true ->
                     match child.parent_role == child.occurrence.role_tag {
                         false -> EVIDENCE_ROLE_MISMATCH,
                         true -> {
-                            let idx: u64 = find_occurrence_from(expected, 0u64, child.occurrence);
-                            match idx < expected.length {
+                            let entry_index: u64 = find_occurrence_from(expected, 0u64, child.occurrence);
+                            match entry_index < expected.length {
                                 false -> EVIDENCE_ROLE_MISMATCH,
                                 true ->
-                                    match seen[idx] != 0u8 {
+                                    match seen[entry_index] != 0u8 {
                                         true -> EVIDENCE_DUP_OBSERVED,
                                         false -> {
-                                            seen[idx] = 1u8;
-                                            check_children_loop(projection_id, expected, children, seen, i + 1u64, seen_count + 1u64)
+                                            seen[entry_index] = 1u8;
+                                            check_children_loop(projection_id, expected, children, seen, index + 1u64, seen_count + 1u64)
                                         }
                                     }
                             }
@@ -711,15 +711,15 @@ public machine validate_exact_physical_child_coordinates(
 machine init_order_indices_loop(
     order: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= order.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= order.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            order[idx] = idx;
-            init_order_indices_loop(order, count, idx + 1u64)
+            order[index] = index;
+            init_order_indices_loop(order, count, index + 1u64)
         }
     }
 }
@@ -732,12 +732,12 @@ machine ordered_occ_lt(
     match left_idx < expected.length && right_idx < expected.length {
         false -> false,
         true -> {
-            let a: PhysicalOccurrence = expected[left_idx];
-            let b: PhysicalOccurrence = expected[right_idx];
-            match occurrence_lt(a, b) {
+            let left: PhysicalOccurrence = expected[left_idx];
+            let right: PhysicalOccurrence = expected[right_idx];
+            match occurrence_lt(left, right) {
                 true -> true,
                 false ->
-                    match occurrence_lt(b, a) {
+                    match occurrence_lt(right, left) {
                         true -> false,
                         false -> left_idx < right_idx
                     }
@@ -829,18 +829,18 @@ machine ordered_has_duplicate(
     expected: @[PhysicalOccurrence],
     order: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= expected.length && count <= order.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= expected.length && count <= order.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true -> {
-            let prev_idx: u64 = order[idx - 1u64];
-            let cur_idx: u64 = order[idx];
+            let prev_idx: u64 = order[index - 1u64];
+            let cur_idx: u64 = order[index];
             match prev_idx < expected.length && cur_idx < expected.length && occurrence_eq(expected[prev_idx], expected[cur_idx]) {
                 true -> true,
-                false -> ordered_has_duplicate(expected, order, count, idx + 1u64)
+                false -> ordered_has_duplicate(expected, order, count, index + 1u64)
             }
         }
     }
@@ -851,25 +851,25 @@ machine binary_search_expected_ordered(
     order: @[u64],
     needle: PhysicalOccurrence,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires expected.length <= order.length && lo <= expected.length && len <= expected.length - lo
-    terminates by len {
-    transition len > 0u64 {
+    requires expected.length <= order.length && lo <= expected.length && byte_length <= expected.length - lo
+    terminates by byte_length {
+    transition byte_length > 0u64 {
         false -> expected.length,
         true -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
             let slot: u64 = order[mid];
             match slot < expected.length {
                 false -> expected.length,
                 true -> {
-                    let cur: PhysicalOccurrence = expected[slot];
-                    match occurrence_eq(cur, needle) {
+                    let current: PhysicalOccurrence = expected[slot];
+                    match occurrence_eq(current, needle) {
                         true -> slot,
                         false ->
-                            match occurrence_lt(cur, needle) {
-                                true -> binary_search_expected_ordered(expected, order, needle, mid + 1u64, len - half - 1u64),
+                            match occurrence_lt(current, needle) {
+                                true -> binary_search_expected_ordered(expected, order, needle, mid + 1u64, byte_length - half - 1u64),
                                 false ->
                                     match half <= expected.length - lo {
                                         true -> binary_search_expected_ordered(expected, order, needle, lo, half),
@@ -889,36 +889,36 @@ machine check_children_ordered_loop(
     order: @[u64],
     children: @[PhysicalChildCoord],
     seen: @mutable [u8],
-    i: u64,
+    index: u64,
     seen_count: u64
 ) -> u8
     requires expected.length <= order.length && expected.length <= seen.length
-    requires i <= children.length
-    requires seen_count <= i
-    terminates by children.length - i {
-    transition i < children.length {
+    requires index <= children.length
+    requires seen_count <= index
+    terminates by children.length - index {
+    transition index < children.length {
         false ->
             match seen_count == expected.length {
                 true -> EVIDENCE_OK,
                 false -> EVIDENCE_MISSING_OCCURRENCE
             },
         true -> {
-            let child: PhysicalChildCoord = children[i];
+            let child: PhysicalChildCoord = children[index];
             match child.projection_id == projection_id {
                 false -> EVIDENCE_DETACHED_PROJECTION,
                 true ->
                     match child.parent_role == child.occurrence.role_tag {
                         false -> EVIDENCE_ROLE_MISMATCH,
                         true -> {
-                            let idx: u64 = binary_search_expected_ordered(expected, order, child.occurrence, 0u64, expected.length);
-                            match idx < expected.length {
+                            let entry_index: u64 = binary_search_expected_ordered(expected, order, child.occurrence, 0u64, expected.length);
+                            match entry_index < expected.length {
                                 false -> EVIDENCE_ROLE_MISMATCH,
                                 true ->
-                                    match seen[idx] != 0u8 {
+                                    match seen[entry_index] != 0u8 {
                                         true -> EVIDENCE_DUP_OBSERVED,
                                         false -> {
-                                            seen[idx] = 1u8;
-                                            check_children_ordered_loop(projection_id, expected, order, children, seen, i + 1u64, seen_count + 1u64)
+                                            seen[entry_index] = 1u8;
+                                            check_children_ordered_loop(projection_id, expected, order, children, seen, index + 1u64, seen_count + 1u64)
                                         }
                                     }
                             }
@@ -966,26 +966,26 @@ public machine validate_exact_physical_child_coordinates_indexed(
 }
 
 machine exec_key_lt(
-    a: ProviderExecutionRow,
-    b: ProviderExecutionRow
+    left: ProviderExecutionRow,
+    right: ProviderExecutionRow
 ) -> bool8 {
-    match a.req_id != b.req_id {
-        true -> a.req_id < b.req_id,
+    match left.req_id != right.req_id {
+        true -> left.req_id < right.req_id,
         false ->
-            match a.plan_report_id != b.plan_report_id {
-                true -> a.plan_report_id < b.plan_report_id,
-                false -> a.exec_report_id < b.exec_report_id
+            match left.plan_report_id != right.plan_report_id {
+                true -> left.plan_report_id < right.plan_report_id,
+                false -> left.exec_report_id < right.exec_report_id
             }
     }
 }
 
 machine plan_row_lt(
-    a: SelectedPlanRow,
-    b: SelectedPlanRow
+    left: SelectedPlanRow,
+    right: SelectedPlanRow
 ) -> bool8 {
-    match a.report_identity != b.report_identity {
-        true -> a.report_identity < b.report_identity,
-        false -> a.req_id < b.req_id
+    match left.report_identity != right.report_identity {
+        true -> left.report_identity < right.report_identity,
+        false -> left.req_id < right.req_id
     }
 }
 
@@ -993,21 +993,21 @@ machine binary_search_plan_id(
     plans: @[SelectedPlanRow],
     plan_id: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires lo <= plans.length && len <= plans.length - lo
-    terminates by len {
-    transition len > 0u64 {
+    requires lo <= plans.length && byte_length <= plans.length - lo
+    terminates by byte_length {
+    transition byte_length > 0u64 {
         false -> false,
         true -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
             let cur_id: u64 = plans[mid].report_identity;
             match cur_id == plan_id {
                 true -> true,
                 false ->
                     match cur_id < plan_id {
-                        true -> binary_search_plan_id(plans, plan_id, mid + 1u64, len - half - 1u64),
+                        true -> binary_search_plan_id(plans, plan_id, mid + 1u64, byte_length - half - 1u64),
                         false ->
                             match half <= plans.length - lo {
                                 true -> binary_search_plan_id(plans, plan_id, lo, half),
@@ -1024,22 +1024,22 @@ machine binary_search_plan_pair(
     plan_id: u64,
     req_id: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires lo <= plans.length && len <= plans.length - lo
-    terminates by len {
-    transition len > 0u64 {
+    requires lo <= plans.length && byte_length <= plans.length - lo
+    terminates by byte_length {
+    transition byte_length > 0u64 {
         false -> false,
         true -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
-            let cur: SelectedPlanRow = plans[mid];
+            let current: SelectedPlanRow = plans[mid];
             let target: SelectedPlanRow = SelectedPlanRow { report_identity: plan_id, req_id: req_id };
-            match cur.report_identity == plan_id && cur.req_id == req_id {
+            match current.report_identity == plan_id && current.req_id == req_id {
                 true -> true,
                 false ->
-                    match plan_row_lt(cur, target) {
-                        true -> binary_search_plan_pair(plans, plan_id, req_id, mid + 1u64, len - half - 1u64),
+                    match plan_row_lt(current, target) {
+                        true -> binary_search_plan_pair(plans, plan_id, req_id, mid + 1u64, byte_length - half - 1u64),
                         false ->
                             match half <= plans.length - lo {
                                 true -> binary_search_plan_pair(plans, plan_id, req_id, lo, half),
@@ -1053,41 +1053,41 @@ machine binary_search_plan_pair(
 
 machine validate_plan_rows_loop(
     plans: @[SelectedPlanRow],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= plans.length
-    terminates by plans.length - i {
-    transition i < plans.length {
+    requires index <= plans.length
+    terminates by plans.length - index {
+    transition index < plans.length {
         false -> true,
         true ->
-            match plans[i].report_identity == 0u64 {
+            match plans[index].report_identity == 0u64 {
                 true -> false,
                 false ->
-                    match i > 0u64 {
+                    match index > 0u64 {
                         true ->
-                            match plan_row_lt(plans[i - 1u64], plans[i]) {
+                            match plan_row_lt(plans[index - 1u64], plans[index]) {
                                 false -> false,
-                                true -> validate_plan_rows_loop(plans, i + 1u64)
+                                true -> validate_plan_rows_loop(plans, index + 1u64)
                             },
-                        false -> validate_plan_rows_loop(plans, i + 1u64)
+                        false -> validate_plan_rows_loop(plans, index + 1u64)
                     }
             }
     }
 }
 
 machine execution_slices_eq_loop(
-    a: @[ProviderExecutionRow],
-    b: @[ProviderExecutionRow],
-    i: u64
+    left_slice: @[ProviderExecutionRow],
+    bytes: @[ProviderExecutionRow],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && i <= a.length
-    terminates by a.length - i {
-    transition i < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match execution_row_eq(a[i], b[i]) {
+            match execution_row_eq(left_slice[index], bytes[index]) {
                 false -> false,
-                true -> execution_slices_eq_loop(a, b, i + 1u64)
+                true -> execution_slices_eq_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
@@ -1096,11 +1096,11 @@ machine validate_reports_loop(
     plans: @[SelectedPlanRow],
     reported: @[ProviderExecutionRow],
     required: @[ProviderExecutionRow],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= reported.length
-    terminates by reported.length - i {
-    transition i < reported.length {
+    requires index <= reported.length
+    terminates by reported.length - index {
+    transition index < reported.length {
         false ->
             match reported.length == required.length {
                 false -> EVIDENCE_REPORT_MISMATCH,
@@ -1111,14 +1111,14 @@ machine validate_reports_loop(
                     }
             },
         true -> {
-            let cur: ProviderExecutionRow = reported[i];
-            let order_err: u8 = match i > 0u64 {
+            let current: ProviderExecutionRow = reported[index];
+            let order_err: u8 = match index > 0u64 {
                 true -> {
-                    let prev: ProviderExecutionRow = reported[i - 1u64];
-                    match exec_key_lt(prev, cur) {
+                    let prev: ProviderExecutionRow = reported[index - 1u64];
+                    match exec_key_lt(prev, current) {
                         false -> EVIDENCE_EXEC_ORDER,
                         true ->
-                            match prev.req_id == cur.req_id {
+                            match prev.req_id == current.req_id {
                                 true -> EVIDENCE_DUP_REQ_EXEC,
                                 false -> EVIDENCE_OK
                             }
@@ -1129,12 +1129,12 @@ machine validate_reports_loop(
             match order_err != EVIDENCE_OK {
                 true -> order_err,
                 false ->
-                    match binary_search_plan_id(plans, cur.plan_report_id, 0u64, plans.length) {
+                    match binary_search_plan_id(plans, current.plan_report_id, 0u64, plans.length) {
                         false -> EVIDENCE_UNSELECTED_PLAN,
                         true ->
-                            match binary_search_plan_pair(plans, cur.plan_report_id, cur.req_id, 0u64, plans.length) {
+                            match binary_search_plan_pair(plans, current.plan_report_id, current.req_id, 0u64, plans.length) {
                                 false -> EVIDENCE_ABSENT_REQ,
-                                true -> validate_reports_loop(plans, reported, required, i + 1u64)
+                                true -> validate_reports_loop(plans, reported, required, index + 1u64)
                             }
                     }
             }

@@ -21,25 +21,25 @@ public data DomResult [copy] {
 }
 
 machine bit_for(
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx < 64u64 {
-    1u64 << idx
+    requires index < 64u64 {
+    1u64 << index
 }
 
 machine has_bit(
     mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx < 64u64 {
-    (mask & (1u64 << idx)) != 0u64
+    requires index < 64u64 {
+    (mask & (1u64 << index)) != 0u64
 }
 
 public machine popcount64(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 64u64 {
-    let x1: u64 = (x & 0x5555555555555555u64) +% ((x >> 1u64) & 0x5555555555555555u64);
+    let x1: u64 = (first_value & 0x5555555555555555u64) +% ((first_value >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
     let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
@@ -54,20 +54,20 @@ machine reach_step_edges(
     edge_to: @[u64],
     block_count: u64,
     mask: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires edge_from.length == edge_to.length && block_count <= 64u64 && i <= edge_from.length
-    terminates by edge_from.length - i {
-    transition i < edge_from.length {
+    requires edge_from.length == edge_to.length && block_count <= 64u64 && index <= edge_from.length
+    terminates by edge_from.length - index {
+    transition index < edge_from.length {
         false -> mask,
         _ -> {
-            let u: u64 = edge_from[i];
-            let v: u64 = edge_to[i];
-            let next_mask: u64 = match u < block_count && v < block_count && has_bit(mask, u) {
-                true -> mask | bit_for(v),
+            let unit_value: u64 = edge_from[index];
+            let value: u64 = edge_to[index];
+            let next_mask: u64 = match unit_value < block_count && value < block_count && has_bit(mask, unit_value) {
+                true -> mask | bit_for(value),
                 _ -> mask
             };
-            reach_step_edges(edge_from, edge_to, block_count, next_mask, i + 1u64)
+            reach_step_edges(edge_from, edge_to, block_count, next_mask, index + 1u64)
         }
     }
 }
@@ -77,15 +77,15 @@ machine reach_passes(
     edge_to: @[u64],
     block_count: u64,
     mask: u64,
-    rem: u64
+    remaining: u64
 ) -> u64
     requires edge_from.length == edge_to.length && block_count <= 64u64
-    terminates by rem {
-    transition rem > 0u64 {
+    terminates by remaining {
+    transition remaining > 0u64 {
         false -> mask,
         _ -> {
             let next_mask: u64 = reach_step_edges(edge_from, edge_to, block_count, mask, 0u64);
-            reach_passes(edge_from, edge_to, block_count, next_mask, rem - 1u64)
+            reach_passes(edge_from, edge_to, block_count, next_mask, remaining - 1u64)
         }
     }
 }
@@ -95,18 +95,18 @@ machine init_doms(
     entry: u64,
     all_mask: u64,
     doms: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires block_count <= 64u64 && entry < block_count && block_count <= doms.length && i <= block_count
-    terminates by block_count - i {
-    transition i < block_count {
+    requires block_count <= 64u64 && entry < block_count && block_count <= doms.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {},
         _ -> {
-            doms[i] = match i == entry {
+            doms[index] = match index == entry {
                 true -> bit_for(entry),
                 _ -> all_mask
             };
-            init_doms(block_count, entry, all_mask, doms, i + 1u64)
+            init_doms(block_count, entry, all_mask, doms, index + 1u64)
         }
     }
 }
@@ -117,31 +117,31 @@ machine intersect_preds(
     edge_to: @[u64],
     block_count: u64,
     doms: @[u64],
-    i: u64,
-    acc: u64,
+    index: u64,
+    accumulator: u64,
     saw_pred: bool8
 ) -> u64
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
-    requires target < block_count && i <= edge_from.length
-    terminates by edge_from.length - i {
-    transition i < edge_from.length {
+    requires target < block_count && index <= edge_from.length
+    terminates by edge_from.length - index {
+    transition index < edge_from.length {
         false ->
             match saw_pred {
-                true -> acc | bit_for(target),
+                true -> accumulator | bit_for(target),
                 _ -> bit_for(target)
             },
         _ -> {
-            let u: u64 = edge_from[i];
-            let v: u64 = edge_to[i];
-            match v == target && u < block_count && u < doms.length {
+            let unit_value: u64 = edge_from[index];
+            let value: u64 = edge_to[index];
+            match value == target && unit_value < block_count && unit_value < doms.length {
                 true -> {
                     let next_acc: u64 = match saw_pred {
-                        true -> acc & doms[u],
-                        _ -> doms[u]
+                        true -> accumulator & doms[unit_value],
+                        _ -> doms[unit_value]
                     };
-                    intersect_preds(target, edge_from, edge_to, block_count, doms, i + 1u64, next_acc, true)
+                    intersect_preds(target, edge_from, edge_to, block_count, doms, index + 1u64, next_acc, true)
                 },
-                _ -> intersect_preds(target, edge_from, edge_to, block_count, doms, i + 1u64, acc, saw_pred)
+                _ -> intersect_preds(target, edge_from, edge_to, block_count, doms, index + 1u64, accumulator, saw_pred)
             }
         }
     }
@@ -153,20 +153,20 @@ machine relax_doms_once(
     edge_from: @[u64],
     edge_to: @[u64],
     doms: @mutable [u64],
-    i: u64
+    index: u64
 )
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
-    requires i <= block_count
-    terminates by block_count - i {
-    transition i < block_count {
+    requires index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {},
         _ -> {
-            match i == entry {
-                true -> relax_doms_once(block_count, entry, edge_from, edge_to, doms, i + 1u64),
+            match index == entry {
+                true -> relax_doms_once(block_count, entry, edge_from, edge_to, doms, index + 1u64),
                 _ -> {
-                    let next_dom: u64 = intersect_preds(i, edge_from, edge_to, block_count, @doms[..], 0u64, 0u64, false);
-                    doms[i] = next_dom;
-                    relax_doms_once(block_count, entry, edge_from, edge_to, doms, i + 1u64)
+                    let next_dom: u64 = intersect_preds(index, edge_from, edge_to, block_count, @doms[..], 0u64, 0u64, false);
+                    doms[index] = next_dom;
+                    relax_doms_once(block_count, entry, edge_from, edge_to, doms, index + 1u64)
                 }
             }
         }
@@ -179,15 +179,15 @@ machine relax_doms_passes(
     edge_from: @[u64],
     edge_to: @[u64],
     doms: @mutable [u64],
-    rem: u64
+    remaining: u64
 )
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
-    terminates by rem {
-    transition rem > 0u64 {
+    terminates by remaining {
+    transition remaining > 0u64 {
         false -> {},
         _ -> {
             relax_doms_once(block_count, entry, edge_from, edge_to, doms, 0u64);
-            relax_doms_passes(block_count, entry, edge_from, edge_to, doms, rem - 1u64)
+            relax_doms_passes(block_count, entry, edge_from, edge_to, doms, remaining - 1u64)
         }
     }
 }
@@ -223,18 +223,18 @@ machine fill_idoms(
     entry: u64,
     doms: @[u64],
     idoms: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires block_count <= 64u64 && block_count <= doms.length && block_count <= idoms.length && i <= block_count
-    terminates by block_count - i {
-    transition i < block_count {
+    requires block_count <= 64u64 && block_count <= doms.length && block_count <= idoms.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {},
         _ -> {
-            idoms[i] = match i == entry {
+            idoms[index] = match index == entry {
                 true -> NO_IDOM,
-                _ -> find_idom_loop(i, block_count, doms, 0u64, NO_IDOM, 0u64)
+                _ -> find_idom_loop(index, block_count, doms, 0u64, NO_IDOM, 0u64)
             };
-            fill_idoms(block_count, entry, doms, idoms, i + 1u64)
+            fill_idoms(block_count, entry, doms, idoms, index + 1u64)
         }
     }
 }
@@ -269,16 +269,16 @@ public machine compute_dominators(
 machine has_u32(
     vals: @[u32],
     target: u32,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= vals.length
-    terminates by vals.length - i {
-    transition i < vals.length {
+    requires index <= vals.length
+    terminates by vals.length - index {
+    transition index < vals.length {
         false -> false,
         _ ->
-            match vals[i] == target {
+            match vals[index] == target {
                 true -> true,
-                _ -> has_u32(vals, target, i + 1u64)
+                _ -> has_u32(vals, target, index + 1u64)
             }
     }
 }
@@ -286,16 +286,16 @@ machine has_u32(
 machine any_installed_for(
     calls: @[BoundaryCallSite],
     boundary: u32,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= calls.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false -> false,
         _ ->
-            match calls[i].boundary == boundary && calls[i].installed {
+            match calls[index].boundary == boundary && calls[index].installed {
                 true -> true,
-                _ -> any_installed_for(calls, boundary, i + 1u64)
+                _ -> any_installed_for(calls, boundary, index + 1u64)
             }
     }
 }
@@ -303,16 +303,16 @@ machine any_installed_for(
 machine any_uninstalled_for(
     calls: @[BoundaryCallSite],
     boundary: u32,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= calls.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false -> false,
         _ ->
-            match calls[i].boundary == boundary && !calls[i].installed {
+            match calls[index].boundary == boundary && !calls[index].installed {
                 true -> true,
-                _ -> any_uninstalled_for(calls, boundary, i + 1u64)
+                _ -> any_uninstalled_for(calls, boundary, index + 1u64)
             }
     }
 }
@@ -320,32 +320,32 @@ machine any_uninstalled_for(
 machine check_overlap_loop(
     settlements: @[u32],
     calls: @[BoundaryCallSite],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= settlements.length
-    terminates by settlements.length - i {
-    transition i < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    transition index < settlements.length {
         false -> false,
         _ ->
-            match any_installed_for(calls, settlements[i], 0u64) {
+            match any_installed_for(calls, settlements[index], 0u64) {
                 true -> true,
-                _ -> check_overlap_loop(settlements, calls, i + 1u64)
+                _ -> check_overlap_loop(settlements, calls, index + 1u64)
             }
     }
 }
 
 machine check_partial_loop(
     calls: @[BoundaryCallSite],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= calls.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false -> false,
         _ ->
-            match !calls[i].installed && any_installed_for(calls, calls[i].boundary, 0u64) {
+            match !calls[index].installed && any_installed_for(calls, calls[index].boundary, 0u64) {
                 true -> true,
-                _ -> check_partial_loop(calls, i + 1u64)
+                _ -> check_partial_loop(calls, index + 1u64)
             }
     }
 }
@@ -353,16 +353,16 @@ machine check_partial_loop(
 machine check_missing_loop(
     settlements: @[u32],
     calls: @[BoundaryCallSite],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= calls.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false -> false,
         _ ->
-            match !calls[i].installed && !has_u32(settlements, calls[i].boundary, 0u64) {
+            match !calls[index].installed && !has_u32(settlements, calls[index].boundary, 0u64) {
                 true -> true,
-                _ -> check_missing_loop(settlements, calls, i + 1u64)
+                _ -> check_missing_loop(settlements, calls, index + 1u64)
             }
     }
 }
@@ -370,16 +370,16 @@ machine check_missing_loop(
 machine check_unused_loop(
     settlements: @[u32],
     calls: @[BoundaryCallSite],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= settlements.length
-    terminates by settlements.length - i {
-    transition i < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    transition index < settlements.length {
         false -> false,
         _ ->
-            match !any_uninstalled_for(calls, settlements[i], 0u64) {
+            match !any_uninstalled_for(calls, settlements[index], 0u64) {
                 true -> true,
-                _ -> check_unused_loop(settlements, calls, i + 1u64)
+                _ -> check_unused_loop(settlements, calls, index + 1u64)
             }
     }
 }
@@ -428,15 +428,15 @@ machine edges_in_bounds(
     edge_from: @[u64],
     edge_to: @[u64],
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires edge_from.length == edge_to.length && idx <= edge_from.length
-    terminates by edge_from.length - idx {
-    transition idx < edge_from.length {
+    requires edge_from.length == edge_to.length && index <= edge_from.length
+    terminates by edge_from.length - index {
+    transition index < edge_from.length {
         false -> true,
         true ->
-            match edge_from[idx] < block_count && edge_to[idx] < block_count {
-                true -> edges_in_bounds(edge_from, edge_to, block_count, idx + 1u64),
+            match edge_from[index] < block_count && edge_to[index] < block_count {
+                true -> edges_in_bounds(edge_from, edge_to, block_count, index + 1u64),
                 false -> false
             }
     }
@@ -541,22 +541,22 @@ machine detect_backedge_loop(
     edge_to: @[u64],
     block_count: u64,
     rpo_rank: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires edge_from.length == edge_to.length && block_count <= rpo_rank.length && idx <= edge_from.length
-    terminates by edge_from.length - idx {
-    transition idx < edge_from.length {
+    requires edge_from.length == edge_to.length && block_count <= rpo_rank.length && index <= edge_from.length
+    terminates by edge_from.length - index {
+    transition index < edge_from.length {
         false -> false,
         true -> {
-            let u: u64 = edge_from[idx];
-            let v: u64 = edge_to[idx];
-            let is_back: bool8 = match u < block_count && v < block_count {
-                true -> rpo_rank[v] <= rpo_rank[u],
+            let unit_value: u64 = edge_from[index];
+            let value: u64 = edge_to[index];
+            let is_back: bool8 = match unit_value < block_count && value < block_count {
+                true -> rpo_rank[value] <= rpo_rank[unit_value],
                 false -> false
             };
             match is_back {
                 true -> true,
-                false -> detect_backedge_loop(edge_from, edge_to, block_count, rpo_rank, idx + 1u64)
+                false -> detect_backedge_loop(edge_from, edge_to, block_count, rpo_rank, index + 1u64)
             }
         }
     }
@@ -567,26 +567,26 @@ machine count_dom_children_loop(
     block_count: u64,
     idoms: @[u64],
     child_counts: @mutable [u32],
-    idx: u64,
+    index: u64,
     total: u32
 ) -> u32
     requires block_count <= 64u64 && block_count <= rpo.length && block_count <= idoms.length
-    requires child_counts.length >= 64u64 && idx <= block_count && total <= 64u32
+    requires child_counts.length >= 64u64 && index <= block_count && total <= 64u32
     ensures result <= 64u32
-    terminates by block_count - idx {
-    transition idx < block_count {
+    terminates by block_count - index {
+    transition index < block_count {
         false -> total,
         true -> {
-            let b: u64 = rpo[idx] as u64;
-            let next_total: u32 = match b < block_count {
+            let right: u64 = rpo[index] as u64;
+            let next_total: u32 = match right < block_count {
                 true -> {
-                    let parent: u64 = idoms[b];
+                    let parent: u64 = idoms[right];
                     match parent < block_count && parent < child_counts.length {
                         true -> {
-                            let cur: u32 = child_counts[parent];
-                            match cur < 64u32 && total < 64u32 {
+                            let current: u32 = child_counts[parent];
+                            match current < 64u32 && total < 64u32 {
                                 true -> {
-                                    child_counts[parent] = cur + 1u32;
+                                    child_counts[parent] = current + 1u32;
                                     total + 1u32
                                 },
                                 false -> total
@@ -597,7 +597,7 @@ machine count_dom_children_loop(
                 },
                 false -> total
             };
-            count_dom_children_loop(rpo, block_count, idoms, child_counts, idx + 1u64, next_total)
+            count_dom_children_loop(rpo, block_count, idoms, child_counts, index + 1u64, next_total)
         }
     }
 }
@@ -607,23 +607,23 @@ machine prefix_sum_offsets_loop(
     child_counts: @[u32],
     child_cursors: @mutable [u32],
     child_offsets: @mutable [u32],
-    idx: u64,
+    index: u64,
     running: u32
 )
     requires block_count <= 64u64 && child_counts.length >= 64u64 && child_cursors.length >= 64u64
-    requires block_count + 1u64 <= child_offsets.length && idx <= block_count && running <= 4096u32
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count + 1u64 <= child_offsets.length && index <= block_count && running <= 4096u32
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {},
         true -> {
-            child_cursors[idx] = running;
-            let c: u32 = child_counts[idx];
-            let next_running: u32 = match c <= 64u32 && running <= 4032u32 {
-                true -> running + c,
+            child_cursors[index] = running;
+            let count: u32 = child_counts[index];
+            let next_running: u32 = match count <= 64u32 && running <= 4032u32 {
+                true -> running + count,
                 false -> running
             };
-            child_offsets[idx + 1u64] = next_running;
-            prefix_sum_offsets_loop(block_count, child_counts, child_cursors, child_offsets, idx + 1u64, next_running)
+            child_offsets[index + 1u64] = next_running;
+            prefix_sum_offsets_loop(block_count, child_counts, child_cursors, child_offsets, index + 1u64, next_running)
         }
     }
 }
@@ -634,27 +634,27 @@ machine scatter_rpo_children_loop(
     idoms: @[u64],
     child_cursors: @mutable [u32],
     child_targets: @mutable [u32],
-    idx: u64
+    index: u64
 )
     requires block_count <= 64u64 && block_count <= rpo.length && block_count <= idoms.length
-    requires child_cursors.length >= 64u64 && block_count <= child_targets.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires child_cursors.length >= 64u64 && block_count <= child_targets.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {},
         true -> {
-            let block_id: u32 = rpo[idx];
-            let b: u64 = block_id as u64;
-            match b < block_count {
+            let block_id: u32 = rpo[index];
+            let right: u64 = block_id as u64;
+            match right < block_count {
                 true -> {
-                    let parent: u64 = idoms[b];
+                    let parent: u64 = idoms[right];
                     match parent < block_count && parent < child_cursors.length {
                         true -> {
-                            let cur: u32 = child_cursors[parent];
-                            let slot: u64 = cur as u64;
-                            match slot < child_targets.length && cur < 4294967295u32 {
+                            let current: u32 = child_cursors[parent];
+                            let slot: u64 = current as u64;
+                            match slot < child_targets.length && current < 4294967295u32 {
                                 true -> {
                                     child_targets[slot] = block_id;
-                                    child_cursors[parent] = cur + 1u32;
+                                    child_cursors[parent] = current + 1u32;
                                 },
                                 false -> {}
                             };
@@ -664,7 +664,7 @@ machine scatter_rpo_children_loop(
                 },
                 false -> {}
             };
-            scatter_rpo_children_loop(rpo, block_count, idoms, child_cursors, child_targets, idx + 1u64)
+            scatter_rpo_children_loop(rpo, block_count, idoms, child_cursors, child_targets, index + 1u64)
         }
     }
 }
@@ -715,18 +715,18 @@ machine build_preorder_loop(
         true -> out_len,
         false -> {
             let block_id: u32 = stack[sp - 1u64];
-            let b: u64 = block_id as u64;
-            match b < block_count {
+            let right: u64 = block_id as u64;
+            match right < block_count {
                 false -> out_len,
                 true -> {
-                    let parent: u64 = idoms[b];
+                    let parent: u64 = idoms[right];
                     let dom_u32: u32 = match parent < block_count && parent < 64u64 {
                         true -> parent as u32,
                         false -> NO_DOMINATOR_U32
                     };
                     preorder_out[out_len] = PreorderEntry { block_id: block_id, dominator: dom_u32 };
-                    let start: u64 = child_offsets[b] as u64;
-                    let end: u64 = child_offsets[b + 1u64] as u64;
+                    let start: u64 = child_offsets[right] as u64;
+                    let end: u64 = child_offsets[right + 1u64] as u64;
                     let next_sp: u64 = match start <= end && end <= child_targets.length {
                         true -> push_children_rev_loop(child_targets, start, end, stack, sp - 1u64),
                         false -> sp - 1u64
@@ -852,35 +852,35 @@ public machine build_dominator_tree(
 // =========================================================================
 
 machine fill_u32_slice_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
-    val: u32,
-    idx: u64
+    value: u32,
+    index: u64
 )
-    requires idx <= count && count <= buf.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_u32_slice_loop(buf, count, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u32_slice_loop(buffer, count, value, index + 1u64)
         }
     }
 }
 
 machine fill_bool_slice_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    val: bool8,
-    idx: u64
+    value: bool8,
+    index: u64
 )
-    requires idx <= count && count <= buf.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_bool_slice_loop(buf, count, val, idx + 1u64)
+            buffer[index] = value;
+            fill_bool_slice_loop(buffer, count, value, index + 1u64)
         }
     }
 }
@@ -888,15 +888,15 @@ machine fill_bool_slice_loop(
 machine validate_csr_offsets_loop(
     offsets: @[u32],
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires block_count < 4294967295u64 && block_count + 1u64 <= offsets.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count < 4294967295u64 && block_count + 1u64 <= offsets.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> true,
         true ->
-            match offsets[idx] <= offsets[idx + 1u64] {
-                true -> validate_csr_offsets_loop(offsets, block_count, idx + 1u64),
+            match offsets[index] <= offsets[index + 1u64] {
+                true -> validate_csr_offsets_loop(offsets, block_count, index + 1u64),
                 false -> false
             }
     }
@@ -905,15 +905,15 @@ machine validate_csr_offsets_loop(
 machine validate_csr_targets_loop(
     targets: @[u32],
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= targets.length
-    terminates by targets.length - idx {
-    transition idx < targets.length {
+    requires index <= targets.length
+    terminates by targets.length - index {
+    transition index < targets.length {
         false -> true,
         true ->
-            match (targets[idx] as u64) < block_count {
-                true -> validate_csr_targets_loop(targets, block_count, idx + 1u64),
+            match (targets[index] as u64) < block_count {
+                true -> validate_csr_targets_loop(targets, block_count, index + 1u64),
                 false -> false
             }
     }
@@ -1068,22 +1068,22 @@ machine fold_preds_idom_loop(
     rpo_rank: @[u32],
     block_count: u64,
     intersect_fuel: u64,
-    acc: u32
+    accumulator: u32
 ) -> u32
     requires pred_idx <= pred_end && pred_end <= in_targets.length
     requires block_count <= idoms.length && block_count <= rpo_rank.length
     terminates by pred_end - pred_idx {
     transition pred_idx < pred_end {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let p_u32: u32 = in_targets[pred_idx];
-            let p: u64 = p_u32 as u64;
-            let next_acc: u32 = match p < block_count && idoms[p] != NO_DOMINATOR_U32 {
-                false -> acc,
+            let position: u64 = p_u32 as u64;
+            let next_acc: u32 = match position < block_count && idoms[position] != NO_DOMINATOR_U32 {
+                false -> accumulator,
                 true ->
-                    match acc == NO_DOMINATOR_U32 {
+                    match accumulator == NO_DOMINATOR_U32 {
                         true -> p_u32,
-                        false -> intersect_rpo_loop(p_u32, acc, idoms, rpo_rank, block_count, intersect_fuel)
+                        false -> intersect_rpo_loop(p_u32, accumulator, idoms, rpo_rank, block_count, intersect_fuel)
                     }
             };
             fold_preds_idom_loop(in_targets, pred_idx + 1u64, pred_end, idoms, rpo_rank, block_count, intersect_fuel, next_acc)
@@ -1109,12 +1109,12 @@ machine chk_idom_sweep_loop(
     transition rpo_idx < rpo_len {
         false -> changed,
         true -> {
-            let b: u64 = rpo[rpo_idx] as u64;
-            match b < block_count && b + 1u64 < in_offsets.length {
+            let right: u64 = rpo[rpo_idx] as u64;
+            match right < block_count && right + 1u64 < in_offsets.length {
                 false -> chk_idom_sweep_loop(rpo, rpo_len, rpo_idx + 1u64, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, changed),
                 true -> {
-                    let start: u64 = in_offsets[b] as u64;
-                    let end: u64 = in_offsets[b + 1u64] as u64;
+                    let start: u64 = in_offsets[right] as u64;
+                    let end: u64 = in_offsets[right + 1u64] as u64;
                     let next_changed: bool8 = match start <= end && end <= in_targets.length {
                         false -> changed,
                         true -> {
@@ -1128,9 +1128,9 @@ machine chk_idom_sweep_loop(
                                 intersect_fuel,
                                 NO_DOMINATOR_U32
                             );
-                            match new_idom != NO_DOMINATOR_U32 && idoms[b] != new_idom {
+                            match new_idom != NO_DOMINATOR_U32 && idoms[right] != new_idom {
                                 true -> {
-                                    idoms[b] = new_idom;
+                                    idoms[right] = new_idom;
                                     true
                                 },
                                 false -> changed
@@ -1172,21 +1172,21 @@ machine chk_idom_fixpoint_loop(
 
 machine detect_backedge_csr_targets_loop(
     out_targets: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     from_rank: u32,
     block_count: u64,
     rpo_rank: @[u32]
 ) -> bool8
-    requires idx <= end && end <= out_targets.length && block_count <= rpo_rank.length
-    terminates by end - idx {
-    transition idx < end {
+    requires index <= end && end <= out_targets.length && block_count <= rpo_rank.length
+    terminates by end - index {
+    transition index < end {
         false -> false,
         true -> {
-            let t: u64 = out_targets[idx] as u64;
-            match t < block_count && rpo_rank[t] <= from_rank {
+            let target: u64 = out_targets[index] as u64;
+            match target < block_count && rpo_rank[target] <= from_rank {
                 true -> true,
-                false -> detect_backedge_csr_targets_loop(out_targets, idx + 1u64, end, from_rank, block_count, rpo_rank)
+                false -> detect_backedge_csr_targets_loop(out_targets, index + 1u64, end, from_rank, block_count, rpo_rank)
             }
         }
     }
@@ -1233,27 +1233,27 @@ machine count_dom_children_unbounded_loop(
     block_count: u64,
     idoms: @[u32],
     child_counts: @mutable [u32],
-    idx: u64,
+    index: u64,
     total: u32
 ) -> u32
-    requires block_count < 4294967295u64 && rpo_len <= rpo.length && idx <= rpo_len
+    requires block_count < 4294967295u64 && rpo_len <= rpo.length && index <= rpo_len
     requires block_count <= idoms.length && block_count <= child_counts.length
-    terminates by rpo_len - idx {
-    transition idx < rpo_len {
+    terminates by rpo_len - index {
+    transition index < rpo_len {
         false -> total,
         true -> {
-            let b: u64 = rpo[idx] as u64;
-            let next_total: u32 = match b < block_count {
+            let right: u64 = rpo[index] as u64;
+            let next_total: u32 = match right < block_count {
                 false -> total,
                 true -> {
-                    let parent: u64 = idoms[b] as u64;
+                    let parent: u64 = idoms[right] as u64;
                     match parent < block_count {
                         false -> total,
                         true -> {
-                            let cur: u32 = child_counts[parent];
-                            match cur < 4294967295u32 && total < 4294967295u32 {
+                            let current: u32 = child_counts[parent];
+                            match current < 4294967295u32 && total < 4294967295u32 {
                                 true -> {
-                                    child_counts[parent] = cur + 1u32;
+                                    child_counts[parent] = current + 1u32;
                                     total + 1u32
                                 },
                                 false -> total
@@ -1262,7 +1262,7 @@ machine count_dom_children_unbounded_loop(
                     }
                 }
             };
-            count_dom_children_unbounded_loop(rpo, rpo_len, block_count, idoms, child_counts, idx + 1u64, next_total)
+            count_dom_children_unbounded_loop(rpo, rpo_len, block_count, idoms, child_counts, index + 1u64, next_total)
         }
     }
 }
@@ -1272,23 +1272,23 @@ machine prefix_sum_offsets_unbounded_loop(
     child_counts: @[u32],
     child_cursors: @mutable [u32],
     child_offsets: @mutable [u32],
-    idx: u64,
+    index: u64,
     running: u32
 ) -> bool8
     requires block_count < 4294967295u64 && block_count <= child_counts.length && block_count <= child_cursors.length
-    requires block_count + 1u64 <= child_offsets.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count + 1u64 <= child_offsets.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> true,
         true -> {
-            child_cursors[idx] = running;
-            let c: u32 = child_counts[idx];
-            match c <= 4294967295u32 - running {
+            child_cursors[index] = running;
+            let count: u32 = child_counts[index];
+            match count <= 4294967295u32 - running {
                 false -> false,
                 true -> {
-                    let next_running: u32 = running + c;
-                    child_offsets[idx + 1u64] = next_running;
-                    prefix_sum_offsets_unbounded_loop(block_count, child_counts, child_cursors, child_offsets, idx + 1u64, next_running)
+                    let next_running: u32 = running + count;
+                    child_offsets[index + 1u64] = next_running;
+                    prefix_sum_offsets_unbounded_loop(block_count, child_counts, child_cursors, child_offsets, index + 1u64, next_running)
                 }
             }
         }
@@ -1302,27 +1302,27 @@ machine scatter_rpo_children_unbounded_loop(
     idoms: @[u32],
     child_cursors: @mutable [u32],
     child_targets: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires rpo_len <= rpo.length && idx <= rpo_len
+    requires rpo_len <= rpo.length && index <= rpo_len
     requires block_count <= idoms.length && block_count <= child_cursors.length
-    terminates by rpo_len - idx {
-    transition idx < rpo_len {
+    terminates by rpo_len - index {
+    transition index < rpo_len {
         false -> {},
         true -> {
-            let block_id: u32 = rpo[idx];
-            let b: u64 = block_id as u64;
-            match b < block_count {
+            let block_id: u32 = rpo[index];
+            let right: u64 = block_id as u64;
+            match right < block_count {
                 true -> {
-                    let parent: u64 = idoms[b] as u64;
+                    let parent: u64 = idoms[right] as u64;
                     match parent < block_count {
                         true -> {
-                            let cur: u32 = child_cursors[parent];
-                            let slot: u64 = cur as u64;
-                            match slot < child_targets.length && cur < 4294967295u32 {
+                            let current: u32 = child_cursors[parent];
+                            let slot: u64 = current as u64;
+                            match slot < child_targets.length && current < 4294967295u32 {
                                 true -> {
                                     child_targets[slot] = block_id;
-                                    child_cursors[parent] = cur + 1u32;
+                                    child_cursors[parent] = current + 1u32;
                                 },
                                 false -> {}
                             };
@@ -1332,7 +1332,7 @@ machine scatter_rpo_children_unbounded_loop(
                 },
                 false -> {}
             };
-            scatter_rpo_children_unbounded_loop(rpo, rpo_len, block_count, idoms, child_cursors, child_targets, idx + 1u64)
+            scatter_rpo_children_unbounded_loop(rpo, rpo_len, block_count, idoms, child_cursors, child_targets, index + 1u64)
         }
     }
 }

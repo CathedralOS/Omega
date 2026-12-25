@@ -26,19 +26,19 @@ public machine is_pairwise_index_literal(
 
     machine check_idx(
         bs: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires bs.length == 16u64 && idx <= 16u64
-        terminates by 16u64 - idx {
-        transition idx == 16u64 {
+        requires bs.length == 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index == 16u64 {
             true -> true,
             false -> {
-                let expected: u8 = match idx < 8u64 {
-                    true -> (idx * 2u64) as u8,
-                    false -> (((idx - 8u64) * 2u64) + 1u64) as u8
+                let expected: u8 = match index < 8u64 {
+                    true -> (index * 2u64) as u8,
+                    false -> (((index - 8u64) * 2u64) + 1u64) as u8
                 };
-                match bs[idx] == expected {
-                    true -> check_idx(bs, idx + 1u64),
+                match bs[index] == expected {
+                    true -> check_idx(bs, index + 1u64),
                     false -> false
                 }
             }
@@ -50,30 +50,30 @@ public machine is_pairwise_index_literal(
 // Matches `[TBL x, TBL y, ZIP1 lo, ZIP2 hi, ADD sum]` using `order` and
 // folds them to `ADDP.16B d(sum), n(x), n(y)` (`0x4e20_bc00 | (n(y) << 16) | (n(x) << 5) | d(sum)`).
 public machine pair_byte_add(
-    x: u32,
-    y: u32,
+    first_value: u32,
+    second_value: u32,
     lo: u32,
     hi: u32,
     sum: u32,
     order: u32,
     live_v: u32
 ) -> |ldp|::OptWord {
-    let dx: u32 = x & A64_REG_MASK;
-    let dy: u32 = y & A64_REG_MASK;
+    let dx: u32 = first_value & A64_REG_MASK;
+    let dy: u32 = second_value & A64_REG_MASK;
     let dlo: u32 = lo & A64_REG_MASK;
     let dhi: u32 = hi & A64_REG_MASK;
     let dsum: u32 = sum & A64_REG_MASK;
-    let nx: u32 = (x >> 5u32) & A64_REG_MASK;
-    let ny: u32 = (y >> 5u32) & A64_REG_MASK;
+    let nx: u32 = (first_value >> 5u32) & A64_REG_MASK;
+    let ny: u32 = (second_value >> 5u32) & A64_REG_MASK;
     let nlo: u32 = (lo >> 5u32) & A64_REG_MASK;
     let nhi: u32 = (hi >> 5u32) & A64_REG_MASK;
     let nsum: u32 = (sum >> 5u32) & A64_REG_MASK;
-    let mx: u32 = (x >> 16u32) & A64_REG_MASK;
-    let my: u32 = (y >> 16u32) & A64_REG_MASK;
+    let mx: u32 = (first_value >> 16u32) & A64_REG_MASK;
+    let my: u32 = (second_value >> 16u32) & A64_REG_MASK;
     let mlo: u32 = (lo >> 16u32) & A64_REG_MASK;
     let mhi: u32 = (hi >> 16u32) & A64_REG_MASK;
     let msum: u32 = (sum >> 16u32) & A64_REG_MASK;
-    let op_ok: bool8 = (x & 0xffe0_fc00u32) == 0x4e00_0000u32 && (y & 0xffe0_fc00u32) == 0x4e00_0000u32 && (lo & 0xffe0_fc00u32) == 0x4ec0_3800u32
+    let op_ok: bool8 = (first_value & 0xffe0_fc00u32) == 0x4e00_0000u32 && (second_value & 0xffe0_fc00u32) == 0x4e00_0000u32 && (lo & 0xffe0_fc00u32) == 0x4ec0_3800u32
         && (hi & 0xffe0_fc00u32) == 0x4ec0_7800u32 && (sum & 0xffe0_fc00u32) == 0x4e20_8400u32;
     let ord_ok: bool8 = mx == order && my == order && dx != order && dx != ny && dx != dy;
     let zip_ok: bool8 = nlo == dx && mlo == dy && nhi == dx && mhi == dy && dlo != dx && dlo != dy && dlo != dhi;
@@ -96,20 +96,20 @@ public machine pair_byte_add(
 
 // 1:1 port of `aarch64_pairwise::effects`.
 public machine pairwise_effects(
-    w: u32
+    width: u32
 ) -> PairwiseEffects {
-    let a: u32 = 1u32 <<% ((w >> 5u32) & A64_REG_MASK);
-    let z: u32 = 1u32 <<% ((w >> 16u32) & A64_REG_MASK);
-    let d: u32 = 1u32 <<% (w & A64_REG_MASK);
-    let op: u32 = w & 0xffe0_fc00u32;
-    let is_vec_bin: bool8 = op == 0x4e00_0000u32 || op == 0x4ec0_3800u32 || op == 0x4ec0_7800u32 || op == 0x4e20_8400u32 || op == 0x4e20_bc00u32
-        || op == 0x4e20_1c00u32 || op == 0x4e60_1c00u32 || op == 0x6e20_8c00u32;
+    let left: u32 = 1u32 <<% ((width >> 5u32) & A64_REG_MASK);
+    let third_value: u32 = 1u32 <<% ((width >> 16u32) & A64_REG_MASK);
+    let depth: u32 = 1u32 <<% (width & A64_REG_MASK);
+    let operation: u32 = width & 0xffe0_fc00u32;
+    let is_vec_bin: bool8 = operation == 0x4e00_0000u32 || operation == 0x4ec0_3800u32 || operation == 0x4ec0_7800u32 || operation == 0x4e20_8400u32
+        || operation == 0x4e20_bc00u32 || operation == 0x4e20_1c00u32 || operation == 0x4e60_1c00u32 || operation == 0x6e20_8c00u32;
     transition {
-        is_vec_bin -> PairwiseEffects { valid: true, reads_v: a | z, writes_v: d },
-        (w & 0xffff_fc00u32) == 0x9e66_0000u32 -> PairwiseEffects { valid: true, reads_v: a, writes_v: 0u32 },
+        is_vec_bin -> PairwiseEffects { valid: true, reads_v: left | third_value, writes_v: depth },
+        (width & 0xffff_fc00u32) == 0x9e66_0000u32 -> PairwiseEffects { valid: true, reads_v: left, writes_v: 0u32 },
         _ -> {
-            let u: |ldp|::A64Decoded = |ldp|::decode_aarch64(w);
-            let no_simd: bool8 = !u.is_barrier && ((u.reads | u.writes) >> 32u64) == 0u64;
+            let unit_value: |ldp|::A64Decoded = |ldp|::decode_aarch64(width);
+            let no_simd: bool8 = !unit_value.is_barrier && ((unit_value.reads | unit_value.writes) >> 32u64) == 0u64;
             PairwiseEffects { valid: no_simd, reads_v: 0u32, writes_v: 0u32 }
         }
     }
@@ -151,18 +151,18 @@ public machine fold_pairwise_words(
 
     machine validate_all(
         ws: @[u32],
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ws.length
+        requires index <= ws.length
         ensures result <= ws.length
-        terminates by ws.length - idx {
-        transition idx == ws.length {
-            true -> idx,
+        terminates by ws.length - index {
+        transition index == ws.length {
+            true -> index,
             false -> {
-                let eff: PairwiseEffects = pairwise_effects(ws[idx]);
+                let eff: PairwiseEffects = pairwise_effects(ws[index]);
                 match eff.valid {
-                    true -> validate_all(ws, idx + 1u64),
-                    false -> idx
+                    true -> validate_all(ws, index + 1u64),
+                    false -> index
                 }
             }
         }
@@ -170,19 +170,19 @@ public machine fold_pairwise_words(
 
     machine first_order_clobber(
         ws: @[u32],
-        idx: u64,
+        index: u64,
         order_mask: u32
     ) -> u64
-        requires idx <= ws.length
+        requires index <= ws.length
         ensures result <= ws.length
-        terminates by ws.length - idx {
-        transition idx == ws.length {
-            true -> idx,
+        terminates by ws.length - index {
+        transition index == ws.length {
+            true -> index,
             false -> {
-                let eff: PairwiseEffects = pairwise_effects(ws[idx]);
+                let eff: PairwiseEffects = pairwise_effects(ws[index]);
                 match (eff.writes_v & order_mask) != 0u32 {
-                    true -> idx,
-                    false -> first_order_clobber(ws, idx + 1u64, order_mask)
+                    true -> index,
+                    false -> first_order_clobber(ws, index + 1u64, order_mask)
                 }
             }
         }

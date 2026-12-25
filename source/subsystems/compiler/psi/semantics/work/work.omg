@@ -6,9 +6,9 @@ use meter.omg as mtr;
 use schedule.omg as sch;
 
 public machine work_attr_map_is_empty(
-    m: @|attr|::WorkAttributionMap
+    map_table: @|attr|::WorkAttributionMap
 ) -> bool8 {
-    |attr|::attr_map_is_empty(m)
+    |attr|::attr_map_is_empty(map_table)
 }
 
 public machine work_attr_header_empty(
@@ -60,10 +60,10 @@ public machine work_attr_map_write_slices(
     edges: @[|sch|::WorkAttribution],
     sparse_ops: @[|attr|::SparseAttributionEntry],
     sparse_edges: @[|attr|::SparseAttributionEntry],
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> |lim|::RecordStatus {
-    |attr|::attr_map_write_slices(hdr, operations, edges, sparse_ops, sparse_edges, w, out)
+    |attr|::attr_map_write_slices(hdr, operations, edges, sparse_ops, sparse_edges, writer, out)
 }
 
 public machine work_attr_map_read_slices(
@@ -72,10 +72,10 @@ public machine work_attr_map_read_slices(
     edges: @mutable [|sch|::WorkAttribution],
     sparse_ops: @mutable [|attr|::SparseAttributionEntry],
     sparse_edges: @mutable [|attr|::SparseAttributionEntry],
-    r: @mutable |rr|::RecordReader,
+    reader: @mutable |rr|::RecordReader,
     bytes: @[u8]
 ) -> u8 {
-    |attr|::attr_map_read_slices(hdr, operations, edges, sparse_ops, sparse_edges, r, bytes)
+    |attr|::attr_map_read_slices(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes)
 }
 
 public machine work_payment_with_limit(

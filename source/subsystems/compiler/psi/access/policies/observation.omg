@@ -71,51 +71,51 @@ public machine demand_atomic(
 }
 
 public machine demand_same(
-    a: ObservationDemand,
-    b: ObservationDemand
+    left: ObservationDemand,
+    right: ObservationDemand
 ) -> bool8
     reaches none {
-    demand_cmp(a, b) == 1u8
+    demand_cmp(left, right) == 1u8
 }
 
 public machine demand_any(
-    d: ObservationDemand
+    depth: ObservationDemand
 ) -> bool8
     reaches none {
     transition {
-        d.kind == DEMAND_STABLE -> (d.stable_read || d.stable_take || d.stable_write || d.stable_swap),
-        d.kind == DEMAND_EXTERNAL -> (d.ext_read != |fld|::EXT_READ_NONE || d.ext_write),
-        _ -> |fld|::atomic_perms_any(d.atomic)
+        depth.kind == DEMAND_STABLE -> (depth.stable_read || depth.stable_take || depth.stable_write || depth.stable_swap),
+        depth.kind == DEMAND_EXTERNAL -> (depth.ext_read != |fld|::EXT_READ_NONE || depth.ext_write),
+        _ -> |fld|::atomic_perms_any(depth.atomic)
     }
 }
 
 // Compare only the selected family, in the declaration order used by Rust.
 public machine demand_cmp(
-    a: ObservationDemand,
-    b: ObservationDemand
+    first: ObservationDemand,
+    right: ObservationDemand
 ) -> u8
     reaches none {
     transition {
-        a.kind < b.kind -> 0u8,
-        a.kind > b.kind -> 2u8,
-        a.kind == DEMAND_STABLE -> {
+        first.kind < right.kind -> 0u8,
+        first.kind > right.kind -> 2u8,
+        first.kind == DEMAND_STABLE -> {
             transition {
-                a.stable_read != b.stable_read -> compare_flag(a.stable_read),
-                a.stable_take != b.stable_take -> compare_flag(a.stable_take),
-                a.stable_write != b.stable_write -> compare_flag(a.stable_write),
-                a.stable_swap != b.stable_swap -> compare_flag(a.stable_swap),
+                first.stable_read != right.stable_read -> compare_flag(first.stable_read),
+                first.stable_take != right.stable_take -> compare_flag(first.stable_take),
+                first.stable_write != right.stable_write -> compare_flag(first.stable_write),
+                first.stable_swap != right.stable_swap -> compare_flag(first.stable_swap),
                 _ -> 1u8
             }
         },
-        a.kind == DEMAND_EXTERNAL -> {
+        first.kind == DEMAND_EXTERNAL -> {
             transition {
-                a.ext_read < b.ext_read -> 0u8,
-                a.ext_read > b.ext_read -> 2u8,
-                a.ext_write != b.ext_write -> compare_flag(a.ext_write),
+                first.ext_read < right.ext_read -> 0u8,
+                first.ext_read > right.ext_read -> 2u8,
+                first.ext_write != right.ext_write -> compare_flag(first.ext_write),
                 _ -> 1u8
             }
         },
-        _ -> |fld|::atomic_perms_cmp(a.atomic, b.atomic)
+        _ -> |fld|::atomic_perms_cmp(first.atomic, right.atomic)
     }
 
     machine compare_flag(

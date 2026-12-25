@@ -97,28 +97,28 @@ public machine any_structural_formal_may_hold_callable(
         count: u64,
         stack: @mutable [u64],
         visited: @mutable [bool8],
-        len: u64
+        byte_length: u64
     ) -> Pending
-        requires index <= ids.length && count <= stack.length && count <= visited.length && len <= count
+        requires index <= ids.length && count <= stack.length && count <= visited.length && byte_length <= count
         ensures result.len <= count
         terminates by ids.length - index {
         transition index < ids.length {
-            false -> Pending { len: len, ok: true },
+            false -> Pending { len: byte_length, ok: true },
             true -> {
                 let id: u64 = ids[index];
                 transition id > 0u64 && id - 1u64 < count {
-                    false -> Pending { len: len, ok: false },
+                    false -> Pending { len: byte_length, ok: false },
                     true -> {
                         let slot: u64 = id - 1u64;
                         match visited[slot] {
-                            true -> enqueue(ids, index + 1u64, count, stack, visited, len),
+                            true -> enqueue(ids, index + 1u64, count, stack, visited, byte_length),
                             false ->
-                                match len < count {
-                                    false -> Pending { len: len, ok: false },
+                                match byte_length < count {
+                                    false -> Pending { len: byte_length, ok: false },
                                     true -> {
                                         visited[slot] = true;
-                                        stack[len] = slot;
-                                        enqueue(ids, index + 1u64, count, stack, visited, len + 1u64)
+                                        stack[byte_length] = slot;
+                                        enqueue(ids, index + 1u64, count, stack, visited, byte_length + 1u64)
                                     }
                                 }
                         }
@@ -133,15 +133,15 @@ public machine any_structural_formal_may_hold_callable(
         children: @[u64],
         stack: @mutable [u64],
         visited: @mutable [bool8],
-        len: u64,
+        byte_length: u64,
         remaining: u64
     ) -> bool8
-        requires types.length <= stack.length && types.length <= visited.length && len <= types.length
+        requires types.length <= stack.length && types.length <= visited.length && byte_length <= types.length
         terminates by remaining {
-        transition len > 0u64 && remaining > 0u64 {
-            false -> len != 0u64,
+        transition byte_length > 0u64 && remaining > 0u64 {
+            false -> byte_length != 0u64,
             true -> {
-                let top: u64 = len - 1u64;
+                let top: u64 = byte_length - 1u64;
                 let slot: u64 = stack[top];
                 transition slot < types.length {
                     false -> true,
@@ -281,30 +281,30 @@ public machine propagate_machine_fences(
         out_fences: @mutable [u32],
         pending: @mutable [u64],
         index: u64,
-        len: u64
+        byte_length: u64
     ) -> Pending
         requires local_fences.length < offsets.length
             && local_fences.length <= out_fences.length
             && local_fences.length <= pending.length
             && index <= local_fences.length
-            && len <= index
+            && byte_length <= index
         ensures result.len <= local_fences.length
         terminates by local_fences.length - index {
         transition index < local_fences.length {
-            false -> Pending { len: len, ok: true },
+            false -> Pending { len: byte_length, ok: true },
             true -> {
                 let fence: u32 = local_fences[index];
                 let start: u64 = offsets[index];
                 let end: u64 = offsets[index + 1u64];
                 match fence <= FENCE_SUSPENSION && start <= end && end <= callers.length && valid_callers(callers, local_fences.length, start, end) {
-                    false -> Pending { len: len, ok: false },
+                    false -> Pending { len: byte_length, ok: false },
                     true -> {
                         out_fences[index] = fence;
                         match fence == FENCE_NONE {
-                            true -> seed(local_fences, offsets, callers, out_fences, pending, index + 1u64, len),
+                            true -> seed(local_fences, offsets, callers, out_fences, pending, index + 1u64, byte_length),
                             false -> {
-                                pending[len] = index;
-                                seed(local_fences, offsets, callers, out_fences, pending, index + 1u64, len + 1u64)
+                                pending[byte_length] = index;
+                                seed(local_fences, offsets, callers, out_fences, pending, index + 1u64, byte_length + 1u64)
                             }
                         }
                     }
@@ -320,27 +320,27 @@ public machine propagate_machine_fences(
         pending: @mutable [u64],
         fence: u32,
         index: u64,
-        len: u64
+        byte_length: u64
     ) -> Pending
-        requires count <= out_fences.length && count <= pending.length && index <= callers.length && len <= count
+        requires count <= out_fences.length && count <= pending.length && index <= callers.length && byte_length <= count
         ensures result.len <= count
         terminates by callers.length - index {
         transition index < callers.length {
-            false -> Pending { len: len, ok: true },
+            false -> Pending { len: byte_length, ok: true },
             true -> {
                 let caller: u64 = callers[index];
                 transition caller < count {
-                    false -> Pending { len: len, ok: false },
+                    false -> Pending { len: byte_length, ok: false },
                     true ->
                         match out_fences[caller] != FENCE_NONE {
-                            true -> spread(count, callers, out_fences, pending, fence, index + 1u64, len),
+                            true -> spread(count, callers, out_fences, pending, fence, index + 1u64, byte_length),
                             false ->
-                                match len < count {
-                                    false -> Pending { len: len, ok: false },
+                                match byte_length < count {
+                                    false -> Pending { len: byte_length, ok: false },
                                     true -> {
                                         out_fences[caller] = fence;
-                                        pending[len] = caller;
-                                        spread(count, callers, out_fences, pending, fence, index + 1u64, len + 1u64)
+                                        pending[byte_length] = caller;
+                                        spread(count, callers, out_fences, pending, fence, index + 1u64, byte_length + 1u64)
                                     }
                                 }
                         }
@@ -355,15 +355,15 @@ public machine propagate_machine_fences(
         callers: @[u64],
         out_fences: @mutable [u32],
         pending: @mutable [u64],
-        len: u64,
+        byte_length: u64,
         remaining: u64
     ) -> bool8
-        requires count < offsets.length && count <= out_fences.length && count <= pending.length && len <= count
+        requires count < offsets.length && count <= out_fences.length && count <= pending.length && byte_length <= count
         terminates by remaining {
-        transition len > 0u64 && remaining > 0u64 {
-            false -> len == 0u64,
+        transition byte_length > 0u64 && remaining > 0u64 {
+            false -> byte_length == 0u64,
             true -> {
-                let top: u64 = len - 1u64;
+                let top: u64 = byte_length - 1u64;
                 let callee: u64 = pending[top];
                 transition callee < count {
                     false -> false,

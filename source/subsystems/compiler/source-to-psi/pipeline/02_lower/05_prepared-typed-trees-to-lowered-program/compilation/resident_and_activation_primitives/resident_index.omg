@@ -42,25 +42,25 @@ public machine empty_type_ref_row(
 
 public machine empty_type_ref_table(
 ) -> TypeRefTable {
-    let r: TypeRefRow = empty_type_ref_row();
-    TypeRefTable { rows: [r, r, r, r, r, r, r, r], len: 0u64 }
+    let row: TypeRefRow = empty_type_ref_row();
+    TypeRefTable { rows: [row, row, row, row, row, row, row, row], len: 0u64 }
 }
 
 machine find_ref_loop(
     tbl: @TypeRefTable,
     ref_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    match (idx < tbl.len) && (idx < 8u64) {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    match (index < tbl.len) && (index < 8u64) {
         false -> 8u64,
         true ->
-            match tbl.rows[idx].ref_id == ref_id {
-                true -> idx,
+            match tbl.rows[index].ref_id == ref_id {
+                true -> index,
                 false ->
-                    match idx < 7u64 {
-                        true -> find_ref_loop(tbl, ref_id, idx + 1u64),
+                    match index < 7u64 {
+                        true -> find_ref_loop(tbl, ref_id, index + 1u64),
                         false -> 8u64
                     }
             }
@@ -78,11 +78,11 @@ machine peel_carrier_loop(
     match (cur_ref == 0u64) || (steps_left == 0u64) {
         true -> 0u64,
         false -> {
-            let idx: u64 = find_ref_loop(tbl, cur_ref, 0u64);
-            match idx < 8u64 {
+            let index: u64 = find_ref_loop(tbl, cur_ref, 0u64);
+            match index < 8u64 {
                 false -> 0u64,
                 true -> {
-                    let row: TypeRefRow = tbl.rows[idx];
+                    let row: TypeRefRow = tbl.rows[index];
                     match row.unconstrained_ref == row.ref_id {
                         true -> row.index_identity,
                         false -> peel_carrier_loop(tbl, row.unconstrained_ref, steps_left - 1u64)
@@ -97,11 +97,11 @@ public machine qualified_storage_placement(
     tbl: @TypeRefTable,
     placement_ref: u64
 ) -> ResidentIndexResult {
-    let idx: u64 = find_ref_loop(tbl, placement_ref, 0u64);
-    match idx < 8u64 {
+    let index: u64 = find_ref_loop(tbl, placement_ref, 0u64);
+    match index < 8u64 {
         false -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
         true -> {
-            let placed: TypeRefRow = tbl.rows[idx];
+            let placed: TypeRefRow = tbl.rows[index];
             match placed.is_rigid {
                 true -> ResidentIndexResult { status: 1u64, domain_mask: 0u64, policy: 0u64 },
                 false ->
@@ -131,8 +131,8 @@ public machine resident_index(
             match val_idx < 8u64 {
                 false -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
                 true -> {
-                    let val: TypeRefRow = tbl.rows[val_idx];
-                    match val.is_rigid {
+                    let value: TypeRefRow = tbl.rows[val_idx];
+                    match value.is_rigid {
                         true -> ResidentIndexResult { status: 1u64, domain_mask: 0u64, policy: 0u64 },
                         false -> {
                             let placed_carrier: u64 = peel_carrier_loop(tbl, placement_ref, 8u64);
@@ -140,8 +140,8 @@ public machine resident_index(
                             match (placed_carrier == 0u64) || (value_carrier == 0u64) {
                                 true -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
                                 false -> {
-                                    let domains_subset: bool8 = (val.domain_mask & placed_res.domain_mask) == val.domain_mask;
-                                    match (placed_carrier != value_carrier) || (placed_res.policy != val.policy) || !domains_subset {
+                                    let domains_subset: bool8 = (value.domain_mask & placed_res.domain_mask) == value.domain_mask;
+                                    match (placed_carrier != value_carrier) || (placed_res.policy != value.policy) || !domains_subset {
                                         true -> ResidentIndexResult { status: 2u64, domain_mask: 0u64, policy: 0u64 },
                                         false -> placed_res
                                     }

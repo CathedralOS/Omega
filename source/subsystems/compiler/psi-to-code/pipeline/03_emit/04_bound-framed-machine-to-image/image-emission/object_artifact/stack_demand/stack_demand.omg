@@ -130,16 +130,16 @@ public machine settlement_machines_sorted(
 
     machine scan_sorted(
         machine_ids: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= machine_ids.length
-        terminates by machine_ids.length - idx {
-        transition idx < machine_ids.length {
+        requires index >= 1u64 && index <= machine_ids.length
+        terminates by machine_ids.length - index {
+        transition index < machine_ids.length {
             false -> true,
             true ->
-                match machine_ids[idx - 1u64] <= machine_ids[idx] {
+                match machine_ids[index - 1u64] <= machine_ids[index] {
                     false -> false,
-                    true -> scan_sorted(machine_ids, idx + 1u64)
+                    true -> scan_sorted(machine_ids, index + 1u64)
                 }
         }
     }
@@ -165,18 +165,18 @@ public machine is_unique_stackless_exit_soa(
         false ->
             match is_sorted {
                 true -> {
-                    let idx: u64 = lower_bound(machine_ids, 0u64, machine_ids.length, target_machine);
-                    match idx < machine_ids.length {
+                    let index: u64 = lower_bound(machine_ids, 0u64, machine_ids.length, target_machine);
+                    match index < machine_ids.length {
                         false -> false,
                         true ->
-                            match machine_ids[idx] == target_machine {
+                            match machine_ids[index] == target_machine {
                                 false -> false,
                                 true -> {
-                                    let is_unique: bool8 = match idx + 1u64 < machine_ids.length {
-                                        true -> machine_ids[idx + 1u64] != target_machine,
+                                    let is_unique: bool8 = match index + 1u64 < machine_ids.length {
+                                        true -> machine_ids[index + 1u64] != target_machine,
                                         false -> true
                                     };
-                                    is_unique && is_hosted_exit[idx] && code_offsets[idx] == 0u64 && byte_counts[idx] == function_byte_count
+                                    is_unique && is_hosted_exit[index] && code_offsets[index] == 0u64 && byte_counts[index] == function_byte_count
                                 }
                             }
                     }
@@ -200,22 +200,22 @@ public machine is_unique_stackless_exit_soa(
     machine lower_bound(
         machine_ids: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= machine_ids.length && len <= machine_ids.length - lo
+        requires lo <= machine_ids.length && byte_length <= machine_ids.length - lo
         ensures result <= machine_ids.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < machine_ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < machine_ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match machine_ids[mid] < target {
-                            true -> lower_bound(machine_ids, mid + 1u64, len - half - 1u64, target),
+                            true -> lower_bound(machine_ids, mid + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(machine_ids, lo, half, target)
                         }
                     }
@@ -231,21 +231,21 @@ public machine is_unique_stackless_exit_soa(
         byte_counts: @[u64],
         target_machine: u64,
         function_byte_count: u64,
-        idx: u64,
+        index: u64,
         state: SettlementScan
     ) -> SettlementScan
         requires machine_ids.length == is_hosted_exit.length
         requires machine_ids.length == code_offsets.length
         requires machine_ids.length == byte_counts.length
-        requires idx <= machine_ids.length
-        terminates by machine_ids.length - idx {
-        transition state.match_count >= 2u64 || idx >= machine_ids.length {
+        requires index <= machine_ids.length
+        terminates by machine_ids.length - index {
+        transition state.match_count >= 2u64 || index >= machine_ids.length {
             true -> state,
             false ->
-                match machine_ids[idx] != target_machine {
-                    true -> scan_linear(machine_ids, is_hosted_exit, code_offsets, byte_counts, target_machine, function_byte_count, idx + 1u64, state),
+                match machine_ids[index] != target_machine {
+                    true -> scan_linear(machine_ids, is_hosted_exit, code_offsets, byte_counts, target_machine, function_byte_count, index + 1u64, state),
                     false -> {
-                        let ok_here: bool8 = is_hosted_exit[idx] && code_offsets[idx] == 0u64 && byte_counts[idx] == function_byte_count;
+                        let ok_here: bool8 = is_hosted_exit[index] && code_offsets[index] == 0u64 && byte_counts[index] == function_byte_count;
                         let next_count: u64 = state.match_count + 1u64;
                         let next_ok: bool8 = next_count == 1u64 && ok_here;
                         scan_linear(
@@ -255,7 +255,7 @@ public machine is_unique_stackless_exit_soa(
                             byte_counts,
                             target_machine,
                             function_byte_count,
-                            idx + 1u64,
+                            index + 1u64,
                             SettlementScan { match_count: next_count, stackless_ok: next_ok }
                         )
                     }
@@ -283,10 +283,11 @@ public machine promote_hosted_instruction_extent(
 }
 
 machine call_le(
-    a: StackCallRow,
-    b: StackCallRow
+    left: StackCallRow,
+    right: StackCallRow
 ) -> bool8 {
-    a.owner_id < b.owner_id || (a.owner_id == b.owner_id && (a.target_id < b.target_id || (a.target_id == b.target_id && a.caller_live_bytes <= b.caller_live_bytes)))
+    left.owner_id < right.owner_id || (left.owner_id == right.owner_id && (left.target_id < right.target_id || (left.target_id == right.target_id
+        && left.caller_live_bytes <= right.caller_live_bytes)))
 }
 
 machine calls_sorted_range_loop(
@@ -338,18 +339,18 @@ machine functions_canonical_loop(
     match index >= functions.length {
         true -> true,
         false -> {
-            let cur: StackFunctionRow = functions[index];
+            let current: StackFunctionRow = functions[index];
             let order_ok: bool8 = match index == 0u64 {
                 true -> true,
-                false -> functions[index - 1u64].machine_id <= cur.machine_id
+                false -> functions[index - 1u64].machine_id <= current.machine_id
             };
             match !order_ok {
                 true -> false,
                 false -> {
-                    let c_start: u64 = cur.calls_start;
-                    let c_len: u64 = cur.calls_len;
-                    let f_start: u64 = cur.foreign_start;
-                    let f_len: u64 = cur.foreign_len;
+                    let c_start: u64 = current.calls_start;
+                    let c_len: u64 = current.calls_len;
+                    let f_start: u64 = current.foreign_start;
+                    let f_len: u64 = current.foreign_len;
                     match c_len > MAX_U64 - c_start || f_len > MAX_U64 - f_start {
                         true -> false,
                         false -> {

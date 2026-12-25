@@ -84,23 +84,23 @@ public data ProviderSettlementValidation [copy] {
 }
 
 machine bytes_eq_range(
-    a: @[u8],
+    left_slice: @[u8],
     a_off: u64,
-    b: @[u8],
+    bytes: @[u8],
     b_off: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires a_off <= a.length && len <= a.length - a_off
-    requires b_off <= b.length && len <= b.length - b_off
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires a_off <= left_slice.length && byte_length <= left_slice.length - a_off
+    requires b_off <= bytes.length && byte_length <= bytes.length - b_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match a[a_off + idx] == b[b_off + idx] {
+            match left_slice[a_off + index] == bytes[b_off + index] {
                 false -> false,
-                true -> bytes_eq_range(a, a_off, b, b_off, len, idx + 1u64)
+                true -> bytes_eq_range(left_slice, a_off, bytes, b_off, byte_length, index + 1u64)
             }
     }
 }
@@ -109,17 +109,17 @@ machine reloc_intersects_range(
     relocs: @[|hbsi|::TextRelocationSpan],
     span_start: u64,
     span_end: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= relocs.length
-    terminates by relocs.length - idx {
-    match idx < relocs.length {
+    requires index <= relocs.length
+    terminates by relocs.length - index {
+    match index < relocs.length {
         false -> false,
         true -> {
-            let r: |hbsi|::TextRelocationSpan = relocs[idx];
-            match r.start < span_end && span_start < r.end {
+            let range_value: |hbsi|::TextRelocationSpan = relocs[index];
+            match range_value.start < span_end && span_start < range_value.end {
                 true -> true,
-                false -> reloc_intersects_range(relocs, span_start, span_end, idx + 1u64)
+                false -> reloc_intersects_range(relocs, span_start, span_end, index + 1u64)
             }
         }
     }

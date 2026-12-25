@@ -145,10 +145,10 @@ public data ExtendedLineageResult [copy] {
 }
 
 public machine scalar_types_equal(
-    a: ScalarTypeDesc,
-    b: ScalarTypeDesc
+    left: ScalarTypeDesc,
+    right: ScalarTypeDesc
 ) -> bool8 {
-    a.kind == b.kind && a.bits == b.bits && a.is_address == b.is_address
+    left.kind == right.kind && left.bits == right.bits && left.is_address == right.is_address
 }
 
 public machine is_canonical_segment_kind(
@@ -177,35 +177,35 @@ public machine fixed_read_segments(
 machine fixed_read_segments_step(
     path: @[ReadProjection],
     out: @mutable [PathSegment],
-    idx: u64
+    index: u64
 ) -> FixedSegmentsResult
-    requires idx <= path.length
-    terminates by path.length - idx {
-    match idx < path.length {
-        false -> FixedSegmentsResult { valid: true, written: idx },
+    requires index <= path.length
+    terminates by path.length - index {
+    match index < path.length {
+        false -> FixedSegmentsResult { valid: true, written: index },
         true ->
-            match idx < out.length {
-                false -> FixedSegmentsResult { valid: false, written: idx },
+            match index < out.length {
+                false -> FixedSegmentsResult { valid: false, written: index },
                 true -> {
-                    let step: ReadProjection = path[idx];
+                    let step: ReadProjection = path[index];
                     match step.kind == PROJ_REFERENT {
                         true -> {
-                            out[idx] = PathSegment { kind: SEG_REFERENT, payload: 0u64 };
-                            fixed_read_segments_step(path, out, idx + 1u64)
+                            out[index] = PathSegment { kind: SEG_REFERENT, payload: 0u64 };
+                            fixed_read_segments_step(path, out, index + 1u64)
                         },
                         false ->
                             match step.kind == PROJ_STATIC && is_canonical_segment_kind(step.static_seg_kind) {
                                 true -> {
-                                    out[idx] = PathSegment { kind: step.static_seg_kind, payload: step.payload };
-                                    fixed_read_segments_step(path, out, idx + 1u64)
+                                    out[index] = PathSegment { kind: step.static_seg_kind, payload: step.payload };
+                                    fixed_read_segments_step(path, out, index + 1u64)
                                 },
                                 false ->
                                     match step.kind == PROJ_INDEX_LITERAL && !step.is_negative_literal {
                                         true -> {
-                                            out[idx] = PathSegment { kind: SEG_FIXED_INDEX, payload: step.payload };
-                                            fixed_read_segments_step(path, out, idx + 1u64)
+                                            out[index] = PathSegment { kind: SEG_FIXED_INDEX, payload: step.payload };
+                                            fixed_read_segments_step(path, out, index + 1u64)
                                         },
-                                        false -> FixedSegmentsResult { valid: false, written: idx }
+                                        false -> FixedSegmentsResult { valid: false, written: index }
                                     }
                             }
                     }
@@ -230,18 +230,18 @@ machine extended_lineage_step(
     base_len: u64,
     extra: @[PathSegment],
     out: @mutable [PathSegment],
-    idx: u64
+    index: u64
 ) -> ExtendedLineageResult
-    requires base_len <= out.length && extra.length <= out.length - base_len && idx <= extra.length
-    terminates by extra.length - idx {
-    match idx < extra.length {
+    requires base_len <= out.length && extra.length <= out.length - base_len && index <= extra.length
+    terminates by extra.length - index {
+    match index < extra.length {
         false -> ExtendedLineageResult { status: BIND_OK, total_len: base_len + extra.length },
         true ->
-            match is_canonical_segment_kind(extra[idx].kind) {
-                false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len + idx },
+            match is_canonical_segment_kind(extra[index].kind) {
+                false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len + index },
                 true -> {
-                    out[base_len + idx] = extra[idx];
-                    extended_lineage_step(base_len, extra, out, idx + 1u64)
+                    out[base_len + index] = extra[index];
+                    extended_lineage_step(base_len, extra, out, index + 1u64)
                 }
             }
     }
@@ -272,16 +272,16 @@ public machine position_of_case(
 machine position_of_case_step(
     cases: @[u64],
     target_case: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= cases.length
-    terminates by cases.length - idx {
-    match idx < cases.length {
+    requires index <= cases.length
+    terminates by cases.length - index {
+    match index < cases.length {
         false -> NOT_FOUND,
         true ->
-            match cases[idx] == target_case {
-                true -> idx,
-                false -> position_of_case_step(cases, target_case, idx + 1u64)
+            match cases[index] == target_case {
+                true -> index,
+                false -> position_of_case_step(cases, target_case, index + 1u64)
             }
     }
 }
@@ -299,11 +299,11 @@ machine clause_input_step(
     rows: @[ValueRow],
     value_id: u64,
     expected_type: ScalarTypeDesc,
-    idx: u64
+    index: u64
 ) -> ObservationOutcome
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> ObservationOutcome {
                 status: BIND_REFUSED,
                 value_id: 0u64,
@@ -312,10 +312,10 @@ machine clause_input_step(
                 cast_to_bits: 0u64
             },
         true ->
-            match rows[idx].value_id == value_id {
-                false -> clause_input_step(rows, value_id, expected_type, idx + 1u64),
+            match rows[index].value_id == value_id {
+                false -> clause_input_step(rows, value_id, expected_type, index + 1u64),
                 true ->
-                    match rows[idx].origin_kind == ORIGIN_MACHINE_PARAM && !rows[idx].is_rigid && scalar_types_equal(rows[idx].scalar_type, expected_type) {
+                    match rows[index].origin_kind == ORIGIN_MACHINE_PARAM && !rows[index].is_rigid && scalar_types_equal(rows[index].scalar_type, expected_type) {
                         true -> ObservationOutcome {
                                 status: BIND_OK,
                                 value_id: value_id,
@@ -442,16 +442,16 @@ machine lookup_case_name_step(
     names: @[EntryCaseName],
     place_id: u64,
     case_id: u64,
-    idx: u64
+    index: u64
 ) -> CaseAnswer
-    requires idx <= names.length
-    terminates by names.length - idx {
-    match idx < names.length {
+    requires index <= names.length
+    terminates by names.length - index {
+    match index < names.length {
         false -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
         true ->
-            match names[idx].place_id == place_id && names[idx].case_id == case_id {
-                true -> CaseAnswer { kind: CASE_NAMED, value_id: names[idx].bool_value_id },
-                false -> lookup_case_name_step(names, place_id, case_id, idx + 1u64)
+            match names[index].place_id == place_id && names[index].case_id == case_id {
+                true -> CaseAnswer { kind: CASE_NAMED, value_id: names[index].bool_value_id },
+                false -> lookup_case_name_step(names, place_id, case_id, index + 1u64)
             }
     }
 }
@@ -512,18 +512,18 @@ machine all_other_cases_excluded(
     declared_cases: @[u64],
     target_case: u64,
     excluded_mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= declared_cases.length
-    terminates by declared_cases.length - idx {
-    match idx < declared_cases.length {
+    requires index <= declared_cases.length
+    terminates by declared_cases.length - index {
+    match index < declared_cases.length {
         false -> true,
         true ->
-            match declared_cases[idx] == target_case {
-                true -> all_other_cases_excluded(declared_cases, target_case, excluded_mask, idx + 1u64),
+            match declared_cases[index] == target_case {
+                true -> all_other_cases_excluded(declared_cases, target_case, excluded_mask, index + 1u64),
                 false ->
-                    match idx < 64u64 && ((excluded_mask >> idx) & 1u64) == 1u64 {
-                        true -> all_other_cases_excluded(declared_cases, target_case, excluded_mask, idx + 1u64),
+                    match index < 64u64 && ((excluded_mask >> index) & 1u64) == 1u64 {
+                        true -> all_other_cases_excluded(declared_cases, target_case, excluded_mask, index + 1u64),
                         false -> false
                     }
             }

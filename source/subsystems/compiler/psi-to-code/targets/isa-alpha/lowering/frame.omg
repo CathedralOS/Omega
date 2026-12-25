@@ -13,49 +13,49 @@ public const RESULT_HIGH: u8 = 9u8;
 // ascending address order so spills and multi-word locals never overlap.
 // R3 and R4 are reserved for computing addresses, never allocated to values.
 machine slot_address(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     slot: u64
 ) {
     let displacement: u64 = 0u64 -% (slot *% 8u64);
     match displacement == 0u64 {
-        true -> |tape|::pair(t, out, |tape|::MOV, 4u8, 1u8),
+        true -> |tape|::pair(table, out, |tape|::MOV, 4u8, 1u8),
         false -> {
-            |tape|::immediate(t, out, 4u8, displacement);
-            |tape|::pair(t, out, |tape|::ADD, 4u8, 1u8);
+            |tape|::immediate(table, out, 4u8, displacement);
+            |tape|::pair(table, out, |tape|::ADD, 4u8, 1u8);
         }
     };
 }
 
 machine spill_slot_address(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     spill: u64
 )
     requires spill > 0u64 && spill <= func.spill_slot_count {
     let distance_slots: u64 = func.spill_slot_count - spill + 1u64;
-    slot_address(t, out, distance_slots);
+    slot_address(table, out, distance_slots);
 }
 
 // Computes the address of a frame-local aggregate slot at 8-byte-aligned
 // `offset` within `[R1 - func.spill_slot_count * 8, R1)` into `dst`.
 public machine frame_address(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     offset: u64,
-    dst: u8
+    destination: u8
 ) -> bool8 {
-    transition (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || (offset >> 3u64) >= func.spill_slot_count || dst >= 32u8 || dst == 1u8 {
+    transition (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || (offset >> 3u64) >= func.spill_slot_count || destination >= 32u8 || destination == 1u8 {
         true -> false,
         false -> {
             let displacement: u64 = offset -% (func.spill_slot_count *% 8u64);
             match displacement == 0u64 {
-                true -> |tape|::pair(t, out, |tape|::MOV, dst, 1u8),
+                true -> |tape|::pair(table, out, |tape|::MOV, destination, 1u8),
                 false -> {
-                    |tape|::immediate(t, out, dst, displacement);
-                    |tape|::pair(t, out, |tape|::ADD, dst, 1u8);
+                    |tape|::immediate(table, out, destination, displacement);
+                    |tape|::pair(table, out, |tape|::ADD, destination, 1u8);
                 }
             };
             true
@@ -67,24 +67,24 @@ public machine frame_address(
 // for `byte_count` bytes at 8-byte-aligned `offset` within the caller's
 // spill/local region into `dst`.
 public machine result_storage_address(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     offset: u64,
     byte_count: u64,
-    dst: u8
+    destination: u8
 ) -> bool8 {
     let region_bytes: u64 = func.spill_slot_count *% 8u64;
     transition byte_count == 0u64 || byte_count > 512u64 || (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || offset > region_bytes
-            || byte_count > region_bytes - offset || dst >= 32u8 || dst == 1u8 {
+            || byte_count > region_bytes - offset || destination >= 32u8 || destination == 1u8 {
         true -> false,
         false -> {
             let displacement: u64 = offset -% region_bytes;
             match displacement == 0u64 {
-                true -> |tape|::pair(t, out, |tape|::MOV, dst, 1u8),
+                true -> |tape|::pair(table, out, |tape|::MOV, destination, 1u8),
                 false -> {
-                    |tape|::immediate(t, out, dst, displacement);
-                    |tape|::pair(t, out, |tape|::ADD, dst, 1u8);
+                    |tape|::immediate(table, out, destination, displacement);
+                    |tape|::pair(table, out, |tape|::ADD, destination, 1u8);
                 }
             };
             true
@@ -93,24 +93,24 @@ public machine result_storage_address(
 }
 
 public machine read_home(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
-    reg: u8,
+    register: u8,
     spill: u16,
-    dst: u8
+    destination: u8
 ) -> bool8 {
     transition {
-        spill == 0 && reg >= |alpha|::ARGUMENT_FIRST && reg < |alpha|::CALLEE_SAVED_END -> {
-            match dst != reg {
-                true -> |tape|::pair(t, out, |tape|::MOV, dst, reg),
+        spill == 0 && register >= |alpha|::ARGUMENT_FIRST && register < |alpha|::CALLEE_SAVED_END -> {
+            match destination != register {
+                true -> |tape|::pair(table, out, |tape|::MOV, destination, register),
                 false -> {}
             };
             true
         },
-        reg == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
-            spill_slot_address(t, out, func, spill as u64);
-            |tape|::pair(t, out, |tape|::LOAD, dst, 4);
+        register == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
+            spill_slot_address(table, out, func, spill as u64);
+            |tape|::pair(table, out, |tape|::LOAD, destination, 4);
             true
         },
         _ -> false
@@ -118,24 +118,24 @@ public machine read_home(
 }
 
 public machine write_home(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
-    reg: u8,
+    register: u8,
     spill: u16,
-    src: u8
+    source: u8
 ) -> bool8 {
     transition {
-        spill == 0 && reg >= |alpha|::ARGUMENT_FIRST && reg < |alpha|::CALLEE_SAVED_END -> {
-            match reg != src {
-                true -> |tape|::pair(t, out, |tape|::MOV, reg, src),
+        spill == 0 && register >= |alpha|::ARGUMENT_FIRST && register < |alpha|::CALLEE_SAVED_END -> {
+            match register != source {
+                true -> |tape|::pair(table, out, |tape|::MOV, register, source),
                 false -> {}
             };
             true
         },
-        reg == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
-            spill_slot_address(t, out, func, spill as u64);
-            |tape|::pair(t, out, |tape|::STORE, 4, src);
+        register == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
+            spill_slot_address(table, out, func, spill as u64);
+            |tape|::pair(table, out, |tape|::STORE, 4, source);
             true
         },
         _ -> false
@@ -143,69 +143,70 @@ public machine write_home(
 }
 
 machine saved_registers_step(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     restore: bool8,
     step_with_stride: bool8,
     stride_reg: u8,
-    reg: u8,
+    register: u8,
     count: u64
 ) -> bool8
-    requires reg <= |alpha|::CALLEE_SAVED_END
-    terminates by |alpha|::CALLEE_SAVED_END - reg {
+    requires register <= |alpha|::CALLEE_SAVED_END
+    terminates by |alpha|::CALLEE_SAVED_END - register {
     transition {
-        reg >= |alpha|::CALLEE_SAVED_END -> count == func.callee_saved_count,
-        (func.callee_saved_mask & (1u32 <<% (reg as u32))) == 0 -> saved_registers_step(t, out, func, restore, step_with_stride, stride_reg, reg + 1, count),
+        register >= |alpha|::CALLEE_SAVED_END -> count == func.callee_saved_count,
+        (func.callee_saved_mask & (1u32 <<% (register as u32))) == 0 ->
+            saved_registers_step(table, out, func, restore, step_with_stride, stride_reg, register + 1, count),
         _ -> {
             match count == 0u64 || !step_with_stride {
-                true -> slot_address(t, out, func.spill_slot_count +% count +% 1u64),
-                false -> |tape|::pair(t, out, |tape|::SUB, 4u8, stride_reg)
+                true -> slot_address(table, out, func.spill_slot_count +% count +% 1u64),
+                false -> |tape|::pair(table, out, |tape|::SUB, 4u8, stride_reg)
             };
             match restore {
-                true -> |tape|::pair(t, out, |tape|::LOAD, reg, 4u8),
-                false -> |tape|::pair(t, out, |tape|::STORE, 4u8, reg)
+                true -> |tape|::pair(table, out, |tape|::LOAD, register, 4u8),
+                false -> |tape|::pair(table, out, |tape|::STORE, 4u8, register)
             };
-            saved_registers_step(t, out, func, restore, step_with_stride, stride_reg, reg + 1, count +% 1u64)
+            saved_registers_step(table, out, func, restore, step_with_stride, stride_reg, register + 1, count +% 1u64)
         }
     }
 }
 
 machine saved_registers(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     restore: bool8
 ) -> bool8 {
     let step_with_stride: bool8 = func.callee_saved_count >= 2u64;
-    let stride_reg: u8 = match t.r2_is_eight {
+    let stride_reg: u8 = match table.r2_is_eight {
         true -> 2u8,
         false -> 3u8
     };
-    match step_with_stride && !t.r2_is_eight {
-        true -> |tape|::immediate(t, out, 3u8, 8u64),
+    match step_with_stride && !table.r2_is_eight {
+        true -> |tape|::immediate(table, out, 3u8, 8u64),
         false -> {}
     };
-    saved_registers_step(t, out, func, restore, step_with_stride, stride_reg, |alpha|::CALLEE_SAVED_FIRST, 0u64)
+    saved_registers_step(table, out, func, restore, step_with_stride, stride_reg, |alpha|::CALLEE_SAVED_FIRST, 0u64)
 }
 
 public machine leave(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry
 ) {
     match func.frame_size_bytes != 0 {
         true -> {
-            _ = saved_registers(t, out, func, true);
-            |tape|::immediate(t, out, 3, func.frame_size_bytes);
-            |tape|::pair(t, out, |tape|::SUB, 1, 3);
+            _ = saved_registers(table, out, func, true);
+            |tape|::immediate(table, out, 3, func.frame_size_bytes);
+            |tape|::pair(table, out, |tape|::SUB, 1, 3);
         },
         false -> {}
     }
 }
 
 public machine enter(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -223,13 +224,13 @@ public machine enter(
         _ -> {
             match func.frame_size_bytes != 0 {
                 true -> {
-                    |tape|::immediate(t, out, 3, func.frame_size_bytes);
-                    |tape|::pair(t, out, |tape|::ADD, 1, 3);
-                    |tape|::guard_cursor(t, out, 1u8, |tape|::HEAP_ORIGIN);
+                    |tape|::immediate(table, out, 3, func.frame_size_bytes);
+                    |tape|::pair(table, out, |tape|::ADD, 1, 3);
+                    |tape|::guard_cursor(table, out, 1u8, |tape|::HEAP_ORIGIN);
                 },
                 false -> {}
             };
-            saved_registers(t, out, @func, false) && move_parameters(t, out, program, bf_parameter_moves, @func, index, 0)
+            saved_registers(table, out, @func, false) && move_parameters(table, out, program, bf_parameter_moves, @func, index, 0)
         }
     }
 
@@ -293,7 +294,7 @@ public machine enter(
 // directly into R16..R23 (eliding identity copies, emitting acyclic moves
 // directly, and breaking cycles with `R128`), followed by spill loads.
 public machine marshal(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     arguments: @[|bound|::CallArgument],
@@ -301,7 +302,7 @@ public machine marshal(
 ) -> bool8 {
     transition {
         arguments.length > |bound|::MAX_PARAMETERS || (outgoing_bytes & 15u16) != 0 || !valid_targets(arguments, outgoing_bytes, 0, 0) -> false,
-        !stage_arguments(t, out, func, arguments, outgoing_bytes) -> false,
+        !stage_arguments(table, out, func, arguments, outgoing_bytes) -> false,
         _ -> {
             mutable pending_dst: [u8; 8];
             mutable pending_src_preg: [u8; 8];
@@ -321,7 +322,7 @@ public machine marshal(
                 true -> false,
                 false ->
                     resolve_register_moves(
-                        t,
+                        table,
                         out,
                         reg_count,
                         @pending_dst[..],
@@ -329,7 +330,7 @@ public machine marshal(
                         @pending_src_spill[..],
                         @mutable pending_done[..],
                         16u64
-                    ) && load_spilled_register_moves(t, out, func, reg_count, 0u64, @pending_dst[..], @pending_src_spill[..], @pending_done[..])
+                    ) && load_spilled_register_moves(table, out, func, reg_count, 0u64, @pending_dst[..], @pending_src_spill[..], @pending_done[..])
             }
         }
     }

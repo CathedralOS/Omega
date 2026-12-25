@@ -171,11 +171,11 @@ machine peel_nominal_owner_step(
     match remaining == 0u64 {
         true -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 },
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 },
                 true -> {
-                    let node: ArgTypeNode = nodes[idx];
+                    let node: ArgTypeNode = nodes[index];
                     match node.kind {
                         3u8 -> peel_nominal_owner_step(nodes, node.child, remaining - 1u64),
                         6u8 -> peel_nominal_owner_step(nodes, node.child, remaining - 1u64),

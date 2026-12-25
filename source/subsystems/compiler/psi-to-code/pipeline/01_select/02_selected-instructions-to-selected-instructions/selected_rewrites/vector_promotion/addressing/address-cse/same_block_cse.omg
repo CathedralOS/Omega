@@ -28,31 +28,32 @@ public data PureKey [copy] {
 }
 
 public machine key_eq(
-    a: PureKey,
-    b: PureKey
+    left: PureKey,
+    right: PureKey
 ) -> bool8 {
-    a.kind == b.kind && a.base == b.base && a.byte_offset == b.byte_offset && a.imm_val == b.imm_val && a.reg_class == b.reg_class && a.scalar_type == b.scalar_type
+    left.kind == right.kind && left.base == right.base && left.byte_offset == right.byte_offset && left.imm_val == right.imm_val && left.reg_class == right.reg_class
+        && left.scalar_type == right.scalar_type
 }
 
 public machine key_lt(
-    a: PureKey,
-    b: PureKey
+    left: PureKey,
+    right: PureKey
 ) -> bool8 {
-    match a.kind != b.kind {
-        true -> a.kind < b.kind,
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
         false ->
-            match a.base != b.base {
-                true -> a.base < b.base,
+            match left.base != right.base {
+                true -> left.base < right.base,
                 false ->
-                    match a.byte_offset != b.byte_offset {
-                        true -> a.byte_offset < b.byte_offset,
+                    match left.byte_offset != right.byte_offset {
+                        true -> left.byte_offset < right.byte_offset,
                         false ->
-                            match a.imm_val != b.imm_val {
-                                true -> a.imm_val < b.imm_val,
+                            match left.imm_val != right.imm_val {
+                                true -> left.imm_val < right.imm_val,
                                 false ->
-                                    match a.reg_class != b.reg_class {
-                                        true -> a.reg_class < b.reg_class,
-                                        false -> a.scalar_type < b.scalar_type
+                                    match left.reg_class != right.reg_class {
+                                        true -> left.reg_class < right.reg_class,
+                                        false -> left.scalar_type < right.scalar_type
                                     }
                             }
                     }
@@ -79,26 +80,26 @@ public data CseResult [copy] {
 
 machine resolve_vreg(
     repl_map: @[u64],
-    v: u64
+    value: u64
 ) -> u64 {
-    transition v < repl_map.length {
+    transition value < repl_map.length {
         true -> {
-            let mapped: u64 = repl_map[v];
+            let mapped: u64 = repl_map[value];
             transition mapped != |regs|::EMPTY_IDX {
                 true -> mapped,
-                false -> v
+                false -> value
             }
         },
-        false -> v
+        false -> value
     }
 }
 
 machine vreg_meta_at(
     meta: @[VregMeta],
-    v: u64
+    value: u64
 ) -> VregMeta {
-    transition v < meta.length {
-        true -> meta[v],
+    transition value < meta.length {
+        true -> meta[value],
         false -> VregMeta { valid: false, reg_class: 0u8, scalar_type: 0u8 }
     }
 }
@@ -129,10 +130,10 @@ machine extract_pure_key(
             transition ins.kind == |regs|::INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == |regs|::ACCESS_USE && ins.op1_access == |regs|::ACCESS_DEF {
                 true -> {
                     let base: u64 = resolve_vreg(repl_map, ins.op0);
-                    let dst: u64 = ins.op1;
-                    let m: VregMeta = vreg_meta_at(vreg_meta, dst);
-                    transition base != dst && base != |regs|::EMPTY_IDX && dst != |regs|::EMPTY_IDX && base < facts.length && facts[base].definitions <= 1
-                            && dst < facts.length && facts[dst].definitions == 1 && m.valid {
+                    let destination: u64 = ins.op1;
+                    let mask: VregMeta = vreg_meta_at(vreg_meta, destination);
+                    transition base != destination && base != |regs|::EMPTY_IDX && destination != |regs|::EMPTY_IDX && base < facts.length && facts[base].definitions <= 1
+                            && destination < facts.length && facts[destination].definitions == 1 && mask.valid {
                         true ->
                             ExtractedKey {
                                 key: PureKey {
@@ -140,10 +141,10 @@ machine extract_pure_key(
                                     base: base,
                                     byte_offset: ins.byte_offset,
                                     imm_val: 0u64,
-                                    reg_class: m.reg_class,
-                                    scalar_type: m.scalar_type
+                                    reg_class: mask.reg_class,
+                                    scalar_type: mask.scalar_type
                                 },
-                                dst: dst,
+                                dst: destination,
                                 max_dist: MAX_ADDR_CSE_DISTANCE
                             },
                         false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
@@ -152,9 +153,10 @@ machine extract_pure_key(
                 false -> {
                     transition ins.kind == |regs|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |regs|::ACCESS_DEF {
                         true -> {
-                            let dst: u64 = ins.op0;
-                            let m: VregMeta = vreg_meta_at(vreg_meta, dst);
-                            transition dst != |regs|::EMPTY_IDX && dst < facts.length && facts[dst].definitions == 1 && m.valid {
+                            let destination_value: u64 = ins.op0;
+                            let member: VregMeta = vreg_meta_at(vreg_meta, destination_value);
+                            transition destination_value != |regs|::EMPTY_IDX && destination_value < facts.length && facts[destination_value].definitions == 1
+                                    && member.valid {
                                 true ->
                                     ExtractedKey {
                                         key: PureKey {
@@ -162,10 +164,10 @@ machine extract_pure_key(
                                             base: 0u64,
                                             byte_offset: 0u32,
                                             imm_val: ins.imm_val,
-                                            reg_class: m.reg_class,
-                                            scalar_type: m.scalar_type
+                                            reg_class: member.reg_class,
+                                            scalar_type: member.scalar_type
                                         },
-                                        dst: dst,
+                                        dst: destination_value,
                                         max_dist: MAX_MAT_CSE_DISTANCE
                                     },
                                 false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
@@ -244,14 +246,14 @@ machine insert_seen_at_sorted(
     seen: @mutable [SeenEntry],
     seen_len: u64,
     insert_pos: u64,
-    k: PureKey,
-    dst: u64,
+    kind: PureKey,
+    destination: u64,
     inst_index: u64
 ) -> u64 {
     match seen_len < seen.length && insert_pos <= seen_len {
         true -> {
             shift_seen_right(seen, insert_pos, seen_len);
-            seen[insert_pos] = SeenEntry { key: k, vreg: dst, inst_idx: inst_index };
+            seen[insert_pos] = SeenEntry { key: kind, vreg: destination, inst_idx: inst_index };
             seen_len + 1u64
         },
         false -> seen_len
@@ -259,32 +261,32 @@ machine insert_seen_at_sorted(
 }
 
 machine clear_repl_map_loop(
-    buf: @mutable [u64],
-    pos: u64
+    buffer: @mutable [u64],
+    position: u64
 ) -> u64
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition pos >= buf.length {
+    requires position <= buffer.length
+    terminates by buffer.length - position {
+    transition position >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[pos] = |regs|::EMPTY_IDX;
-            clear_repl_map_loop(buf, pos + 1u64)
+            buffer[position] = |regs|::EMPTY_IDX;
+            clear_repl_map_loop(buffer, position + 1u64)
         }
     }
 }
 
 machine clear_bool_loop(
-    buf: @mutable [bool8],
-    pos: u64,
+    buffer: @mutable [bool8],
+    position: u64,
     limit: u64
 ) -> u64
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition pos >= limit || pos >= buf.length {
+    requires position <= buffer.length
+    terminates by buffer.length - position {
+    transition position >= limit || position >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[pos] = false;
-            clear_bool_loop(buf, pos + 1u64, limit)
+            buffer[position] = false;
+            clear_bool_loop(buffer, position + 1u64, limit)
         }
     }
 }
@@ -418,13 +420,13 @@ machine cse_scan_block_loop(
 }
 
 machine sat_inc_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    transition x < 18446744073709551615u64 {
+    transition first_value < 18446744073709551615u64 {
         true -> {
-            x + 1u64
+            first_value + 1u64
         },
-        false -> x
+        false -> first_value
     }
 }
 
@@ -445,12 +447,12 @@ machine push_prov_move(
 
 machine rewrite_op_if_use(
     repl_map: @[u64],
-    v: u64,
+    value: u64,
     access: u8
 ) -> u64 {
     transition access == |regs|::ACCESS_USE {
-        true -> resolve_vreg(repl_map, v),
-        false -> v
+        true -> resolve_vreg(repl_map, value),
+        false -> value
     }
 }
 
@@ -494,15 +496,15 @@ machine rewrite_and_compact_loop(
 
 machine write_inst_if(
     insts: @mutable [|regs|::InstRec],
-    pos: u64,
-    val: |regs|::InstRec
+    position: u64,
+    value: |regs|::InstRec
 ) -> u64 {
-    transition pos < insts.length {
+    transition position < insts.length {
         true -> {
-            insts[pos] = val;
-            pos + 1u64
+            insts[position] = value;
+            position + 1u64
         },
-        false -> pos
+        false -> position
     }
 }
 

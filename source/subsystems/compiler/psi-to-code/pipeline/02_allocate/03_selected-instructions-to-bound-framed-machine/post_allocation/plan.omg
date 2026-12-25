@@ -95,31 +95,31 @@ public data PlanRootFacts [copy] {
 }
 
 public machine validate_roots(
-    f: PlanRootFacts
+    field_value: PlanRootFacts
 ) -> u8 {
-    match !f.effects_selected_matches || !f.ranges_selected_matches {
+    match !field_value.effects_selected_matches || !field_value.ranges_selected_matches {
         true -> ERR_SELECTED_ROOT_MISMATCH,
         false ->
-            match f.effects_opt_unit != f.selected_opt_unit || f.ranges_opt_unit != f.selected_opt_unit {
+            match field_value.effects_opt_unit != field_value.selected_opt_unit || field_value.ranges_opt_unit != field_value.selected_opt_unit {
                 true -> ERR_OPTIMIZATION_UNIT_MISMATCH,
                 false ->
-                    match f.effects_work_schedule != f.selected_work_schedule || f.ranges_work_schedule != f.selected_work_schedule {
+                    match field_value.effects_work_schedule != field_value.selected_work_schedule || field_value.ranges_work_schedule != field_value.selected_work_schedule {
                         true -> ERR_WORK_SCHEDULE_MISMATCH,
                         false ->
-                            match !f.legality_selected_matches {
+                            match !field_value.legality_selected_matches {
                                 true -> ERR_RANGE_ROOT_MISMATCH,
                                 false ->
-                                    match !f.homes_selected_matches {
+                                    match !field_value.homes_selected_matches {
                                         true -> ERR_HOME_ROOT_MISMATCH,
                                         false ->
-                                            match f.effects_register_environment != f.register_environment || f.legality_register_environment != f.register_environment
-                                                    || f.homes_register_environment != f.register_environment {
+                                            match field_value.effects_register_environment != field_value.register_environment || field_value.legality_register_environment != field_value.register_environment
+                                                    || field_value.homes_register_environment != field_value.register_environment {
                                                 true -> ERR_REGISTER_ENVIRONMENT_MISMATCH,
                                                 false ->
-                                                    match f.manifest_target != f.selected_target || !f.manifest_selected_matches || !f.manifest_homes_matches
-                                                            || f.manifest_register_environment != f.register_environment {
+                                                    match field_value.manifest_target != field_value.selected_target || !field_value.manifest_selected_matches
+                                                            || !field_value.manifest_homes_matches || field_value.manifest_register_environment != field_value.register_environment {
                                                         true -> ERR_POST_ALLOCATION_MANIFEST_MISMATCH,
-                                                        false -> validate_roots_tail(f)
+                                                        false -> validate_roots_tail(field_value)
                                                     }
                                             }
                                     }
@@ -130,20 +130,21 @@ public machine validate_roots(
 }
 
 machine validate_roots_tail(
-    f: PlanRootFacts
+    field_value: PlanRootFacts
 ) -> u8 {
-    let pres_mismatch: bool8 = !f.preservation_selected_matches || !f.preservation_homes_matches || !f.preservation_manifest_matches || f.preservation_register_environment != f.register_environment
-        || f.preservation_physical_model != f.physical_model_id || f.preservation_target != f.selected_target || f.preservation_budget != f.publication_budget;
+    let pres_mismatch: bool8 = !field_value.preservation_selected_matches || !field_value.preservation_homes_matches || !field_value.preservation_manifest_matches
+        || field_value.preservation_register_environment != field_value.register_environment || field_value.preservation_physical_model != field_value.physical_model_id
+        || field_value.preservation_target != field_value.selected_target || field_value.preservation_budget != field_value.publication_budget;
     match pres_mismatch {
         true -> ERR_PRESERVATION_ROOT_MISMATCH,
         false ->
-            match f.effects_target != f.selected_target {
+            match field_value.effects_target != field_value.selected_target {
                 true -> ERR_TARGET_MISMATCH,
                 false ->
-                    match f.physical_model_arch != f.selected_arch {
+                    match field_value.physical_model_arch != field_value.selected_arch {
                         true -> ERR_PHYSICAL_REGISTER_MODEL_MISMATCH,
                         false ->
-                            match f.constraints_physical_id != f.physical_model_id || f.constraints_id != f.effects_constraints_id {
+                            match field_value.constraints_physical_id != field_value.physical_model_id || field_value.constraints_id != field_value.effects_constraints_id {
                                 true -> ERR_REGISTER_CONSTRAINT_CATALOG_MISMATCH,
                                 false -> PLAN_OK
                             }
@@ -174,14 +175,14 @@ public machine empty_home(
 
 machine is_homes_sorted_loop(
     homes: @[VirtualRegisterHome],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= homes.length
-    terminates by homes.length - idx {
-    transition homes.length > 0u64 && idx < homes.length - 1u64 {
+    requires index <= homes.length
+    terminates by homes.length - index {
+    transition homes.length > 0u64 && index < homes.length - 1u64 {
         true -> {
-            match homes[idx].virtual_register <= homes[idx + 1u64].virtual_register {
-                true -> is_homes_sorted_loop(homes, idx + 1u64),
+            match homes[index].virtual_register <= homes[index + 1u64].virtual_register {
+                true -> is_homes_sorted_loop(homes, index + 1u64),
                 false -> false
             }
         },
@@ -219,19 +220,19 @@ machine home_order_lt(
 
 machine init_home_scratch_loop(
     homes: @[VirtualRegisterHome],
-    n: u64,
+    count: u64,
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [VirtualRegisterHome],
-    idx: u64
+    index: u64
 )
-    requires n <= homes.length && n <= order_scratch.length && n <= copy_scratch.length && idx <= n
-    terminates by n - idx {
-    match idx < n {
+    requires count <= homes.length && count <= order_scratch.length && count <= copy_scratch.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            order_scratch[idx] = idx;
-            copy_scratch[idx] = homes[idx];
-            init_home_scratch_loop(homes, n, order_scratch, copy_scratch, idx + 1u64)
+            order_scratch[index] = index;
+            copy_scratch[index] = homes[index];
+            init_home_scratch_loop(homes, count, order_scratch, copy_scratch, index + 1u64)
         }
     }
 }
@@ -313,22 +314,22 @@ machine extract_home_order_heap(
 
 machine scatter_homes_loop(
     homes: @mutable [VirtualRegisterHome],
-    n: u64,
+    count: u64,
     order_scratch: @[u64],
     copy_scratch: @[VirtualRegisterHome],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires n <= homes.length && n <= order_scratch.length && n <= copy_scratch.length && idx <= n
-    terminates by n - idx {
-    match idx < n {
+    requires count <= homes.length && count <= order_scratch.length && count <= copy_scratch.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let src: u64 = order_scratch[idx];
-            match src < n {
+            let source: u64 = order_scratch[index];
+            match source < count {
                 false -> false,
                 true -> {
-                    homes[idx] = copy_scratch[src];
-                    scatter_homes_loop(homes, n, order_scratch, copy_scratch, idx + 1u64)
+                    homes[index] = copy_scratch[source];
+                    scatter_homes_loop(homes, count, order_scratch, copy_scratch, index + 1u64)
                 }
             }
         }
@@ -342,17 +343,17 @@ public machine prepare_homes_stable_sort(
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [VirtualRegisterHome]
 ) -> bool8 {
-    let n: u64 = homes.length;
-    match order_scratch.length < n || copy_scratch.length < n {
+    let count: u64 = homes.length;
+    match order_scratch.length < count || copy_scratch.length < count {
         true -> false,
         false ->
-            match n <= 1u64 || is_homes_sorted(@homes[..]) {
+            match count <= 1u64 || is_homes_sorted(@homes[..]) {
                 true -> true,
                 false -> {
-                    init_home_scratch_loop(@homes[..], n, order_scratch, copy_scratch, 0u64);
-                    build_home_order_heap(order_scratch, @copy_scratch[..], n, n / 2u64);
-                    extract_home_order_heap(order_scratch, @copy_scratch[..], n);
-                    scatter_homes_loop(homes, n, @order_scratch[..], @copy_scratch[..], 0u64)
+                    init_home_scratch_loop(@homes[..], count, order_scratch, copy_scratch, 0u64);
+                    build_home_order_heap(order_scratch, @copy_scratch[..], count, count / 2u64);
+                    extract_home_order_heap(order_scratch, @copy_scratch[..], count);
+                    scatter_homes_loop(homes, count, @order_scratch[..], @copy_scratch[..], 0u64)
                 }
             }
     }
@@ -373,10 +374,10 @@ machine homes_partition_point(
             transition half < span && half <= homes.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    transition rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    transition remaining >= 1u64 {
                         true -> {
-                            let right_span: u64 = rem - 1u64;
+                            let right_span: u64 = remaining - 1u64;
                             match homes[mid].virtual_register < target {
                                 true -> homes_partition_point(homes, target, mid + 1u64, right_span),
                                 false -> homes_partition_point(homes, target, lo, half)
@@ -412,9 +413,9 @@ public machine lookup_home_sorted(
                     match prev_first {
                         true -> HomeLookupResult { found: true, home: homes[dense - 1u64] },
                         false -> {
-                            let idx: u64 = homes_partition_point(homes, vreg, 0u64, homes.length);
-                            match idx < homes.length && homes[idx].virtual_register == vreg {
-                                true -> HomeLookupResult { found: true, home: homes[idx] },
+                            let index: u64 = homes_partition_point(homes, vreg, 0u64, homes.length);
+                            match index < homes.length && homes[index].virtual_register == vreg {
+                                true -> HomeLookupResult { found: true, home: homes[index] },
                                 false -> HomeLookupResult { found: false, home: empty_home() }
                             }
                         }
@@ -460,21 +461,21 @@ public machine empty_view(
 machine find_unique_view_loop(
     views: @[PhysicalViewDesc],
     view_id: u16,
-    idx: u64,
+    index: u64,
     found_one: bool8,
     matched: PhysicalViewDesc
 ) -> ViewLookupResult
-    requires idx <= views.length
-    terminates by views.length - idx {
-    transition idx < views.length {
+    requires index <= views.length
+    terminates by views.length - index {
+    transition index < views.length {
         true -> {
-            match views[idx].view_id == view_id {
+            match views[index].view_id == view_id {
                 true ->
                     match found_one {
                         true -> ViewLookupResult { found: false, view: empty_view() },
-                        false -> find_unique_view_loop(views, view_id, idx + 1u64, true, views[idx])
+                        false -> find_unique_view_loop(views, view_id, index + 1u64, true, views[index])
                     },
-                false -> find_unique_view_loop(views, view_id, idx + 1u64, found_one, matched)
+                false -> find_unique_view_loop(views, view_id, index + 1u64, found_one, matched)
             }
         },
         false -> ViewLookupResult { found: found_one, view: matched }
@@ -581,20 +582,21 @@ public machine empty_footprint(
 }
 
 public machine resolve_operand_footprint(
-    op: SelectedOperandDesc,
+    operation: SelectedOperandDesc,
     sorted_homes: @[VirtualRegisterHome],
     views: @[PhysicalViewDesc]
 ) -> OperandResolutionResult {
-    match op.access > ACCESS_USE_DEF {
-        true -> OperandResolutionResult {
-                status: plan_err(ERR_HOME_CLASS_MISMATCH, op.virtual_register, op.access as u32),
+    match operation.access > ACCESS_USE_DEF {
+        true ->
+            OperandResolutionResult {
+                status: plan_err(ERR_HOME_CLASS_MISMATCH, operation.virtual_register, operation.access as u32),
                 footprint: empty_footprint()
             },
         false -> {
-            let hres: HomeLookupResult = lookup_home_sorted(sorted_homes, op.virtual_register);
+            let hres: HomeLookupResult = lookup_home_sorted(sorted_homes, operation.virtual_register);
             match hres.found {
                 false -> OperandResolutionResult {
-                        status: plan_err(ERR_MISSING_HOME, op.virtual_register, 0u32),
+                        status: plan_err(ERR_MISSING_HOME, operation.virtual_register, 0u32),
                         footprint: empty_footprint()
                     },
                 true -> {
@@ -603,21 +605,22 @@ public machine resolve_operand_footprint(
                     match vres.found {
                         false ->
                             OperandResolutionResult {
-                                status: plan_err(ERR_UNKNOWN_VIEW, op.virtual_register, home.view_id as u32),
+                                status: plan_err(ERR_UNKNOWN_VIEW, operation.virtual_register, home.view_id as u32),
                                 footprint: empty_footprint()
                             },
                         true -> {
                             let view: PhysicalViewDesc = vres.view;
-                            let class_mismatch: bool8 = home.class_id != op.class_id || view.class_id != op.class_id || (op.has_fixed_view && op.fixed_view != home.view_id);
+                            let class_mismatch: bool8 = home.class_id != operation.class_id || view.class_id != operation.class_id || (operation.has_fixed_view
+                                && operation.fixed_view != home.view_id);
                             match class_mismatch {
                                 true ->
                                     OperandResolutionResult {
-                                        status: plan_err(ERR_HOME_CLASS_MISMATCH, op.virtual_register, 0u32),
+                                        status: plan_err(ERR_HOME_CLASS_MISMATCH, operation.virtual_register, 0u32),
                                         footprint: empty_footprint()
                                     },
                                 false -> {
-                                    let does_read: bool8 = operand_reads(op.access);
-                                    let does_write: bool8 = operand_writes(op.access);
+                                    let does_read: bool8 = operand_reads(operation.access);
+                                    let does_write: bool8 = operand_writes(operation.access);
                                     let read_mask: u64 = match does_read {
                                         true -> view.storage_units_mask,
                                         false -> 0u64
@@ -633,11 +636,11 @@ public machine resolve_operand_footprint(
                                     OperandResolutionResult {
                                         status: plan_ok(),
                                         footprint: PhysicalOperandFootprint {
-                                            operand: op.operand,
-                                            virtual_register: op.virtual_register,
-                                            class_id: op.class_id,
+                                            operand: operation.operand,
+                                            virtual_register: operation.virtual_register,
+                                            class_id: operation.class_id,
                                             view_id: home.view_id,
-                                            access: op.access,
+                                            access: operation.access,
                                             storage_units_mask: view.storage_units_mask,
                                             read_units_mask: read_mask,
                                             write_units_mask: write_mask,
@@ -688,21 +691,21 @@ data OperandViewLookup [copy] {
 machine find_unique_operand_view_loop(
     operands: @[PhysicalOperandFootprint],
     operand_num: u16,
-    idx: u64,
+    index: u64,
     found_one: bool8,
     matched_view: u16
 ) -> OperandViewLookup
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    transition idx < operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    transition index < operands.length {
         true -> {
-            match operands[idx].operand == operand_num {
+            match operands[index].operand == operand_num {
                 true ->
                     match found_one {
                         true -> OperandViewLookup { found: false, view_id: 0u16 },
-                        false -> find_unique_operand_view_loop(operands, operand_num, idx + 1u64, true, operands[idx].view_id)
+                        false -> find_unique_operand_view_loop(operands, operand_num, index + 1u64, true, operands[index].view_id)
                     },
-                false -> find_unique_operand_view_loop(operands, operand_num, idx + 1u64, found_one, matched_view)
+                false -> find_unique_operand_view_loop(operands, operand_num, index + 1u64, found_one, matched_view)
             }
         },
         false -> OperandViewLookup { found: found_one, view_id: matched_view }
@@ -898,37 +901,37 @@ machine choose_alternative_loop(
     operands: @[PhysicalOperandFootprint],
     alternatives: @[AlternativeDesc],
     views: @[PhysicalViewDesc],
-    idx: u64,
+    index: u64,
     has_chosen: bool8,
     chosen_index: u64,
     chosen_family: u16,
     chosen_variant: u32,
     ambiguous: bool8
 ) -> AlternativeChoiceResult
-    requires idx <= alternatives.length
-    terminates by alternatives.length - idx {
-    transition idx < alternatives.length {
+    requires index <= alternatives.length
+    terminates by alternatives.length - index {
+    transition index < alternatives.length {
         true -> {
-            let alt: AlternativeDesc = alternatives[idx];
-            let res: ApplicabilityResult = is_applicable(instruction_id, operands, alt.applicability, views);
-            match res.status.error_code != PLAN_OK {
+            let alt: AlternativeDesc = alternatives[index];
+            let outcome: ApplicabilityResult = is_applicable(instruction_id, operands, alt.applicability, views);
+            match outcome.status.error_code != PLAN_OK {
                 true -> AlternativeChoiceResult {
-                        status: res.status,
+                        status: outcome.status,
                         chosen_index: 0u64,
                         chosen_family: 0u16,
                         chosen_variant: 0u32
                     },
                 false ->
-                    match res.applicable {
+                    match outcome.applicable {
                         true ->
                             choose_alternative_loop(
                                 instruction_id,
                                 operands,
                                 alternatives,
                                 views,
-                                idx + 1u64,
+                                index + 1u64,
                                 true,
-                                idx,
+                                index,
                                 alt.family,
                                 alt.variant,
                                 ambiguous || has_chosen
@@ -939,7 +942,7 @@ machine choose_alternative_loop(
                                 operands,
                                 alternatives,
                                 views,
-                                idx + 1u64,
+                                index + 1u64,
                                 has_chosen,
                                 chosen_index,
                                 chosen_family,
@@ -1021,26 +1024,26 @@ machine resolve_operands_loop(
     selected_ops: @[SelectedOperandDesc],
     sorted_homes: @[VirtualRegisterHome],
     views: @[PhysicalViewDesc],
-    idx: u64,
+    index: u64,
     read_acc: u64,
     write_acc: u64,
     out_footprints: @mutable [PhysicalOperandFootprint]
 ) -> ResolveOperandsAcc
-    requires idx <= selected_ops.length && selected_ops.length <= out_footprints.length
-    terminates by selected_ops.length - idx {
-    transition idx < selected_ops.length {
+    requires index <= selected_ops.length && selected_ops.length <= out_footprints.length
+    terminates by selected_ops.length - index {
+    transition index < selected_ops.length {
         true -> {
-            let res: OperandResolutionResult = resolve_operand_footprint(selected_ops[idx], sorted_homes, views);
-            match res.status.error_code != PLAN_OK {
-                true -> ResolveOperandsAcc { status: res.status, read_mask: 0u64, write_mask: 0u64 },
+            let outcome: OperandResolutionResult = resolve_operand_footprint(selected_ops[index], sorted_homes, views);
+            match outcome.status.error_code != PLAN_OK {
+                true -> ResolveOperandsAcc { status: outcome.status, read_mask: 0u64, write_mask: 0u64 },
                 false -> {
-                    let fp: PhysicalOperandFootprint = res.footprint;
-                    out_footprints[idx] = fp;
+                    let fp: PhysicalOperandFootprint = outcome.footprint;
+                    out_footprints[index] = fp;
                     resolve_operands_loop(
                         selected_ops,
                         sorted_homes,
                         views,
-                        idx + 1u64,
+                        index + 1u64,
                         read_acc | fp.read_units_mask,
                         write_acc | fp.write_units_mask,
                         out_footprints

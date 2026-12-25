@@ -404,17 +404,17 @@ machine find_carrier_field_loop(
     carrier_fields: @[CarrierFieldRow],
     record_id: u64,
     field_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= carrier_fields.length
-    terminates by carrier_fields.length - idx {
-    match idx < carrier_fields.length {
+    requires index <= carrier_fields.length
+    terminates by carrier_fields.length - index {
+    match index < carrier_fields.length {
         false -> carrier_fields.length,
         true -> {
-            let row: CarrierFieldRow = carrier_fields[idx];
+            let row: CarrierFieldRow = carrier_fields[index];
             match row.record_id == record_id && row.field_id == field_id {
-                true -> idx,
-                false -> find_carrier_field_loop(carrier_fields, record_id, field_id, idx + 1u64)
+                true -> index,
+                false -> find_carrier_field_loop(carrier_fields, record_id, field_id, index + 1u64)
             }
         }
     }
@@ -424,16 +424,16 @@ machine walk_embed_path_loop(
     path_steps: @[PathStep],
     carrier_fields: @[CarrierFieldRow],
     start: u64,
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     current_is_scalar: bool8,
     current_id: u64,
     expected_int_carrier: u64,
     name_hash: u64
 ) -> NonnegTermResult
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false ->
             match current_is_scalar && current_id == expected_int_carrier {
                 true -> NonnegTermResult {
@@ -455,14 +455,14 @@ machine walk_embed_path_loop(
                         magnitude_or_field_hash: 0u64
                     },
                 true ->
-                    match idx < path_steps.length - start {
+                    match index < path_steps.length - start {
                         false -> NonnegTermResult {
                                 status: |cp|::CP_ERR_FOREIGN_IDENTITY,
                                 kind: 0u64,
                                 magnitude_or_field_hash: 0u64
                             },
                         true -> {
-                            let step: PathStep = path_steps[start + idx];
+                            let step: PathStep = path_steps[start + index];
                             match current_is_scalar || step.seg_kind != SEG_FIELD {
                                 true -> NonnegTermResult {
                                         status: |cp|::CP_ERR_UNSUPPORTED,
@@ -484,8 +484,8 @@ machine walk_embed_path_loop(
                                                 path_steps,
                                                 carrier_fields,
                                                 start,
-                                                len,
-                                                idx + 1u64,
+                                                byte_length,
+                                                index + 1u64,
                                                 row.is_scalar,
                                                 row.next_record_or_carrier,
                                                 expected_int_carrier,
@@ -510,13 +510,13 @@ machine lower_math_arena_loop(
     carrier_record_id: u64,
     subject_place: u64,
     results: @mutable [NonnegTermResult],
-    idx: u64
+    index: u64
 ) -> NonnegTermResult
     requires limit <= terms.length
     requires limit <= results.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false ->
             match limit > 0u64 {
                 true -> results[limit - 1u64],
@@ -527,8 +527,8 @@ machine lower_math_arena_loop(
                     }
             },
         true -> {
-            let node: MathTermNode = terms[idx];
-            let res: NonnegTermResult = match node.kind == MATH_LITERAL {
+            let node: MathTermNode = terms[index];
+            let outcome: NonnegTermResult = match node.kind == MATH_LITERAL {
                 true ->
                     match node.negative {
                         true -> NonnegTermResult {
@@ -545,7 +545,7 @@ machine lower_math_arena_loop(
                 false ->
                     match node.kind == MATH_ADD || node.kind == MATH_MULTIPLY {
                         true ->
-                            match node.a < idx && node.b < idx && node.a < results.length && node.b < results.length {
+                            match node.a < index && node.b < index && node.a < results.length && node.b < results.length {
                                 false -> NonnegTermResult {
                                         status: |cp|::CP_ERR_FOREIGN_IDENTITY,
                                         kind: 0u64,
@@ -619,11 +619,11 @@ machine lower_math_arena_loop(
                             }
                     }
             };
-            match res.status != |cp|::CP_OK {
-                true -> res,
+            match outcome.status != |cp|::CP_OK {
+                true -> outcome,
                 false -> {
-                    results[idx] = res;
-                    lower_math_arena_loop(terms, limit, path_steps, carrier_fields, carrier_record_id, subject_place, results, idx + 1u64)
+                    results[index] = outcome;
+                    lower_math_arena_loop(terms, limit, path_steps, carrier_fields, carrier_record_id, subject_place, results, index + 1u64)
                 }
             }
         }

@@ -198,7 +198,7 @@ public machine validate_applied_service_call(
 
 machine find_req_header_loop(
     headers: @[RequirementHeaderRow],
-    idx: u64,
+    index: u64,
     origin_kind: u64,
     origin_symbol: u64,
     receiver_key: u64,
@@ -207,20 +207,21 @@ machine find_req_header_loop(
     scope_hash: u64,
     source_scope_hash: u64
 ) -> u64
-    requires idx <= headers.length
-    terminates by headers.length - idx {
-    match idx >= headers.length {
+    requires index <= headers.length
+    terminates by headers.length - index {
+    match index >= headers.length {
         true -> 0u64,
         false -> {
-            let h: RequirementHeaderRow = headers[idx];
-            let matched: bool8 = h.origin_kind == origin_kind && h.origin_symbol == origin_symbol && h.receiver_key == receiver_key && h.row_symbol == origin_symbol
-                && h.value_args_hash == value_args_hash && h.value_parameters == value_parameters && h.scope_hash == scope_hash && h.source_scope_hash == source_scope_hash;
+            let handle: RequirementHeaderRow = headers[index];
+            let matched: bool8 = handle.origin_kind == origin_kind && handle.origin_symbol == origin_symbol && handle.receiver_key == receiver_key
+                && handle.row_symbol == origin_symbol && handle.value_args_hash == value_args_hash && handle.value_parameters == value_parameters
+                && handle.scope_hash == scope_hash && handle.source_scope_hash == source_scope_hash;
             match matched {
-                true -> h.machine_id,
+                true -> handle.machine_id,
                 false ->
                     find_req_header_loop(
                         headers,
-                        idx + 1u64,
+                        index + 1u64,
                         origin_kind,
                         origin_symbol,
                         receiver_key,

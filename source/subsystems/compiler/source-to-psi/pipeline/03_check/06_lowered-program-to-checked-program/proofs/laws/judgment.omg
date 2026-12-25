@@ -229,57 +229,57 @@ public machine signature_step_budget(
 machine compute_carrier_prefixes_step(
     entries: @[SignatureEntrySpec],
     decls: @[DeclarationSpec],
-    pos: u64,
+    position: u64,
     out: @mutable [DataCarrierPrefix],
     out_len: u64
 ) -> CarrierPrefixResult
-    requires pos <= entries.length
+    requires position <= entries.length
     requires out_len <= out.length
     requires decls.length <= 4611686018427387903u64
-    terminates by entries.length - pos {
-    match pos < entries.length {
+    terminates by entries.length - position {
+    match position < entries.length {
         false -> CarrierPrefixResult { ok: true, count: out_len },
         true -> {
-            let entry: SignatureEntrySpec = entries[pos];
+            let entry: SignatureEntrySpec = entries[position];
             match entry_is_carrier(entry.entry_kind) {
-                false -> compute_carrier_prefixes_step(entries, decls, pos + 1u64, out, out_len),
+                false -> compute_carrier_prefixes_step(entries, decls, position + 1u64, out, out_len),
                 true ->
                     match out_len < out.length {
                         false -> CarrierPrefixResult { ok: false, count: out_len },
                         true ->
-                            match pos < decls.length {
+                            match position < decls.length {
                                 false -> CarrierPrefixResult { ok: false, count: out_len },
                                 true -> {
-                                    let decl: DeclarationSpec = decls[pos];
+                                    let decl: DeclarationSpec = decls[position];
                                     match decl.decl_kind == DECL_INDUCTIVE {
                                         true ->
-                                            match decl.mutual_index <= pos && decl.num_mutual <= 1048576u64 && decl.num_constructors <= 1048576u64 {
+                                            match decl.mutual_index <= position && decl.num_mutual <= 1048576u64 && decl.num_constructors <= 1048576u64 {
                                                 false -> CarrierPrefixResult { ok: false, count: out_len },
                                                 true -> {
-                                                    let base: u64 = pos - decl.mutual_index;
+                                                    let base: u64 = position - decl.mutual_index;
                                                     let span: u64 = 2u64 * decl.num_mutual + decl.num_constructors;
                                                     match base <= decls.length && span <= decls.length - base {
                                                         false -> CarrierPrefixResult { ok: false, count: out_len },
                                                         true -> {
                                                             let prefix_end: u64 = base + span;
                                                             out[out_len] = DataCarrierPrefix {
-                                                                entry_position: pos,
+                                                                entry_position: position,
                                                                 type_identity_id: entry.type_identity_id,
                                                                 prefix_end: prefix_end
                                                             };
-                                                            compute_carrier_prefixes_step(entries, decls, pos + 1u64, out, out_len + 1u64)
+                                                            compute_carrier_prefixes_step(entries, decls, position + 1u64, out, out_len + 1u64)
                                                         }
                                                     }
                                                 }
                                             },
                                         false -> {
-                                            let prefix_end: u64 = pos + 1u64;
+                                            let prefix_end: u64 = position + 1u64;
                                             out[out_len] = DataCarrierPrefix {
-                                                entry_position: pos,
+                                                entry_position: position,
                                                 type_identity_id: entry.type_identity_id,
                                                 prefix_end: prefix_end
                                             };
-                                            compute_carrier_prefixes_step(entries, decls, pos + 1u64, out, out_len + 1u64)
+                                            compute_carrier_prefixes_step(entries, decls, position + 1u64, out, out_len + 1u64)
                                         }
                                     }
                                 }
@@ -345,7 +345,7 @@ public machine resolve_failure_site(
 machine partition_law_judgments_step(
     laws: @[LawOutcomeInput],
     case_sites: @[LawCaseSite],
-    pos: u64,
+    position: u64,
     theorems_out: @mutable [u64],
     theorem_len: u64,
     unproved_out: @mutable [UnprovedLawRecord],
@@ -353,12 +353,12 @@ machine partition_law_judgments_step(
     proved_count: u64,
     any_failed: bool8
 ) -> LawVerdictSummary
-    requires pos <= laws.length
+    requires position <= laws.length
     requires theorem_len <= theorems_out.length
     requires unproved_len <= unproved_out.length
     requires proved_count <= laws.length
-    terminates by laws.length - pos {
-    match pos < laws.length {
+    terminates by laws.length - position {
+    match position < laws.length {
         false -> LawVerdictSummary {
                 ok: !any_failed,
                 proved_count: proved_count,
@@ -366,10 +366,20 @@ machine partition_law_judgments_step(
                 unproved_count: unproved_len
             },
         true -> {
-            let law: LawOutcomeInput = laws[pos];
+            let law: LawOutcomeInput = laws[position];
             match law.proof_kind == LAW_PROOF_ASSUMED {
                 true ->
-                    partition_law_judgments_step(laws, case_sites, pos + 1u64, theorems_out, theorem_len, unproved_out, unproved_len, proved_count, any_failed),
+                    partition_law_judgments_step(
+                        laws,
+                        case_sites,
+                        position + 1u64,
+                        theorems_out,
+                        theorem_len,
+                        unproved_out,
+                        unproved_len,
+                        proved_count,
+                        any_failed
+                    ),
                 false ->
                     match law.outcome == OUTCOME_PROVED {
                         true -> {
@@ -383,7 +393,7 @@ machine partition_law_judgments_step(
                                     partition_law_judgments_step(
                                         laws,
                                         case_sites,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         theorems_out,
                                         theorem_len + 1u64,
                                         unproved_out,
@@ -396,7 +406,7 @@ machine partition_law_judgments_step(
                                     partition_law_judgments_step(
                                         laws,
                                         case_sites,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         theorems_out,
                                         theorem_len,
                                         unproved_out,
@@ -421,7 +431,7 @@ machine partition_law_judgments_step(
                                     partition_law_judgments_step(
                                         laws,
                                         case_sites,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         theorems_out,
                                         theorem_len,
                                         unproved_out,
@@ -434,7 +444,7 @@ machine partition_law_judgments_step(
                                     partition_law_judgments_step(
                                         laws,
                                         case_sites,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         theorems_out,
                                         theorem_len,
                                         unproved_out,

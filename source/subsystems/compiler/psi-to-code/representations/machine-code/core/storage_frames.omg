@@ -45,8 +45,8 @@ public machine frame_protocol_span_valid(
     arena_len: u64
 ) -> bool8 {
     let start: u64 = span.offset as u64;
-    let len: u64 = span.length as u64;
-    start <= arena_len && len <= arena_len - start
+    let byte_length: u64 = span.length as u64;
+    start <= arena_len && byte_length <= arena_len - start
 }
 
 public machine semantic_code_site_for_invocation(
@@ -61,17 +61,17 @@ public machine semantic_code_site_for_invocation(
 
 machine restores_descending_loop(
     restores: @[FrameUnwindRestore],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= restores.length
-    terminates by restores.length - idx {
-    transition (len < 2u64 || idx >= len - 1u64 || restores.length < 2u64 || idx >= restores.length - 1u64) {
+    requires index <= restores.length
+    terminates by restores.length - index {
+    transition (byte_length < 2u64 || index >= byte_length - 1u64 || restores.length < 2u64 || index >= restores.length - 1u64) {
         true -> true,
         false -> {
-            transition (restores[idx].frame_offset_bytes <= restores[idx + 1u64].frame_offset_bytes) {
+            transition (restores[index].frame_offset_bytes <= restores[index + 1u64].frame_offset_bytes) {
                 true -> false,
-                false -> restores_descending_loop(restores, len, idx + 1u64)
+                false -> restores_descending_loop(restores, byte_length, index + 1u64)
             }
         }
     }

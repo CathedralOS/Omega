@@ -64,33 +64,33 @@ public data JoinCountResult [copy] {
 }
 
 machine fill_bool_prefix(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
     value: bool8,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = value;
-            fill_bool_prefix(buf, count, value, idx + 1u64)
+            buffer[index] = value;
+            fill_bool_prefix(buffer, count, value, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine zero_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0u64;
-            zero_u64_prefix(buf, count, idx + 1u64)
+            buffer[index] = 0u64;
+            zero_u64_prefix(buffer, count, index + 1u64)
         },
         false -> {}
     }
@@ -104,19 +104,19 @@ public machine identify_join_blocks_into(
     is_join: @mutable [bool8],
     counts: @mutable [u64]
 ) -> JoinCountResult {
-    let n: u64 = is_join.length;
-    match counts.length < n {
+    let total_count: u64 = is_join.length;
+    match counts.length < total_count {
         true -> JoinCountResult { ok: false, count: 0u64 },
         false -> {
-            zero_u64_prefix(counts, n, 0u64);
-            match entry_block < n {
+            zero_u64_prefix(counts, total_count, 0u64);
+            match entry_block < total_count {
                 true -> {
                     counts[entry_block] = 1u64;
                 },
                 false -> {}
             };
-            _ = count_targets_bounded(edge_targets, counts, n, 0u64);
-            let jc: u64 = mark_joins_bounded(@counts[..], is_join, n, 0u64, 0u64);
+            _ = count_targets_bounded(edge_targets, counts, total_count, 0u64);
+            let jc: u64 = mark_joins_bounded(@counts[..], is_join, total_count, 0u64, 0u64);
             JoinCountResult { ok: true, count: jc }
         }
     }
@@ -220,33 +220,30 @@ public machine run_membership_dataflow_into(
         iterations: 0u64,
         straight_line_steps: 0u64
     };
-    let n: u64 = nodes.length;
-    match n == 0u64 || n > MAX_UNBOUNDED_NODES || entry_node >= n || final_before.length < n || visited.length < n || in_worklist.length < n || is_join.length < n
-            || arrivals.length < n || call_failed.length < n || call_fail.length < n || ret_visited.length < n || ret_ok.length < n || !validate_flow_graph_loop(
-            nodes,
-            edges,
-            0u64
-        ) {
+    let count: u64 = nodes.length;
+    match count == 0u64 || count > MAX_UNBOUNDED_NODES || entry_node >= count || final_before.length < count || visited.length < count || in_worklist.length < count
+            || is_join.length < count || arrivals.length < count || call_failed.length < count || call_fail.length < count || ret_visited.length < count
+            || ret_ok.length < count || !validate_flow_graph_loop(nodes, edges, 0u64) {
         true -> invalid_result,
         false -> {
-            fill_bool_prefix(visited, n, false, 0u64);
-            fill_bool_prefix(in_worklist, n, false, 0u64);
-            fill_bool_prefix(is_join, n, false, 0u64);
-            zero_u64_prefix(arrivals, n, 0u64);
-            fill_bool_prefix(call_failed, n, false, 0u64);
-            zero_u64_prefix(call_fail, n, 0u64);
-            fill_bool_prefix(ret_visited, n, false, 0u64);
-            fill_bool_prefix(ret_ok, n, true, 0u64);
+            fill_bool_prefix(visited, count, false, 0u64);
+            fill_bool_prefix(in_worklist, count, false, 0u64);
+            fill_bool_prefix(is_join, count, false, 0u64);
+            zero_u64_prefix(arrivals, count, 0u64);
+            fill_bool_prefix(call_failed, count, false, 0u64);
+            zero_u64_prefix(call_fail, count, 0u64);
+            fill_bool_prefix(ret_visited, count, false, 0u64);
+            fill_bool_prefix(ret_ok, count, true, 0u64);
 
             arrivals[entry_node] = 1u64;
-            _ = count_edge_arrivals_bounded(edges, arrivals, n, 0u64);
-            _ = mark_joins_bounded(@arrivals[..], is_join, n, 0u64, 0u64);
+            _ = count_edge_arrivals_bounded(edges, arrivals, count, 0u64);
+            _ = mark_joins_bounded(@arrivals[..], is_join, count, 0u64, 0u64);
 
             visited[entry_node] = true;
             in_worklist[entry_node] = true;
             final_before[entry_node] = entry_facts;
 
-            let init_pot: u64 = dataflow_potential(n, @visited[..], @in_worklist[..], @final_before[..], false, 0u64);
+            let init_pot: u64 = dataflow_potential(count, @visited[..], @in_worklist[..], @final_before[..], false, 0u64);
             fixpoint_loop(
                 nodes,
                 edges,
@@ -282,25 +279,25 @@ public data StepCarry [copy] {
 }
 
 machine popcount16(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 16u64 {
-    let v: u64 = x & 0xFFFFu64;
-    let a: u64 = (v & 0x5555u64) + ((v >> 1u64) & 0x5555u64);
-    let b: u64 = (a & 0x3333u64) + ((a >> 2u64) & 0x3333u64);
-    let c: u64 = (b & 0x0F0Fu64) + ((b >> 4u64) & 0x0F0Fu64);
-    let d: u64 = (c & 0x00FFu64) + ((c >> 8u64) & 0x00FFu64);
-    match d <= 16u64 {
-        true -> d,
+    let value: u64 = first_value & 0xFFFFu64;
+    let left: u64 = (value & 0x5555u64) + ((value >> 1u64) & 0x5555u64);
+    let right: u64 = (left & 0x3333u64) + ((left >> 2u64) & 0x3333u64);
+    let count: u64 = (right & 0x0F0Fu64) + ((right >> 4u64) & 0x0F0Fu64);
+    let depth: u64 = (count & 0x00FFu64) + ((count >> 8u64) & 0x00FFu64);
+    match depth <= 16u64 {
+        true -> depth,
         false -> 16u64
     }
 }
 
 machine popcount64(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 64u64 {
-    popcount16(x) + popcount16(x >> 16u64) + popcount16(x >> 32u64) + popcount16(x >> 48u64)
+    popcount16(first_value) + popcount16(first_value >> 16u64) + popcount16(first_value >> 32u64) + popcount16(first_value >> 48u64)
 }
 
 machine lattice_rank_loop(
@@ -308,30 +305,30 @@ machine lattice_rank_loop(
     max_rank: u64,
     visited: @[bool8],
     before: @[u64],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
     requires num_nodes <= MAX_UNBOUNDED_NODES
         && max_rank == num_nodes * 65u64
         && visited.length >= num_nodes
         && before.length >= num_nodes
-        && idx <= num_nodes
-        && acc <= max_rank
+        && index <= num_nodes
+        && accumulator <= max_rank
     ensures result <= max_rank
-    terminates by num_nodes - idx {
-    match idx < num_nodes {
-        false -> acc,
+    terminates by num_nodes - index {
+    match index < num_nodes {
+        false -> accumulator,
         true -> {
-            let delta: u64 = match visited[idx] {
+            let delta: u64 = match visited[index] {
                 false -> 0u64,
-                true -> 1u64 + (64u64 - popcount64(before[idx]))
+                true -> 1u64 + (64u64 - popcount64(before[index]))
             };
-            let next_acc: u64 = acc + delta;
+            let next_acc: u64 = accumulator + delta;
             let clamped: u64 = match next_acc <= max_rank {
                 true -> next_acc,
                 false -> max_rank
             };
-            lattice_rank_loop(num_nodes, max_rank, visited, before, idx + 1u64, clamped)
+            lattice_rank_loop(num_nodes, max_rank, visited, before, index + 1u64, clamped)
         }
     }
 }
@@ -339,20 +336,20 @@ machine lattice_rank_loop(
 machine count_pending_loop(
     num_nodes: u64,
     in_worklist: @[bool8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires num_nodes <= MAX_UNBOUNDED_NODES && in_worklist.length >= num_nodes && idx <= num_nodes && acc <= idx
+    requires num_nodes <= MAX_UNBOUNDED_NODES && in_worklist.length >= num_nodes && index <= num_nodes && accumulator <= index
     ensures result <= num_nodes
-    terminates by num_nodes - idx {
-    match idx < num_nodes {
-        false -> acc,
+    terminates by num_nodes - index {
+    match index < num_nodes {
+        false -> accumulator,
         true -> {
-            let inc: u64 = match in_worklist[idx] {
+            let inc: u64 = match in_worklist[index] {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_pending_loop(num_nodes, in_worklist, idx + 1u64, acc + inc)
+            count_pending_loop(num_nodes, in_worklist, index + 1u64, accumulator + inc)
         }
     }
 }
@@ -543,61 +540,73 @@ machine propagate_edges(
     visited: @mutable [bool8],
     in_worklist: @mutable [bool8],
     before: @mutable [u64],
-    off: u64
+    offset: u64
 ) -> StepCarry
-    requires off <= succ_len
+    requires offset <= succ_len
         && before.length >= nodes.length
         && is_join.length >= nodes.length
         && visited.length >= nodes.length
         && in_worklist.length >= nodes.length
-    terminates by succ_len - off {
+    terminates by succ_len - offset {
     let no_carry: StepCarry = StepCarry {
         has_carry: false,
         next_node: 0u64,
         next_facts: 0u64,
         straight_inc: 0u64
     };
-    match off >= succ_len {
+    match offset >= succ_len {
         true -> no_carry,
         false ->
-            match succ_start <= edges.length && off < edges.length - succ_start {
+            match succ_start <= edges.length && offset < edges.length - succ_start {
                 false -> no_carry,
                 true -> {
-                    let e: FlowEdge = edges[succ_start + off];
-                    match e.target >= nodes.length {
-                        true -> propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64),
+                    let edge: FlowEdge = edges[succ_start + offset];
+                    match edge.target >= nodes.length {
+                        true -> propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, offset + 1u64),
                         false -> {
-                            let next_facts: u64 = (after ^ (after & e.kill_mask)) | e.gen_mask | produced_mask;
-                            let target_node: FlowNode = nodes[e.target];
+                            let next_facts: u64 = (after ^ (after & edge.kill_mask)) | edge.gen_mask | produced_mask;
+                            let target_node: FlowNode = nodes[edge.target];
                             // Straight-line fast path: single successor that is not a block entry / join
-                            match succ_len == 1u64 && !target_node.is_block_entry && !is_join[e.target] {
+                            match succ_len == 1u64 && !target_node.is_block_entry && !is_join[edge.target] {
                                 true -> StepCarry {
                                         has_carry: true,
-                                        next_node: e.target,
+                                        next_node: edge.target,
                                         next_facts: next_facts,
                                         straight_inc: 1u64
                                     },
                                 false -> {
-                                    let changed: bool8 = match visited[e.target] {
+                                    let changed: bool8 = match visited[edge.target] {
                                         false -> {
-                                            visited[e.target] = true;
-                                            before[e.target] = next_facts;
+                                            visited[edge.target] = true;
+                                            before[edge.target] = next_facts;
                                             true
                                         },
                                         true -> {
-                                            let prev: u64 = before[e.target];
+                                            let prev: u64 = before[edge.target];
                                             let met: u64 = prev & next_facts;
-                                            before[e.target] = met;
+                                            before[edge.target] = met;
                                             met != prev
                                         }
                                     };
                                     match changed {
                                         true -> {
-                                            in_worklist[e.target] = true;
+                                            in_worklist[edge.target] = true;
                                         },
                                         false -> {}
                                     };
-                                    propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64)
+                                    propagate_edges(
+                                        nodes,
+                                        edges,
+                                        succ_start,
+                                        succ_len,
+                                        produced_mask,
+                                        after,
+                                        is_join,
+                                        visited,
+                                        in_worklist,
+                                        before,
+                                        offset + 1u64
+                                    )
                                 }
                             }
                         }
@@ -657,17 +666,17 @@ machine finalize_result(
 
 machine pop_first_pending(
     in_worklist: @[bool8],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires len <= in_worklist.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
-        true -> len,
+    requires byte_length <= in_worklist.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
+        true -> byte_length,
         false ->
-            match in_worklist[idx] {
-                true -> idx,
-                false -> pop_first_pending(in_worklist, len, idx + 1u64)
+            match in_worklist[index] {
+                true -> index,
+                false -> pop_first_pending(in_worklist, byte_length, index + 1u64)
             }
     }
 }
@@ -693,17 +702,17 @@ machine find_first_failed_call(
 machine any_return_failed(
     visited: @[bool8],
     ok: @[bool8],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= visited.length && len <= ok.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= visited.length && byte_length <= ok.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match visited[idx] && !ok[idx] {
+            match visited[index] && !ok[index] {
                 true -> true,
-                false -> any_return_failed(visited, ok, len, idx + 1u64)
+                false -> any_return_failed(visited, ok, byte_length, index + 1u64)
             }
     }
 }
@@ -712,27 +721,27 @@ machine count_targets_bounded(
     targets: @[u64],
     counts: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires limit <= counts.length && idx <= targets.length
-    terminates by targets.length - idx {
-    match idx >= targets.length {
+    requires limit <= counts.length && index <= targets.length
+    terminates by targets.length - index {
+    match index >= targets.length {
         true -> 0u64,
         false -> {
-            let t: u64 = targets[idx];
-            match t < limit {
+            let target: u64 = targets[index];
+            match target < limit {
                 true -> {
-                    let prev: u64 = counts[t];
+                    let prev: u64 = counts[target];
                     match prev < 1000000u64 {
                         true -> {
-                            counts[t] = prev + 1u64;
+                            counts[target] = prev + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            count_targets_bounded(targets, counts, limit, idx + 1u64)
+            count_targets_bounded(targets, counts, limit, index + 1u64)
         }
     }
 }
@@ -741,27 +750,27 @@ machine count_edge_arrivals_bounded(
     edges: @[FlowEdge],
     counts: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires limit <= counts.length && idx <= edges.length
-    terminates by edges.length - idx {
-    match idx >= edges.length {
+    requires limit <= counts.length && index <= edges.length
+    terminates by edges.length - index {
+    match index >= edges.length {
         true -> 0u64,
         false -> {
-            let t: u64 = edges[idx].target;
-            match t < limit {
+            let tag: u64 = edges[index].target;
+            match tag < limit {
                 true -> {
-                    let prev: u64 = counts[t];
+                    let prev: u64 = counts[tag];
                     match prev < 1000000u64 {
                         true -> {
-                            counts[t] = prev + 1u64;
+                            counts[tag] = prev + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            count_edge_arrivals_bounded(edges, counts, limit, idx + 1u64)
+            count_edge_arrivals_bounded(edges, counts, limit, index + 1u64)
         }
     }
 }
@@ -770,24 +779,24 @@ machine mark_joins_bounded(
     counts: @[u64],
     is_join: @mutable [bool8],
     limit: u64,
-    idx: u64,
+    index: u64,
     join_count: u64
 ) -> u64
-    requires limit <= is_join.length && idx <= limit && join_count <= limit
-    terminates by limit - idx {
-    match idx >= limit {
+    requires limit <= is_join.length && index <= limit && join_count <= limit
+    terminates by limit - index {
+    match index >= limit {
         true -> join_count,
         false -> {
-            let j: bool8 = match idx < counts.length {
-                true -> counts[idx] > 1u64,
+            let inner_index: bool8 = match index < counts.length {
+                true -> counts[index] > 1u64,
                 false -> false
             };
-            is_join[idx] = j;
-            let next_count: u64 = match j && join_count < limit {
+            is_join[index] = inner_index;
+            let next_count: u64 = match inner_index && join_count < limit {
                 true -> join_count + 1u64,
                 false -> join_count
             };
-            mark_joins_bounded(counts, is_join, limit, idx + 1u64, next_count)
+            mark_joins_bounded(counts, is_join, limit, index + 1u64, next_count)
         }
     }
 }
@@ -795,57 +804,57 @@ machine mark_joins_bounded(
 machine filter_case_loop(
     facts: @[DeclaredFact],
     out: @mutable [DeclaredFact],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= facts.length && count <= out.length
-    terminates by facts.length - idx {
-    match idx >= facts.length {
+    requires index <= facts.length && count <= out.length
+    terminates by facts.length - index {
+    match index >= facts.length {
         true -> count,
         false -> {
-            let f: DeclaredFact = facts[idx];
-            match f.has_case_projection && count < out.length {
+            let field_value: DeclaredFact = facts[index];
+            match field_value.has_case_projection && count < out.length {
                 true -> {
-                    out[count] = f;
-                    filter_case_loop(facts, out, idx + 1u64, count + 1u64)
+                    out[count] = field_value;
+                    filter_case_loop(facts, out, index + 1u64, count + 1u64)
                 },
-                false -> filter_case_loop(facts, out, idx + 1u64, count)
+                false -> filter_case_loop(facts, out, index + 1u64, count)
             }
         }
     }
 }
 
 machine declared_fact_lt(
-    a: DeclaredFact,
-    b: DeclaredFact
+    left: DeclaredFact,
+    right: DeclaredFact
 ) -> bool8 {
-    a.root_place < b.root_place || (a.root_place == b.root_place && a.domain_id < b.domain_id)
+    left.root_place < right.root_place || (left.root_place == right.root_place && left.domain_id < right.domain_id)
 }
 
 machine declared_sorted(
-    arr: @[DeclaredFact],
-    len: u64,
-    idx: u64
+    array: @[DeclaredFact],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition idx == len {
+    requires byte_length <= array.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            match declared_fact_lt(arr[idx], arr[idx - 1u64]) {
+            match declared_fact_lt(array[index], array[index - 1u64]) {
                 true -> false,
-                false -> declared_sorted(arr, len, idx + 1u64)
+                false -> declared_sorted(array, byte_length, index + 1u64)
             }
         }
     }
 }
 
 machine sift_down_declared(
-    arr: @mutable [DeclaredFact],
+    array: @mutable [DeclaredFact],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= arr.length && root_index < heap_count
+    requires heap_count <= array.length && root_index < heap_count
     terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
@@ -855,19 +864,19 @@ machine sift_down_declared(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_count - (rem_after_left - 1u64);
-                    match declared_fact_lt(arr[left], arr[right]) {
+                    match declared_fact_lt(array[left], array[right]) {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            match best > root_index && heap_count - best < heap_count - root_index && declared_fact_lt(arr[root_index], arr[best]) {
+            match best > root_index && heap_count - best < heap_count - root_index && declared_fact_lt(array[root_index], array[best]) {
                 true -> {
-                    let tmp: DeclaredFact = arr[root_index];
-                    arr[root_index] = arr[best];
-                    arr[best] = tmp;
-                    sift_down_declared(arr, heap_count, best)
+                    let temporary: DeclaredFact = array[root_index];
+                    array[root_index] = array[best];
+                    array[best] = temporary;
+                    sift_down_declared(array, heap_count, best)
                 },
                 false -> {}
             }
@@ -877,51 +886,51 @@ machine sift_down_declared(
 }
 
 machine build_declared_heap(
-    arr: @mutable [DeclaredFact],
+    array: @mutable [DeclaredFact],
     heap_count: u64,
     cursor: u64
 )
-    requires heap_count <= arr.length && cursor <= heap_count
+    requires heap_count <= array.length && cursor <= heap_count
     terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
-            sift_down_declared(arr, heap_count, next_root);
-            build_declared_heap(arr, heap_count, next_root)
+            sift_down_declared(array, heap_count, next_root);
+            build_declared_heap(array, heap_count, next_root)
         },
         false -> {}
     }
 }
 
 machine drain_declared_heap(
-    arr: @mutable [DeclaredFact],
+    array: @mutable [DeclaredFact],
     remaining: u64
 )
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
-            let top: DeclaredFact = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_declared(arr, last, 0u64);
-            drain_declared_heap(arr, last)
+            let top: DeclaredFact = array[0u64];
+            array[0u64] = array[last];
+            array[last] = top;
+            sift_down_declared(array, last, 0u64);
+            drain_declared_heap(array, last)
         },
         false -> {}
     }
 }
 
 machine sort_declared(
-    arr: @mutable [DeclaredFact],
-    len: u64,
+    array: @mutable [DeclaredFact],
+    byte_length: u64,
     _i: u64
 ) -> u64
-    requires len <= arr.length {
-    match len > 1u64 && !declared_sorted(arr, len, 1u64) {
+    requires byte_length <= array.length {
+    match byte_length > 1u64 && !declared_sorted(array, byte_length, 1u64) {
         true -> {
-            build_declared_heap(arr, len, len / 2u64);
-            drain_declared_heap(arr, len);
+            build_declared_heap(array, byte_length, byte_length / 2u64);
+            drain_declared_heap(array, byte_length);
             0u64
         },
         false -> 0u64
@@ -931,22 +940,22 @@ machine sort_declared(
 machine capture_dep_loop(
     deps: @[ReturnDep],
     out: @mutable [ReturnDep],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= deps.length && count <= out.length
-    terminates by deps.length - idx {
-    match idx >= deps.length {
+    requires index <= deps.length && count <= out.length
+    terminates by deps.length - index {
+    match index >= deps.length {
         true -> count,
         false -> {
-            let d: ReturnDep = deps[idx];
-            let drop: bool8 = d.fact_in_source && d.dep_kind == DEP_VALUE_IMAGE && d.dep_in_source;
+            let depth: ReturnDep = deps[index];
+            let drop: bool8 = depth.fact_in_source && depth.dep_kind == DEP_VALUE_IMAGE && depth.dep_in_source;
             match !drop && count < out.length {
                 true -> {
-                    out[count] = d;
-                    capture_dep_loop(deps, out, idx + 1u64, count + 1u64)
+                    out[count] = depth;
+                    capture_dep_loop(deps, out, index + 1u64, count + 1u64)
                 },
-                false -> capture_dep_loop(deps, out, idx + 1u64, count)
+                false -> capture_dep_loop(deps, out, index + 1u64, count)
             }
         }
     }
@@ -981,19 +990,19 @@ public data UnsatisfiedCallLookup [copy] {
 }
 
 public machine position_key_cmp(
-    a: PositionKey,
-    b: PositionKey
+    left: PositionKey,
+    right: PositionKey
 ) -> i8 {
-    match a.block_id < b.block_id {
+    match left.block_id < right.block_id {
         true -> -1i8,
         false ->
-            match a.block_id > b.block_id {
+            match left.block_id > right.block_id {
                 true -> 1i8,
                 false ->
-                    match a.op_index < b.op_index {
+                    match left.op_index < right.op_index {
                         true -> -1i8,
                         false ->
-                            match a.op_index > b.op_index {
+                            match left.op_index > right.op_index {
                                 true -> 1i8,
                                 false -> 0i8
                             }
@@ -1007,22 +1016,22 @@ public machine position_key_cmp(
 /// or `heap` is full when inserting a new position.
 public machine pending_slice_insert(
     heap: @mutable [PositionKey],
-    len: u64,
-    pos: PositionKey
+    byte_length: u64,
+    position: PositionKey
 ) -> PendingSliceInsertResult {
-    match len > heap.length {
-        true -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len },
+    match byte_length > heap.length {
+        true -> PendingSliceInsertResult { ok: false, inserted: false, new_len: byte_length },
         false ->
-            match contains_pos_slice(@heap[..], pos, len, 0u64) {
-                true -> PendingSliceInsertResult { ok: true, inserted: false, new_len: len },
+            match contains_pos_slice(@heap[..], position, byte_length, 0u64) {
+                true -> PendingSliceInsertResult { ok: true, inserted: false, new_len: byte_length },
                 false ->
-                    match len < heap.length {
+                    match byte_length < heap.length {
                         true -> {
-                            heap[len] = pos;
-                            sift_up_slice(heap, len);
-                            PendingSliceInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
+                            heap[byte_length] = position;
+                            sift_up_slice(heap, byte_length);
+                            PendingSliceInsertResult { ok: true, inserted: true, new_len: byte_length + 1u64 }
                         },
-                        false -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len }
+                        false -> PendingSliceInsertResult { ok: false, inserted: false, new_len: byte_length }
                     }
             }
     }
@@ -1030,37 +1039,37 @@ public machine pending_slice_insert(
     machine contains_pos_slice(
         heap: @[PositionKey],
         needle: PositionKey,
-        n: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires idx <= n && n <= heap.length
-        terminates by n - idx {
-        transition idx < n {
+        requires index <= count && count <= heap.length
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true ->
-                match position_key_cmp(heap[idx], needle) == 0i8 {
+                match position_key_cmp(heap[index], needle) == 0i8 {
                     true -> true,
-                    false -> contains_pos_slice(heap, needle, n, idx + 1u64)
+                    false -> contains_pos_slice(heap, needle, count, index + 1u64)
                 }
         }
     }
 
     machine sift_up_slice(
         heap: @mutable [PositionKey],
-        idx: u64
+        index: u64
     )
-        requires idx < heap.length
-        terminates by idx {
-        transition idx > 0u64 {
+        requires index < heap.length
+        terminates by index {
+        transition index > 0u64 {
             false -> {},
             true -> {
-                let parent: u64 = (idx - 1u64) / 2u64;
-                match position_key_cmp(heap[idx], heap[parent]) < 0i8 {
+                let parent: u64 = (index - 1u64) / 2u64;
+                match position_key_cmp(heap[index], heap[parent]) < 0i8 {
                     true -> {
-                        let tmp: PositionKey = heap[parent];
-                        heap[parent] = heap[idx];
-                        heap[idx] = tmp;
-                        match parent < idx {
+                        let temporary: PositionKey = heap[parent];
+                        heap[parent] = heap[index];
+                        heap[index] = temporary;
+                        match parent < index {
                             true -> sift_up_slice(heap, parent),
                             false -> {}
                         }
@@ -1075,14 +1084,14 @@ public machine pending_slice_insert(
 /// Caller-owned unbounded min-heap pop mirroring `PendingPositions::pop_first`.
 public machine pending_slice_pop_first(
     heap: @mutable [PositionKey],
-    len: u64
+    byte_length: u64
 ) -> PendingSlicePopResult {
     let empty: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
-    match len == 0u64 || len > heap.length {
-        true -> PendingSlicePopResult { found: false, position: empty, new_len: len },
+    match byte_length == 0u64 || byte_length > heap.length {
+        true -> PendingSlicePopResult { found: false, position: empty, new_len: byte_length },
         false -> {
             let min_pos: PositionKey = heap[0u64];
-            let next_len: u64 = len - 1u64;
+            let next_len: u64 = byte_length - 1u64;
             match next_len > 0u64 {
                 true -> {
                     heap[0u64] = heap[next_len];
@@ -1146,23 +1155,23 @@ public machine min_unsatisfied_call_site(
     machine scan(
         entries: @[UnsatisfiedCallEntry],
         count: u64,
-        idx: u64,
+        index: u64,
         has_best: bool8,
         best_pos: PositionKey,
         best_site: u64
     ) -> UnsatisfiedCallLookup
-        requires count <= entries.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= entries.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> UnsatisfiedCallLookup { found: has_best, site: best_site },
             true -> {
-                let row: UnsatisfiedCallEntry = entries[idx];
+                let row: UnsatisfiedCallEntry = entries[index];
                 match row.has_missing {
-                    false -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site),
+                    false -> scan(entries, count, index + 1u64, has_best, best_pos, best_site),
                     true ->
                         match !has_best || position_key_cmp(row.position, best_pos) < 0i8 {
-                            true -> scan(entries, count, idx + 1u64, true, row.position, row.site),
-                            false -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site)
+                            true -> scan(entries, count, index + 1u64, true, row.position, row.site),
+                            false -> scan(entries, count, index + 1u64, has_best, best_pos, best_site)
                         }
                 }
             }

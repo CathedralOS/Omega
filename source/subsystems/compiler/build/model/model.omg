@@ -34,10 +34,10 @@ public machine bm_require_admitted_invocation(
 }
 
 public machine bm_source_span_eq(
-    a: |be|::SourceSpanRecord,
-    b: |be|::SourceSpanRecord
+    left: |be|::SourceSpanRecord,
+    right: |be|::SourceSpanRecord
 ) -> bool8 {
-    |be|::source_span_eq(a, b)
+    |be|::source_span_eq(left, right)
 }
 
 public machine bm_publish_behavior_exclusion_span(
@@ -49,11 +49,11 @@ public machine bm_publish_behavior_exclusion_span(
 
 public machine bm_published_exclusion_span_eq(
     pool_a: @[u8],
-    a: @|be|::PublishedBehaviorExclusionSpan,
+    left: @|be|::PublishedBehaviorExclusionSpan,
     pool_b: @[u8],
-    b: @|be|::PublishedBehaviorExclusionSpan
+    right: @|be|::PublishedBehaviorExclusionSpan
 ) -> bool8 {
-    |be|::published_exclusion_span_eq(pool_a, a, pool_b, b)
+    |be|::published_exclusion_span_eq(pool_a, left, pool_b, right)
 }
 
 public machine bm_publish_behavior_exclusions_span_batch(

@@ -60,10 +60,10 @@ machine bsearch_machine_decl(
             transition half_span < remaining_span && half_span <= entries.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let cur: MachineDeclEntry = entries[mid_index];
+                    let current: MachineDeclEntry = entries[mid_index];
                     transition {
-                        cur.machine_id == target -> MachineDeclLookup { found: true, proof_decl_id: cur.proof_decl_id },
-                        cur.machine_id < target -> bsearch_machine_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        current.machine_id == target -> MachineDeclLookup { found: true, proof_decl_id: current.proof_decl_id },
+                        current.machine_id < target -> bsearch_machine_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
                         _ -> bsearch_machine_decl(entries, low_index, half_span, target)
                     }
                 },
@@ -80,25 +80,25 @@ public machine declaration_for_machine(
     count: u64,
     machine_id: u64
 ) -> MachineDeclLookup {
-    let lim: u64 = match count <= entries.length {
+    let limit: u64 = match count <= entries.length {
         true -> count,
         _ -> entries.length
     };
     transition machine_id > 0u64 {
         true -> {
             let probe: u64 = machine_id - 1u64;
-            transition probe < lim {
+            transition probe < limit {
                 true -> {
                     let cand: MachineDeclEntry = entries[probe];
                     transition cand.machine_id == machine_id {
                         true -> MachineDeclLookup { found: true, proof_decl_id: cand.proof_decl_id },
-                        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id)
+                        _ -> bsearch_machine_decl(entries, 0u64, limit, machine_id)
                     }
                 },
-                _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id)
+                _ -> bsearch_machine_decl(entries, 0u64, limit, machine_id)
             }
         },
-        _ -> bsearch_machine_decl(entries, 0u64, lim, machine_id)
+        _ -> bsearch_machine_decl(entries, 0u64, limit, machine_id)
     }
 }
 
@@ -117,14 +117,15 @@ machine bsearch_boundary_decl(
             transition half_span < remaining_span && half_span <= entries.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let cur: BoundaryDeclEntry = entries[mid_index];
+                    let current: BoundaryDeclEntry = entries[mid_index];
                     transition {
-                        cur.boundary_id == target -> BoundaryDeclLookup {
+                        current.boundary_id == target ->
+                            BoundaryDeclLookup {
                                 found: true,
-                                proof_decl_id: cur.proof_decl_id,
-                                executable: cur.executable
+                                proof_decl_id: current.proof_decl_id,
+                                executable: current.executable
                             },
-                        cur.boundary_id < target -> bsearch_boundary_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        current.boundary_id < target -> bsearch_boundary_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
                         _ -> bsearch_boundary_decl(entries, low_index, half_span, target)
                     }
                 },
@@ -141,14 +142,14 @@ public machine declaration_for_boundary(
     count: u64,
     boundary_id: u64
 ) -> BoundaryDeclLookup {
-    let lim: u64 = match count <= entries.length {
+    let limit: u64 = match count <= entries.length {
         true -> count,
         _ -> entries.length
     };
     transition boundary_id > 0u64 {
         true -> {
             let probe: u64 = boundary_id - 1u64;
-            transition probe < lim {
+            transition probe < limit {
                 true -> {
                     let cand: BoundaryDeclEntry = entries[probe];
                     transition cand.boundary_id == boundary_id {
@@ -157,13 +158,13 @@ public machine declaration_for_boundary(
                                 proof_decl_id: cand.proof_decl_id,
                                 executable: cand.executable
                             },
-                        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id)
+                        _ -> bsearch_boundary_decl(entries, 0u64, limit, boundary_id)
                     }
                 },
-                _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id)
+                _ -> bsearch_boundary_decl(entries, 0u64, limit, boundary_id)
             }
         },
-        _ -> bsearch_boundary_decl(entries, 0u64, lim, boundary_id)
+        _ -> bsearch_boundary_decl(entries, 0u64, limit, boundary_id)
     }
 }
 
@@ -203,11 +204,11 @@ public machine classify_proof_scope_machine(
     logical_req_count: u64,
     has_check_form_envelope: bool8
 ) -> u8 {
-    let lim: u64 = match logical_req_count <= logical_requirements_sorted.length {
+    let limit: u64 = match logical_req_count <= logical_requirements_sorted.length {
         true -> logical_req_count,
         _ -> logical_requirements_sorted.length
     };
-    transition bsearch_u64(logical_requirements_sorted, 0u64, lim, machine_id) {
+    transition bsearch_u64(logical_requirements_sorted, 0u64, limit, machine_id) {
         true -> SCOPE_UNAVAILABLE_LOGICAL_REQ,
         _ -> {
             transition !has_declaration && has_check_form_envelope {
@@ -236,17 +237,17 @@ public machine authored_ceiling_owner_with_scratch(
     }
 
     machine clear_visited(
-        buf: @mutable [bool8],
-        idx: u64,
+        buffer: @mutable [bool8],
+        index: u64,
         count: u64
     )
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                buf[idx] = false;
-                clear_visited(buf, idx + 1u64, count)
+                buffer[index] = false;
+                clear_visited(buffer, index + 1u64, count)
             }
         }
     }
@@ -255,27 +256,27 @@ public machine authored_ceiling_owner_with_scratch(
         nodes: @[ProvenanceNode],
         visited: @mutable [bool8],
         current: u32,
-        rem: u64
+        remaining: u64
     ) -> CeilingOwnerResult
         requires nodes.length <= visited.length
-        terminates by rem {
-        match rem == 0u64 {
+        terminates by remaining {
+        match remaining == 0u64 {
             true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
             false -> {
-                let idx: u64 = current as u64;
-                match idx >= nodes.length {
+                let index: u64 = current as u64;
+                match index >= nodes.length {
                     true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
                     false -> {
-                        let node: ProvenanceNode = nodes[idx];
-                        match !node.valid || visited[idx] {
+                        let node: ProvenanceNode = nodes[index];
+                        match !node.valid || visited[index] {
                             true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
                             false -> {
-                                visited[idx] = true;
+                                visited[index] = true;
                                 match node.has_authored_row {
                                     true -> CeilingOwnerResult { status: CEILING_FOUND, owner_index: current },
                                     false ->
                                         match node.has_template {
-                                            true -> walk_indexed(nodes, visited, node.template_index, rem - 1u64),
+                                            true -> walk_indexed(nodes, visited, node.template_index, remaining - 1u64),
                                             false -> CeilingOwnerResult { status: CEILING_NONE, owner_index: 0u32 }
                                         }
                                 }
@@ -307,22 +308,22 @@ public machine validate_sorted_signature_rosters(
     machine check_step(
         sorted_source: @[u64],
         sorted_storage: @[u64],
-        idx: u64
+        index: u64
     ) -> u8
         requires sorted_source.length == sorted_storage.length
-        requires idx <= sorted_source.length
-        terminates by sorted_source.length - idx {
-        match idx >= sorted_source.length {
+        requires index <= sorted_source.length
+        terminates by sorted_source.length - index {
+        match index >= sorted_source.length {
             true -> ROSTER_OK,
             false -> {
-                let s: u64 = sorted_source[idx];
-                let t: u64 = sorted_storage[idx];
-                match s != t {
+                let state: u64 = sorted_source[index];
+                let target: u64 = sorted_storage[index];
+                match state != target {
                     true -> ROSTER_ERR_DUPLICATE_OR_MISMATCH,
                     false ->
-                        match (idx > 0u64) && (sorted_source[idx - 1u64] >= s) {
+                        match (index > 0u64) && (sorted_source[index - 1u64] >= state) {
                             true -> ROSTER_ERR_DUPLICATE_OR_MISMATCH,
-                            false -> check_step(sorted_source, sorted_storage, idx + 1u64)
+                            false -> check_step(sorted_source, sorted_storage, index + 1u64)
                         }
                 }
             }
@@ -611,21 +612,21 @@ public machine verify_proof_callable_headers_canonical_order(
     headers: @[ProofCallableHeaderSpec],
     count: u64
 ) -> u8 {
-    let lim: u64 = match count <= headers.length {
+    let limit: u64 = match count <= headers.length {
         true -> count,
         false -> headers.length
     };
-    scan(headers, 0u64, lim, 0u32)
+    scan(headers, 0u64, limit, 0u32)
 
     machine scan(
         headers: @[ProofCallableHeaderSpec],
         index: u64,
-        lim: u64,
+        limit: u64,
         prev_decl_id: u32
     ) -> u8
-        requires index <= lim && lim <= headers.length
-        terminates by lim - index {
-        transition index == lim {
+        requires index <= limit && limit <= headers.length
+        terminates by limit - index {
+        transition index == limit {
             true -> HEADER_ORDER_OK,
             false -> {
                 let cur_id: u32 = headers[index].declaration_id;
@@ -634,7 +635,7 @@ public machine verify_proof_callable_headers_canonical_order(
                     false -> {
                         transition index > 0u64 && cur_id <= prev_decl_id {
                             true -> HEADER_ORDER_ERR_NON_CANONICAL,
-                            false -> scan(headers, index + 1u64, lim, cur_id)
+                            false -> scan(headers, index + 1u64, limit, cur_id)
                         }
                     }
                 }

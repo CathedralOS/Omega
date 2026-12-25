@@ -58,21 +58,21 @@ public data DeriveResult [copy] {
 
 machine find_closing_home(
     closing: @[ClosingHome],
-    len: u64,
+    byte_length: u64,
     block_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires len <= closing.length && idx <= len
-    ensures result <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= closing.length && index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match closing[idx].block_id == block_id {
-                true -> idx,
-                false -> find_closing_home(closing, len, block_id, idx + 1u64)
+            match closing[index].block_id == block_id {
+                true -> index,
+                false -> find_closing_home(closing, byte_length, block_id, index + 1u64)
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
@@ -83,24 +83,24 @@ data UpsertClosingResult [copy] {
 
 machine upsert_closing_home(
     closing: @mutable [ClosingHome],
-    len: u64,
+    byte_length: u64,
     entry: ClosingHome
 ) -> UpsertClosingResult
-    requires len <= closing.length
+    requires byte_length <= closing.length
     ensures result.len <= closing.length {
-    let pos: u64 = find_closing_home(@closing[..], len, entry.block_id, 0u64);
-    match pos < len {
+    let position: u64 = find_closing_home(@closing[..], byte_length, entry.block_id, 0u64);
+    match position < byte_length {
         true -> {
-            closing[pos] = entry;
-            UpsertClosingResult { ok: true, len: len }
+            closing[position] = entry;
+            UpsertClosingResult { ok: true, len: byte_length }
         },
         false -> {
-            match len < closing.length {
+            match byte_length < closing.length {
                 true -> {
-                    closing[len] = entry;
-                    UpsertClosingResult { ok: true, len: len + 1u64 }
+                    closing[byte_length] = entry;
+                    UpsertClosingResult { ok: true, len: byte_length + 1u64 }
                 },
-                false -> UpsertClosingResult { ok: false, len: len }
+                false -> UpsertClosingResult { ok: false, len: byte_length }
             }
         }
     }
@@ -109,7 +109,7 @@ machine upsert_closing_home(
 machine derive_segments_loop(
     vreg: u32,
     segments: @[SegmentRow],
-    idx: u64,
+    index: u64,
     expect_fragment_start: bool8,
     has_prev: bool8,
     prev_home: ClosingHome,
@@ -118,12 +118,12 @@ machine derive_segments_loop(
     out: @mutable [AuthenticatedBoundary],
     out_len: u64
 ) -> DeriveResult
-    requires idx <= segments.length && closing_len <= closing.length && out_len <= out.length
+    requires index <= segments.length && closing_len <= closing.length && out_len <= out.length
     ensures result.boundary_count <= out.length
-    terminates by segments.length - idx {
-    transition idx < segments.length {
+    terminates by segments.length - index {
+    transition index < segments.length {
         true -> {
-            let seg: SegmentRow = segments[idx];
+            let seg: SegmentRow = segments[index];
             match seg.is_fragment_start != expect_fragment_start || (!seg.is_fragment_start && seg.block_id != prev_home.block_id) {
                 true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
                 false -> {
@@ -152,7 +152,7 @@ machine derive_segments_loop(
                                             derive_segments_loop(
                                                 vreg,
                                                 segments,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 seg.is_fragment_end,
                                                 true,
                                                 current_home,
@@ -168,11 +168,11 @@ machine derive_segments_loop(
                         false -> {
                             match seg.opening_kind == OPENING_INCOMING_SOURCE_EDGE {
                                 true -> {
-                                    let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
-                                    match pos < closing_len {
+                                    let position: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
+                                    match position < closing_len {
                                         true -> {
-                                            let src: ClosingHome = closing[pos];
-                                            match seg.connector_target == seg.block_id && src.allocation_domain == seg.allocation_domain && src.view == seg.view {
+                                            let source: ClosingHome = closing[position];
+                                            match seg.connector_target == seg.block_id && source.allocation_domain == seg.allocation_domain && source.view == seg.view {
                                                 true -> {
                                                     let up: UpsertClosingResult = match seg.is_fragment_end {
                                                         true -> upsert_closing_home(closing, closing_len, current_home),
@@ -184,7 +184,7 @@ machine derive_segments_loop(
                                                             derive_segments_loop(
                                                                 vreg,
                                                                 segments,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 seg.is_fragment_end,
                                                                 true,
                                                                 current_home,
@@ -215,18 +215,18 @@ machine derive_segments_loop(
                                             };
                                             match has_src {
                                                 true -> {
-                                                    let src: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
+                                                    let source_value: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
                                                         true -> closing[incoming_pos],
                                                         false -> prev_home
                                                     };
-                                                    match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain
+                                                    match seg.view == seg.expected_dest_view && source_value.allocation_domain != seg.allocation_domain
                                                             && out_len < out.length {
                                                         true -> {
                                                             out[out_len] = AuthenticatedBoundary {
                                                                 virtual_register: vreg,
-                                                                source_segment: src.source_segment,
-                                                                source_domain: src.allocation_domain,
-                                                                from_view: src.view,
+                                                                source_segment: source_value.source_segment,
+                                                                source_domain: source_value.allocation_domain,
+                                                                from_view: source_value.view,
                                                                 dest_segment: seg.source_segment,
                                                                 dest_domain: seg.allocation_domain,
                                                                 block_id: seg.block_id,
@@ -247,7 +247,7 @@ machine derive_segments_loop(
                                                                     derive_segments_loop(
                                                                         vreg,
                                                                         segments,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         seg.is_fragment_end,
                                                                         true,
                                                                         current_home,
@@ -314,29 +314,29 @@ data SortedRunScan [copy] {
 }
 
 machine same_group(
-    a: AuthenticatedBoundary,
-    b: AuthenticatedBoundary
+    left: AuthenticatedBoundary,
+    right: AuthenticatedBoundary
 ) -> bool8 {
-    a.virtual_register == b.virtual_register && a.source_segment == b.source_segment && a.source_domain == b.source_domain && a.from_view == b.from_view
-        && a.to_view == b.to_view
+    left.virtual_register == right.virtual_register && left.source_segment == right.source_segment && left.source_domain == right.source_domain
+        && left.from_view == right.from_view && left.to_view == right.to_view
 }
 
 machine group_key_less(
-    a: AuthenticatedBoundary,
-    b: AuthenticatedBoundary
+    left: AuthenticatedBoundary,
+    right: AuthenticatedBoundary
 ) -> bool8 {
-    match a.virtual_register != b.virtual_register {
-        true -> a.virtual_register < b.virtual_register,
+    match left.virtual_register != right.virtual_register {
+        true -> left.virtual_register < right.virtual_register,
         false ->
-            match a.source_segment != b.source_segment {
-                true -> a.source_segment < b.source_segment,
+            match left.source_segment != right.source_segment {
+                true -> left.source_segment < right.source_segment,
                 false ->
-                    match a.source_domain != b.source_domain {
-                        true -> a.source_domain < b.source_domain,
+                    match left.source_domain != right.source_domain {
+                        true -> left.source_domain < right.source_domain,
                         false ->
-                            match a.from_view != b.from_view {
-                                true -> a.from_view < b.from_view,
-                                false -> a.to_view < b.to_view
+                            match left.from_view != right.from_view {
+                                true -> left.from_view < right.from_view,
+                                false -> left.to_view < right.to_view
                             }
                     }
             }
@@ -415,14 +415,14 @@ data EmitStepResult [copy] {
 machine clear_copy_summaries_loop(
     out: @mutable [CopyEmissionSummary],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= out.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            out[idx] = zero_value::<CopyEmissionSummary>();
-            clear_copy_summaries_loop(out, count, idx + 1u64)
+            out[index] = zero_value::<CopyEmissionSummary>();
+            clear_copy_summaries_loop(out, count, index + 1u64)
         },
         false -> {}
     }
@@ -980,28 +980,28 @@ machine plan_sorted_runs_loop(
 machine ordered_indices_strictly_sorted(
     boundaries: @[AuthenticatedBoundary],
     ordered_indices: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ordered_indices.length
-    terminates by ordered_indices.length - idx {
-    transition idx < ordered_indices.length {
+    requires index <= ordered_indices.length
+    terminates by ordered_indices.length - index {
+    transition index < ordered_indices.length {
         true -> {
-            let cur: u64 = ordered_indices[idx];
-            match cur < boundaries.length {
+            let current: u64 = ordered_indices[index];
+            match current < boundaries.length {
                 false -> false,
                 true -> {
-                    let order_ok: bool8 = match idx > 0u64 {
+                    let order_ok: bool8 = match index > 0u64 {
                         true -> {
-                            let prev: u64 = ordered_indices[idx - 1u64];
+                            let prev: u64 = ordered_indices[index - 1u64];
                             match prev < boundaries.length {
-                                true -> ordered_index_less(boundaries, prev, cur),
+                                true -> ordered_index_less(boundaries, prev, current),
                                 false -> false
                             }
                         },
                         false -> true
                     };
                     match order_ok {
-                        true -> ordered_indices_strictly_sorted(boundaries, ordered_indices, idx + 1u64),
+                        true -> ordered_indices_strictly_sorted(boundaries, ordered_indices, index + 1u64),
                         false -> false
                     }
                 }

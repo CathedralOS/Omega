@@ -70,30 +70,30 @@ public data ResolvedOptionsSummary [copy] {
 }
 
 machine slices_eq_loop(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires byte_index <= a.length
-    terminates by a.length - byte_index {
-    match byte_index == a.length {
+    requires left_slice.length == bytes.length
+    requires byte_index <= left_slice.length
+    terminates by left_slice.length - byte_index {
+    match byte_index == left_slice.length {
         true -> true,
         false -> {
             transition {
-                a.length >= 8u64 && byte_index <= a.length - 8u64 ->
-                    match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
-                        true -> slices_eq_loop(a, b, byte_index + 8u64),
+                left_slice.length >= 8u64 && byte_index <= left_slice.length - 8u64 ->
+                    match |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(bytes, byte_index) {
+                        true -> slices_eq_loop(left_slice, bytes, byte_index + 8u64),
                         false -> false
                     },
-                a.length >= 4u64 && byte_index <= a.length - 4u64 ->
-                    match |byte_obs|::load_u32_le(a, byte_index) == |byte_obs|::load_u32_le(b, byte_index) {
-                        true -> slices_eq_loop(a, b, byte_index + 4u64),
+                left_slice.length >= 4u64 && byte_index <= left_slice.length - 4u64 ->
+                    match |byte_obs|::load_u32_le(left_slice, byte_index) == |byte_obs|::load_u32_le(bytes, byte_index) {
+                        true -> slices_eq_loop(left_slice, bytes, byte_index + 4u64),
                         false -> false
                     },
                 _ ->
-                    match a[byte_index] == b[byte_index] {
-                        true -> slices_eq_loop(a, b, byte_index + 1u64),
+                    match left_slice[byte_index] == bytes[byte_index] {
+                        true -> slices_eq_loop(left_slice, bytes, byte_index + 1u64),
                         false -> false
                     }
             }
@@ -110,15 +110,15 @@ machine span_in_bounds(
 
 machine span_eq(
     pool: @[u8],
-    a: |wc|::PathSpan,
-    b: |wc|::PathSpan
+    left: |wc|::PathSpan,
+    right: |wc|::PathSpan
 ) -> bool8 {
-    match a.len == b.len {
+    match left.len == right.len {
         true -> {
-            let a_off: u64 = a.offset;
-            let a_len: u64 = a.len;
-            let b_off: u64 = b.offset;
-            let b_len: u64 = b.len;
+            let a_off: u64 = left.offset;
+            let a_len: u64 = left.len;
+            let b_off: u64 = right.offset;
+            let b_len: u64 = right.len;
             match a_off <= pool.length {
                 true ->
                     match a_len <= pool.length - a_off {
@@ -179,19 +179,19 @@ machine find_service_slot_bsearch(
 machine services_strictly_ascending(
     services: @[ServiceNode],
     service_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires service_count <= services.length && idx <= service_count
-    terminates by service_count - idx {
-    match idx >= service_count {
+    requires service_count <= services.length && index <= service_count
+    terminates by service_count - index {
+    match index >= service_count {
         true -> true,
         false ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> services_strictly_ascending(services, service_count, 1u64),
                 false ->
-                    match services[idx - 1u64].identity_index < services[idx].identity_index {
+                    match services[index - 1u64].identity_index < services[index].identity_index {
                         false -> false,
-                        true -> services_strictly_ascending(services, service_count, idx + 1u64)
+                        true -> services_strictly_ascending(services, service_count, index + 1u64)
                     }
             }
     }
@@ -200,19 +200,19 @@ machine services_strictly_ascending(
 machine issued_services_strictly_ascending(
     issued: @[IssuedServiceRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= issued.length && idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires count <= issued.length && index <= count
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> issued_services_strictly_ascending(issued, count, 1u64),
                 false ->
-                    match issued[idx - 1u64].identity_index < issued[idx].identity_index {
+                    match issued[index - 1u64].identity_index < issued[index].identity_index {
                         false -> false,
-                        true -> issued_services_strictly_ascending(issued, count, idx + 1u64)
+                        true -> issued_services_strictly_ascending(issued, count, index + 1u64)
                     }
             }
     }
@@ -419,10 +419,10 @@ public machine issue_reflected_service(
                         structural_type: 0u64
                     },
                 false -> {
-                    let pos: u64 = find_issued_service_tail_first(@issued[..], count, identity_index);
-                    let already_present: bool8 = match pos < count {
+                    let position: u64 = find_issued_service_tail_first(@issued[..], count, identity_index);
+                    let already_present: bool8 = match position < count {
                         true -> {
-                            issued[pos].identity_index == identity_index
+                            issued[position].identity_index == identity_index
                         },
                         false -> false
                     };
@@ -435,11 +435,11 @@ public machine issue_reflected_service(
                         false ->
                             match count < issued.length {
                                 true -> {
-                                    match pos < count {
-                                        true -> shift_issued_right(issued, pos, count),
+                                    match position < count {
+                                        true -> shift_issued_right(issued, position, count),
                                         false -> {}
                                     };
-                                    issued[pos] = IssuedServiceRow {
+                                    issued[position] = IssuedServiceRow {
                                         identity_index: identity_index,
                                         opaque_identity: marker_id,
                                         structural_type: structural_type
@@ -570,16 +570,16 @@ public machine lookup_deferred_index(
         true ->
             match opaque_identity < SET_BASE {
                 true -> {
-                    let idx: u64 = opaque_identity - DEFERRED_SERVICE_BASE;
-                    match idx < deferred_count {
+                    let index: u64 = opaque_identity - DEFERRED_SERVICE_BASE;
+                    match index < deferred_count {
                         true ->
-                            match idx < deferred.length {
+                            match index < deferred.length {
                                 true -> {
-                                    let row: DeferredServiceRow = deferred[idx];
+                                    let row: DeferredServiceRow = deferred[index];
                                     match row.opaque_identity == opaque_identity {
                                         true ->
                                             match row.structural_type == structural_type {
-                                                true -> idx,
+                                                true -> index,
                                                 false -> NO_PRIOR_SET
                                             },
                                         false -> NO_PRIOR_SET
@@ -605,16 +605,16 @@ public machine lookup_set_index(
     match opaque_identity < SET_BASE {
         true -> NO_PRIOR_SET,
         false -> {
-            let idx: u64 = opaque_identity - SET_BASE;
-            match idx < set_count {
+            let index: u64 = opaque_identity - SET_BASE;
+            match index < set_count {
                 true ->
-                    match idx < sets.length {
+                    match index < sets.length {
                         true -> {
-                            let row: IssuedOptionRow = sets[idx];
+                            let row: IssuedOptionRow = sets[index];
                             match row.opaque_identity == opaque_identity {
                                 true ->
                                     match row.structural_type == structural_type {
-                                        true -> idx,
+                                        true -> index,
                                         false -> NO_PRIOR_SET
                                     },
                                 false -> NO_PRIOR_SET
@@ -688,10 +688,10 @@ machine resolve_prior_set(
     match prior_identity == 0u64 {
         true -> PriorSetLookup { ok: true, index: NO_PRIOR_SET },
         false -> {
-            let idx: u64 = lookup_set_index(sets, set_count, prior_identity, prior_type);
-            match idx == NO_PRIOR_SET {
+            let entry_index: u64 = lookup_set_index(sets, set_count, prior_identity, prior_type);
+            match entry_index == NO_PRIOR_SET {
                 true -> PriorSetLookup { ok: false, index: NO_PRIOR_SET },
-                false -> PriorSetLookup { ok: true, index: idx }
+                false -> PriorSetLookup { ok: true, index: entry_index }
             }
         }
     }
@@ -795,10 +795,10 @@ public machine extend_service_option(
                                         true ->
                                             match issued_services_strictly_ascending(issued_services, issued_service_count, 0u64) {
                                                 true -> {
-                                                    let pos: u64 = find_issued_service_fast(issued_services, issued_service_count, id_idx);
-                                                    match pos < issued_service_count {
+                                                    let position: u64 = find_issued_service_fast(issued_services, issued_service_count, id_idx);
+                                                    match position < issued_service_count {
                                                         true -> {
-                                                            let row: IssuedServiceRow = issued_services[pos];
+                                                            let row: IssuedServiceRow = issued_services[position];
                                                             match row.identity_index == id_idx {
                                                                 true ->
                                                                     match row.opaque_identity == marker_identity {
@@ -903,9 +903,9 @@ machine reverse_programs_loop(
     terminates by right {
     match left < right {
         true -> {
-            let tmp: |wc|::PathSpan = programs[left];
+            let temporary: |wc|::PathSpan = programs[left];
             programs[left] = programs[right];
-            programs[right] = tmp;
+            programs[right] = temporary;
             reverse_programs_loop(programs, left + 1u64, right - 1u64)
         },
         false -> {}
@@ -921,9 +921,9 @@ machine reverse_remaps_loop(
     terminates by right {
     match left < right {
         true -> {
-            let tmp: DirectoryRemapSpan = remaps[left];
+            let temporary: DirectoryRemapSpan = remaps[left];
             remaps[left] = remaps[right];
-            remaps[right] = tmp;
+            remaps[right] = temporary;
             reverse_remaps_loop(remaps, left + 1u64, right - 1u64)
         },
         false -> {}
@@ -1050,7 +1050,7 @@ machine service_closure_dfs_loop(
                             let node: ServiceNode = services[slot];
                             out_services[out_count] = node.identity_index;
                             let next_out: u64 = out_count + 1u64;
-                            let res: PushParentsOutcome = push_parents_loop(
+                            let outcome: PushParentsOutcome = push_parents_loop(
                                 parent_slots,
                                 service_count,
                                 visited,
@@ -1061,7 +1061,7 @@ machine service_closure_dfs_loop(
                                 node.parent_start,
                                 node.parent_count
                             );
-                            match res.ok && res.pushed <= rem_unvisited && res.sp <= 1000000u64 && 2u64 * (rem_unvisited - res.pushed) + res.sp < 2u64 * rem_unvisited + sp {
+                            match outcome.ok && outcome.pushed <= rem_unvisited && outcome.sp <= 1000000u64 && 2u64 * (rem_unvisited - outcome.pushed) + outcome.sp < 2u64 * rem_unvisited + sp {
                                 true ->
                                     service_closure_dfs_loop(
                                         services,
@@ -1071,8 +1071,8 @@ machine service_closure_dfs_loop(
                                         work,
                                         out_services,
                                         next_out,
-                                        rem_unvisited - res.pushed,
-                                        res.sp
+                                        rem_unvisited - outcome.pushed,
+                                        outcome.sp
                                     ),
                                 false -> ServiceDfsOutcome { ok: false, count: next_out }
                             }
@@ -1575,7 +1575,7 @@ machine count_service_closure_dfs_loop(
                         true -> {
                             let node: ServiceNode = services[slot];
                             let next_out: u64 = out_count + 1u64;
-                            let res: PushParentsOutcome = push_parents_loop(
+                            let outcome: PushParentsOutcome = push_parents_loop(
                                 parent_slots,
                                 service_count,
                                 visited,
@@ -1586,7 +1586,7 @@ machine count_service_closure_dfs_loop(
                                 node.parent_start,
                                 node.parent_count
                             );
-                            match res.ok && res.pushed <= rem_unvisited && res.sp <= 1000000u64 && 2u64 * (rem_unvisited - res.pushed) + res.sp < 2u64 * rem_unvisited + sp {
+                            match outcome.ok && outcome.pushed <= rem_unvisited && outcome.sp <= 1000000u64 && 2u64 * (rem_unvisited - outcome.pushed) + outcome.sp < 2u64 * rem_unvisited + sp {
                                 true ->
                                     count_service_closure_dfs_loop(
                                         services,
@@ -1596,8 +1596,8 @@ machine count_service_closure_dfs_loop(
                                         work,
                                         max_out_services,
                                         next_out,
-                                        rem_unvisited - res.pushed,
-                                        res.sp
+                                        rem_unvisited - outcome.pushed,
+                                        outcome.sp
                                     ),
                                 false -> ServiceDfsOutcome { ok: false, count: next_out }
                             }

@@ -92,17 +92,17 @@ public machine compact_report(
 }
 
 machine is_power_of_two_u32(
-    v: u32
+    value: u32
 ) -> bool8 {
-    v > 0u32 && (v & (v - 1u32)) == 0u32
+    value > 0u32 && (value & (value - 1u32)) == 0u32
 }
 
 machine mix64(
-    acc: u64,
-    val: u64
+    accumulator: u64,
+    value: u64
 ) -> u64 {
-    let x: u64 = acc ^ val;
-    (x *% 0x9e3779b97f4a7c15u64) ^ (x >> 32u64)
+    let first_value: u64 = accumulator ^ value;
+    (first_value *% 0x9e3779b97f4a7c15u64) ^ (first_value >> 32u64)
 }
 
 machine compute_call_commitment(
@@ -164,11 +164,11 @@ machine contains_u32_sorted(
                 match half <= span_m1 && half < items.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let cur: u32 = items[mid];
-                        match cur == target {
+                        let current: u32 = items[mid];
+                        match current == target {
                             true -> true,
                             false ->
-                                match cur < target {
+                                match current < target {
                                     true -> bsearch(items, target, mid + 1u64, span_m1 - half),
                                     false -> bsearch(items, target, lo, half)
                                 }
@@ -245,11 +245,11 @@ machine contains_u64_sorted(
                 match half <= span_m1 && half < items.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let cur: u64 = items[mid];
-                        match cur == target {
+                        let current: u64 = items[mid];
+                        match current == target {
                             true -> true,
                             false ->
-                                match cur < target {
+                                match current < target {
                                     true -> bsearch(items, target, mid + 1u64, span_m1 - half),
                                     false -> bsearch(items, target, lo, half)
                                 }
@@ -357,21 +357,21 @@ public machine join_component_call_sorted(
 
 machine find_slot_conflict(
     products: @[ComponentProductRow],
-    len: u64,
+    byte_length: u64,
     product_index: u64,
     candidate: ComponentProductRow
 ) -> bool8
-    requires len <= products.length
-    requires product_index <= len
-    terminates by len - product_index {
-    match product_index < len {
+    requires byte_length <= products.length
+    requires product_index <= byte_length
+    terminates by byte_length - product_index {
+    match product_index < byte_length {
         false -> false,
         true -> {
             let other: ComponentProductRow = products[product_index];
             let conflicts: bool8 = other.slot_commitment == candidate.slot_commitment && (other.locator_digest != candidate.locator_digest || other.description_digest != candidate.description_digest);
             match conflicts {
                 true -> true,
-                false -> find_slot_conflict(products, len, product_index + 1u64, candidate)
+                false -> find_slot_conflict(products, byte_length, product_index + 1u64, candidate)
             }
         }
     }
@@ -381,18 +381,18 @@ machine find_slot_conflict(
 // slot commitment before recording the product.
 public machine record_emitted_product(
     products: @mutable [ComponentProductRow],
-    len: u64,
+    byte_length: u64,
     product: ComponentProductRow
 ) -> RecordResult
-    requires len <= products.length {
-    match find_slot_conflict(@products[..], len, 0u64, product) {
-        true -> RecordResult { code: ERR_INCONSISTENT_SHARED_EXPORT, new_len: len },
+    requires byte_length <= products.length {
+    match find_slot_conflict(@products[..], byte_length, 0u64, product) {
+        true -> RecordResult { code: ERR_INCONSISTENT_SHARED_EXPORT, new_len: byte_length },
         false ->
-            match len < products.length {
-                false -> RecordResult { code: ERR_CAPACITY_EXCEEDED, new_len: len },
+            match byte_length < products.length {
+                false -> RecordResult { code: ERR_CAPACITY_EXCEEDED, new_len: byte_length },
                 true -> {
-                    products[len] = product;
-                    RecordResult { code: OK, new_len: len + 1u64 }
+                    products[byte_length] = product;
+                    RecordResult { code: OK, new_len: byte_length + 1u64 }
                 }
             }
     }
@@ -418,17 +418,17 @@ machine rejoin_key_lt(
 
 machine rejoin_scan(
     products: @[ComponentProductRow],
-    len: u64,
+    byte_length: u64,
     product_index: u64,
     selection_id: u64,
     application_id: u64,
     manifest_identity: u64,
     required_exclusion_mask: u64
 ) -> RejoinLookup
-    requires len <= products.length
-    requires product_index <= len
-    terminates by len - product_index {
-    match product_index < len {
+    requires byte_length <= products.length
+    requires product_index <= byte_length
+    terminates by byte_length - product_index {
+    match product_index < byte_length {
         false -> RejoinLookup { found: false, index: 0u64 },
         true -> {
             let product: ComponentProductRow = products[product_index];
@@ -436,7 +436,7 @@ machine rejoin_scan(
             match product.selection_id == selection_id && product.application_id == application_id && product.manifest_identity == manifest_identity
                     && covers {
                 true -> RejoinLookup { found: true, index: product_index },
-                false -> rejoin_scan(products, len, product_index + 1u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
+                false -> rejoin_scan(products, byte_length, product_index + 1u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
             }
         }
     }
@@ -447,47 +447,47 @@ machine rejoin_scan(
 // receipt covers the required exclusion set.
 public machine find_rejoinable_product(
     products: @[ComponentProductRow],
-    len: u64,
+    byte_length: u64,
     selection_id: u64,
     application_id: u64,
     manifest_identity: u64,
     required_exclusion_mask: u64
 ) -> RejoinLookup
-    requires len <= products.length {
-    rejoin_scan(products, len, 0u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
+    requires byte_length <= products.length {
+    rejoin_scan(products, byte_length, 0u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
 }
 
 // O(log N) lower-bound + bucket scan variant when `sorted_products[0..len]` is sorted
 // by `(selection_id, application_id, manifest_identity)`.
 public machine find_rejoinable_product_sorted(
     sorted_products: @[ComponentProductRow],
-    len: u64,
+    byte_length: u64,
     selection_id: u64,
     application_id: u64,
     manifest_identity: u64,
     required_exclusion_mask: u64
 ) -> RejoinLookup
-    requires len <= sorted_products.length {
-    let start: u64 = lower_bound(sorted_products, len, selection_id, application_id, manifest_identity, 0u64, len);
-    scan_bucket(sorted_products, len, start, selection_id, application_id, manifest_identity, required_exclusion_mask)
+    requires byte_length <= sorted_products.length {
+    let start: u64 = lower_bound(sorted_products, byte_length, selection_id, application_id, manifest_identity, 0u64, byte_length);
+    scan_bucket(sorted_products, byte_length, start, selection_id, application_id, manifest_identity, required_exclusion_mask)
 
     machine lower_bound(
         products: @[ComponentProductRow],
-        len: u64,
+        byte_length: u64,
         sel: u64,
         app: u64,
         man: u64,
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        requires len <= products.length
-        requires low_index <= len && remaining_span <= len - low_index
-        ensures result <= len
+        requires byte_length <= products.length
+        requires low_index <= byte_length && remaining_span <= byte_length - low_index
+        ensures result <= byte_length
         terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < len - low_index {
+                transition half_span < remaining_span && half_span < byte_length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -496,12 +496,12 @@ public machine find_rejoinable_product_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= len && next_span <= len - next_low && next_span < remaining_span {
-                                    true -> lower_bound(products, len, sel, app, man, next_low, next_span),
+                                transition next_low <= byte_length && next_span <= byte_length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(products, byte_length, sel, app, man, next_low, next_span),
                                     false -> low_index
                                 }
                             },
-                            false -> lower_bound(products, len, sel, app, man, low_index, half_span)
+                            false -> lower_bound(products, byte_length, sel, app, man, low_index, half_span)
                         }
                     }
                 }
@@ -512,17 +512,17 @@ public machine find_rejoinable_product_sorted(
 
     machine scan_bucket(
         products: @[ComponentProductRow],
-        len: u64,
+        byte_length: u64,
         product_index: u64,
         sel: u64,
         app: u64,
         man: u64,
         required_mask: u64
     ) -> RejoinLookup
-        requires len <= products.length
-        requires product_index <= len
-        terminates by len - product_index {
-        transition product_index < len {
+        requires byte_length <= products.length
+        requires product_index <= byte_length
+        terminates by byte_length - product_index {
+        transition product_index < byte_length {
             true -> {
                 let product: ComponentProductRow = products[product_index];
                 match product.selection_id != sel || product.application_id != app || product.manifest_identity != man {
@@ -530,7 +530,7 @@ public machine find_rejoinable_product_sorted(
                     false ->
                         match (product.exclusion_mask & required_mask) == required_mask {
                             true -> RejoinLookup { found: true, index: product_index },
-                            false -> scan_bucket(products, len, product_index + 1u64, sel, app, man, required_mask)
+                            false -> scan_bucket(products, byte_length, product_index + 1u64, sel, app, man, required_mask)
                         }
                 }
             },

@@ -137,15 +137,15 @@ public machine is_scalar_literal_expression_tree_with_visited(
 
     machine zero_bitmap(
         bm: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= bm.length
-        terminates by bm.length - idx {
-        transition idx == bm.length {
+        requires index <= bm.length
+        terminates by bm.length - index {
+        transition index == bm.length {
             true -> {},
             false -> {
-                bm[idx] = 0u64;
-                zero_bitmap(bm, idx + 1u64)
+                bm[index] = 0u64;
+                zero_bitmap(bm, index + 1u64)
             }
         }
     }

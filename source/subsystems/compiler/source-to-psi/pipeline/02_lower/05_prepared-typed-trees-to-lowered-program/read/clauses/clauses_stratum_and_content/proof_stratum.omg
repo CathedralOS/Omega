@@ -57,19 +57,19 @@ public data MachineStratumSpec [copy] {
 // Zero-allocation direct self-containment scan without building a `field_declarations` Vec.
 public machine contains_itself_directly_loop(
     edges: @[FieldEdgeRow],
-    cur: u64,
+    current: u64,
     end: u64,
     self_decl: u64
 ) -> bool8
-    requires cur <= end
+    requires current <= end
     requires end <= edges.length
-    terminates by end - cur {
-    match cur >= end {
+    terminates by end - current {
+    match current >= end {
         true -> false,
         false ->
-            match edges[cur].target_decl == self_decl {
+            match edges[current].target_decl == self_decl {
                 true -> true,
-                false -> contains_itself_directly_loop(edges, cur + 1u64, end, self_decl)
+                false -> contains_itself_directly_loop(edges, current + 1u64, end, self_decl)
             }
     }
 }
@@ -82,10 +82,10 @@ public machine contains_itself_directly(
     match decl_idx >= decls.length {
         true -> false,
         false -> {
-            let d: DataDeclRow = decls[decl_idx];
-            match d.edge_start > edges.length || d.edge_len > edges.length - d.edge_start {
+            let declaration: DataDeclRow = decls[decl_idx];
+            match declaration.edge_start > edges.length || declaration.edge_len > edges.length - declaration.edge_start {
                 true -> false,
-                false -> contains_itself_directly_loop(edges, d.edge_start, d.edge_start + d.edge_len, decl_idx)
+                false -> contains_itself_directly_loop(edges, declaration.edge_start, declaration.edge_start + declaration.edge_len, decl_idx)
             }
         }
     }
@@ -118,22 +118,23 @@ public machine classify_template_field(
 
 public machine is_proof_machine_loop(
     machines: @[MachineStratumSpec],
-    idx: u64,
+    index: u64,
     steps: u64
 ) -> bool8
     terminates by steps {
-    match steps == 0u64 || idx >= machines.length {
+    match steps == 0u64 || index >= machines.length {
         true -> false,
         false -> {
-            let m: MachineStratumSpec = machines[idx];
-            let own: bool8 = m.has_entry && (m.return_is_proof || m.is_named_law || m.has_non_erased_proof_formal || (!m.return_valid && m.all_formals_erased
-                && m.any_formal_proof) || (!m.return_valid && m.formals_empty && m.states_identity_of_proof));
+            let machine_entry: MachineStratumSpec = machines[index];
+            let own: bool8 = machine_entry.has_entry && (machine_entry.return_is_proof || machine_entry.is_named_law || machine_entry.has_non_erased_proof_formal
+                || (!machine_entry.return_valid && machine_entry.all_formals_erased && machine_entry.any_formal_proof) || (!machine_entry.return_valid
+                && machine_entry.formals_empty && machine_entry.states_identity_of_proof));
             match own {
                 true -> true,
                 false ->
-                    match m.enclosing_machine_idx == NO_DECL || m.enclosing_machine_idx == idx {
+                    match machine_entry.enclosing_machine_idx == NO_DECL || machine_entry.enclosing_machine_idx == index {
                         true -> false,
-                        false -> is_proof_machine_loop(machines, m.enclosing_machine_idx, steps - 1u64)
+                        false -> is_proof_machine_loop(machines, machine_entry.enclosing_machine_idx, steps - 1u64)
                     }
             }
         }
@@ -142,23 +143,23 @@ public machine is_proof_machine_loop(
 
 public machine is_proof_machine(
     machines: @[MachineStratumSpec],
-    idx: u64
+    index: u64
 ) -> bool8 {
-    is_proof_machine_loop(machines, idx, machines.length)
+    is_proof_machine_loop(machines, index, machines.length)
 }
 
 machine clear_visited_flags_loop(
     visited: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= visited.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= visited.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            visited[idx] = false;
-            clear_visited_flags_loop(visited, idx + 1u64, count)
+            visited[index] = false;
+            clear_visited_flags_loop(visited, index + 1u64, count)
         }
     }
 }
@@ -195,39 +196,39 @@ public machine contains_itself_with_scratch(
     machine push_edges(
         decls_len: u64,
         edges: @[FieldEdgeRow],
-        cur: u64,
+        current: u64,
         end: u64,
         target: u64,
         visited: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64
     ) -> IndexedPushResult
-        requires cur <= end && end <= edges.length
+        requires current <= end && end <= edges.length
         requires decls_len <= visited.length && decls_len <= stack.length && sp <= stack.length
         ensures result.sp <= stack.length
-        terminates by end - cur {
-        transition cur < end {
+        terminates by end - current {
+        transition current < end {
             false -> IndexedPushResult { hit: false, sp: sp },
             true -> {
-                let next_decl: u64 = edges[cur].target_decl;
+                let next_decl: u64 = edges[current].target_decl;
                 match next_decl == NO_DECL {
-                    true -> push_edges(decls_len, edges, cur + 1u64, end, target, visited, stack, sp),
+                    true -> push_edges(decls_len, edges, current + 1u64, end, target, visited, stack, sp),
                     false ->
                         match next_decl == target {
                             true -> IndexedPushResult { hit: true, sp: sp },
                             false ->
                                 match next_decl < decls_len {
-                                    false -> push_edges(decls_len, edges, cur + 1u64, end, target, visited, stack, sp),
+                                    false -> push_edges(decls_len, edges, current + 1u64, end, target, visited, stack, sp),
                                     true ->
                                         match visited[next_decl] {
-                                            true -> push_edges(decls_len, edges, cur + 1u64, end, target, visited, stack, sp),
+                                            true -> push_edges(decls_len, edges, current + 1u64, end, target, visited, stack, sp),
                                             false ->
                                                 match sp < stack.length {
                                                     false -> IndexedPushResult { hit: true, sp: sp },
                                                     true -> {
                                                         visited[next_decl] = true;
                                                         stack[sp] = next_decl;
-                                                        push_edges(decls_len, edges, cur + 1u64, end, target, visited, stack, sp + 1u64)
+                                                        push_edges(decls_len, edges, current + 1u64, end, target, visited, stack, sp + 1u64)
                                                     }
                                                 }
                                         }
@@ -260,15 +261,15 @@ public machine contains_itself_with_scratch(
                         match curr >= decls.length {
                             true -> dfs(decls, edges, target, visited, stack, top, steps_remaining - 1u64),
                             false -> {
-                                let d: DataDeclRow = decls[curr];
-                                match d.edge_start <= edges.length && d.edge_len <= edges.length - d.edge_start {
+                                let declaration: DataDeclRow = decls[curr];
+                                match declaration.edge_start <= edges.length && declaration.edge_len <= edges.length - declaration.edge_start {
                                     false -> true,
                                     true -> {
                                         let pushed: IndexedPushResult = push_edges(
                                             decls.length,
                                             edges,
-                                            d.edge_start,
-                                            d.edge_start + d.edge_len,
+                                            declaration.edge_start,
+                                            declaration.edge_start + declaration.edge_len,
                                             target,
                                             visited,
                                             stack,
@@ -316,38 +317,38 @@ public machine is_mathematical_data_with_scratch(
     machine push_non_erased(
         decls_len: u64,
         edges: @[FieldEdgeRow],
-        cur: u64,
+        current: u64,
         end: u64,
         visited: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64
     ) -> IndexedPushResult
-        requires cur <= end && end <= edges.length
+        requires current <= end && end <= edges.length
         requires decls_len <= visited.length && decls_len <= stack.length && sp <= stack.length
         ensures result.sp <= stack.length
-        terminates by end - cur {
-        transition cur < end {
+        terminates by end - current {
+        transition current < end {
             false -> IndexedPushResult { hit: false, sp: sp },
             true -> {
-                let e: FieldEdgeRow = edges[cur];
-                match e.is_erased {
-                    true -> push_non_erased(decls_len, edges, cur + 1u64, end, visited, stack, sp),
+                let edge: FieldEdgeRow = edges[current];
+                match edge.is_erased {
+                    true -> push_non_erased(decls_len, edges, current + 1u64, end, visited, stack, sp),
                     false ->
-                        match e.is_universe {
+                        match edge.is_universe {
                             true -> IndexedPushResult { hit: true, sp: sp },
                             false ->
-                                match e.target_decl == NO_DECL || e.target_decl >= decls_len {
-                                    true -> push_non_erased(decls_len, edges, cur + 1u64, end, visited, stack, sp),
+                                match edge.target_decl == NO_DECL || edge.target_decl >= decls_len {
+                                    true -> push_non_erased(decls_len, edges, current + 1u64, end, visited, stack, sp),
                                     false ->
-                                        match visited[e.target_decl] {
-                                            true -> push_non_erased(decls_len, edges, cur + 1u64, end, visited, stack, sp),
+                                        match visited[edge.target_decl] {
+                                            true -> push_non_erased(decls_len, edges, current + 1u64, end, visited, stack, sp),
                                             false ->
                                                 match sp < stack.length {
                                                     false -> IndexedPushResult { hit: true, sp: sp },
                                                     true -> {
-                                                        visited[e.target_decl] = true;
-                                                        stack[sp] = e.target_decl;
-                                                        push_non_erased(decls_len, edges, cur + 1u64, end, visited, stack, sp + 1u64)
+                                                        visited[edge.target_decl] = true;
+                                                        stack[sp] = edge.target_decl;
+                                                        push_non_erased(decls_len, edges, current + 1u64, end, visited, stack, sp + 1u64)
                                                     }
                                                 }
                                         }
@@ -383,18 +384,19 @@ public machine is_mathematical_data_with_scratch(
                         match curr >= decls.length {
                             true -> dfs(decls, edges, outer_visited, outer_stack, cycle_visited, cycle_stack, top, steps_remaining - 1u64),
                             false -> {
-                                let d: DataDeclRow = decls[curr];
-                                match contains_itself_with_scratch(decls, edges, curr, cycle_visited, cycle_stack) || (d.is_checked_shape && d.has_machine_binder) {
+                                let declaration: DataDeclRow = decls[curr];
+                                match contains_itself_with_scratch(decls, edges, curr, cycle_visited, cycle_stack) || (declaration.is_checked_shape
+                                        && declaration.has_machine_binder) {
                                     true -> true,
                                     false ->
-                                        match d.quotient_carrier_decl != NO_DECL {
+                                        match declaration.quotient_carrier_decl != NO_DECL {
                                             true ->
-                                                match d.quotient_carrier_decl < decls.length && !outer_visited[d.quotient_carrier_decl] {
+                                                match declaration.quotient_carrier_decl < decls.length && !outer_visited[declaration.quotient_carrier_decl] {
                                                     false ->
                                                         dfs(decls, edges, outer_visited, outer_stack, cycle_visited, cycle_stack, top, steps_remaining - 1u64),
                                                     true -> {
-                                                        outer_visited[d.quotient_carrier_decl] = true;
-                                                        outer_stack[top] = d.quotient_carrier_decl;
+                                                        outer_visited[declaration.quotient_carrier_decl] = true;
+                                                        outer_stack[top] = declaration.quotient_carrier_decl;
                                                         dfs(
                                                             decls,
                                                             edges,
@@ -408,14 +410,14 @@ public machine is_mathematical_data_with_scratch(
                                                     }
                                                 },
                                             false ->
-                                                match d.edge_start <= edges.length && d.edge_len <= edges.length - d.edge_start {
+                                                match declaration.edge_start <= edges.length && declaration.edge_len <= edges.length - declaration.edge_start {
                                                     false -> true,
                                                     true -> {
                                                         let pushed: IndexedPushResult = push_non_erased(
                                                             decls.length,
                                                             edges,
-                                                            d.edge_start,
-                                                            d.edge_start + d.edge_len,
+                                                            declaration.edge_start,
+                                                            declaration.edge_start + declaration.edge_len,
                                                             outer_visited,
                                                             outer_stack,
                                                             top

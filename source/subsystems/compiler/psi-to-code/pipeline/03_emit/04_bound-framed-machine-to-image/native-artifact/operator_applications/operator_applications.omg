@@ -443,16 +443,16 @@ public data FunctionOffsetLookup [copy] {
 
 machine offsets_sorted_soa_loop(
     offsets: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= offsets.length
-    terminates by offsets.length - idx {
-    transition idx < offsets.length {
+    requires index >= 1u64 && index <= offsets.length
+    terminates by offsets.length - index {
+    transition index < offsets.length {
         false -> true,
         true ->
-            match offsets[idx - 1u64] <= offsets[idx] {
+            match offsets[index - 1u64] <= offsets[index] {
                 false -> false,
-                true -> offsets_sorted_soa_loop(offsets, idx + 1u64)
+                true -> offsets_sorted_soa_loop(offsets, index + 1u64)
             }
     }
 }
@@ -495,16 +495,16 @@ machine lower_bound_u64_loop(
 machine find_offset_linear_loop(
     offsets: @[u64],
     target: u64,
-    idx: u64
+    entry_index: u64
 ) -> FunctionOffsetLookup
-    requires idx <= offsets.length
-    terminates by offsets.length - idx {
-    transition idx < offsets.length {
+    requires entry_index <= offsets.length
+    terminates by offsets.length - entry_index {
+    transition entry_index < offsets.length {
         false -> FunctionOffsetLookup { found: false, index: 0u64 },
         true ->
-            match offsets[idx] == target {
-                true -> FunctionOffsetLookup { found: true, index: idx },
-                false -> find_offset_linear_loop(offsets, target, idx + 1u64)
+            match offsets[entry_index] == target {
+                true -> FunctionOffsetLookup { found: true, index: entry_index },
+                false -> find_offset_linear_loop(offsets, target, entry_index + 1u64)
             }
     }
 }

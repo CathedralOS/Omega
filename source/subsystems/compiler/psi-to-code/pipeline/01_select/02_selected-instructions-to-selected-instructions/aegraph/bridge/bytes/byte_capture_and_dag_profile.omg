@@ -110,49 +110,49 @@ public data BlockProfileSummary [copy] {
 // =========================================================================
 
 machine fill_u32_slice_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     fill_value: u32,
     cursor: u64
 ) -> u64
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    match cursor >= buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    match cursor >= buffer.length {
         true -> cursor,
         false -> {
-            buf[cursor] = fill_value;
-            fill_u32_slice_loop(buf, fill_value, cursor + 1u64)
+            buffer[cursor] = fill_value;
+            fill_u32_slice_loop(buffer, fill_value, cursor + 1u64)
         }
     }
 }
 
 machine fill_u64_slice_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     fill_value: u64,
     cursor: u64
 ) -> u64
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    match cursor >= buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    match cursor >= buffer.length {
         true -> cursor,
         false -> {
-            buf[cursor] = fill_value;
-            fill_u64_slice_loop(buf, fill_value, cursor + 1u64)
+            buffer[cursor] = fill_value;
+            fill_u64_slice_loop(buffer, fill_value, cursor + 1u64)
         }
     }
 }
 
 machine fill_u8_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     fill_value: u8,
     cursor: u64
 ) -> u64
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    match cursor >= buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    match cursor >= buffer.length {
         true -> cursor,
         false -> {
-            buf[cursor] = fill_value;
-            fill_u8_slice_loop(buf, fill_value, cursor + 1u64)
+            buffer[cursor] = fill_value;
+            fill_u8_slice_loop(buffer, fill_value, cursor + 1u64)
         }
     }
 }
@@ -384,20 +384,20 @@ machine is_alts_sorted_loop(
     nodes: @[CaptureNode],
     alt_indices: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= alt_indices.length && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= alt_indices.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> is_alts_sorted_loop(nodes, alt_indices, count, idx + 1u64),
+            match index > 0u64 {
+                false -> is_alts_sorted_loop(nodes, alt_indices, count, index + 1u64),
                 true -> {
-                    let prev_i: u64 = alt_indices[idx - 1u64];
-                    let cur_i: u64 = alt_indices[idx];
+                    let prev_i: u64 = alt_indices[index - 1u64];
+                    let cur_i: u64 = alt_indices[index];
                     match prev_i < nodes.length && cur_i < nodes.length && !capture_alt_less_than(nodes[cur_i], nodes[prev_i]) {
-                        true -> is_alts_sorted_loop(nodes, alt_indices, count, idx + 1u64),
+                        true -> is_alts_sorted_loop(nodes, alt_indices, count, index + 1u64),
                         false -> false
                     }
                 }

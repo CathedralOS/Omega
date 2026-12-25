@@ -80,12 +80,12 @@ public data LifecycleAdmissionResult {
 }
 
 machine is_power_of_two_u64(
-    n: u64
+    count: u64
 ) -> bool8 {
-    match n == 0u64 {
+    match count == 0u64 {
         true -> false,
         false -> {
-            (n & (n - 1u64)) == 0u64
+            (count & (count - 1u64)) == 0u64
         }
     }
 }
@@ -327,24 +327,24 @@ public machine find_realization_for_target(
     machine realizations_valid_and_sorted_step(
         realizations: @[RealizationFacts],
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= realizations.length
-        terminates by realizations.length - idx {
-        transition idx == realizations.length {
+        requires index >= 1u64
+        requires index <= realizations.length
+        terminates by realizations.length - index {
+        transition index == realizations.length {
             true -> true,
             false -> {
-                let prev_start: u64 = realizations[idx - 1u64].target_start;
-                let prev_len: u64 = realizations[idx - 1u64].target_len;
-                let cur_start: u64 = realizations[idx].target_start;
-                let cur_len: u64 = realizations[idx].target_len;
+                let prev_start: u64 = realizations[index - 1u64].target_start;
+                let prev_len: u64 = realizations[index - 1u64].target_len;
+                let cur_start: u64 = realizations[index].target_start;
+                let cur_len: u64 = realizations[index].target_len;
                 match prev_start <= pool.length && prev_len <= pool.length - prev_start && cur_start <= pool.length && cur_len <= pool.length - cur_start {
                     false -> false,
                     true ->
                         match bytes_span_cmp(pool, prev_start, prev_len, cur_start, cur_len) == CMP_LESS {
                             false -> false,
-                            true -> realizations_valid_and_sorted_step(realizations, pool, idx + 1u64)
+                            true -> realizations_valid_and_sorted_step(realizations, pool, index + 1u64)
                         }
                 }
             }
@@ -469,17 +469,17 @@ public machine find_resolved_record(
 
     machine ids_strictly_ascending_step(
         record_ids: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= record_ids.length
-        terminates by record_ids.length - idx {
-        transition idx == record_ids.length {
+        requires index >= 1u64
+        requires index <= record_ids.length
+        terminates by record_ids.length - index {
+        transition index == record_ids.length {
             true -> true,
             false -> {
-                transition record_ids[idx - 1u64] < record_ids[idx] {
+                transition record_ids[index - 1u64] < record_ids[index] {
                     false -> false,
-                    true -> ids_strictly_ascending_step(record_ids, idx + 1u64)
+                    true -> ids_strictly_ascending_step(record_ids, index + 1u64)
                 }
             }
         }
@@ -579,20 +579,20 @@ public machine admit_lifecycle_plans(
         target: @LayoutTargetFacts,
         pool: @[u8],
         boundary: u32,
-        idx: u64,
+        index: u64,
         limit: u64
     ) -> bool8
         requires target.profile_start <= pool.length
         requires target.profile_len <= pool.length - target.profile_start
-        requires idx <= limit
+        requires index <= limit
         requires limit <= plans.length
-        terminates by limit - idx {
-        transition idx == limit {
+        terminates by limit - index {
+        transition index == limit {
             true -> false,
             false -> {
-                match plans[idx].boundary == boundary && plan_match_status(@plans[idx], target, pool) == LIFECYCLE_MATCH {
+                match plans[index].boundary == boundary && plan_match_status(@plans[index], target, pool) == LIFECYCLE_MATCH {
                     true -> true,
-                    false -> prior_matching_has_boundary(plans, target, pool, boundary, idx + 1u64, limit)
+                    false -> prior_matching_has_boundary(plans, target, pool, boundary, index + 1u64, limit)
                 }
             }
         }

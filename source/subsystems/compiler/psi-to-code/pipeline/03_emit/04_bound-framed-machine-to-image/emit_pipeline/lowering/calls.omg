@@ -20,25 +20,25 @@ machine outgoing_slots(
 
 machine append_x86_push_pop_reg(
     text_store: @mutable [u8],
-    reg: u8,
+    register: u8,
     is_pop: bool8,
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    transition text_len > |text|::REL32_SPAN || reg >= 16u8 {
+    transition text_len > |text|::REL32_SPAN || register >= 16u8 {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let base_opc: u8 = match is_pop {
                 true -> 88u8,
                 false -> 80u8
             };
-            match reg < 8u8 {
+            match register < 8u8 {
                 true -> {
-                    let seq: [u8; 1] = [base_opc + reg];
+                    let seq: [u8; 1] = [base_opc + register];
                     |text|::append_text_slice(@seq[..], 1u64, text_len, text_store)
                 },
                 false -> {
-                    let seq: [u8; 2] = [65u8, base_opc + (reg - 8u8)];
+                    let seq: [u8; 2] = [65u8, base_opc + (register - 8u8)];
                     |text|::append_text_slice(@seq[..], 2u64, text_len, text_store)
                 }
             }
@@ -121,32 +121,32 @@ machine arm64_store_call_args_loop(
     prefix: u16,
     total: u16,
     index: u64,
-    pos: u64,
+    position: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && prefix <= total && total <= 640
     terminates by arguments.length - index {
-    transition index >= arguments.length || pos > |text|::REL32_SPAN {
-        true -> pos,
+    transition index >= arguments.length || position > |text|::REL32_SPAN {
+        true -> position,
         false -> {
             let arg: |bound_ir|::CallArgument = arguments[index];
             let stacked: bool8 = arg.target.register == |bound_ir|::PHYS_REG_NONE;
             let slot: u32 = (arg.spill_slot as u32) + ((total as u32) >> 3);
             let offset: u32 = (prefix as u32) + (arg.target.offset as u32);
-            let reg: u8 = match arg.preg == |bound_ir|::PHYS_REG_NONE {
+            let register_id: u8 = match arg.preg == |bound_ir|::PHYS_REG_NONE {
                 true -> 14,
                 false -> arg.preg
             };
             let loaded: u64 = match {
-                arg.preg <= 30 -> pos,
+                arg.preg <= 30 -> position,
                 arg.preg == |bound_ir|::PHYS_REG_NONE && arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (arg.spill_slot as u64) <= spill_slot_count && slot <= 4095 ->
-                    |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, reg, slot as u16, pos, workspace),
+                    |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, register_id, slot as u16, position, workspace),
                 _ -> |text|::INVALID_OFFSET
             };
             let next: u64 = match {
                 stacked && offset + (arg.target.bytes as u32) <= (total as u32) ->
-                    |frames|::arm64_memory(text_store, false, arg.target.bytes, offset, 31, reg, loaded),
-                !stacked && index < ((prefix >> 3) as u64) -> |frames|::arm64_memory(text_store, false, 8, (index as u32) << 3, 31, reg, loaded),
+                    |frames|::arm64_memory(text_store, false, arg.target.bytes, offset, 31, register_id, loaded),
+                !stacked && index < ((prefix >> 3) as u64) -> |frames|::arm64_memory(text_store, false, 8, (index as u32) << 3, 31, register_id, loaded),
                 _ -> |text|::INVALID_OFFSET
             };
             arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, index + 1, next, workspace)
@@ -158,19 +158,19 @@ machine arm64_load_call_args_loop(
     text_store: @mutable [u8],
     arguments: @[|bound_ir|::CallArgument],
     index: u64,
-    pos: u64
+    position: u64
 ) -> u64
     requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS
     terminates by arguments.length - index {
-    transition index >= arguments.length || pos > |text|::REL32_SPAN {
-        true -> pos,
+    transition index >= arguments.length || position > |text|::REL32_SPAN {
+        true -> position,
         false -> {
-            let reg: u8 = arguments[index].target.register;
+            let register_id: u8 = arguments[index].target.register;
             transition {
-                reg == |bound_ir|::PHYS_REG_NONE -> pos,
-                reg > 15 || reg == 8 -> |text|::INVALID_OFFSET,
+                register_id == |bound_ir|::PHYS_REG_NONE -> position,
+                register_id > 15 || register_id == 8 -> |text|::INVALID_OFFSET,
                 _ -> {
-                    let next: u64 = |frames|::arm64_memory(text_store, true, 8, (index as u32) << 3, 31, reg, pos);
+                    let next: u64 = |frames|::arm64_memory(text_store, true, 8, (index as u32) << 3, 31, register_id, position);
                     arm64_load_call_args_loop(text_store, arguments, index + 1, next)
                 }
             }
@@ -183,15 +183,16 @@ machine arm64_load_call_args_loop(
 machine frame_address(
     text: @mutable [u8],
     arch: u8,
-    dst: u8,
+    destination: u8,
     offset: u64,
-    pos: u64,
+    position: u64,
     ws: @mutable |pipeline|::EmitScratch
 ) -> u64 {
     transition {
-        pos > |text|::REL32_SPAN || offset > |bound_ir|::MAX_FRAME_BYTES -> |text|::INVALID_OFFSET,
-        arch == |bound_ir|::BOUND_ARCH_X86_64 && dst < 16 -> |x86_bytes|::append_x86_lea_disp(text, dst, 4, offset, false, pos, ws),
-        arch == |bound_ir|::BOUND_ARCH_AARCH64 && dst < 31 -> |frames|::arm64_stack_immediate(text, |opcodes|::ARM64_OPC_ADD_X_IMM, dst, offset, pos),
+        position > |text|::REL32_SPAN || offset > |bound_ir|::MAX_FRAME_BYTES -> |text|::INVALID_OFFSET,
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && destination < 16 -> |x86_bytes|::append_x86_lea_disp(text, destination, 4, offset, false, position, ws),
+        arch == |bound_ir|::BOUND_ARCH_AARCH64 && destination < 31 ->
+            |frames|::arm64_stack_immediate(text, |opcodes|::ARM64_OPC_ADD_X_IMM, destination, offset, position),
         _ -> |text|::INVALID_OFFSET
     }
 }
@@ -202,7 +203,7 @@ machine prepare_result_address(
     layout: |bound_ir|::ScalarCallLayout,
     inst: @|bound_ir|::BoundInstructionEntry,
     slots: u64,
-    pos: u64,
+    position: u64,
     ws: @mutable |pipeline|::EmitScratch
 ) -> u64 {
     let hidden: u8 = |bound_ir|::indirect_result_register(layout, arch);
@@ -210,17 +211,17 @@ machine prepare_result_address(
     let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, true);
     let stack: u64 = outgoing_slots(inst.call_arg_count as u64, bank.register_count);
     transition {
-        pos > |text|::REL32_SPAN || inst.opcode != |machine_forms|::OP_CALL_DIRECT || inst.high_result.present -> |text|::INVALID_OFFSET,
+        position > |text|::REL32_SPAN || inst.opcode != |machine_forms|::OP_CALL_DIRECT || inst.high_result.present -> |text|::INVALID_OFFSET,
         slots > 510 || inst.result_storage_bytes == 0 || (inst.result_storage_bytes as u64) + shadow > slots * 8 -> |text|::INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 && stack <= |bound_ir|::MAX_PARAMETERS -> {
             let delta: u64 = match stack > 0 {
                 true -> stack * 8 + shadow,
                 false -> 0
             };
-            frame_address(text, arch, hidden, delta + shadow, pos, ws)
+            frame_address(text, arch, hidden, delta + shadow, position, ws)
         },
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 && inst.outgoing_bytes <= 512 ->
-            frame_address(text, arch, hidden, inst.outgoing_bytes as u64, pos, ws),
+            frame_address(text, arch, hidden, inst.outgoing_bytes as u64, position, ws),
         _ -> |text|::INVALID_OFFSET
     }
 }
@@ -341,27 +342,27 @@ machine transfer_result_pair(
     machine parallel(
         text: @mutable [u8],
         x86: bool8,
-        a: u8,
-        b: u8,
-        x: u8,
-        y: u8,
+        first_byte: u8,
+        byte: u8,
+        first_value: u8,
+        second_value: u8,
         scratch: u8,
         offset: u64,
         ws: @mutable |pipeline|::EmitScratch
     ) -> u64 {
         transition {
-            x != b -> {
-                let first: u64 = move_word(text, x86, a, x, offset, ws);
-                move_word(text, x86, b, y, first, ws)
+            first_value != byte -> {
+                let first: u64 = move_word(text, x86, first_byte, first_value, offset, ws);
+                move_word(text, x86, byte, second_value, first, ws)
             },
-            y != a -> {
-                let first: u64 = move_word(text, x86, b, y, offset, ws);
-                move_word(text, x86, a, x, first, ws)
+            second_value != first_byte -> {
+                let first: u64 = move_word(text, x86, byte, second_value, offset, ws);
+                move_word(text, x86, first_byte, first_value, first, ws)
             },
             _ -> {
-                let saved: u64 = move_word(text, x86, a, scratch, offset, ws);
-                let first: u64 = move_word(text, x86, b, y, saved, ws);
-                move_word(text, x86, scratch, x, first, ws)
+                let saved: u64 = move_word(text, x86, first_byte, scratch, offset, ws);
+                let first: u64 = move_word(text, x86, byte, second_value, saved, ws);
+                move_word(text, x86, scratch, first_value, first, ws)
             }
         }
     }
@@ -369,17 +370,17 @@ machine transfer_result_pair(
     machine move_word(
         text: @mutable [u8],
         x86: bool8,
-        src: u8,
-        dst: u8,
+        source: u8,
+        destination: u8,
         offset: u64,
         ws: @mutable |pipeline|::EmitScratch
     ) -> u64 {
         transition {
             offset > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
-            src == dst -> offset,
-            x86 && dst < 16 && src < 16 -> |x86_bytes|::append_x86_copy_i64(text, dst, src, offset, ws),
-            !x86 && dst < 31 && src < 31 ->
-                |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X | ((src as u32) << 16) | (31u32 << 5) | (dst as u32), offset, text),
+            source == destination -> offset,
+            x86 && destination < 16 && source < 16 -> |x86_bytes|::append_x86_copy_i64(text, destination, source, offset, ws),
+            !x86 && destination < 31 && source < 31 ->
+                |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X | ((source as u32) << 16) | (31u32 << 5) | (destination as u32), offset, text),
             _ -> |text|::INVALID_OFFSET
         }
     }

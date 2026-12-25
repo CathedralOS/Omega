@@ -96,13 +96,13 @@ machine alloc_term(
 ) -> u32
     requires term_count.length >= 1u64
     reaches none {
-    let idx: u32 = term_count[0u64];
-    match (idx as u64) >= terms.length || idx >= INVALID_U32 {
+    let index: u32 = term_count[0u64];
+    match (index as u64) >= terms.length || index >= INVALID_U32 {
         true -> INVALID_U32,
         _ -> {
-            terms[idx as u64] = node;
-            term_count[0u64] = idx + 1u32;
-            idx
+            terms[index as u64] = node;
+            term_count[0u64] = index + 1u32;
+            index
         }
     }
 }
@@ -113,13 +113,13 @@ machine alloc_syntax_key(
 ) -> u32
     requires key_count.length >= 1u64
     reaches none {
-    let idx: u32 = key_count[0u64];
-    match (idx as u64) >= key_terms.length || idx >= INVALID_U32 {
+    let index: u32 = key_count[0u64];
+    match (index as u64) >= key_terms.length || index >= INVALID_U32 {
         true -> INVALID_U32,
         _ -> {
-            key_terms[idx as u64] = INVALID_U32;
-            key_count[0u64] = idx + 1u32;
-            idx
+            key_terms[index as u64] = INVALID_U32;
+            key_count[0u64] = index + 1u32;
+            index
         }
     }
 }
@@ -128,18 +128,18 @@ machine lookup_atom_loop(
     atoms: @[AtomInternRow],
     atom_len: u32,
     atom_tag: u32,
-    idx: u32
+    index: u32
 ) -> u32
-    requires idx <= atom_len
+    requires index <= atom_len
     reaches none
-    terminates by atom_len - idx {
-    match idx >= atom_len || (idx as u64) >= atoms.length {
+    terminates by atom_len - index {
+    match index >= atom_len || (index as u64) >= atoms.length {
         true -> INVALID_U32,
         _ -> {
-            let row: AtomInternRow = atoms[idx as u64];
+            let row: AtomInternRow = atoms[index as u64];
             match row.valid && row.atom_tag == atom_tag {
                 true -> row.syntax_key,
-                _ -> lookup_atom_loop(atoms, atom_len, atom_tag, idx + 1u32)
+                _ -> lookup_atom_loop(atoms, atom_len, atom_tag, index + 1u32)
             }
         }
     }
@@ -180,13 +180,13 @@ machine key_slice_equal(
     key_pool: @[u32],
     a_start: u32,
     b_start: u32,
-    len: u32,
+    byte_length: u32,
     offset: u32
 ) -> bool8
-    requires offset <= len
+    requires offset <= byte_length
     reaches none
-    terminates by len - offset {
-    match offset >= len {
+    terminates by byte_length - offset {
+    match offset >= byte_length {
         true -> true,
         _ -> {
             let ia: u64 = (a_start as u64) + (offset as u64);
@@ -195,7 +195,7 @@ machine key_slice_equal(
                 true -> false,
                 _ ->
                     match key_pool[ia] == key_pool[ib] {
-                        true -> key_slice_equal(key_pool, a_start, b_start, len, offset + 1u32),
+                        true -> key_slice_equal(key_pool, a_start, b_start, byte_length, offset + 1u32),
                         _ -> false
                     }
             }
@@ -210,18 +210,18 @@ machine lookup_compound_loop(
     kind: u8,
     key_start: u32,
     key_len: u32,
-    idx: u32
+    index: u32
 ) -> u32
-    requires idx <= compound_len
+    requires index <= compound_len
     reaches none
-    terminates by compound_len - idx {
-    match idx >= compound_len || (idx as u64) >= compounds.length {
+    terminates by compound_len - index {
+    match index >= compound_len || (index as u64) >= compounds.length {
         true -> INVALID_U32,
         _ -> {
-            let row: CompoundInternRow = compounds[idx as u64];
+            let row: CompoundInternRow = compounds[index as u64];
             match row.valid && row.kind == kind && row.key_len == key_len && key_slice_equal(key_pool, row.key_start, key_start, key_len, 0u32) {
                 true -> row.syntax_key,
-                _ -> lookup_compound_loop(compounds, compound_len, key_pool, kind, key_start, key_len, idx + 1u32)
+                _ -> lookup_compound_loop(compounds, compound_len, key_pool, kind, key_start, key_len, index + 1u32)
             }
         }
     }
@@ -270,16 +270,16 @@ machine intern_compound(
 machine push_children_rev(
     prop_children: @[u32],
     child_start: u32,
-    rem: u32,
+    remaining: u32,
     work: @mutable [WorkItem],
     work_len: u32
 ) -> u32
     reaches none
-    terminates by rem {
-    match rem == 0u32 {
+    terminates by remaining {
+    match remaining == 0u32 {
         true -> work_len,
         _ -> {
-            let offset: u32 = rem - 1u32;
+            let offset: u32 = remaining - 1u32;
             let ci: u64 = (child_start as u64) + (offset as u64);
             match ci >= prop_children.length || (work_len as u64) >= work.length || work_len >= INVALID_U32 {
                 true -> INVALID_U32,
@@ -398,7 +398,7 @@ machine prepare_loop(
                             match p_idx < props.length && done_len >= item_count {
                                 false -> INVALID_U32,
                                 true -> {
-                                    let p: PropNode = props[p_idx];
+                                    let position: PropNode = props[p_idx];
                                     let done_base: u32 = done_len - item_count;
                                     let cp_base: u32 = child_pool_len[0u64];
                                     let kp_base: u32 = key_pool_len[0u64];
@@ -425,18 +425,18 @@ machine prepare_loop(
                                             child_pool_len[0u64] = next_cp as u32;
                                             let sk: u32 = match all_keys {
                                                 true -> {
-                                                    let k: u32 = intern_compound(
+                                                    let key: u32 = intern_compound(
                                                         compounds,
                                                         compound_len,
                                                         key_pool,
                                                         key_terms,
                                                         key_count,
-                                                        p.kind,
+                                                        position.kind,
                                                         kp_base,
                                                         item.count
                                                     );
                                                     key_pool_len[0u64] = next_kp as u32;
-                                                    k
+                                                    key
                                                 },
                                                 _ -> INVALID_U32
                                             };
@@ -482,16 +482,26 @@ machine prepare_loop(
                             match p_idx >= props.length {
                                 true -> INVALID_U32,
                                 _ -> {
-                                    let p: PropNode = props[p_idx];
-                                    match p.kind {
+                                    let pointer: PropNode = props[p_idx];
+                                    match pointer.kind {
                                         1u8 ->
-                                            match p.child_len >= 2u32 {
+                                            match pointer.child_len >= 2u32 {
                                                 true ->
                                                     match rem_expands == 0u32 {
                                                         true -> INVALID_U32,
                                                         _ -> {
-                                                            work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: p.child_len };
-                                                            let next_w: u32 = push_children_rev(prop_children, p.child_start, p.child_len, work, work_len);
+                                                            work[top_w as u64] = WorkItem {
+                                                                is_close: true,
+                                                                prop_id: item.prop_id,
+                                                                count: pointer.child_len
+                                                            };
+                                                            let next_w: u32 = push_children_rev(
+                                                                prop_children,
+                                                                pointer.child_start,
+                                                                pointer.child_len,
+                                                                work,
+                                                                work_len
+                                                            );
                                                             match next_w == INVALID_U32 || (next_w as u64) > work_cap || stride * ((rem_expands - 1u32) as u64) + (next_w as u64) >= stride * (rem_expands as u64) + (work_len as u64) {
                                                                 true -> INVALID_U32,
                                                                 _ ->
@@ -563,13 +573,23 @@ machine prepare_loop(
                                                 }
                                             },
                                         2u8 ->
-                                            match p.child_len >= 2u32 {
+                                            match pointer.child_len >= 2u32 {
                                                 true ->
                                                     match rem_expands == 0u32 {
                                                         true -> INVALID_U32,
                                                         _ -> {
-                                                            work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: p.child_len };
-                                                            let next_w: u32 = push_children_rev(prop_children, p.child_start, p.child_len, work, work_len);
+                                                            work[top_w as u64] = WorkItem {
+                                                                is_close: true,
+                                                                prop_id: item.prop_id,
+                                                                count: pointer.child_len
+                                                            };
+                                                            let next_w: u32 = push_children_rev(
+                                                                prop_children,
+                                                                pointer.child_start,
+                                                                pointer.child_len,
+                                                                work,
+                                                                work_len
+                                                            );
                                                             match next_w == INVALID_U32 || (next_w as u64) > work_cap || stride * ((rem_expands - 1u32) as u64) + (next_w as u64) >= stride * (rem_expands as u64) + (work_len as u64) {
                                                                 true -> INVALID_U32,
                                                                 _ ->
@@ -651,8 +671,8 @@ machine prepare_loop(
                                                         true -> INVALID_U32,
                                                         _ -> {
                                                             work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: 2u32 };
-                                                            work[w1] = WorkItem { is_close: false, prop_id: p.rhs, count: 0u32 };
-                                                            work[w2] = WorkItem { is_close: false, prop_id: p.lhs, count: 0u32 };
+                                                            work[w1] = WorkItem { is_close: false, prop_id: pointer.rhs, count: 0u32 };
+                                                            work[w2] = WorkItem { is_close: false, prop_id: pointer.lhs, count: 0u32 };
                                                             prepare_loop(
                                                                 props,
                                                                 prop_children,
@@ -682,7 +702,7 @@ machine prepare_loop(
                                             }
                                         },
                                         0u8 -> {
-                                            let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, p.atom_tag);
+                                            let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, pointer.atom_tag);
                                             let n_idx: u32 = prepared_len[0u64];
                                             match sk == INVALID_U32 || (n_idx as u64) >= prepared.length || n_idx >= INVALID_U32 || (done_len as u64) >= done_stack.length
                                                     || done_len >= INVALID_U32 {
@@ -739,25 +759,25 @@ machine fold_right_nested(
     term_count: @mutable [u32],
     child_terms: @[u32],
     base: u32,
-    rem: u32,
+    remaining: u32,
     comb_kind: u8,
-    acc: u32
+    accumulator: u32
 ) -> u32
     requires term_count.length >= 1u64
     reaches none
-    terminates by rem {
-    match rem == 0u32 {
-        true -> acc,
+    terminates by remaining {
+    match remaining == 0u32 {
+        true -> accumulator,
         _ -> {
-            let off: u32 = rem - 1u32;
-            let ci: u64 = (base as u64) + (off as u64);
+            let offset: u32 = remaining - 1u32;
+            let ci: u64 = (base as u64) + (offset as u64);
             match ci >= child_terms.length {
                 true -> INVALID_U32,
                 _ -> {
-                    let next: u32 = alloc_term(terms, term_count, LogicalTerm { kind: comb_kind, a: child_terms[ci], b: acc });
+                    let next: u32 = alloc_term(terms, term_count, LogicalTerm { kind: comb_kind, a: child_terms[ci], b: accumulator });
                     match next == INVALID_U32 {
                         true -> INVALID_U32,
-                        _ -> fold_right_nested(terms, term_count, child_terms, base, off, comb_kind, next)
+                        _ -> fold_right_nested(terms, term_count, child_terms, base, offset, comb_kind, next)
                     }
                 }
             }
@@ -770,12 +790,12 @@ machine build_compound_term(
     term_count: @mutable [u32],
     child_terms: @[u32],
     base: u32,
-    len: u32,
+    byte_length: u32,
     prop_kind: u8
 ) -> u32
     requires term_count.length >= 1u64
     reaches none {
-    match len < 2u32 {
+    match byte_length < 2u32 {
         true -> INVALID_U32,
         _ ->
             match prop_kind {
@@ -788,7 +808,7 @@ machine build_compound_term(
                     }
                 },
                 _ -> {
-                    let last_off: u32 = len - 1u32;
+                    let last_off: u32 = byte_length - 1u32;
                     let last_idx: u64 = (base as u64) + (last_off as u64);
                     match last_idx >= child_terms.length {
                         true -> INVALID_U32,
@@ -877,10 +897,10 @@ machine denote_enter_loop(
                                 terms_allocated: term_count[0u64]
                             },
                         _ -> {
-                            let p: PropNode = props[node.prop_id as u64];
-                            match p.kind {
+                            let position: PropNode = props[node.prop_id as u64];
+                            match position.kind {
                                 1u8 ->
-                                    match p.child_len < 2u32 {
+                                    match position.child_len < 2u32 {
                                         true ->
                                             DenoteOutcome {
                                                 status: LOGICAL_ERR_CONJUNCTION_ARITY,
@@ -929,7 +949,7 @@ machine denote_enter_loop(
                                         }
                                     },
                                 2u8 ->
-                                    match p.child_len < 2u32 {
+                                    match position.child_len < 2u32 {
                                         true ->
                                             DenoteOutcome {
                                                 status: LOGICAL_ERR_DISJUNCTION_ARITY,
@@ -1014,7 +1034,7 @@ machine denote_enter_loop(
                                     }
                                 },
                                 0u8 -> {
-                                    let leaf_term: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: p.atom_tag, b: 0u32 });
+                                    let leaf_term: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: position.atom_tag, b: 0u32 });
                                     match leaf_term == INVALID_U32 || node.syntax_key == INVALID_U32 || (node.syntax_key as u64) >= key_terms.length {
                                         true ->
                                             DenoteOutcome {
@@ -1181,8 +1201,15 @@ machine denote_unwind_loop(
                                                 terms_allocated: term_count[0u64]
                                             },
                                         _ -> {
-                                            let p: PropNode = props[node.prop_id as u64];
-                                            let built: u32 = build_compound_term(terms, term_count, child_term_stack, frame.term_base, node.child_len, p.kind);
+                                            let position: PropNode = props[node.prop_id as u64];
+                                            let built: u32 = build_compound_term(
+                                                terms,
+                                                term_count,
+                                                child_term_stack,
+                                                frame.term_base,
+                                                node.child_len,
+                                                position.kind
+                                            );
                                             let syntax_key_u64: u64 = node.syntax_key as u64;
                                             match built != INVALID_U32 && node.syntax_key != INVALID_U32 && syntax_key_u64 < key_terms.length {
                                                 false ->
@@ -1305,8 +1332,8 @@ public machine denote_proposition_into(
                                                 terms_allocated: term_count[0u64]
                                             },
                                         _ -> {
-                                            let t: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: root.atom_tag, b: 0u32 });
-                                            match t == INVALID_U32 {
+                                            let target: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: root.atom_tag, b: 0u32 });
+                                            match target == INVALID_U32 {
                                                 true ->
                                                     DenoteOutcome {
                                                         status: LOGICAL_ERR_POOL_OVERFLOW,
@@ -1317,10 +1344,10 @@ public machine denote_proposition_into(
                                                         terms_allocated: term_count[0u64]
                                                     },
                                                 _ -> {
-                                                    key_terms[sk as u64] = t;
+                                                    key_terms[sk as u64] = target;
                                                     DenoteOutcome {
                                                         status: LOGICAL_OK,
-                                                        term_id: t,
+                                                        term_id: target,
                                                         leaf_denotations: 1u32,
                                                         cache_hits: 0u32,
                                                         syntax_keys_allocated: key_count[0u64],

@@ -51,77 +51,77 @@ machine span_valid(
 }
 
 machine write_u8(
-    buf: @mutable [u8],
-    pos: u64,
-    val: u8
+    buffer: @mutable [u8],
+    position: u64,
+    value: u8
 ) -> WriteStep
-    requires pos <= buf.length
-    ensures result.next_pos <= buf.length {
-    transition pos == buf.length {
-        true -> WriteStep { ok: false, next_pos: pos },
+    requires position <= buffer.length
+    ensures result.next_pos <= buffer.length {
+    transition position == buffer.length {
+        true -> WriteStep { ok: false, next_pos: position },
         false -> {
-            buf[pos] = val;
-            WriteStep { ok: true, next_pos: pos + 1u64 }
+            buffer[position] = value;
+            WriteStep { ok: true, next_pos: position + 1u64 }
         }
     }
 }
 
 machine write_slice(
-    buf: @mutable [u8],
-    pos: u64,
-    src: @[u8],
-    idx: u64
+    buffer: @mutable [u8],
+    position: u64,
+    source: @[u8],
+    index: u64
 ) -> WriteStep
-    requires pos <= buf.length
-    requires idx <= src.length
-    ensures result.next_pos <= buf.length
-    terminates by src.length - idx {
-    transition idx == src.length {
-        true -> WriteStep { ok: true, next_pos: pos },
+    requires position <= buffer.length
+    requires index <= source.length
+    ensures result.next_pos <= buffer.length
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> WriteStep { ok: true, next_pos: position },
         false -> {
-            let s: WriteStep = write_u8(buf, pos, src[idx]);
-            transition !s.ok {
-                true -> s,
-                false -> write_slice(buf, s.next_pos, src, idx + 1u64)
+            let state: WriteStep = write_u8(buffer, position, source[index]);
+            transition !state.ok {
+                true -> state,
+                false -> write_slice(buffer, state.next_pos, source, index + 1u64)
             }
         }
     }
 }
 
 machine write_u64_le(
-    buf: @mutable [u8],
-    pos: u64,
-    val: u64
+    buffer: @mutable [u8],
+    position: u64,
+    value: u64
 ) -> WriteStep
-    requires pos <= buf.length
-    ensures result.next_pos <= buf.length {
-    let r0: WriteStep = write_u8(buf, pos, (val & 255u64) as u8);
-    let r1: WriteStep = match r0.ok {
-        true -> write_u8(buf, r0.next_pos, ((val >> 8) & 255u64) as u8),
-        false -> r0
+    requires position <= buffer.length
+    ensures result.next_pos <= buffer.length {
+    let first_value: WriteStep = write_u8(buffer, position, (value & 255u64) as u8);
+    let second_value: WriteStep = match first_value.ok {
+        true -> write_u8(buffer, first_value.next_pos, ((value >> 8) & 255u64) as u8),
+        false -> first_value
     };
-    let r2: WriteStep = match r1.ok {
-        true -> write_u8(buf, r1.next_pos, ((val >> 16) & 255u64) as u8),
-        false -> r1
+    let r2: WriteStep = match second_value.ok {
+        true -> write_u8(buffer, second_value.next_pos, ((value >> 16) & 255u64) as u8),
+        false -> second_value
     };
     let r3: WriteStep = match r2.ok {
-        true -> write_u8(buf, r2.next_pos, ((val >> 24) & 255u64) as u8),
+        true -> write_u8(buffer, r2.next_pos, ((value >> 24) & 255u64) as u8),
         false -> r2
     };
     let r4: WriteStep = match r3.ok {
-        true -> write_u8(buf, r3.next_pos, ((val >> 32) & 255u64) as u8),
+        true -> write_u8(buffer, r3.next_pos, ((value >> 32) & 255u64) as u8),
         false -> r3
     };
     let r5: WriteStep = match r4.ok {
-        true -> write_u8(buf, r4.next_pos, ((val >> 40) & 255u64) as u8),
+        true -> write_u8(buffer, r4.next_pos, ((value >> 40) & 255u64) as u8),
         false -> r4
     };
     let r6: WriteStep = match r5.ok {
-        true -> write_u8(buf, r5.next_pos, ((val >> 48) & 255u64) as u8),
+        true -> write_u8(buffer, r5.next_pos, ((value >> 48) & 255u64) as u8),
         false -> r5
     };
     match r6.ok {
-        true -> write_u8(buf, r6.next_pos, ((val >> 56) & 255u64) as u8),
+        true -> write_u8(buffer, r6.next_pos, ((value >> 56) & 255u64) as u8),
         false -> r6
     }
 }
@@ -147,19 +147,19 @@ machine validate_and_measure_rows(
     pool_len: u64,
     rows: @[StagedOutputRow],
     row_len: u64,
-    idx: u64,
+    index: u64,
     count: u64,
     fits: bool8,
     rem_bytes: u64
 ) -> FileScanResult
     requires row_len <= rows.length
-    requires idx <= row_len
-    requires count <= idx
-    terminates by row_len - idx {
-    transition idx < row_len {
+    requires index <= row_len
+    requires count <= index
+    terminates by row_len - index {
+    transition index < row_len {
         false -> FileScanResult { status: MANIFEST_OK, file_count: count, fits: fits },
         true -> {
-            let row: StagedOutputRow = rows[idx];
+            let row: StagedOutputRow = rows[index];
             transition row.kind == ENTRY_SYMLINK {
                 true -> FileScanResult { status: MANIFEST_ERR_SYMLINK, file_count: count, fits: false },
                 false -> {
@@ -171,7 +171,7 @@ machine validate_and_measure_rows(
                                         file_count: count,
                                         fits: false
                                     },
-                                false -> validate_and_measure_rows(pool_len, rows, row_len, idx + 1u64, count, fits, rem_bytes)
+                                false -> validate_and_measure_rows(pool_len, rows, row_len, index + 1u64, count, fits, rem_bytes)
                             }
                         },
                         false -> {
@@ -200,7 +200,7 @@ machine validate_and_measure_rows(
                                                 true -> rem_after_fixed - row.rel_name.len,
                                                 false -> 0u64
                                             };
-                                            validate_and_measure_rows(pool_len, rows, row_len, idx + 1u64, count + 1u64, next_fits, next_rem)
+                                            validate_and_measure_rows(pool_len, rows, row_len, index + 1u64, count + 1u64, next_fits, next_rem)
                                         }
                                     }
                                 }
@@ -214,19 +214,19 @@ machine validate_and_measure_rows(
 }
 
 machine write_pool_span(
-    buf: @mutable [u8],
-    pos: u64,
+    buffer: @mutable [u8],
+    position: u64,
     pool: @[u8],
     span: ByteSliceRef
 ) -> WriteStep
-    requires pos <= buf.length
-    ensures result.next_pos <= buf.length {
+    requires position <= buffer.length
+    ensures result.next_pos <= buffer.length {
     transition span.offset <= pool.length {
-        false -> WriteStep { ok: false, next_pos: pos },
+        false -> WriteStep { ok: false, next_pos: position },
         true -> {
             transition span.len <= pool.length - span.offset {
-                false -> WriteStep { ok: false, next_pos: pos },
-                true -> write_slice(buf, pos, @pool[span.offset..span.offset + span.len], 0u64)
+                false -> WriteStep { ok: false, next_pos: position },
+                true -> write_slice(buffer, position, @pool[span.offset..span.offset + span.len], 0u64)
             }
         }
     }
@@ -245,45 +245,45 @@ machine write_file_entries(
     pool: @[u8],
     rows: @[StagedOutputRow],
     row_len: u64,
-    idx: u64,
-    buf: @mutable [u8],
-    pos: u64
+    index: u64,
+    buffer: @mutable [u8],
+    position: u64
 ) -> WriteStep
     requires row_len <= rows.length
-    requires idx <= row_len
-    requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-    terminates by row_len - idx {
-    transition idx == row_len {
-        true -> WriteStep { ok: true, next_pos: pos },
+    requires index <= row_len
+    requires position <= buffer.length
+    ensures result.next_pos <= buffer.length
+    terminates by row_len - index {
+    transition index == row_len {
+        true -> WriteStep { ok: true, next_pos: position },
         false -> {
-            let row: StagedOutputRow = rows[idx];
+            let row: StagedOutputRow = rows[index];
             transition row.kind != ENTRY_FILE {
-                true -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, pos),
+                true -> write_file_entries(pool, rows, row_len, index + 1u64, buffer, position),
                 false -> {
                     transition row.content.offset <= pool.length {
-                        false -> WriteStep { ok: false, next_pos: pos },
+                        false -> WriteStep { ok: false, next_pos: position },
                         true -> {
                             transition row.content.len <= pool.length - row.content.offset {
-                                false -> WriteStep { ok: false, next_pos: pos },
+                                false -> WriteStep { ok: false, next_pos: position },
                                 true -> {
-                                    let r1: WriteStep = write_u64_le(buf, pos, row.rel_name.len);
-                                    let r2: WriteStep = match r1.ok {
-                                        true -> write_pool_span(buf, r1.next_pos, pool, row.rel_name),
-                                        false -> r1
+                                    let second_value: WriteStep = write_u64_le(buffer, position, row.rel_name.len);
+                                    let r2: WriteStep = match second_value.ok {
+                                        true -> write_pool_span(buffer, second_value.next_pos, pool, row.rel_name),
+                                        false -> second_value
                                     };
                                     let r3: WriteStep = match r2.ok {
-                                        true -> write_u64_le(buf, r2.next_pos, row.content.len),
+                                        true -> write_u64_le(buffer, r2.next_pos, row.content.len),
                                         false -> r2
                                     };
                                     let digest: [u8; 32] = hash_pool_span(pool, row.content);
                                     let r4: WriteStep = match r3.ok {
-                                        true -> write_slice(buf, r3.next_pos, @digest[..], 0u64),
+                                        true -> write_slice(buffer, r3.next_pos, @digest[..], 0u64),
                                         false -> r3
                                     };
                                     transition !r4.ok {
                                         true -> r4,
-                                        false -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, r4.next_pos)
+                                        false -> write_file_entries(pool, rows, row_len, index + 1u64, buffer, r4.next_pos)
                                     }
                                 }
                             }
@@ -333,14 +333,14 @@ public machine build_completed_outputs_manifest(
                         },
                         false -> {
                             // 32-byte ASCII magic + NUL byte = 33 bytes
-                            let r0: WriteStep = write_slice(out_manifest, 0u64, "OMEGA-COMPLETED-BUILD-OUTPUTS-V1", 0u64);
-                            let r1: WriteStep = match r0.ok {
-                                true -> write_u8(out_manifest, r0.next_pos, 0u8),
-                                false -> r0
+                            let first_value: WriteStep = write_slice(out_manifest, 0u64, "OMEGA-COMPLETED-BUILD-OUTPUTS-V1", 0u64);
+                            let second_value: WriteStep = match first_value.ok {
+                                true -> write_u8(out_manifest, first_value.next_pos, 0u8),
+                                false -> first_value
                             };
-                            let r2: WriteStep = match r1.ok {
-                                true -> write_slice(out_manifest, r1.next_pos, @observation_id[..], 0u64),
-                                false -> r1
+                            let r2: WriteStep = match second_value.ok {
+                                true -> write_slice(out_manifest, second_value.next_pos, @observation_id[..], 0u64),
+                                false -> second_value
                             };
                             let r3: WriteStep = match r2.ok {
                                 true -> write_slice(out_manifest, r2.next_pos, @tree_digest[..], 0u64),

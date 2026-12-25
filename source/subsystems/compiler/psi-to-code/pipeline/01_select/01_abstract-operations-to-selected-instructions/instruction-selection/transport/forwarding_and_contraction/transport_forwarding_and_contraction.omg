@@ -189,22 +189,22 @@ public machine dominates_in_tree(
 machine chk_intersect_loop(
     idom: @[u64],
     rpo_num: @[u64],
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     rpo_a: u64,
     rpo_b: u64,
     rpo_sum: u64
 ) -> u64
     requires idom.length == rpo_num.length
-    requires a < idom.length
-    requires b < idom.length
+    requires left < idom.length
+    requires right < idom.length
     terminates by rpo_sum {
-    match a == b {
-        true -> a,
+    match left == right {
+        true -> left,
         false ->
             match rpo_a > rpo_b {
                 true -> {
-                    let next_a: u64 = idom[a];
+                    let next_a: u64 = idom[left];
                     match next_a < idom.length {
                         true -> {
                             let next_rpo_a: u64 = rpo_num[next_a];
@@ -212,18 +212,18 @@ machine chk_intersect_loop(
                                 true -> {
                                     let delta: u64 = rpo_a - next_rpo_a;
                                     match delta <= rpo_sum {
-                                        true -> chk_intersect_loop(idom, rpo_num, next_a, b, next_rpo_a, rpo_b, rpo_sum - delta),
-                                        false -> a
+                                        true -> chk_intersect_loop(idom, rpo_num, next_a, right, next_rpo_a, rpo_b, rpo_sum - delta),
+                                        false -> left
                                     }
                                 },
-                                false -> a
+                                false -> left
                             }
                         },
-                        false -> a
+                        false -> left
                     }
                 },
                 false -> {
-                    let next_b: u64 = idom[b];
+                    let next_b: u64 = idom[right];
                     match next_b < idom.length {
                         true -> {
                             let next_rpo_b: u64 = rpo_num[next_b];
@@ -231,14 +231,14 @@ machine chk_intersect_loop(
                                 true -> {
                                     let delta: u64 = rpo_b - next_rpo_b;
                                     match delta <= rpo_sum {
-                                        true -> chk_intersect_loop(idom, rpo_num, a, next_b, rpo_a, next_rpo_b, rpo_sum - delta),
-                                        false -> b
+                                        true -> chk_intersect_loop(idom, rpo_num, left, next_b, rpo_a, next_rpo_b, rpo_sum - delta),
+                                        false -> right
                                     }
                                 },
-                                false -> b
+                                false -> right
                             }
                         },
-                        false -> b
+                        false -> right
                     }
                 }
             }
@@ -248,17 +248,17 @@ machine chk_intersect_loop(
 public machine chk_intersect(
     idom: @[u64],
     rpo_num: @[u64],
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     requires idom.length == rpo_num.length
-    requires a < idom.length
-    requires b < idom.length {
-    let rpo_a: u64 = rpo_num[a];
-    let rpo_b: u64 = rpo_num[b];
+    requires left < idom.length
+    requires right < idom.length {
+    let rpo_a: u64 = rpo_num[left];
+    let rpo_b: u64 = rpo_num[right];
     match rpo_a <= 9223372036854775807u64 && rpo_b <= 9223372036854775807u64 {
-        true -> chk_intersect_loop(idom, rpo_num, a, b, rpo_a, rpo_b, rpo_a + rpo_b),
-        false -> a
+        true -> chk_intersect_loop(idom, rpo_num, left, right, rpo_a, rpo_b, rpo_a + rpo_b),
+        false -> left
     }
 }
 
@@ -369,10 +369,10 @@ machine relax_width_edges_step(
                             widths[dst_vreg] = src_width;
                             match copy_offsets[dst_vreg] < copy_offsets[dst_vreg + 1u64] && !in_worklist[dst_vreg] && queue_len < worklist.length {
                                 true -> {
-                                    let rem: u64 = worklist.length - queue_len;
-                                    let tail_slot: u64 = match queue_head < rem {
+                                    let remaining: u64 = worklist.length - queue_len;
+                                    let tail_slot: u64 = match queue_head < remaining {
                                         true -> queue_head + queue_len,
-                                        false -> queue_head - rem
+                                        false -> queue_head - remaining
                                     };
                                     worklist[tail_slot] = dst_vreg;
                                     in_worklist[dst_vreg] = true;
@@ -627,8 +627,8 @@ machine relax_local_addr_edges_step(
                         },
                         false -> {
                             let total_off: u64 = src_state.byte_offset + edge.byte_delta;
-                            let cur: LocalAddrState = local_addrs[dst_vreg];
-                            match !cur.valid {
+                            let current: LocalAddrState = local_addrs[dst_vreg];
+                            match !current.valid {
                                 true -> {
                                     local_addrs[dst_vreg] = LocalAddrState {
                                         valid: true,
@@ -696,7 +696,7 @@ machine relax_local_addr_edges_step(
                                     }
                                 },
                                 false -> {
-                                    match cur.slot_index != src_state.slot_index || cur.byte_offset != total_off {
+                                    match current.slot_index != src_state.slot_index || current.byte_offset != total_off {
                                         true -> {
                                             match src_state.slot_index < slot_count {
                                                 true -> {
@@ -704,9 +704,9 @@ machine relax_local_addr_edges_step(
                                                 },
                                                 false -> {}
                                             };
-                                            match cur.slot_index < slot_count {
+                                            match current.slot_index < slot_count {
                                                 true -> {
-                                                    escaped[cur.slot_index] = true;
+                                                    escaped[current.slot_index] = true;
                                                 },
                                                 false -> {}
                                             };

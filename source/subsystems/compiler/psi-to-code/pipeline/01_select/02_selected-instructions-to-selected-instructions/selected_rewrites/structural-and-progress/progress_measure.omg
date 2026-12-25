@@ -40,12 +40,12 @@ data CheckedU64 [copy] {
 }
 
 machine checked_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    transition a > 18446744073709551615u64 - b {
+    transition left > 18446744073709551615u64 - right {
         true -> CheckedU64 { ok: false, value: 0u64 },
-        _ -> CheckedU64 { ok: true, value: a + b }
+        _ -> CheckedU64 { ok: true, value: left + right }
     }
 }
 
@@ -81,8 +81,8 @@ machine inst_defines_vreg(
     transition op_idx >= op_end {
         true -> false,
         _ -> {
-            let op: PmOperand = operands[op_idx];
-            transition (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && op.vreg == vreg {
+            let operation: PmOperand = operands[op_idx];
+            transition (operation.access == ACCESS_DEF || operation.access == ACCESS_USE_DEF) && operation.vreg == vreg {
                 true -> true,
                 _ -> inst_defines_vreg(operands, op_idx + 1u64, op_end, vreg)
             }
@@ -104,22 +104,22 @@ machine fallback_last_def_rank(
     transition cursor > 0u64 {
         false -> 0u64,
         true -> {
-            let pos: u64 = cursor - 1u64;
-            let inst_idx: u64 = block_start + pos;
+            let position: u64 = cursor - 1u64;
+            let inst_idx: u64 = block_start + position;
             transition inst_idx < insts.length {
                 false -> 0u64,
                 true -> {
                     let inst: PmInstruction = insts[inst_idx];
-                    let s: u64 = inst.operands_start as u64;
-                    let e: u64 = s + (inst.operands_len as u64);
-                    transition s > operands.length || e > operands.length {
+                    let state: u64 = inst.operands_start as u64;
+                    let entry: u64 = state + (inst.operands_len as u64);
+                    transition state > operands.length || entry > operands.length {
                         true -> 0u64,
                         _ -> {
-                            transition inst_defines_vreg(operands, s, e, vreg) {
+                            transition inst_defines_vreg(operands, state, entry, vreg) {
                                 true -> {
-                                    pos + 1u64
+                                    position + 1u64
                                 },
-                                _ -> fallback_last_def_rank(insts, operands, block_start, pos, vreg)
+                                _ -> fallback_last_def_rank(insts, operands, block_start, position, vreg)
                             }
                         }
                     }
@@ -139,7 +139,7 @@ machine add_ranked_operands_loop(
     block_stamp: u64,
     last_def_stamp: @[u64],
     last_def_rank: @[u64],
-    acc: u64
+    accumulator: u64
 ) -> CheckedU64
     requires block_start <= insts.length
     requires position <= insts.length - block_start
@@ -148,15 +148,27 @@ machine add_ranked_operands_loop(
     requires last_def_stamp.length == last_def_rank.length
     terminates by op_end - op_idx {
     transition op_idx >= op_end {
-        true -> CheckedU64 { ok: true, value: acc },
+        true -> CheckedU64 { ok: true, value: accumulator },
         _ -> {
-            let op: PmOperand = operands[op_idx];
-            transition op.access != ACCESS_USE {
-                true -> add_ranked_operands_loop(insts, operands, block_start, position, op_idx + 1u64, op_end, block_stamp, last_def_stamp, last_def_rank, acc),
+            let operation: PmOperand = operands[op_idx];
+            transition operation.access != ACCESS_USE {
+                true ->
+                    add_ranked_operands_loop(
+                        insts,
+                        operands,
+                        block_start,
+                        position,
+                        op_idx + 1u64,
+                        op_end,
+                        block_stamp,
+                        last_def_stamp,
+                        last_def_rank,
+                        accumulator
+                    ),
                 _ -> {
-                    let v: u64 = op.vreg as u64;
-                    let rank: u64 = lookup_rank(insts, operands, block_start, position, op.vreg, v, block_stamp, last_def_stamp, last_def_rank);
-                    let nxt: CheckedU64 = checked_add(acc, rank);
+                    let entry_value: u64 = operation.vreg as u64;
+                    let rank: u64 = lookup_rank(insts, operands, block_start, position, operation.vreg, entry_value, block_stamp, last_def_stamp, last_def_rank);
+                    let nxt: CheckedU64 = checked_add(accumulator, rank);
                     transition !nxt.ok {
                         true -> nxt,
                         _ ->
@@ -220,9 +232,9 @@ machine record_defs_loop(
     transition op_idx >= op_end {
         true -> 0u8,
         _ -> {
-            let op: PmOperand = operands[op_idx];
-            let v_idx: u64 = op.vreg as u64;
-            transition (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && v_idx < last_def_stamp.length {
+            let operation: PmOperand = operands[op_idx];
+            let v_idx: u64 = operation.vreg as u64;
+            transition (operation.access == ACCESS_DEF || operation.access == ACCESS_USE_DEF) && v_idx < last_def_stamp.length {
                 true -> {
                     last_def_stamp[v_idx] = block_stamp;
                     last_def_rank[v_idx] = new_rank;
@@ -239,45 +251,45 @@ machine score_block_insts(
     operands: @[PmOperand],
     block_start: u64,
     block_len: u64,
-    pos: u64,
+    position: u64,
     block_stamp: u64,
     last_def_stamp: @mutable [u64],
     last_def_rank: @mutable [u64],
-    acc: u64
+    accumulator: u64
 ) -> CheckedU64
     requires block_start <= insts.length
     requires block_len <= insts.length - block_start
-    requires pos <= block_len
+    requires position <= block_len
     requires last_def_stamp.length == last_def_rank.length
-    terminates by block_len - pos {
-    transition pos >= block_len {
-        true -> CheckedU64 { ok: true, value: acc },
+    terminates by block_len - position {
+    transition position >= block_len {
+        true -> CheckedU64 { ok: true, value: accumulator },
         _ -> {
-            let inst: PmInstruction = insts[block_start + pos];
-            let s: u64 = inst.operands_start as u64;
-            let len: u64 = inst.operands_len as u64;
-            let e: u64 = s + len;
-            transition s > operands.length || e > operands.length {
+            let inst: PmInstruction = insts[block_start + position];
+            let state: u64 = inst.operands_start as u64;
+            let byte_length: u64 = inst.operands_len as u64;
+            let entry: u64 = state + byte_length;
+            transition state > operands.length || entry > operands.length {
                 true -> CheckedU64 { ok: false, value: 0u64 },
                 _ -> {
-                    transition !operands_have_valid_access(operands, s, e) {
+                    transition !operands_have_valid_access(operands, state, entry) {
                         true -> CheckedU64 { ok: false, value: 0u64 },
                         _ -> {
                             let bonus0: u64 = bool_u64(inst.is_narrow_load || inst.is_extension_candidate);
-                            let s1: CheckedU64 = checked_add(acc, bonus0);
+                            let s1: CheckedU64 = checked_add(accumulator, bonus0);
                             transition !s1.ok {
                                 true -> s1,
                                 _ -> {
-                                    let ranked_end: u64 = ranked_slice_end(inst, s, len, e);
-                                    transition ranked_end < s || ranked_end > operands.length || pos > insts.length - block_start {
+                                    let ranked_end: u64 = ranked_slice_end(inst, state, byte_length, entry);
+                                    transition ranked_end < state || ranked_end > operands.length || position > insts.length - block_start {
                                         true -> CheckedU64 { ok: false, value: 0u64 },
                                         _ -> {
                                             let s2: CheckedU64 = add_ranked_operands_loop(
                                                 insts,
                                                 operands,
                                                 block_start,
-                                                pos,
-                                                s,
+                                                position,
+                                                state,
                                                 ranked_end,
                                                 block_stamp,
                                                 last_def_stamp,
@@ -287,7 +299,7 @@ machine score_block_insts(
                                             transition !s2.ok {
                                                 true -> s2,
                                                 _ -> {
-                                                    _ = record_defs_loop(operands, s, e, block_stamp, pos + 1u64, last_def_stamp, last_def_rank);
+                                                    _ = record_defs_loop(operands, state, entry, block_stamp, position + 1u64, last_def_stamp, last_def_rank);
                                                     let bool_bonus: u64 = cond_u64(inst.is_boolean_reader, inst.implicit_uses_len as u64);
                                                     let cmp_bonus: u64 = bool_u64(inst.is_compare_publisher);
                                                     let s3: CheckedU64 = checked_add(s2.value, bool_bonus);
@@ -303,7 +315,7 @@ machine score_block_insts(
                                                                         operands,
                                                                         block_start,
                                                                         block_len,
-                                                                        pos + 1u64,
+                                                                        position + 1u64,
                                                                         block_stamp,
                                                                         last_def_stamp,
                                                                         last_def_rank,
@@ -328,28 +340,28 @@ machine score_block_insts(
 
 machine ranked_slice_end(
     inst: PmInstruction,
-    s: u64,
-    len: u64,
-    e: u64
+    state: u64,
+    length: u64,
+    entry: u64
 ) -> u64
-    requires s <= e {
+    requires state <= entry {
     transition inst.is_call_consumer {
-        true -> e,
+        true -> entry,
         _ -> {
-            transition inst.is_fold_consumer && len > 0u64 && s < 18446744073709551615u64 {
+            transition inst.is_fold_consumer && length > 0u64 && state < 18446744073709551615u64 {
                 true -> {
-                    s + 1u64
+                    state + 1u64
                 },
-                _ -> s
+                _ -> state
             }
         }
     }
 }
 
 machine bool_u64(
-    v: bool8
+    value: bool8
 ) -> u64 {
-    transition v {
+    transition value {
         true -> 1u64,
         _ -> 0u64
     }
@@ -357,10 +369,10 @@ machine bool_u64(
 
 machine cond_u64(
     cond: bool8,
-    v: u64
+    value: u64
 ) -> u64 {
     transition cond {
-        true -> v,
+        true -> value,
         _ -> 0u64
     }
 }
@@ -373,7 +385,7 @@ machine score_blocks_loop(
     stamp: u64,
     last_def_stamp: @mutable [u64],
     last_def_rank: @mutable [u64],
-    acc: u64
+    accumulator: u64
 ) -> ContributionResult
     requires b_idx <=
     blocks.length
@@ -381,23 +393,33 @@ machine score_blocks_loop(
     terminates by
     blocks.length - b_idx {
     transition b_idx >= blocks.length {
-        true -> ContributionResult { ok: true, total: acc, next_stamp: stamp },
+        true -> ContributionResult { ok: true, total: accumulator, next_stamp: stamp },
         _ -> {
             transition stamp == 18446744073709551615u64 {
                 true -> ContributionResult { ok: false, total: 0u64, next_stamp: stamp },
                 _ -> {
                     let block_stamp: u64 = stamp + 1u64;
-                    let b: PmBlock = blocks[b_idx];
-                    let start: u64 = b.insts_start as u64;
-                    let len: u64 = b.insts_len as u64;
-                    transition start > insts.length || len > insts.length - start {
+                    let block: PmBlock = blocks[b_idx];
+                    let start: u64 = block.insts_start as u64;
+                    let byte_length: u64 = block.insts_len as u64;
+                    transition start > insts.length || byte_length > insts.length - start {
                         true -> ContributionResult { ok: false, total: 0u64, next_stamp: block_stamp },
                         _ -> {
-                            let s1: CheckedU64 = score_block_insts(insts, operands, start, len, 0u64, block_stamp, last_def_stamp, last_def_rank, acc);
+                            let s1: CheckedU64 = score_block_insts(
+                                insts,
+                                operands,
+                                start,
+                                byte_length,
+                                0u64,
+                                block_stamp,
+                                last_def_stamp,
+                                last_def_rank,
+                                accumulator
+                            );
                             transition !s1.ok {
                                 true -> ContributionResult { ok: false, total: 0u64, next_stamp: block_stamp },
                                 _ -> {
-                                    let term_bonus: u64 = cond_u64(b.term_is_branch_reader, b.term_implicit_uses_len as u64);
+                                    let term_bonus: u64 = cond_u64(block.term_is_branch_reader, block.term_implicit_uses_len as u64);
                                     let s2: CheckedU64 = checked_add(s1.value, term_bonus);
                                     transition !s2.ok {
                                         true -> ContributionResult { ok: false, total: 0u64, next_stamp: block_stamp },

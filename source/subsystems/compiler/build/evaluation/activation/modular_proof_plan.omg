@@ -236,21 +236,21 @@ machine seed_changed_rows_two_edge(
                 abi_seed_count: abi_seed_count
             },
         true -> {
-            let cur: MachineProofRow = current_rows[row_index];
+            let current: MachineProofRow = current_rows[row_index];
             transition {
-                cur.machine_id == 0u64 -> SeedOutcome {
+                current.machine_id == 0u64 -> SeedOutcome {
                         status: MODULAR_ERR_ZERO_MACHINE_ID,
                         stack_len: stack_len,
                         abi_seed_count: abi_seed_count
                     },
-                is_zero_digest32(@cur.abi_hash) || is_zero_digest32(@cur.content_sha256) ->
+                is_zero_digest32(@current.abi_hash) || is_zero_digest32(@current.content_sha256) ->
                     SeedOutcome {
                         status: MODULAR_ERR_ZERO_DIGEST,
                         stack_len: stack_len,
                         abi_seed_count: abi_seed_count
                     },
-                row_index > 0u64 && cur.machine_id <= current_rows[row_index - 1u64].machine_id -> {
-                    let code: u8 = match cur.machine_id == current_rows[row_index - 1u64].machine_id {
+                row_index > 0u64 && current.machine_id <= current_rows[row_index - 1u64].machine_id -> {
+                    let code: u8 = match current.machine_id == current_rows[row_index - 1u64].machine_id {
                         true -> MODULAR_ERR_DUPLICATE_MACHINE,
                         false -> MODULAR_ERR_UNSORTED_ROWS
                     };
@@ -261,14 +261,14 @@ machine seed_changed_rows_two_edge(
                     }
                 },
                 _ -> {
-                    let lookup: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get(probe_header, probe_slots, cur.machine_id);
+                    let lookup: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get(probe_header, probe_slots, current.machine_id);
                     let abi_changed: bool8 = match lookup.found && (lookup.value as u64) < prior_rows.length {
                         false -> true,
-                        true -> !digest32_eq(@cur.abi_hash, @prior_rows[lookup.value as u64].abi_hash)
+                        true -> !digest32_eq(@current.abi_hash, @prior_rows[lookup.value as u64].abi_hash)
                     };
                     let body_changed: bool8 = match lookup.found && (lookup.value as u64) < prior_rows.length {
                         false -> true,
-                        true -> !digest32_eq(@cur.content_sha256, @prior_rows[lookup.value as u64].content_sha256)
+                        true -> !digest32_eq(@current.content_sha256, @prior_rows[lookup.value as u64].content_sha256)
                     };
                     transition !abi_changed && !body_changed {
                         true ->

@@ -181,30 +181,31 @@ public machine exec_id_is_numeric(
 }
 
 public machine exec_id_eq(
-    a: CompilerIntrinsicExecutionIdentity,
-    b: CompilerIntrinsicExecutionIdentity
+    left: CompilerIntrinsicExecutionIdentity,
+    right: CompilerIntrinsicExecutionIdentity
 ) -> bool8 {
-    a.kind == b.kind && a.primitive_op == b.primitive_op && a.format == b.format && a.builtin_ordinal == b.builtin_ordinal && a.conv_source.kind == b.conv_source.kind
-        && a.conv_source.int_signed == b.conv_source.int_signed && a.conv_source.int_width == b.conv_source.int_width && a.conv_target.kind == b.conv_target.kind
-        && a.conv_target.int_signed == b.conv_target.int_signed && a.conv_target.int_width == b.conv_target.int_width && a.conv_domain == b.conv_domain
+    left.kind == right.kind && left.primitive_op == right.primitive_op && left.format == right.format && left.builtin_ordinal == right.builtin_ordinal
+        && left.conv_source.kind == right.conv_source.kind && left.conv_source.int_signed == right.conv_source.int_signed && left.conv_source.int_width == right.conv_source.int_width
+        && left.conv_target.kind == right.conv_target.kind && left.conv_target.int_signed == right.conv_target.int_signed && left.conv_target.int_width == right.conv_target.int_width
+        && left.conv_domain == right.conv_domain
 }
 
 public machine realization_op_eq(
-    a: NearestIeeeFloatArithmeticRealization,
-    b: NearestIeeeFloatArithmeticRealization
+    left: NearestIeeeFloatArithmeticRealization,
+    right: NearestIeeeFloatArithmeticRealization
 ) -> bool8 {
-    a.operation == b.operation && a.binary_op == b.binary_op && a.compare_rel == b.compare_rel && a.rounding == b.rounding && a.carrier == b.carrier
-        && a.trunc_domain == b.trunc_domain && a.format == b.format
+    left.operation == right.operation && left.binary_op == right.binary_op && left.compare_rel == right.compare_rel && left.rounding == right.rounding
+        && left.carrier == right.carrier && left.trunc_domain == right.trunc_domain && left.format == right.format
 }
 
 machine nearest_arithmetic(
-    op: u8,
+    op_entry: u8,
     format: u8
 ) -> OptRealization {
     OptRealization {
         some: true,
         value: NearestIeeeFloatArithmeticRealization {
-            operation: op,
+            operation: op_entry,
             binary_op: FBIN_NONE,
             compare_rel: 0u8,
             rounding: ROUND_NONE,
@@ -432,8 +433,8 @@ public machine catalog_realization(
                 false ->
                     match src_fmt == 0u8 && dst_fmt != 0u8 && dom == |arith|::ARITH_EXACT {
                         true -> {
-                            let c: u8 = exact_integer_carrier(identity.conv_source);
-                            match c == CARRIER_NONE {
+                            let byte: u8 = exact_integer_carrier(identity.conv_source);
+                            match byte == CARRIER_NONE {
                                 true -> none,
                                 false ->
                                     OptRealization {
@@ -443,7 +444,7 @@ public machine catalog_realization(
                                             binary_op: FBIN_NONE,
                                             compare_rel: 0u8,
                                             rounding: ROUND_NONE,
-                                            carrier: c,
+                                            carrier: byte,
                                             trunc_domain: F2I_NONE,
                                             format: dst_fmt,
                                             has_x86_fma: false,
@@ -461,8 +462,8 @@ public machine catalog_realization(
                                         4u8 -> F2I_TRAPPING,
                                         _ -> F2I_NONE
                                     };
-                                    let c: u8 = exact_integer_carrier(identity.conv_target);
-                                    match f2i_dom == F2I_NONE || c == CARRIER_NONE {
+                                    let char_byte: u8 = exact_integer_carrier(identity.conv_target);
+                                    match f2i_dom == F2I_NONE || char_byte == CARRIER_NONE {
                                         true -> none,
                                         false ->
                                             OptRealization {
@@ -472,7 +473,7 @@ public machine catalog_realization(
                                                     binary_op: FBIN_NONE,
                                                     compare_rel: 0u8,
                                                     rounding: ROUND_NONE,
-                                                    carrier: c,
+                                                    carrier: char_byte,
                                                     trunc_domain: f2i_dom,
                                                     format: src_fmt,
                                                     has_x86_fma: false,
@@ -539,11 +540,11 @@ public machine carrier_to_scalar(
 }
 
 public machine scalar_eq(
-    a: |sc|::ScalarTypeDesc,
-    b: |sc|::ScalarTypeDesc
+    left: |sc|::ScalarTypeDesc,
+    right: |sc|::ScalarTypeDesc
 ) -> bool8 {
-    a.kind == b.kind && a.int_carrier == b.int_carrier && a.int_sign == b.int_sign && a.int_bits == b.int_bits && a.float_format == b.float_format
-        && a.callable_contract_id == b.callable_contract_id
+    left.kind == right.kind && left.int_carrier == right.int_carrier && left.int_sign == right.int_sign && left.int_bits == right.int_bits && left.float_format == right.float_format
+        && left.callable_contract_id == right.callable_contract_id
 }
 
 public machine scalar_float(
@@ -572,66 +573,95 @@ public machine scalar_bool(
 }
 
 public machine realization_signature_matches(
-    r: NearestIeeeFloatArithmeticRealization,
+    range_value: NearestIeeeFloatArithmeticRealization,
     scalar_params: @[|sc|::ScalarTypeDesc],
     result_scalar: |sc|::ScalarTypeDesc
 ) -> bool8 {
-    let format_valid: bool8 = r.format == |sc|::IEEE_FMT_BINARY32 || r.format == |sc|::IEEE_FMT_BINARY64;
+    let format_valid: bool8 = range_value.format == |sc|::IEEE_FMT_BINARY32 || range_value.format == |sc|::IEEE_FMT_BINARY64;
     match format_valid {
         false -> false,
         true -> {
-            let f: |sc|::ScalarTypeDesc = scalar_float(r.format);
-            let b: |sc|::ScalarTypeDesc = scalar_bool();
-            let other_fmt: u8 = match r.format == |sc|::IEEE_FMT_BINARY32 {
+            let field_value: |sc|::ScalarTypeDesc = scalar_float(range_value.format);
+            let right: |sc|::ScalarTypeDesc = scalar_bool();
+            let other_fmt: u8 = match range_value.format == |sc|::IEEE_FMT_BINARY32 {
                 true -> |sc|::IEEE_FMT_BINARY64,
                 false -> |sc|::IEEE_FMT_BINARY32
             };
-            let carrier_valid: bool8 = r.carrier >= CARRIER_I8 && r.carrier <= CARRIER_U64;
-            let compare_rel_valid: bool8 = r.compare_rel <= |sc|::IEEE_CMP_GREATER_OR_EQUAL;
-            let bin_op_valid: bool8 = r.binary_op >= FBIN_ADD && r.binary_op <= FBIN_DIVIDE;
-            let rounding_valid: bool8 = r.rounding >= ROUND_TOWARD_ZERO && r.rounding <= ROUND_TOWARD_NEGATIVE;
-            let trunc_domain_valid: bool8 = r.trunc_domain >= F2I_EXACT && r.trunc_domain <= F2I_TRAPPING;
-            match r.operation {
-                1u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                2u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                3u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                4u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                5u8 ->
-                    compare_rel_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(
+            let carrier_valid: bool8 = range_value.carrier >= CARRIER_I8 && range_value.carrier <= CARRIER_U64;
+            let compare_rel_valid: bool8 = range_value.compare_rel <= |sc|::IEEE_CMP_GREATER_OR_EQUAL;
+            let bin_op_valid: bool8 = range_value.binary_op >= FBIN_ADD && range_value.binary_op <= FBIN_DIVIDE;
+            let rounding_valid: bool8 = range_value.rounding >= ROUND_TOWARD_ZERO && range_value.rounding <= ROUND_TOWARD_NEGATIVE;
+            let trunc_domain_valid: bool8 = range_value.trunc_domain >= F2I_EXACT && range_value.trunc_domain <= F2I_TRAPPING;
+            match range_value.operation {
+                1u8 ->
+                    scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
                         result_scalar,
-                        b
+                        field_value
                     ),
-                6u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                7u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                8u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
-                9u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
-                10u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
-                11u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
-                12u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
-                13u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
-                15u8 ->
-                    scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
-                        && scalar_eq(result_scalar, f),
-                16u8 ->
-                    scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
-                        && scalar_eq(result_scalar, f),
-                17u8 ->
-                    bin_op_valid && rounding_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f)
-                        && scalar_eq(result_scalar, f),
-                18u8 -> rounding_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
-                19u8 ->
-                    rounding_valid && scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(
-                        scalar_params[2],
-                        f
-                    ) && scalar_eq(result_scalar, f),
-                20u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
-                21u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], scalar_float(other_fmt)) && scalar_eq(result_scalar, f),
-                22u8 ->
-                    carrier_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], carrier_to_scalar(r.carrier)) && scalar_eq(result_scalar, f),
-                23u8 ->
-                    carrier_valid && trunc_domain_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(
+                2u8 ->
+                    scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
                         result_scalar,
-                        carrier_to_scalar(r.carrier)
+                        field_value
+                    ),
+                3u8 ->
+                    scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
+                        result_scalar,
+                        field_value
+                    ),
+                4u8 ->
+                    scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
+                        result_scalar,
+                        field_value
+                    ),
+                5u8 ->
+                    compare_rel_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value)
+                        && scalar_eq(result_scalar, right),
+                6u8 ->
+                    scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
+                        result_scalar,
+                        field_value
+                    ),
+                7u8 ->
+                    scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
+                        result_scalar,
+                        field_value
+                    ),
+                8u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, field_value),
+                9u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, right),
+                10u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, right),
+                11u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, right),
+                12u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, right),
+                13u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, right),
+                15u8 ->
+                    scalar_params.length == 3u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
+                        scalar_params[2],
+                        field_value
+                    ) && scalar_eq(result_scalar, field_value),
+                16u8 ->
+                    scalar_params.length == 3u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value) && scalar_eq(
+                        scalar_params[2],
+                        field_value
+                    ) && scalar_eq(result_scalar, field_value),
+                17u8 ->
+                    bin_op_valid && rounding_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(
+                        scalar_params[1],
+                        field_value
+                    ) && scalar_eq(result_scalar, field_value),
+                18u8 -> rounding_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, field_value),
+                19u8 ->
+                    rounding_valid && scalar_params.length == 3u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(scalar_params[1], field_value)
+                        && scalar_eq(scalar_params[2], field_value) && scalar_eq(result_scalar, field_value),
+                20u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(result_scalar, field_value),
+                21u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], scalar_float(other_fmt)) && scalar_eq(result_scalar, field_value),
+                22u8 ->
+                    carrier_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], carrier_to_scalar(range_value.carrier)) && scalar_eq(
+                        result_scalar,
+                        field_value
+                    ),
+                23u8 ->
+                    carrier_valid && trunc_domain_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(
+                        result_scalar,
+                        carrier_to_scalar(range_value.carrier)
                     ),
                 _ -> false
             }

@@ -65,30 +65,30 @@ public data BSearchResult [copy] {
 }
 
 machine bsearch_u64_loop(
-    arr: @[u64],
+    array: @[u64],
     lo: u64,
     span: u64,
     needle: u64
 ) -> BSearchResult
-    requires lo <= arr.length
-    requires span <= arr.length - lo
+    requires lo <= array.length
+    requires span <= array.length - lo
     terminates by span {
     match span == 0u64 {
         true -> BSearchResult { found: false, idx: 0u64 },
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < arr.length - lo {
+            match half <= span_m1 && half < array.length - lo {
                 false -> BSearchResult { found: false, idx: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u64 = arr[mid];
-                    match v == needle {
+                    let value: u64 = array[mid];
+                    match value == needle {
                         true -> BSearchResult { found: true, idx: mid },
                         false ->
-                            match v < needle {
-                                true -> bsearch_u64_loop(arr, mid + 1u64, span_m1 - half, needle),
-                                false -> bsearch_u64_loop(arr, lo, half, needle)
+                            match value < needle {
+                                true -> bsearch_u64_loop(array, mid + 1u64, span_m1 - half, needle),
+                                false -> bsearch_u64_loop(array, lo, half, needle)
                             }
                     }
                 }
@@ -98,17 +98,17 @@ machine bsearch_u64_loop(
 }
 
 machine zero_u8_prefix_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = 0u8;
-            zero_u8_prefix_loop(buf, count, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_u8_prefix_loop(buffer, count, index + 1u64)
         }
     }
 }
@@ -153,9 +153,9 @@ machine all_counts_one_loop(
     match remaining == 0u64 {
         true -> true,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match counts[idx] == 1u8 {
-                true -> all_counts_one_loop(counts, idx),
+            let index: u64 = remaining - 1u64;
+            match counts[index] == 1u8 {
+                true -> all_counts_one_loop(counts, index),
                 false -> false
             }
         }
@@ -163,19 +163,19 @@ machine all_counts_one_loop(
 }
 
 machine u64_arr_strictly_sorted(
-    arr: @[u64],
-    idx: u64
+    array: @[u64],
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    transition idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    transition index < array.length {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> u64_arr_strictly_sorted(arr, idx + 1u64),
+            match index > 0u64 {
+                false -> u64_arr_strictly_sorted(array, index + 1u64),
                 true ->
-                    match arr[idx - 1u64] < arr[idx] {
-                        true -> u64_arr_strictly_sorted(arr, idx + 1u64),
+                    match array[index - 1u64] < array[index] {
+                        true -> u64_arr_strictly_sorted(array, index + 1u64),
                         false -> false
                     }
             }
@@ -270,11 +270,11 @@ machine closed_row_conflicts_loop(
     match remaining == 0u64 {
         true -> false,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let row: ClosedRequirementRow = closed_rows[idx];
+            let index: u64 = remaining - 1u64;
+            let row: ClosedRequirementRow = closed_rows[index];
             match row.closed_id == requirement_id && row.selected_id != selected_id {
                 true -> true,
-                false -> closed_row_conflicts_loop(closed_rows, idx, requirement_id, selected_id)
+                false -> closed_row_conflicts_loop(closed_rows, index, requirement_id, selected_id)
             }
         }
     }
@@ -282,22 +282,22 @@ machine closed_row_conflicts_loop(
 
 machine closed_rows_valid_loop(
     closed_rows: @[ClosedRequirementRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= closed_rows.length
-    terminates by closed_rows.length - idx {
-    transition idx < closed_rows.length {
+    requires index <= closed_rows.length
+    terminates by closed_rows.length - index {
+    transition index < closed_rows.length {
         false -> true,
         true -> {
-            let row: ClosedRequirementRow = closed_rows[idx];
+            let row: ClosedRequirementRow = closed_rows[index];
             match row.closed_id == 0u64 || row.selected_id == 0u64 || row.closed_id == row.selected_id || closed_row_conflicts_loop(
                     closed_rows,
-                    idx,
+                    index,
                     row.closed_id,
                     row.selected_id
                 ) {
                 true -> false,
-                false -> closed_rows_valid_loop(closed_rows, idx + 1u64)
+                false -> closed_rows_valid_loop(closed_rows, index + 1u64)
             }
         }
     }
@@ -305,7 +305,7 @@ machine closed_rows_valid_loop(
 
 machine validate_ext_reqs_loop(
     rows: @[ExternalRequirementRow],
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_req: u64,
     plan_report_id: u64,
@@ -313,22 +313,22 @@ machine validate_ext_reqs_loop(
     sorted_req_ids: @[u64],
     closed_rows: @[ClosedRequirementRow]
 ) -> u8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> ERR_OK,
         true -> {
-            let r: ExternalRequirementRow = rows[idx];
-            let in_roster: BSearchResult = bsearch_u64_loop(sorted_req_ids, 0u64, sorted_req_ids.length, r.requirement_id);
-            match (r.requirement_id == 0u64 || r.selected_id == 0u64 || (has_prev && prev_req >= r.requirement_id) || r.requirement_id == r.selected_id
-                    || r.plan_report_id != plan_report_id || r.plan_digest != plan_digest || !in_roster.found || closed_row_conflicts_loop(
+            let row: ExternalRequirementRow = rows[index];
+            let in_roster: BSearchResult = bsearch_u64_loop(sorted_req_ids, 0u64, sorted_req_ids.length, row.requirement_id);
+            match (row.requirement_id == 0u64 || row.selected_id == 0u64 || (has_prev && prev_req >= row.requirement_id) || row.requirement_id == row.selected_id
+                    || row.plan_report_id != plan_report_id || row.plan_digest != plan_digest || !in_roster.found || closed_row_conflicts_loop(
                     closed_rows,
                     closed_rows.length,
-                    r.requirement_id,
-                    r.selected_id
+                    row.requirement_id,
+                    row.selected_id
                 )) {
                 true -> ERR_EXTERNAL_COORD_INVALID,
-                false -> validate_ext_reqs_loop(rows, idx + 1u64, true, r.requirement_id, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
+                false -> validate_ext_reqs_loop(rows, index + 1u64, true, row.requirement_id, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
             }
         }
     }
@@ -366,24 +366,24 @@ public data RetainedValidationSpec [copy] {
 }
 
 public machine validate_retained_native_artifact(
-    s: RetainedValidationSpec
+    state: RetainedValidationSpec
 ) -> u8 {
-    match s.object_psi != s.manifest_semantic || s.image_psi != s.manifest_semantic {
+    match state.object_psi != state.manifest_semantic || state.image_psi != state.manifest_semantic {
         true -> ERR_SEMANTIC_DISAGREES,
         false ->
-            match s.object_target != s.artifact_target || s.image_target != s.artifact_target {
+            match state.object_target != state.artifact_target || state.image_target != state.artifact_target {
                 true -> ERR_TARGET_DISAGREES,
                 false ->
-                    match !s.closure_matches {
+                    match !state.closure_matches {
                         true -> ERR_CLOSURE_DRIFT,
                         false ->
-                            match s.has_exclusion_receipt && !s.exclusion_matches {
+                            match state.has_exclusion_receipt && !state.exclusion_matches {
                                 true -> ERR_EXCLUSION_DRIFT,
                                 false ->
-                                    match s.closure_report_id == 0u64 {
+                                    match state.closure_report_id == 0u64 {
                                         true -> ERR_ZERO_CLOSURE_REPORT,
                                         false ->
-                                            match !s.identity_matches {
+                                            match !state.identity_matches {
                                                 true -> ERR_IDENTITY_DISAGREES,
                                                 false -> ERR_OK
                                             }
@@ -427,11 +427,11 @@ machine scan_fma_loop(
     match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let m: MachineFmaRow = machines[idx];
-            match m.in_execution_scope && m.has_nearest_fma {
+            let index: u64 = remaining - 1u64;
+            let machine_entry: MachineFmaRow = machines[index];
+            match machine_entry.in_execution_scope && machine_entry.has_nearest_fma {
                 true -> ERR_FMA_UNSUPPORTED,
-                false -> scan_fma_loop(machines, idx)
+                false -> scan_fma_loop(machines, index)
             }
         }
     }

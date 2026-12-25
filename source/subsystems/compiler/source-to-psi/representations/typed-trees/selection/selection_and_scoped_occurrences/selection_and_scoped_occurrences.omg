@@ -28,11 +28,11 @@ public machine symbol_key_eq(
 public machine selection_contains(
     excluded: bool8,
     symbols: @[|ds|::SymbolKey],
-    len: u64,
+    byte_length: u64,
     target: |ds|::SymbolKey
 ) -> bool8
-    requires len <= symbols.length {
-    |ds|::selection_contains(excluded, symbols, len, target)
+    requires byte_length <= symbols.length {
+    |ds|::selection_contains(excluded, symbols, byte_length, target)
 }
 
 public machine sorted_symbol_union(

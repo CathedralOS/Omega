@@ -46,19 +46,19 @@ public data BoundarySettlementOutcome [copy] {
 machine bindings_sorted_by_decl_loop(
     bindings: @[NativeBindingCandidate],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= bindings.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= bindings.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            transition idx == 0u64 {
+            transition index == 0u64 {
                 true -> bindings_sorted_by_decl_loop(bindings, count, 1u64),
                 false -> {
-                    transition bindings[idx - 1u64].declaration_identity > bindings[idx].declaration_identity {
+                    transition bindings[index - 1u64].declaration_identity > bindings[index].declaration_identity {
                         true -> false,
-                        false -> bindings_sorted_by_decl_loop(bindings, count, idx + 1u64)
+                        false -> bindings_sorted_by_decl_loop(bindings, count, index + 1u64)
                     }
                 }
             }
@@ -91,13 +91,13 @@ machine find_native_candidate_loop(
     bindings: @[NativeBindingCandidate],
     binding_count: u64,
     decl_identity: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_idx: u64
 ) -> u64
-    requires binding_count <= bindings.length && binding_count <= 1000000u64 && idx <= binding_count && found_count <= idx && found_idx <= binding_count
-    terminates by binding_count - idx {
-    transition (idx >= binding_count) {
+    requires binding_count <= bindings.length && binding_count <= 1000000u64 && index <= binding_count && found_count <= index && found_idx <= binding_count
+    terminates by binding_count - index {
+    transition (index >= binding_count) {
         true -> {
             transition (found_count == 0u64) {
                 true -> binding_count,
@@ -112,9 +112,9 @@ machine find_native_candidate_loop(
             }
         },
         false -> {
-            transition (bindings[idx].declaration_identity == decl_identity) {
-                true -> find_native_candidate_loop(bindings, binding_count, decl_identity, idx + 1u64, found_count + 1u64, idx),
-                false -> find_native_candidate_loop(bindings, binding_count, decl_identity, idx + 1u64, found_count, found_idx)
+            transition (bindings[index].declaration_identity == decl_identity) {
+                true -> find_native_candidate_loop(bindings, binding_count, decl_identity, index + 1u64, found_count + 1u64, index),
+                false -> find_native_candidate_loop(bindings, binding_count, decl_identity, index + 1u64, found_count, found_idx)
             }
         }
     }
@@ -147,19 +147,19 @@ machine find_native_candidate(
 machine calling_sorted_by_abi_loop(
     calling: @[OpaqueCallingRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= calling.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= calling.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            transition idx == 0u64 {
+            transition index == 0u64 {
                 true -> calling_sorted_by_abi_loop(calling, count, 1u64),
                 false -> {
-                    transition calling[idx - 1u64].abi_hash > calling[idx].abi_hash {
+                    transition calling[index - 1u64].abi_hash > calling[index].abi_hash {
                         true -> false,
-                        false -> calling_sorted_by_abi_loop(calling, count, idx + 1u64)
+                        false -> calling_sorted_by_abi_loop(calling, count, index + 1u64)
                     }
                 }
             }
@@ -213,19 +213,19 @@ machine count_calling_by_abi_loop(
     calling: @[OpaqueCallingRow],
     calling_count: u64,
     abi_hash: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires calling_count <= calling.length && idx <= calling_count && acc <= idx
-    terminates by calling_count - idx {
-    transition (idx >= calling_count) {
-        true -> acc,
+    requires calling_count <= calling.length && index <= calling_count && accumulator <= index
+    terminates by calling_count - index {
+    transition (index >= calling_count) {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match calling[idx].abi_hash == abi_hash {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match calling[index].abi_hash == abi_hash {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_calling_by_abi_loop(calling, calling_count, abi_hash, idx + 1u64, next_acc)
+            count_calling_by_abi_loop(calling, calling_count, abi_hash, index + 1u64, next_acc)
         }
     }
 }
@@ -266,16 +266,16 @@ machine is_valid_application_kind(
 machine validate_demand_kinds_loop(
     demands: @[BoundaryDemandRow],
     demand_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires demand_count <= demands.length && idx <= demand_count
-    terminates by demand_count - idx {
-    transition (idx >= demand_count) {
+    requires demand_count <= demands.length && index <= demand_count
+    terminates by demand_count - index {
+    transition (index >= demand_count) {
         true -> true,
         false -> {
-            transition (!is_valid_application_kind(demands[idx].application_kind)) {
+            transition (!is_valid_application_kind(demands[index].application_kind)) {
                 true -> false,
-                false -> validate_demand_kinds_loop(demands, demand_count, idx + 1u64)
+                false -> validate_demand_kinds_loop(demands, demand_count, index + 1u64)
             }
         }
     }
@@ -284,22 +284,22 @@ machine validate_demand_kinds_loop(
 machine project_opaque_loop(
     calling: @[OpaqueCallingRow],
     calling_count: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> OpaqueProjectionResult
-    requires calling_count <= calling.length && idx <= calling_count
-    terminates by calling_count - idx {
-    transition (idx >= calling_count) {
-        true -> OpaqueProjectionResult { status: BAS_OK, count: acc },
+    requires calling_count <= calling.length && index <= calling_count
+    terminates by calling_count - index {
+    transition (index >= calling_count) {
+        true -> OpaqueProjectionResult { status: BAS_OK, count: accumulator },
         false -> {
-            let row: OpaqueCallingRow = calling[idx];
+            let row: OpaqueCallingRow = calling[index];
             transition (row.opaque_count > 0u32 && !row.requirement_in_table) {
                 true -> OpaqueProjectionResult { status: BAS_ERR_OPAQUE_ABSENT_REQ, count: 0u64 },
                 false -> {
                     let add: u64 = row.opaque_count as u64;
-                    transition (add <= BAS_U64_MAX - acc) {
+                    transition (add <= BAS_U64_MAX - accumulator) {
                         false -> OpaqueProjectionResult { status: BAS_ERR_CAPACITY, count: 0u64 },
-                        true -> project_opaque_loop(calling, calling_count, idx + 1u64, acc + add)
+                        true -> project_opaque_loop(calling, calling_count, index + 1u64, accumulator + add)
                     }
                 }
             }
@@ -310,16 +310,16 @@ machine project_opaque_loop(
 machine copy_all_provider_demands_loop(
     demands: @[BoundaryDemandRow],
     demand_count: u64,
-    idx: u64,
+    index: u64,
     provider_ops: @mutable [u64]
 )
-    requires demand_count <= demands.length && demand_count <= provider_ops.length && idx <= demand_count
-    terminates by demand_count - idx {
-    transition (idx >= demand_count) {
+    requires demand_count <= demands.length && demand_count <= provider_ops.length && index <= demand_count
+    terminates by demand_count - index {
+    transition (index >= demand_count) {
         true -> {},
         false -> {
-            provider_ops[idx] = demands[idx].terminal_operation;
-            copy_all_provider_demands_loop(demands, demand_count, idx + 1u64, provider_ops)
+            provider_ops[index] = demands[index].terminal_operation;
+            copy_all_provider_demands_loop(demands, demand_count, index + 1u64, provider_ops)
         }
     }
 }
@@ -335,7 +335,7 @@ machine split_demands_loop(
     calling_sorted: bool8,
     has_profile: bool8,
     profile_target_id: u32,
-    idx: u64,
+    index: u64,
     native_len: u64,
     provider_len: u64,
     native_ops: @mutable [u64],
@@ -345,11 +345,11 @@ machine split_demands_loop(
         && binding_count <= bindings.length
         && binding_count <= 1000000u64
         && calling_count <= calling.length
-        && idx <= demand_count
+        && index <= demand_count
         && native_len <= native_ops.length
         && provider_len <= provider_ops.length
-    terminates by demand_count - idx {
-    transition (idx >= demand_count) {
+    terminates by demand_count - index {
+    transition (index >= demand_count) {
         true -> {
             let opaque_res: OpaqueProjectionResult = project_opaque_loop(calling, calling_count, 0u64, 0u64);
             transition (opaque_res.status != BAS_OK) {
@@ -370,7 +370,7 @@ machine split_demands_loop(
             }
         },
         false -> {
-            let demand: BoundaryDemandRow = demands[idx];
+            let demand: BoundaryDemandRow = demands[index];
             transition (!is_valid_application_kind(demand.application_kind)) {
                 true ->
                     BoundarySettlementOutcome {
@@ -413,7 +413,7 @@ machine split_demands_loop(
                                                 calling_sorted,
                                                 has_profile,
                                                 profile_target_id,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 native_len,
                                                 provider_len + 1u64,
                                                 native_ops,
@@ -482,7 +482,7 @@ machine split_demands_loop(
                                                                                 calling_sorted,
                                                                                 has_profile,
                                                                                 profile_target_id,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 native_len + 1u64,
                                                                                 provider_len,
                                                                                 native_ops,

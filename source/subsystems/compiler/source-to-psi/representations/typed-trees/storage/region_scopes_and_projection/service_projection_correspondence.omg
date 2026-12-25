@@ -23,38 +23,38 @@ public data SourceRequirementRow [copy] {
 
 machine contains_u64_loop(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len && len <= items.length
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length && byte_length <= items.length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> contains_u64_loop(items, len, target, idx + 1u64)
+                false -> contains_u64_loop(items, byte_length, target, index + 1u64)
             }
     }
 }
 
 machine find_existing_scope_loop(
     scopes: @[CollectedScopeEntry],
-    len: u64,
+    byte_length: u64,
     declaration_symbol: u64,
     application_identity: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= len && len <= scopes.length
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length && byte_length <= scopes.length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> SCOPE_OK,
         true ->
-            match scopes[idx].declaration_symbol == declaration_symbol {
-                false -> find_existing_scope_loop(scopes, len, declaration_symbol, application_identity, idx + 1u64),
+            match scopes[index].declaration_symbol == declaration_symbol {
+                false -> find_existing_scope_loop(scopes, byte_length, declaration_symbol, application_identity, index + 1u64),
                 true ->
-                    match scopes[idx].application_identity == application_identity {
+                    match scopes[index].application_identity == application_identity {
                         true -> SCOPE_DUPLICATE_SAME,
                         false -> SCOPE_ERR_CONFLICTING_APP
                     }

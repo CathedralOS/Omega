@@ -182,17 +182,17 @@ machine occ_row_less(
 machine occ_is_sorted_loop(
     rows: @[LoanOccurrenceRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match idx > 0u64 && occ_row_less(rows[idx], rows[idx - 1u64]) {
+            match index > 0u64 && occ_row_less(rows[index], rows[index - 1u64]) {
                 true -> false,
-                false -> occ_is_sorted_loop(rows, count, idx + 1u64)
+                false -> occ_is_sorted_loop(rows, count, index + 1u64)
             }
     }
 }
@@ -225,9 +225,9 @@ machine occ_sift_down(
             };
             match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
-                    let tmp: LoanOccurrenceRow = rows[root];
+                    let temporary: LoanOccurrenceRow = rows[root];
                     rows[root] = rows[best];
-                    rows[best] = tmp;
+                    rows[best] = temporary;
                     occ_sift_down(rows, best, heap_len)
                 },
                 false -> {}
@@ -239,14 +239,14 @@ machine occ_sift_down(
 
 machine occ_heapify_loop(
     rows: @mutable [LoanOccurrenceRow],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= rows.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= rows.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             occ_sift_down(rows, parent, count);
             occ_heapify_loop(rows, parent, count)
         },
@@ -263,9 +263,9 @@ machine occ_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: LoanOccurrenceRow = rows[0u64];
+            let temporary: LoanOccurrenceRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             occ_sift_down(rows, 0u64, last);
             occ_extract_loop(rows, last)
         },
@@ -293,17 +293,17 @@ machine sort_occ_step(
 machine init_next_cursors(
     next: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= next.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            next[idx] = idx;
-            init_next_cursors(next, count, idx + 1u64)
+            next[index] = index;
+            init_next_cursors(next, count, index + 1u64)
         },
-        false -> idx
+        false -> index
     }
 }
 
@@ -406,8 +406,8 @@ public machine take_loan_occurrence(
                 lender_loan: 0u64
             },
         true -> {
-            let cur: u64 = next[first];
-            match cur < count {
+            let current: u64 = next[first];
+            match current < count {
                 false -> LoanTakeResult {
                         found: false,
                         obligation: 0u64,
@@ -415,7 +415,7 @@ public machine take_loan_occurrence(
                         lender_loan: 0u64
                     },
                 true -> {
-                    let row: LoanOccurrenceRow = rows[cur];
+                    let row: LoanOccurrenceRow = rows[current];
                     match occ_key_eq(row, probe) {
                         false -> LoanTakeResult {
                                 found: false,
@@ -424,7 +424,7 @@ public machine take_loan_occurrence(
                                 lender_loan: 0u64
                             },
                         true -> {
-                            next[first] = cur + 1u64;
+                            next[first] = current + 1u64;
                             LoanTakeResult {
                                 found: true,
                                 obligation: row.obligation,
@@ -442,22 +442,22 @@ public machine take_loan_occurrence(
 machine advance_occ_group_end(
     rows: @[LoanOccurrenceRow],
     count: u64,
-    idx: u64,
+    index: u64,
     head: LoanOccurrenceRow
 ) -> u64
     requires count <= rows.length
-    requires idx <= count
-    ensures idx <= result && result <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    ensures index <= result && result <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            let cur: LoanOccurrenceRow = rows[idx];
-            match occ_key_eq(head, cur) {
-                true -> advance_occ_group_end(rows, count, idx + 1u64, head),
-                false -> idx
+            let current: LoanOccurrenceRow = rows[index];
+            match occ_key_eq(head, current) {
+                true -> advance_occ_group_end(rows, count, index + 1u64, head),
+                false -> index
             }
         },
-        false -> idx
+        false -> index
     }
 }
 

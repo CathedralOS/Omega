@@ -5,9 +5,9 @@ use package_field_access_gates.omg as access_gates;
 use package_storage_versions.omg as storage_versions;
 
 public machine supply_services_bit_of(
-    idx: u64
+    index: u64
 ) -> u64 {
-    |access_gates|::bit_of(idx)
+    |access_gates|::bit_of(index)
 }
 
 public machine supply_services_access_covers(

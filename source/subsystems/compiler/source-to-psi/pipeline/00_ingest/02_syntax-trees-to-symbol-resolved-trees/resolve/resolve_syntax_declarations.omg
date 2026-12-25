@@ -938,17 +938,17 @@ public machine index_mathematical_definition(
         owner: u32,
         span: |rel|::PageHandleSpan,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable,
-        i: u32
+        entry_index: u32
     )
-        requires i <= span.count
-        terminates by span.count - i {
-        let index: u64 = (span.start.arena_index as u64) + (i as u64);
+        requires entry_index <= span.count
+        terminates by span.count - entry_index {
+        let index: u64 = (span.start.arena_index as u64) + (entry_index as u64);
         let slot: u64 = match index == 0 {
             true -> tables.mathematics.parameters.length,
             false -> index - 1
         };
         transition {
-            i == span.count || !|primitives|::is_ok(resolved) -> {},
+            entry_index == span.count || !|primitives|::is_ok(resolved) -> {},
             slot >= tables.mathematics.parameters.length -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
                 let identifier: |ids|::Identifier = tables.mathematics.parameters[slot].name;
@@ -956,11 +956,20 @@ public machine index_mathematical_definition(
                 let at: |rel|::SyntaxSpan = identifier.source_span.span;
                 match name != 0 && |primitives|::is_ok(resolved) {
                     true -> {
-                        _ = |primitives|::insert_symbol_raw(resolved, |primitives|::KIND_PARAMETER, owner, name, false, i, at.start as u64, at.end as u64);
+                        _ = |primitives|::insert_symbol_raw(
+                            resolved,
+                            |primitives|::KIND_PARAMETER,
+                            owner,
+                            name,
+                            false,
+                            entry_index,
+                            at.start as u64,
+                            at.end as u64
+                        );
                     },
                     false -> {}
                 };
-                parameters(source, tables, owner, span, resolved, i + 1)
+                parameters(source, tables, owner, span, resolved, entry_index + 1)
             }
         }
     }

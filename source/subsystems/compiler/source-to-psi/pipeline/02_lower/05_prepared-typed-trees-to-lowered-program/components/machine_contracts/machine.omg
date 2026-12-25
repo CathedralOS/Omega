@@ -63,21 +63,21 @@ public data OpenBinderSliceResult [copy] {
 machine match_prepared_loop(
     prepared: @[PreparedFormalRow],
     sig: @[PreparedFormalRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires prepared.length == sig.length
-    requires idx <= prepared.length
-    terminates by prepared.length - idx {
-    match idx < prepared.length {
+    requires index <= prepared.length
+    terminates by prepared.length - index {
+    match index < prepared.length {
         false -> true,
         true -> {
-            let p: PreparedFormalRow = prepared[idx];
-            let s: PreparedFormalRow = sig[idx];
-            let ok: bool8 = p.declared == s.declared && p.erased == s.erased && p.borrowed == s.borrowed && (p.erased || (p.has_value_id == s.has_value_id
-                && p.value_id == s.value_id));
+            let position: PreparedFormalRow = prepared[index];
+            let state: PreparedFormalRow = sig[index];
+            let ok: bool8 = position.declared == state.declared && position.erased == state.erased && position.borrowed == state.borrowed && (position.erased
+                || (position.has_value_id == state.has_value_id && position.value_id == state.value_id));
             match ok {
                 false -> false,
-                true -> match_prepared_loop(prepared, sig, idx + 1u64)
+                true -> match_prepared_loop(prepared, sig, index + 1u64)
             }
         }
     }
@@ -100,17 +100,17 @@ public machine prepared_formal_values_match(
 machine all_slots_have_values_loop(
     has_value: @[bool8],
     end_idx: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires end_idx <= has_value.length
-    requires idx <= end_idx
-    terminates by end_idx - idx {
-    match idx < end_idx {
+    requires index <= end_idx
+    terminates by end_idx - index {
+    match index < end_idx {
         false -> true,
         true ->
-            match has_value[idx] {
+            match has_value[index] {
                 false -> false,
-                true -> all_slots_have_values_loop(has_value, end_idx, idx + 1u64)
+                true -> all_slots_have_values_loop(has_value, end_idx, index + 1u64)
             }
     }
 }
@@ -157,25 +157,25 @@ machine find_enclosing_const_index_loop(
     params: @[CallbackParamDesc],
     formal_count: u64,
     target_value_id: u64,
-    idx: u64,
+    index: u64,
     scalars: u64
 ) -> u64
-    requires idx <= params.length
-    requires scalars <= idx
-    terminates by params.length - idx {
-    match idx < params.length {
+    requires index <= params.length
+    requires scalars <= index
+    terminates by params.length - index {
+    match index < params.length {
         false -> params.length,
         true -> {
-            let subj: u64 = callback_subject_kind(params[idx]);
+            let subj: u64 = callback_subject_kind(params[index]);
             match subj == VTYPE_SCALAR {
                 true -> {
                     let next_scalars: u64 = scalars + 1u64;
-                    match next_scalars == target_value_id && idx >= formal_count {
-                        true -> idx - formal_count,
-                        false -> find_enclosing_const_index_loop(params, formal_count, target_value_id, idx + 1u64, next_scalars)
+                    match next_scalars == target_value_id && index >= formal_count {
+                        true -> index - formal_count,
+                        false -> find_enclosing_const_index_loop(params, formal_count, target_value_id, index + 1u64, next_scalars)
                     }
                 },
-                false -> find_enclosing_const_index_loop(params, formal_count, target_value_id, idx + 1u64, scalars)
+                false -> find_enclosing_const_index_loop(params, formal_count, target_value_id, index + 1u64, scalars)
             }
         }
     }
@@ -185,23 +185,23 @@ machine find_nth_parent_const_loop(
     const_scope: @[ConstScopeBinding],
     parent_symbol: u64,
     want_nth: u64,
-    idx: u64,
+    index: u64,
     seen: u64
 ) -> u64
-    requires idx <= const_scope.length
-    requires seen <= idx
+    requires index <= const_scope.length
+    requires seen <= index
     ensures result <= const_scope.length
-    terminates by const_scope.length - idx {
-    match idx < const_scope.length {
+    terminates by const_scope.length - index {
+    match index < const_scope.length {
         false -> const_scope.length,
         true ->
-            match const_scope[idx].parent_symbol == parent_symbol {
+            match const_scope[index].parent_symbol == parent_symbol {
                 true ->
                     match seen == want_nth {
-                        true -> idx,
-                        false -> find_nth_parent_const_loop(const_scope, parent_symbol, want_nth, idx + 1u64, seen + 1u64)
+                        true -> index,
+                        false -> find_nth_parent_const_loop(const_scope, parent_symbol, want_nth, index + 1u64, seen + 1u64)
                     },
-                false -> find_nth_parent_const_loop(const_scope, parent_symbol, want_nth, idx + 1u64, seen)
+                false -> find_nth_parent_const_loop(const_scope, parent_symbol, want_nth, index + 1u64, seen)
             }
     }
 }
@@ -212,18 +212,18 @@ machine find_fixed_array_row_loop(
     qual_id: u64,
     extent_owner: u64,
     extent_value: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
+    requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> rows.length,
         true -> {
-            let r: FixedArrayRow = rows[idx];
-            match r.element_id == element_id && r.qual_id == qual_id && r.extent_owner == extent_owner && r.extent_value == extent_value {
-                true -> idx,
-                false -> find_fixed_array_row_loop(rows, element_id, qual_id, extent_owner, extent_value, idx + 1u64)
+            let row: FixedArrayRow = rows[index];
+            match row.element_id == element_id && row.qual_id == qual_id && row.extent_owner == extent_owner && row.extent_value == extent_value {
+                true -> index,
+                false -> find_fixed_array_row_loop(rows, element_id, qual_id, extent_owner, extent_value, index + 1u64)
             }
         }
     }
@@ -271,23 +271,23 @@ public machine callback_formal_owner_row(
 
 machine has_exclusive_borrow_loop(
     params: @[CallbackParamDesc],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> false,
         true ->
-            match params[idx].is_exclusive_borrow {
+            match params[index].is_exclusive_borrow {
                 true -> true,
-                false -> has_exclusive_borrow_loop(params, idx + 1u64)
+                false -> has_exclusive_borrow_loop(params, index + 1u64)
             }
     }
 }
 
 machine build_relation_params_loop(
     params: @[CallbackParamDesc],
-    idx: u64,
+    index: u64,
     scalar_count: u64,
     place_count: u64,
     out_values: @mutable [ClauseOperandRow],
@@ -295,40 +295,40 @@ machine build_relation_params_loop(
     result_kind: u64,
     result_type_id: u64
 ) -> CallbackRelationResult
-    requires idx <= params.length
-    requires scalar_count <= idx
-    requires place_count <= idx
+    requires index <= params.length
+    requires scalar_count <= index
+    requires place_count <= index
     requires params.length <= 1000000u64
     requires params.length + 3u64 <= out_values.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    terminates by params.length - index {
+    match index < params.length {
         true -> {
-            let p: CallbackParamDesc = params[idx];
-            let subj: u64 = callback_subject_kind(p);
+            let parameter: CallbackParamDesc = params[index];
+            let subj: u64 = callback_subject_kind(parameter);
             match subj == VTYPE_SCALAR {
                 true -> {
                     let next_s: u64 = scalar_count + 1u64;
-                    out_values[idx] = ClauseOperandRow {
+                    out_values[index] = ClauseOperandRow {
                         is_scalar: true,
                         is_application: false,
                         is_bool_true: false,
                         id_or_arg_count: next_s,
-                        type_id: p.type_id
+                        type_id: parameter.type_id
                     };
-                    build_relation_params_loop(params, idx + 1u64, next_s, place_count, out_values, has_result, result_kind, result_type_id)
+                    build_relation_params_loop(params, index + 1u64, next_s, place_count, out_values, has_result, result_kind, result_type_id)
                 },
                 false ->
                     match subj == VTYPE_RECORD {
                         true -> {
                             let next_p: u64 = place_count + 1u64;
-                            out_values[idx] = ClauseOperandRow {
+                            out_values[index] = ClauseOperandRow {
                                 is_scalar: false,
                                 is_application: false,
                                 is_bool_true: false,
                                 id_or_arg_count: next_p,
-                                type_id: p.type_id
+                                type_id: parameter.type_id
                             };
-                            build_relation_params_loop(params, idx + 1u64, scalar_count, next_p, out_values, has_result, result_kind, result_type_id)
+                            build_relation_params_loop(params, index + 1u64, scalar_count, next_p, out_values, has_result, result_kind, result_type_id)
                         },
                         false -> CallbackRelationResult {
                                 has_relation: false,
@@ -353,7 +353,7 @@ machine build_relation_params_loop(
                 false -> {
                     let arg_count: u64 = match has_result {
                         true -> {
-                            out_values[idx] = match result_kind == VTYPE_SCALAR {
+                            out_values[index] = match result_kind == VTYPE_SCALAR {
                                 true ->
                                     ClauseOperandRow {
                                         is_scalar: true,
@@ -371,9 +371,9 @@ machine build_relation_params_loop(
                                         type_id: result_type_id
                                     }
                             };
-                            idx + 1u64
+                            index + 1u64
                         },
-                        false -> idx
+                        false -> index
                     };
                     out_values[arg_count] = ClauseOperandRow {
                         is_scalar: false,

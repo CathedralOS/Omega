@@ -39,23 +39,23 @@ public machine emit_parallel_edge_copies(
 
     machine emit_reads(
         pairs: @[CopyPair],
-        idx: u64,
+        index: u64,
         output: @mutable [|am|::WasmOp],
         cursor: u64
     ) -> ParallelCopyResult
-        requires idx <= pairs.length
+        requires index <= pairs.length
         requires cursor <= output.length
-        terminates by pairs.length - idx {
-        transition idx == pairs.length {
+        terminates by pairs.length - index {
+        transition index == pairs.length {
             true -> ParallelCopyResult { ok: true, op_count: cursor },
             false -> {
-                let pair: CopyPair = pairs[idx];
+                let pair: CopyPair = pairs[index];
                 transition {
-                    pair.dst_local == pair.src_local -> emit_reads(pairs, idx + 1u64, output, cursor),
+                    pair.dst_local == pair.src_local -> emit_reads(pairs, index + 1u64, output, cursor),
                     cursor >= output.length -> ParallelCopyResult { .. },
                     _ -> {
                         output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair.src_local);
-                        emit_reads(pairs, idx + 1u64, output, cursor + 1u64)
+                        emit_reads(pairs, index + 1u64, output, cursor + 1u64)
                     }
                 }
             }
@@ -231,15 +231,15 @@ public machine compute_natural_loop_max_pos(
     seen: @mutable [u64],
     stack: @mutable [u64]
 ) -> u64 {
-    let n: u64 = offsets.length -| 1;
+    let total_count: u64 = offsets.length -| 1;
     transition {
-        header > tail || tail >= n || stamp == 0 || header >= seen.length || tail >= seen.length || stack.length == 0 -> NO_ENTRY_NODE,
+        header > tail || tail >= total_count || stamp == 0 || header >= seen.length || tail >= seen.length || stack.length == 0 -> NO_ENTRY_NODE,
         header == tail -> header,
         _ -> {
             seen[header] = stamp;
             seen[tail] = stamp;
             stack[0] = tail;
-            walk(offsets, predecessors, header, stamp, seen, stack, 1, tail, n)
+            walk(offsets, predecessors, header, stamp, seen, stack, 1, tail, total_count)
         }
     }
 
@@ -284,7 +284,7 @@ public machine compute_natural_loop_max_pos(
 
     machine push(
         rows: @[u64],
-        idx: u64,
+        index: u64,
         end: u64,
         head: u64,
         mark: u64,
@@ -294,15 +294,15 @@ public machine compute_natural_loop_max_pos(
         last: u64
     ) -> Frontier
         requires end <= rows.length
-        requires idx <= end
-        terminates by end - idx {
-        transition idx == end {
+        requires index <= end
+        terminates by end - index {
+        transition index == end {
             true -> Frontier { count: count, last: last },
             false -> {
-                let pred: u64 = rows[idx];
+                let pred: u64 = rows[index];
                 transition {
                     pred < head || pred >= visited.length -> Frontier { last: NO_ENTRY_NODE, .. },
-                    visited[pred] == mark -> push(rows, idx + 1u64, end, head, mark, visited, pending, count, last),
+                    visited[pred] == mark -> push(rows, index + 1u64, end, head, mark, visited, pending, count, last),
                     count >= pending.length -> Frontier { last: NO_ENTRY_NODE, .. },
                     _ -> {
                         visited[pred] = mark;
@@ -311,7 +311,7 @@ public machine compute_natural_loop_max_pos(
                             true -> pred,
                             false -> last
                         };
-                        push(rows, idx + 1u64, end, head, mark, visited, pending, count + 1, extent)
+                        push(rows, index + 1u64, end, head, mark, visited, pending, count + 1, extent)
                     }
                 }
             }
@@ -353,16 +353,16 @@ machine scope_open_comes_after(
 machine scope_opens_is_sorted_loop(
     entries: @[ScopeOpenEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx >= entry_count {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index {
+    transition index >= entry_count {
         true -> true,
         false ->
-            match idx > 0u64 && scope_open_comes_after(entries[idx - 1u64], entries[idx]) {
+            match index > 0u64 && scope_open_comes_after(entries[index - 1u64], entries[index]) {
                 true -> false,
-                false -> scope_opens_is_sorted_loop(entries, entry_count, idx + 1u64)
+                false -> scope_opens_is_sorted_loop(entries, entry_count, index + 1u64)
             }
     }
 }
@@ -391,9 +391,9 @@ machine scope_opens_sift_down(
             };
             match best > root && heap_len - best < heap_len - root && scope_open_comes_after(entries[best], entries[root]) {
                 true -> {
-                    let tmp: ScopeOpenEntry = entries[root];
+                    let temporary: ScopeOpenEntry = entries[root];
                     entries[root] = entries[best];
-                    entries[best] = tmp;
+                    entries[best] = temporary;
                     scope_opens_sift_down(entries, best, heap_len)
                 },
                 false -> {}
@@ -405,14 +405,14 @@ machine scope_opens_sift_down(
 
 machine scope_opens_heapify_loop(
     entries: @mutable [ScopeOpenEntry],
-    idx: u64,
+    index: u64,
     entry_count: u64
 )
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             scope_opens_sift_down(entries, parent, entry_count);
             scope_opens_heapify_loop(entries, parent, entry_count)
         },
@@ -429,9 +429,9 @@ machine scope_opens_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: ScopeOpenEntry = entries[0u64];
+            let temporary: ScopeOpenEntry = entries[0u64];
             entries[0u64] = entries[last];
-            entries[last] = tmp;
+            entries[last] = temporary;
             scope_opens_sift_down(entries, 0u64, last);
             scope_opens_extract_loop(entries, last)
         },
@@ -454,17 +454,17 @@ public machine sort_scope_opens_flat(
 }
 
 machine zero_rpo_pred_buf_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     limit: u64,
     slot_index: u64
 )
-    requires limit <= buf.length && slot_index <= limit
+    requires limit <= buffer.length && slot_index <= limit
     terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
-            buf[slot_index] = 0u64;
-            zero_rpo_pred_buf_loop(buf, limit, slot_index + 1u64)
+            buffer[slot_index] = 0u64;
+            zero_rpo_pred_buf_loop(buffer, limit, slot_index + 1u64)
         }
     }
 }
@@ -484,10 +484,10 @@ machine count_rpo_preds_loop(
             let edge: CfgEdgePair = edge_list[edge_index];
             match edge.dst_node < node_count && edge.dst_node + 1u64 < pred_offsets.length {
                 true -> {
-                    let cur: u64 = pred_offsets[edge.dst_node + 1u64];
-                    match cur < 18446744073709551615u64 {
+                    let current: u64 = pred_offsets[edge.dst_node + 1u64];
+                    match current < 18446744073709551615u64 {
                         true -> {
-                            pred_offsets[edge.dst_node + 1u64] = cur + 1u64;
+                            pred_offsets[edge.dst_node + 1u64] = current + 1u64;
                         },
                         false -> {}
                     }
@@ -583,18 +583,18 @@ machine init_dsu_identity_loop(
     parent: @mutable [u64],
     loop_min_start: @mutable [u64],
     node_count: u64,
-    pos: u64
+    position: u64
 )
     requires node_count <= parent.length
     requires node_count <= loop_min_start.length
-    requires pos <= node_count
-    terminates by node_count - pos {
-    transition pos >= node_count {
+    requires position <= node_count
+    terminates by node_count - position {
+    transition position >= node_count {
         true -> {},
         false -> {
-            parent[pos] = pos;
-            loop_min_start[pos] = NO_ENTRY_NODE;
-            init_dsu_identity_loop(parent, loop_min_start, node_count, pos + 1u64)
+            parent[position] = position;
+            loop_min_start[position] = NO_ENTRY_NODE;
+            init_dsu_identity_loop(parent, loop_min_start, node_count, position + 1u64)
         }
     }
 }

@@ -20,14 +20,14 @@ machine traversal_size(
     transition index < vertices.length {
         false -> total,
         true -> {
-            let v: StepVertex = vertices[index];
-            match v.first <= v.end && v.end <= limit {
+            let value: StepVertex = vertices[index];
+            match value.first <= value.end && value.end <= limit {
                 false -> 0u64,
                 true -> {
-                    let n: u64 = v.end - v.first;
-                    match total <= 18446744073709551615u64 - n {
+                    let count: u64 = value.end - value.first;
+                    match total <= 18446744073709551615u64 - count {
                         false -> 0u64,
-                        true -> traversal_size(vertices, limit, index + 1u64, total + n)
+                        true -> traversal_size(vertices, limit, index + 1u64, total + count)
                     }
                 }
             }
@@ -84,17 +84,17 @@ public machine has_unranked_cycle(
         low: @mutable [u64],
         active: @mutable [bool8],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires i <= count
-        terminates by count - i {
-        transition i < count && i < disc.length && i < low.length && i < active.length {
+        requires index <= count
+        terminates by count - index {
+        transition index < count && index < disc.length && index < low.length && index < active.length {
             false -> {},
             true -> {
-                disc[i] = 0u64;
-                low[i] = 0u64;
-                active[i] = false;
-                reset_visits(disc, low, active, count, i + 1u64)
+                disc[index] = 0u64;
+                low[index] = 0u64;
+                active[index] = false;
+                reset_visits(disc, low, active, count, index + 1u64)
             }
         }
     }

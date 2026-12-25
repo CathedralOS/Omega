@@ -114,16 +114,16 @@ data CsrEnqueueOutcome [copy] {
 }
 
 machine csr_zero_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            buf[idx] = 0u8;
-            csr_zero_u8(buf, limit, idx + 1u64)
+            buffer[index] = 0u8;
+            csr_zero_u8(buffer, limit, index + 1u64)
         },
         false -> {}
     }
@@ -143,20 +143,20 @@ machine csr_is_pointer_overwritten(
         operands: @[CsrAddressOperand],
         start: u64,
         count: u64,
-        idx: u64,
+        index: u64,
         pointer: CsrAddressOperand
     ) -> bool8
-        requires start <= operands.length && count <= operands.length - start && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires start <= operands.length && count <= operands.length - start && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true -> {
-                let op: CsrAddressOperand = operands[start + idx];
-                let full_overwrite: bool8 = op.view_id == pointer.view_id && op.write_units_mask == pointer.storage_units_mask && (op.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
-                    || op.write_semantics == (WRITE_SEMANTICS_ZERO_EXTENDS_PARENT as u32));
+                let operation: CsrAddressOperand = operands[start + index];
+                let full_overwrite: bool8 = operation.view_id == pointer.view_id && operation.write_units_mask == pointer.storage_units_mask && (operation.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
+                    || operation.write_semantics == (WRITE_SEMANTICS_ZERO_EXTENDS_PARENT as u32));
                 transition full_overwrite {
                     true -> true,
-                    false -> scan_ops(operands, start, count, idx + 1u64, pointer)
+                    false -> scan_ops(operands, start, count, index + 1u64, pointer)
                 }
             }
         }
@@ -178,29 +178,29 @@ machine csr_is_direct_load_through_pointer(
         operands: @[CsrAddressOperand],
         start: u64,
         count: u64,
-        idx: u64,
+        index: u64,
         base_id: u32,
         pointer: CsrAddressOperand,
         found_base: bool8
     ) -> bool8
-        requires start <= operands.length && count <= operands.length - start && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires start <= operands.length && count <= operands.length - start && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> found_base,
             true -> {
-                let op: CsrAddressOperand = operands[start + idx];
-                match op.operand_id == base_id {
+                let operation: CsrAddressOperand = operands[start + index];
+                match operation.operand_id == base_id {
                     true -> {
-                        let base_ok: bool8 = op.view_id == pointer.view_id && op.virtual_register == pointer.virtual_register;
+                        let base_ok: bool8 = operation.view_id == pointer.view_id && operation.virtual_register == pointer.virtual_register;
                         match base_ok {
                             false -> false,
-                            true -> check_ops(operands, start, count, idx + 1u64, base_id, pointer, true)
+                            true -> check_ops(operands, start, count, index + 1u64, base_id, pointer, true)
                         }
                     },
                     false ->
-                        match (op.read_units_mask & pointer.storage_units_mask) != 0u64 {
+                        match (operation.read_units_mask & pointer.storage_units_mask) != 0u64 {
                             true -> false,
-                            false -> check_ops(operands, start, count, idx + 1u64, base_id, pointer, found_base)
+                            false -> check_ops(operands, start, count, index + 1u64, base_id, pointer, found_base)
                         }
                 }
             }
@@ -448,7 +448,7 @@ machine csr_enqueue_successors(
         edges: @[CsrAddressEdge],
         edge_start: u64,
         edge_count: u64,
-        idx: u64,
+        index: u64,
         block_count: u64,
         pointer_vreg: u32,
         use_inline_visited: bool8,
@@ -459,19 +459,19 @@ machine csr_enqueue_successors(
     ) -> CsrEnqueueOutcome
         requires edge_start <= edges.length
             && edge_count <= edges.length - edge_start
-            && idx <= edge_count
+            && index <= edge_count
             && (use_inline_visited || block_count <= visited.length)
             && pending_count <= pending.length
         ensures result.pending_count <= pending.length
-        terminates by edge_count - idx {
-        transition idx < edge_count {
+        terminates by edge_count - index {
+        transition index < edge_count {
             false -> CsrEnqueueOutcome {
                     status: CSR_ADDR_CONFINED,
                     pending_count: pending_count,
                     inline_visited: inline_visited
                 },
             true -> {
-                let edge: CsrAddressEdge = edges[edge_start + idx];
+                let edge: CsrAddressEdge = edges[edge_start + index];
                 match (edge.transports_vreg != 0u32 && edge.transported_vreg == pointer_vreg) || edge.target_block >= block_count {
                     true -> CsrEnqueueOutcome {
                             status: CSR_ADDR_ESCAPED,
@@ -496,7 +496,7 @@ machine csr_enqueue_successors(
                                                     edges,
                                                     edge_start,
                                                     edge_count,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     block_count,
                                                     pointer_vreg,
                                                     use_inline_visited,
@@ -519,7 +519,7 @@ machine csr_enqueue_successors(
                                                             edges,
                                                             edge_start,
                                                             edge_count,
-                                                            idx + 1u64,
+                                                            index + 1u64,
                                                             block_count,
                                                             pointer_vreg,
                                                             use_inline_visited,
@@ -547,7 +547,7 @@ machine csr_enqueue_successors(
                                                     edges,
                                                     edge_start,
                                                     edge_count,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     block_count,
                                                     pointer_vreg,
                                                     use_inline_visited,
@@ -571,7 +571,7 @@ machine csr_enqueue_successors(
                                                             edges,
                                                             edge_start,
                                                             edge_count,
-                                                            idx + 1u64,
+                                                            index + 1u64,
                                                             block_count,
                                                             pointer_vreg,
                                                             use_inline_visited,
@@ -619,15 +619,15 @@ machine csr_drain_pending_blocks(
                     match blk_idx < blocks.length {
                         false -> CSR_ADDR_ESCAPED,
                         true -> {
-                            let blk: CsrAddressBlock = blocks[blk_idx];
-                            match blk.inst_start <= insts.length && blk.inst_count <= insts.length - blk.inst_start {
+                            let block: CsrAddressBlock = blocks[blk_idx];
+                            match block.inst_start <= insts.length && block.inst_count <= insts.length - block.inst_start {
                                 false -> CSR_ADDR_ESCAPED,
                                 true -> {
                                     let scan: CsrBlockScanOutcome = csr_scan_successor_block(
                                         insts,
                                         operands,
-                                        blk.inst_start,
-                                        blk.inst_count,
+                                        block.inst_start,
+                                        block.inst_count,
                                         0u64,
                                         pointer,
                                         remaining_budget
@@ -653,7 +653,7 @@ machine csr_drain_pending_blocks(
                                                     ),
                                                 false -> {
                                                     let enq: CsrEnqueueOutcome = csr_enqueue_successors(
-                                                        blk,
+                                                        block,
                                                         blocks.length,
                                                         edges,
                                                         pointer.virtual_register,

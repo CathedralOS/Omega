@@ -115,11 +115,11 @@ machine is_clause_predicate_loop(
                 true -> PredicateScanResult { ok: false, matched: false },
                 false -> {
                     let next_sp: u64 = sp - 1u64;
-                    let idx: u64 = stack[next_sp];
-                    match idx < exprs.length {
+                    let index: u64 = stack[next_sp];
+                    match index < exprs.length {
                         false -> PredicateScanResult { ok: false, matched: false },
                         true -> {
-                            let node: ClauseExpr = exprs[idx];
+                            let node: ClauseExpr = exprs[index];
                             match node.kind {
                                 1u64 ->
                                     match node.op {
@@ -203,11 +203,11 @@ machine has_guarded_false_loop(
                 true -> PredicateScanResult { ok: false, matched: false },
                 false -> {
                     let next_sp: u64 = sp - 1u64;
-                    let idx: u64 = stack[next_sp];
-                    match idx < exprs.length {
+                    let index: u64 = stack[next_sp];
+                    match index < exprs.length {
                         false -> PredicateScanResult { ok: false, matched: false },
                         true -> {
-                            let node: ClauseExpr = exprs[idx];
+                            let node: ClauseExpr = exprs[index];
                             match node.kind == EXPR_BINARY && node.op == connective {
                                 true ->
                                     match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
@@ -271,10 +271,10 @@ machine connective_parts_loop(
                 true -> FlattenResult { ok: false, out_len: out_len },
                 false -> {
                     let next_sp: u64 = sp - 1u64;
-                    let idx: u64 = stack[next_sp];
-                    match idx < exprs.length {
+                    let index: u64 = stack[next_sp];
+                    match index < exprs.length {
                         true -> {
-                            let node: ClauseExpr = exprs[idx];
+                            let node: ClauseExpr = exprs[index];
                             match node.kind == EXPR_BINARY && node.op == connective {
                                 true ->
                                     match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
@@ -289,7 +289,7 @@ machine connective_parts_loop(
                                     match out_len < out.length {
                                         false -> FlattenResult { ok: false, out_len: out_len },
                                         true -> {
-                                            out[out_len] = idx;
+                                            out[out_len] = index;
                                             connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64, steps_left - 1u64)
                                         }
                                     }
@@ -299,7 +299,7 @@ machine connective_parts_loop(
                             match out_len < out.length {
                                 false -> FlattenResult { ok: false, out_len: out_len },
                                 true -> {
-                                    out[out_len] = idx;
+                                    out[out_len] = index;
                                     connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64, steps_left - 1u64)
                                 }
                             }
@@ -402,17 +402,17 @@ public machine plan_conjunctive_clause(
 machine lookup_arg_loop(
     bindings: @[AppliedArgBinding],
     param: u64,
-    idx: u64
+    index: u64
 ) -> ArgLookupResult
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx < bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index < bindings.length {
         false -> ArgLookupResult { found: false, frame: 0u64, arg_expr: 0u64 },
         true -> {
-            let b: AppliedArgBinding = bindings[idx];
-            match b.param == param {
-                true -> ArgLookupResult { found: true, frame: b.frame, arg_expr: b.arg_expr },
-                false -> lookup_arg_loop(bindings, param, idx + 1u64)
+            let right: AppliedArgBinding = bindings[index];
+            match right.param == param {
+                true -> ArgLookupResult { found: true, frame: right.frame, arg_expr: right.arg_expr },
+                false -> lookup_arg_loop(bindings, param, index + 1u64)
             }
         }
     }

@@ -49,10 +49,10 @@ public machine layout(
 
 machine word_at_off(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64 {
-    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 machine all_zero(

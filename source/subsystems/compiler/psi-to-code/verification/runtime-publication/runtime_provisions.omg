@@ -183,10 +183,10 @@ public data NativePlanAdmitResult [copy] {
 }
 
 machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    scan(@a[..], @b[..], 0u64)
+    scan(@left_slice[..], @bytes[..], 0u64)
 
     machine scan(
         left_bytes: @[u8],
@@ -207,10 +207,10 @@ machine digest32_eq(
 }
 
 machine digest32_is_zero(
-    d: @[u8]
+    depth: @[u8]
 ) -> bool8
-    requires d.length == 32u64 {
-    scan(d, 0u64)
+    requires depth.length == 32u64 {
+    scan(depth, 0u64)
 
     machine scan(
         bytes: @[u8],
@@ -361,11 +361,11 @@ public machine admit_runtime_foreign_call(
     machine extract_loop(
         order: @[u8],
         types: @[u8],
-        dst: @mutable [ScalarFormalPos],
+        destination: @mutable [ScalarFormalPos],
         param_index: u64,
         scalar_index: u64
     )
-        requires param_index <= order.length && scalar_index <= types.length && types.length <= dst.length
+        requires param_index <= order.length && scalar_index <= types.length && types.length <= destination.length
         terminates by order.length - param_index {
         transition param_index < order.length {
             true ->
@@ -373,12 +373,12 @@ public machine admit_runtime_foreign_call(
                     true ->
                         match scalar_index < types.length {
                             true -> {
-                                dst[scalar_index] = ScalarFormalPos { position: param_index, scalar_type_tag: types[scalar_index] };
-                                extract_loop(order, types, dst, param_index + 1u64, scalar_index + 1u64)
+                                destination[scalar_index] = ScalarFormalPos { position: param_index, scalar_type_tag: types[scalar_index] };
+                                extract_loop(order, types, destination, param_index + 1u64, scalar_index + 1u64)
                             },
                             false -> done()
                         },
-                    false -> extract_loop(order, types, dst, param_index + 1u64, scalar_index)
+                    false -> extract_loop(order, types, destination, param_index + 1u64, scalar_index)
                 },
             false -> done()
         }
@@ -413,15 +413,15 @@ public machine lookup_unique_boundary_sorted(
 
     machine ids_non_decreasing(
         ids: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= ids.length
-        terminates by ids.length - idx {
-        transition ids.length > 1u64 && idx < ids.length - 1u64 {
+        requires index <= ids.length
+        terminates by ids.length - index {
+        transition ids.length > 1u64 && index < ids.length - 1u64 {
             false -> true,
             true ->
-                match ids[idx] <= ids[idx + 1u64] {
-                    true -> ids_non_decreasing(ids, idx + 1u64),
+                match ids[index] <= ids[index + 1u64] {
+                    true -> ids_non_decreasing(ids, index + 1u64),
                     false -> false
                 }
         }
@@ -430,12 +430,12 @@ public machine lookup_unique_boundary_sorted(
     machine lookup_unique_boundary_linear(
         ids: @[u64],
         target_id: u64,
-        idx: u64,
+        index: u64,
         hits: u64
     ) -> u8
-        requires idx <= ids.length && hits <= 2u64
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        requires index <= ids.length && hits <= 2u64
+        terminates by ids.length - index {
+        transition index < ids.length {
             false ->
                 match hits == 1u64 {
                     true -> PROV_OK,
@@ -446,13 +446,13 @@ public machine lookup_unique_boundary_sorted(
                         }
                 },
             true ->
-                match ids[idx] == target_id {
+                match ids[index] == target_id {
                     true ->
                         match hits >= 1u64 {
                             true -> PROV_ERR_DUPLICATE_BOUNDARY,
-                            false -> lookup_unique_boundary_linear(ids, target_id, idx + 1u64, 1u64)
+                            false -> lookup_unique_boundary_linear(ids, target_id, index + 1u64, 1u64)
                         },
-                    false -> lookup_unique_boundary_linear(ids, target_id, idx + 1u64, hits)
+                    false -> lookup_unique_boundary_linear(ids, target_id, index + 1u64, hits)
                 }
         }
     }
@@ -682,28 +682,28 @@ public machine lookup_host_requirement_sorted(
     machine lookup_linear(
         requirements: @[HostRequirementRow],
         target_boundary: u64,
-        idx: u64,
+        index: u64,
         seen: bool8,
         found_idx: u64
     ) -> HostRequirementLookupResult
-        requires idx <= requirements.length
+        requires index <= requirements.length
         requires !seen || found_idx < requirements.length
         ensures result.status != PROV_OK || result.row_index < requirements.length
-        terminates by requirements.length - idx {
-        transition idx < requirements.length {
+        terminates by requirements.length - index {
+        transition index < requirements.length {
             false ->
                 match seen {
                     true -> HostRequirementLookupResult { status: PROV_OK, row_index: found_idx },
                     false -> HostRequirementLookupResult { status: PROV_ERR_MISSING_BOUNDARY, row_index: 0u64 }
                 },
             true ->
-                match requirements[idx].boundary_id == target_boundary {
+                match requirements[index].boundary_id == target_boundary {
                     true ->
                         match seen {
                             true -> HostRequirementLookupResult { status: PROV_ERR_DUPLICATE_BOUNDARY, row_index: 0u64 },
-                            false -> lookup_linear(requirements, target_boundary, idx + 1u64, true, idx)
+                            false -> lookup_linear(requirements, target_boundary, index + 1u64, true, index)
                         },
-                    false -> lookup_linear(requirements, target_boundary, idx + 1u64, seen, found_idx)
+                    false -> lookup_linear(requirements, target_boundary, index + 1u64, seen, found_idx)
                 }
         }
     }
@@ -928,15 +928,15 @@ public machine external_binding_unique_match_sorted(
 
     machine rows_sorted(
         targets: @[ExternalBindingTargetRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires 1u64 <= idx && idx <= targets.length
-        terminates by targets.length - idx {
-        transition idx < targets.length {
+        requires 1u64 <= index && index <= targets.length
+        terminates by targets.length - index {
+        transition index < targets.length {
             false -> true,
             true -> {
-                let prev: ExternalBindingTargetRow = targets[idx - 1u64];
-                let curr: ExternalBindingTargetRow = targets[idx];
+                let prev: ExternalBindingTargetRow = targets[index - 1u64];
+                let curr: ExternalBindingTargetRow = targets[index];
                 match external_binding_key_lt(
                         curr.requirement_hash,
                         curr.has_plan_identity,
@@ -946,7 +946,7 @@ public machine external_binding_unique_match_sorted(
                         prev.plan_identity
                     ) {
                     true -> false,
-                    false -> rows_sorted(targets, idx + 1u64)
+                    false -> rows_sorted(targets, index + 1u64)
                 }
             }
         }
@@ -1072,9 +1072,9 @@ public machine admit_callable_runtime_provisions(
     match bad_entry {
         true -> CallableAdmitResult { status: PROV_ERR_CALLABLE_ENTRY_MISMATCH, provisions: empty },
         false -> {
-            let cap: u8 = capture_scalar_applications(input, artifact_psi, target_name_hash, has_installation);
-            match cap != PROV_OK {
-                true -> CallableAdmitResult { status: cap, provisions: empty },
+            let capacity: u8 = capture_scalar_applications(input, artifact_psi, target_name_hash, has_installation);
+            match capacity != PROV_OK {
+                true -> CallableAdmitResult { status: capacity, provisions: empty },
                 false ->
                     match host_borrowed_storage_hash != input.borrowed_storage_hash {
                         true -> CallableAdmitResult {
@@ -1103,16 +1103,16 @@ public machine admit_native_runtime_plan(
     req: @NativePlanAdmitInput,
     input: @RuntimeInputSummary
 ) -> NativePlanAdmitResult {
-    mutable z: [u8; 32];
+    mutable third_value: [u8; 32];
     let empty: NativeRuntimePlanState = NativeRuntimePlanState {
-        psi_identity: z,
-        manifest_identity: z,
+        psi_identity: third_value,
+        manifest_identity: third_value,
         entry_machine: 0u64,
         native_entry_machine: 0u64,
-        selected_providers: z,
-        source_providers: z,
-        source_native_bindings: z,
-        source_signature_identity: z,
+        selected_providers: third_value,
+        source_providers: third_value,
+        source_native_bindings: third_value,
+        source_signature_identity: third_value,
         target_slot_owner_hash: 0u64,
         target_slot_id: 0u64,
         has_scalar_apps: false
@@ -1136,9 +1136,9 @@ public machine admit_native_runtime_plan(
                     match bad_entry {
                         true -> NativePlanAdmitResult { status: PROV_ERR_ADMITTED_ENTRY_MISMATCH, plan: empty },
                         false -> {
-                            let cap: u8 = capture_scalar_applications(input, req.checked_entry_psi, req.target_slot_owner_hash, req.has_installation);
-                            match cap != PROV_OK {
-                                true -> NativePlanAdmitResult { status: cap, plan: empty },
+                            let capacity: u8 = capture_scalar_applications(input, req.checked_entry_psi, req.target_slot_owner_hash, req.has_installation);
+                            match capacity != PROV_OK {
+                                true -> NativePlanAdmitResult { status: capacity, plan: empty },
                                 false ->
                                     NativePlanAdmitResult {
                                         status: PROV_OK,

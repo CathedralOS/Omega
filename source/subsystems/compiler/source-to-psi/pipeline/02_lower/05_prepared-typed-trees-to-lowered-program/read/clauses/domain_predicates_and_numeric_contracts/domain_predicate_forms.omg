@@ -81,25 +81,25 @@ public data RegisterInputsResult [copy] {
 }
 
 machine header_is_plain_predicate(
-    h: DomainHeaderRow
+    handle: DomainHeaderRow
 ) -> bool8 {
-    !h.has_access_policy && h.content_projection_count == 0u64 && !h.has_cleanup_selection && h.operator_count == 0u64 && !h.has_alias && !h.has_classification
-        && !h.has_semantic_roles
+    !handle.has_access_policy && handle.content_projection_count == 0u64 && !handle.has_cleanup_selection && handle.operator_count == 0u64 && !handle.has_alias
+        && !handle.has_classification && !handle.has_semantic_roles
 }
 
 machine all_const_unbound_loop(
     binders: @[DomainBinderRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx >= binders.length {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match index >= binders.length {
         true -> true,
         false -> {
-            let b: DomainBinderRow = binders[idx];
-            match !b.is_const || b.has_bounds {
+            let right: DomainBinderRow = binders[index];
+            match !right.is_const || right.has_bounds {
                 true -> false,
-                false -> all_const_unbound_loop(binders, idx + 1u64)
+                false -> all_const_unbound_loop(binders, index + 1u64)
             }
         }
     }
@@ -107,23 +107,23 @@ machine all_const_unbound_loop(
 
 machine scan_bound_facts_loop(
     facts: @[DomainFactRow],
-    idx: u64,
+    index: u64,
     any_reads_binder: bool8
 ) -> u64
-    requires idx <= facts.length
-    terminates by facts.length - idx {
+    requires index <= facts.length
+    terminates by facts.length - index {
     // Returns 0 if invalid fact kind, 1 if valid and no binder read, 2 if valid and binder read.
-    match idx >= facts.length {
+    match index >= facts.length {
         true ->
             match any_reads_binder {
                 true -> 2u64,
                 false -> 1u64
             },
         false -> {
-            let f: DomainFactRow = facts[idx];
-            match f.kind != FACT_EXPRESSION && f.kind != FACT_MEMBERSHIP {
+            let field_value: DomainFactRow = facts[index];
+            match field_value.kind != FACT_EXPRESSION && field_value.kind != FACT_MEMBERSHIP {
                 true -> 0u64,
-                false -> scan_bound_facts_loop(facts, idx + 1u64, any_reads_binder || f.reads_any_binder)
+                false -> scan_bound_facts_loop(facts, index + 1u64, any_reads_binder || field_value.reads_any_binder)
             }
         }
     }
@@ -156,16 +156,16 @@ public machine has_bound_scalar_predicate(
 
 machine all_expression_facts_loop(
     facts: @[DomainFactRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= facts.length
-    terminates by facts.length - idx {
-    match idx >= facts.length {
+    requires index <= facts.length
+    terminates by facts.length - index {
+    match index >= facts.length {
         true -> true,
         false ->
-            match facts[idx].kind != FACT_EXPRESSION {
+            match facts[index].kind != FACT_EXPRESSION {
                 true -> false,
-                false -> all_expression_facts_loop(facts, idx + 1u64)
+                false -> all_expression_facts_loop(facts, index + 1u64)
             }
     }
 }
@@ -210,12 +210,12 @@ machine flatten_and_stack_loop(
             match steps_left == 0u64 {
                 true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
                 false -> {
-                    let cur: u64 = stack[sp - 1u64];
+                    let current: u64 = stack[sp - 1u64];
                     let next_sp: u64 = sp - 1u64;
-                    match cur >= nodes.length {
+                    match current >= nodes.length {
                         true -> flatten_and_stack_loop(nodes, stack, next_sp, out_conjuncts, out_count, steps_left - 1u64),
                         false -> {
-                            let node: ExprNodeRow = nodes[cur];
+                            let node: ExprNodeRow = nodes[current];
                             match node.kind == EXPR_AND && !node.has_clause_truth {
                                 true ->
                                     match next_sp + 1u64 >= stack.length {
@@ -230,7 +230,7 @@ machine flatten_and_stack_loop(
                                     match out_count >= out_conjuncts.length {
                                         true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
                                         false -> {
-                                            out_conjuncts[out_count] = cur;
+                                            out_conjuncts[out_count] = current;
                                             flatten_and_stack_loop(nodes, stack, next_sp, out_conjuncts, out_count + 1u64, steps_left - 1u64)
                                         }
                                     }
@@ -285,17 +285,17 @@ public machine flatten_and_conjuncts_into(
 machine contains_param_symbol_loop(
     out_params: @[PredicateParamOut],
     count: u64,
-    idx: u64,
+    index: u64,
     sym: u64
 ) -> bool8
-    requires idx <= count && count <= out_params.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count && count <= out_params.length
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false ->
-            match out_params[idx].symbol == sym {
+            match out_params[index].symbol == sym {
                 true -> true,
-                false -> contains_param_symbol_loop(out_params, count, idx + 1u64, sym)
+                false -> contains_param_symbol_loop(out_params, count, index + 1u64, sym)
             }
     }
 }
@@ -303,28 +303,28 @@ machine contains_param_symbol_loop(
 machine register_binders_loop(
     domain_symbol: u64,
     binders: @[DomainBinderRow],
-    idx: u64,
+    index: u64,
     out_params: @mutable [PredicateParamOut],
     count: u64
 ) -> RegisterInputsResult
-    requires idx <= binders.length
+    requires index <= binders.length
     requires count <= out_params.length
     ensures result.count <= out_params.length
-    terminates by binders.length - idx {
-    match idx >= binders.length {
+    terminates by binders.length - index {
+    match index >= binders.length {
         true -> RegisterInputsResult { status: STATUS_OK, count: count },
         false -> {
-            let b: DomainBinderRow = binders[idx];
-            let dup: bool8 = contains_param_symbol_loop(@out_params[..], count, 0u64, b.symbol);
-            match b.symbol == 0u64 || b.parent_symbol != domain_symbol || dup || count >= out_params.length {
+            let right: DomainBinderRow = binders[index];
+            let dup: bool8 = contains_param_symbol_loop(@out_params[..], count, 0u64, right.symbol);
+            match right.symbol == 0u64 || right.parent_symbol != domain_symbol || dup || count >= out_params.length {
                 true -> RegisterInputsResult { status: STATUS_FOREIGN, count: 0u64 },
                 false -> {
                     out_params[count] = PredicateParamOut {
-                        symbol: b.symbol,
+                        symbol: right.symbol,
                         value_id: count + 1u64,
-                        scalar_type_tag: b.scalar_type_tag
+                        scalar_type_tag: right.scalar_type_tag
                     };
-                    register_binders_loop(domain_symbol, binders, idx + 1u64, out_params, count + 1u64)
+                    register_binders_loop(domain_symbol, binders, index + 1u64, out_params, count + 1u64)
                 }
             }
         }

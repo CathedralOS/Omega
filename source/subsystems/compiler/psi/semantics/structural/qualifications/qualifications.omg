@@ -14,14 +14,14 @@ use model/structural_qualifications.omg as sq;
 
 // 1. default_operations.omg
 public machine sq_append_unique_u64_loop(
-    src: @[u64],
+    source: @[u64],
     src_count: u64,
-    idx: u64,
-    dst: @mutable [u64],
+    index: u64,
+    destination: @mutable [u64],
     dst_count: u64
 ) -> u64
-    requires idx <= src.length {
-    |dop|::append_unique_u64_loop(src, src_count, idx, dst, dst_count)
+    requires index <= source.length {
+    |dop|::append_unique_u64_loop(source, src_count, index, destination, dst_count)
 }
 
 // 2. default_requirements.omg
@@ -124,11 +124,11 @@ public machine sq_path_slices_eq_loop(
     start_a: u64,
     pool_b: @[|sq|::PathSegment],
     start_b: u64,
-    len: u64,
-    idx: u64
+    length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len {
-    |sq|::path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx)
+    requires index <= length {
+    |sq|::path_slices_eq_loop(pool_a, start_a, pool_b, start_b, length, index)
 }
 
 public machine sq_path_slices_eq(
@@ -145,19 +145,19 @@ public machine sq_path_slices_eq(
 public machine sq_u64_slice_contains_loop(
     items: @[u64],
     start: u64,
-    len: u64,
+    length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len {
-    |sq|::u64_slice_contains_loop(items, start, len, target, idx)
+    requires index <= length {
+    |sq|::u64_slice_contains_loop(items, start, length, target, index)
 }
 
 public machine sq_u64_slice_contains(
     items: @[u64],
     start: u64,
-    len: u64,
+    length: u64,
     target: u64
 ) -> bool8 {
-    |sq|::u64_slice_contains(items, start, len, target)
+    |sq|::u64_slice_contains(items, start, length, target)
 }

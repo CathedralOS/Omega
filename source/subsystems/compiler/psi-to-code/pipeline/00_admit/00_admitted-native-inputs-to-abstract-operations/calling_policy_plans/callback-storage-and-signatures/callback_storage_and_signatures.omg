@@ -443,23 +443,23 @@ machine lower_bound_bit_range_start(
 machine bit_ranges_valid_disjoint_sorted(
     ranges: @[SortedBitRange],
     range_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires range_count <= ranges.length && idx <= range_count
-    terminates by range_count - idx {
-    transition idx >= range_count {
+    requires range_count <= ranges.length && index <= range_count
+    terminates by range_count - index {
+    transition index >= range_count {
         true -> true,
         false -> {
-            let cur: SortedBitRange = ranges[idx];
-            match cur.start_bit < cur.end_bit {
+            let current: SortedBitRange = ranges[index];
+            match current.start_bit < current.end_bit {
                 false -> false,
                 true ->
-                    match idx == 0u64 {
+                    match index == 0u64 {
                         true -> bit_ranges_valid_disjoint_sorted(ranges, range_count, 1u64),
                         false ->
-                            match ranges[idx - 1u64].end_bit <= cur.start_bit {
+                            match ranges[index - 1u64].end_bit <= current.start_bit {
                                 false -> false,
-                                true -> bit_ranges_valid_disjoint_sorted(ranges, range_count, idx + 1u64)
+                                true -> bit_ranges_valid_disjoint_sorted(ranges, range_count, index + 1u64)
                             }
                     }
             }

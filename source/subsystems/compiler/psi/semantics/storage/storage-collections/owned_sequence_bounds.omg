@@ -32,17 +32,17 @@ public data SeqBoundsResult [copy] {
 machine find_type_idx_loop(
     types: @[SeqTypeRow],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> types.length,
         false -> {
-            transition (types[idx].type_id == target_id) {
-                true -> idx,
-                false -> find_type_idx_loop(types, target_id, idx + 1u64)
+            transition (types[index].type_id == target_id) {
+                true -> index,
+                false -> find_type_idx_loop(types, target_id, index + 1u64)
             }
         }
     }
@@ -51,16 +51,16 @@ machine find_type_idx_loop(
 machine has_dup_type_inner(
     types: @[SeqTypeRow],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> false,
         false -> {
-            transition (types[idx].type_id == target_id) {
+            transition (types[index].type_id == target_id) {
                 true -> true,
-                false -> has_dup_type_inner(types, target_id, idx + 1u64)
+                false -> has_dup_type_inner(types, target_id, index + 1u64)
             }
         }
     }
@@ -68,16 +68,16 @@ machine has_dup_type_inner(
 
 machine has_dup_type_loop(
     types: @[SeqTypeRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> false,
         false -> {
-            transition (has_dup_type_inner(types, types[idx].type_id, idx + 1u64)) {
+            transition (has_dup_type_inner(types, types[index].type_id, index + 1u64)) {
                 true -> true,
-                false -> has_dup_type_loop(types, idx + 1u64)
+                false -> has_dup_type_loop(types, index + 1u64)
             }
         }
     }
@@ -86,16 +86,16 @@ machine has_dup_type_loop(
 machine scan_ops_loop(
     types: @[SeqTypeRow],
     ops: @[EstablishArrayOp],
-    idx: u64,
+    index: u64,
     has_bound: @mutable [bool8],
     max_bound: @mutable [u64],
     any_bound: bool8
 ) -> SeqBoundsResult
     requires has_bound.length == types.length
     requires max_bound.length == types.length
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition (idx == ops.length) {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition (index == ops.length) {
         true -> {
             transition (any_bound) {
                 true -> SeqBoundsResult { error: SEQ_OK, count: 1u64 },
@@ -103,27 +103,27 @@ machine scan_ops_loop(
             }
         },
         false -> {
-            let op: EstablishArrayOp = ops[idx];
-            transition (!op.machine_included) {
-                true -> scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, any_bound),
+            let operation: EstablishArrayOp = ops[index];
+            transition (!operation.machine_included) {
+                true -> scan_ops_loop(types, ops, index + 1u64, has_bound, max_bound, any_bound),
                 false -> {
-                    transition (!op.has_structural_result) {
+                    transition (!operation.has_structural_result) {
                         true -> SeqBoundsResult { error: SEQ_ERR_NO_RESULT, count: 0u64 },
                         false -> {
-                            let tidx: u64 = find_type_idx_loop(types, op.result_type_id, 0u64);
+                            let tidx: u64 = find_type_idx_loop(types, operation.result_type_id, 0u64);
                             transition (tidx == types.length) {
                                 true -> SeqBoundsResult { error: SEQ_ERR_MISSING_DECL, count: 0u64 },
                                 false -> {
                                     transition (!types[tidx].is_owned_element_view) {
-                                        true -> scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, any_bound),
+                                        true -> scan_ops_loop(types, ops, index + 1u64, has_bound, max_bound, any_bound),
                                         false -> {
-                                            transition (!has_bound[tidx] || op.element_count > max_bound[tidx]) {
+                                            transition (!has_bound[tidx] || operation.element_count > max_bound[tidx]) {
                                                 true -> {
                                                     has_bound[tidx] = true;
-                                                    max_bound[tidx] = op.element_count;
-                                                    scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, true)
+                                                    max_bound[tidx] = operation.element_count;
+                                                    scan_ops_loop(types, ops, index + 1u64, has_bound, max_bound, true)
                                                 },
-                                                false -> scan_ops_loop(types, ops, idx + 1u64, has_bound, max_bound, true)
+                                                false -> scan_ops_loop(types, ops, index + 1u64, has_bound, max_bound, true)
                                             }
                                         }
                                     }
@@ -141,27 +141,27 @@ machine collect_bounds_loop(
     types: @[SeqTypeRow],
     has_bound: @[bool8],
     max_bound: @[u64],
-    idx: u64,
+    index: u64,
     out: @mutable [SeqBoundRow],
     count: u64
 ) -> SeqBoundsResult
     requires has_bound.length == types.length
     requires max_bound.length == types.length
-    requires idx <= types.length
+    requires index <= types.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> SeqBoundsResult { error: SEQ_OK, count: count },
         false -> {
-            transition (!has_bound[idx]) {
-                true -> collect_bounds_loop(types, has_bound, max_bound, idx + 1u64, out, count),
+            transition (!has_bound[index]) {
+                true -> collect_bounds_loop(types, has_bound, max_bound, index + 1u64, out, count),
                 false -> {
                     transition (count == out.length) {
                         true -> SeqBoundsResult { error: SEQ_ERR_CAPACITY, count: count },
                         false -> {
-                            out[count] = SeqBoundRow { type_id: types[idx].type_id, max_length: max_bound[idx] };
-                            collect_bounds_loop(types, has_bound, max_bound, idx + 1u64, out, count + 1u64)
+                            out[count] = SeqBoundRow { type_id: types[index].type_id, max_length: max_bound[index] };
+                            collect_bounds_loop(types, has_bound, max_bound, index + 1u64, out, count + 1u64)
                         }
                     }
                 }
@@ -173,17 +173,17 @@ machine collect_bounds_loop(
 machine is_sorted_bounds_loop(
     rows: @[SeqBoundRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (count <= 1u64 || idx >= count - 1u64) {
+    requires index <= count
+    terminates by count - index {
+    transition (count <= 1u64 || index >= count - 1u64) {
         true -> true,
         false -> {
-            transition (rows[idx].type_id > rows[idx + 1u64].type_id) {
+            transition (rows[index].type_id > rows[index + 1u64].type_id) {
                 true -> false,
-                false -> is_sorted_bounds_loop(rows, count, idx + 1u64)
+                false -> is_sorted_bounds_loop(rows, count, index + 1u64)
             }
         }
     }
@@ -213,9 +213,9 @@ machine sift_down_bound_rows(
             };
             transition (largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[largest_child].type_id > rows[root_index].type_id) {
                 true -> {
-                    let tmp: SeqBoundRow = rows[root_index];
+                    let temporary: SeqBoundRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
-                    rows[largest_child] = tmp;
+                    rows[largest_child] = temporary;
                     sift_down_bound_rows(rows, heap_len, largest_child)
                 },
                 false -> {}
@@ -278,36 +278,36 @@ machine sort_bound_rows_heapsort(
 machine clear_scratch_loop(
     has_bound: @mutable [bool8],
     max_bound: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires has_bound.length == max_bound.length
-    requires idx <= has_bound.length
-    terminates by has_bound.length - idx {
-    transition (idx == has_bound.length) {
+    requires index <= has_bound.length
+    terminates by has_bound.length - index {
+    transition (index == has_bound.length) {
         true -> {},
         false -> {
-            has_bound[idx] = false;
-            max_bound[idx] = 0u64;
-            clear_scratch_loop(has_bound, max_bound, idx + 1u64)
+            has_bound[index] = false;
+            max_bound[index] = 0u64;
+            clear_scratch_loop(has_bound, max_bound, index + 1u64)
         }
     }
 }
 
 machine count_bounds_loop(
     has_bound: @[bool8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= has_bound.length
-    requires acc <= idx
+    requires index <= has_bound.length
+    requires accumulator <= index
     ensures result <= has_bound.length
-    terminates by has_bound.length - idx {
-    transition (idx < has_bound.length) {
-        false -> acc,
+    terminates by has_bound.length - index {
+    transition (index < has_bound.length) {
+        false -> accumulator,
         true -> {
-            transition (has_bound[idx]) {
-                true -> count_bounds_loop(has_bound, idx + 1u64, acc + 1u64),
-                false -> count_bounds_loop(has_bound, idx + 1u64, acc)
+            transition (has_bound[index]) {
+                true -> count_bounds_loop(has_bound, index + 1u64, accumulator + 1u64),
+                false -> count_bounds_loop(has_bound, index + 1u64, accumulator)
             }
         }
     }

@@ -28,23 +28,23 @@ public data SlotDescriptor [copy] {
 // DERIVE_INCOMPLETE if empty or any alternative is absent without conflict.
 machine derive_loop(
     alts: @[OptU64],
-    i: u64,
+    index: u64,
     end: u64,
     has_sel: bool8,
     sel: u64,
     incomplete: bool8
 ) -> DeriveOutcome
-    requires i <= end && end <= alts.length
-    terminates by end - i {
-    transition i < end {
+    requires index <= end && end <= alts.length
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let item: OptU64 = alts[i];
+            let item: OptU64 = alts[index];
             match !item.some {
-                true -> derive_loop(alts, i + 1u64, end, has_sel, sel, true),
+                true -> derive_loop(alts, index + 1u64, end, has_sel, sel, true),
                 false ->
                     match has_sel && sel != item.value {
                         true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
-                        false -> derive_loop(alts, i + 1u64, end, true, item.value, incomplete)
+                        false -> derive_loop(alts, index + 1u64, end, true, item.value, incomplete)
                     }
             }
         },
@@ -71,21 +71,21 @@ public machine derive_interpretations(
 // and equal.
 machine agree_loop(
     alts: @[OptU64],
-    i: u64,
+    index: u64,
     has_sel: bool8,
     sel: u64
 ) -> OptU64
-    requires i <= alts.length
-    terminates by alts.length - i {
-    transition i < alts.length {
+    requires index <= alts.length
+    terminates by alts.length - index {
+    transition index < alts.length {
         true -> {
-            let item: OptU64 = alts[i];
+            let item: OptU64 = alts[index];
             match !item.some {
                 true -> OptU64 { some: false, value: 0u64 },
                 false ->
                     match has_sel && sel != item.value {
                         true -> OptU64 { some: false, value: 0u64 },
-                        false -> agree_loop(alts, i + 1u64, true, item.value)
+                        false -> agree_loop(alts, index + 1u64, true, item.value)
                     }
             }
         },
@@ -130,21 +130,21 @@ public machine reconcile_interpretations(
 machine find_unique_slot_loop(
     slots: @[SlotDescriptor],
     path_hash: u64,
-    i: u64,
+    index: u64,
     match_count: u64,
     found_idx: u64
 ) -> DeriveOutcome
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true ->
-            match slots[i].path_hash == path_hash {
+            match slots[index].path_hash == path_hash {
                 true ->
                     match match_count > 0u64 {
                         true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
-                        false -> find_unique_slot_loop(slots, path_hash, i + 1u64, 1u64, i)
+                        false -> find_unique_slot_loop(slots, path_hash, index + 1u64, 1u64, index)
                     },
-                false -> find_unique_slot_loop(slots, path_hash, i + 1u64, match_count, found_idx)
+                false -> find_unique_slot_loop(slots, path_hash, index + 1u64, match_count, found_idx)
             },
         false ->
             match match_count == 1u64 {
@@ -223,28 +223,29 @@ data PushEdgesResult [copy] {
 }
 
 machine captured_eq(
-    a: CapturedCaseTest,
-    b: CapturedCaseTest
+    left: CapturedCaseTest,
+    right: CapturedCaseTest
 ) -> bool8 {
-    a.found == b.found && a.obs_block == b.obs_block && a.obs_node == b.obs_node && a.subject_id == b.subject_id && a.case_id == b.case_id && a.truth == b.truth
+    left.found == right.found && left.obs_block == right.obs_block && left.obs_node == right.obs_node && left.subject_id == right.subject_id && left.case_id == right.case_id
+        && left.truth == right.truth
 }
 
 machine visited_contains_slice_loop(
     visited: @[CaseWorkItem],
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     value_id: u64,
     block_id: u64,
     node_idx: u64
 ) -> bool8
-    requires len <= visited.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= visited.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let f: CaseWorkItem = visited[i];
-            match f.value_id == value_id && f.block_id == block_id && f.node_idx == node_idx {
+            let field_value: CaseWorkItem = visited[index];
+            match field_value.value_id == value_id && field_value.block_id == block_id && field_value.node_idx == node_idx {
                 true -> true,
-                false -> visited_contains_slice_loop(visited, len, i + 1u64, value_id, block_id, node_idx)
+                false -> visited_contains_slice_loop(visited, byte_length, index + 1u64, value_id, block_id, node_idx)
             }
         },
         false -> false
@@ -256,16 +257,16 @@ machine interval_unchanged_loop(
     block_id: u64,
     start_node: u64,
     end_node: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= mutating.length
-    terminates by mutating.length - i {
-    transition i < mutating.length {
+    requires index <= mutating.length
+    terminates by mutating.length - index {
+    transition index < mutating.length {
         true -> {
-            let m: CaseMutatingNode = mutating[i];
-            match m.block_id == block_id && m.node_idx >= start_node && m.node_idx < end_node {
+            let mask: CaseMutatingNode = mutating[index];
+            match mask.block_id == block_id && mask.node_idx >= start_node && mask.node_idx < end_node {
                 true -> false,
-                false -> interval_unchanged_loop(mutating, block_id, start_node, end_node, i + 1u64)
+                false -> interval_unchanged_loop(mutating, block_id, start_node, end_node, index + 1u64)
             }
         },
         false -> true
@@ -275,16 +276,16 @@ machine interval_unchanged_loop(
 machine find_value_def_loop(
     defs: @[CaseValueDef],
     value_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= defs.length
+    requires index <= defs.length
     ensures result <= defs.length
-    terminates by defs.length - i {
-    transition i < defs.length {
+    terminates by defs.length - index {
+    transition index < defs.length {
         true ->
-            match defs[i].value_id == value_id {
-                true -> i,
-                false -> find_value_def_loop(defs, value_id, i + 1u64)
+            match defs[index].value_id == value_id {
+                true -> index,
+                false -> find_value_def_loop(defs, value_id, index + 1u64)
             },
         false -> defs.length
     }
@@ -339,13 +340,13 @@ machine trace_worklist_slice_loop(
     vlen: u64,
     has_sel: bool8,
     sel: CapturedCaseTest,
-    rem: u64,
+    remaining: u64,
     worklist: @mutable [CaseWorkItem],
     visited: @mutable [CaseWorkItem]
 ) -> CapturedCaseTest
     requires sp <= worklist.length && vlen <= visited.length
-    terminates by rem {
-    transition sp > 0u64 && rem > 0u64 {
+    terminates by remaining {
+    transition sp > 0u64 && remaining > 0u64 {
         true -> {
             let item: CaseWorkItem = worklist[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
@@ -402,7 +403,7 @@ machine trace_worklist_slice_loop(
                                                         next_vlen,
                                                         true,
                                                         cand,
-                                                        rem - 1u64,
+                                                        remaining - 1u64,
                                                         worklist,
                                                         visited
                                                     )
@@ -443,7 +444,7 @@ machine trace_worklist_slice_loop(
                                                         next_vlen,
                                                         has_sel,
                                                         sel,
-                                                        rem - 1u64,
+                                                        remaining - 1u64,
                                                         worklist,
                                                         visited
                                                     )
@@ -487,7 +488,7 @@ machine trace_worklist_slice_loop(
                                                                 next_vlen,
                                                                 has_sel,
                                                                 sel,
-                                                                rem - 1u64,
+                                                                remaining - 1u64,
                                                                 worklist,
                                                                 visited
                                                             ),
@@ -596,17 +597,17 @@ public data KvBuildResult [copy] {
 }
 
 machine kv_slices_copy(
-    src: @[KvPair],
-    dst: @mutable [KvPair],
-    len: u64,
-    i: u64
+    source: @[KvPair],
+    destination: @mutable [KvPair],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length && len <= dst.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            dst[i] = src[i];
-            kv_slices_copy(src, dst, len, i + 1u64)
+            destination[index] = source[index];
+            kv_slices_copy(source, destination, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -614,18 +615,18 @@ machine kv_slices_copy(
 
 machine kv_is_strictly_ascending(
     rows: @[KvPair],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let next: u64 = i + 1u64;
-            transition next < len {
+            let next: u64 = index + 1u64;
+            transition next < byte_length {
                 true ->
-                    match rows[i].key < rows[next].key {
-                        true -> kv_is_strictly_ascending(rows, len, next),
+                    match rows[index].key < rows[next].key {
+                        true -> kv_is_strictly_ascending(rows, byte_length, next),
                         false -> false
                     },
                 false -> true
@@ -637,18 +638,18 @@ machine kv_is_strictly_ascending(
 
 machine kv_is_non_decreasing(
     rows: @[KvPair],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let next: u64 = i + 1u64;
-            transition next < len {
+            let next: u64 = index + 1u64;
+            transition next < byte_length {
                 true ->
-                    match rows[i].key <= rows[next].key {
-                        true -> kv_is_non_decreasing(rows, len, next),
+                    match rows[index].key <= rows[next].key {
+                        true -> kv_is_non_decreasing(rows, byte_length, next),
                         false -> false
                     },
                 false -> true
@@ -659,46 +660,46 @@ machine kv_is_non_decreasing(
 }
 
 machine merge_two_kv_runs(
-    src: @[KvPair],
-    dst: @mutable [KvPair],
+    source: @[KvPair],
+    destination: @mutable [KvPair],
     left_i: u64,
     left_end: u64,
     right_i: u64,
     right_end: u64,
     out_i: u64,
-    rem: u64
+    remaining: u64
 )
     requires left_i <= left_end && left_end <= right_i && right_i <= right_end
-    requires right_end <= src.length && right_end <= dst.length && out_i <= right_end
-    terminates by rem {
-    transition rem > 0u64 && out_i < right_end {
+    requires right_end <= source.length && right_end <= destination.length && out_i <= right_end
+    terminates by remaining {
+    transition remaining > 0u64 && out_i < right_end {
         true ->
             match left_i < left_end && right_i < right_end {
                 true -> {
                     // Stability: when keys are equal, pick left run first.
-                    let take_left: bool8 = src[left_i].key <= src[right_i].key;
+                    let take_left: bool8 = source[left_i].key <= source[right_i].key;
                     match take_left {
                         true -> {
-                            dst[out_i] = src[left_i];
-                            merge_two_kv_runs(src, dst, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, rem - 1u64)
+                            destination[out_i] = source[left_i];
+                            merge_two_kv_runs(source, destination, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, remaining - 1u64)
                         },
                         false -> {
-                            dst[out_i] = src[right_i];
-                            merge_two_kv_runs(src, dst, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, rem - 1u64)
+                            destination[out_i] = source[right_i];
+                            merge_two_kv_runs(source, destination, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, remaining - 1u64)
                         }
                     }
                 },
                 false ->
                     match left_i < left_end {
                         true -> {
-                            dst[out_i] = src[left_i];
-                            merge_two_kv_runs(src, dst, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, rem - 1u64)
+                            destination[out_i] = source[left_i];
+                            merge_two_kv_runs(source, destination, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, remaining - 1u64)
                         },
                         false ->
                             match right_i < right_end {
                                 true -> {
-                                    dst[out_i] = src[right_i];
-                                    merge_two_kv_runs(src, dst, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, rem - 1u64)
+                                    destination[out_i] = source[right_i];
+                                    merge_two_kv_runs(source, destination, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, remaining - 1u64)
                                 },
                                 false -> {}
                             }
@@ -722,21 +723,26 @@ machine add_clamped_kv(
 }
 
 machine merge_pass_kv(
-    src: @[KvPair],
-    dst: @mutable [KvPair],
-    len: u64,
+    source: @[KvPair],
+    destination: @mutable [KvPair],
+    byte_length: u64,
     width: u64,
     start: u64,
-    rem: u64
+    remaining: u64
 )
-    requires len <= 1000000u64 && len <= src.length && len <= dst.length && width >= 1u64 && width <= 1000000u64 && start <= len
-    terminates by rem {
-    transition start < len && rem > 0u64 {
+    requires byte_length <= 1000000u64
+        && byte_length <= source.length
+        && byte_length <= destination.length
+        && width >= 1u64
+        && width <= 1000000u64
+        && start <= byte_length
+    terminates by remaining {
+    transition start < byte_length && remaining > 0u64 {
         true -> {
-            let mid: u64 = add_clamped_kv(start, width, len);
-            let right: u64 = add_clamped_kv(mid, width, len);
-            merge_two_kv_runs(src, dst, start, mid, mid, right, start, right - start);
-            merge_pass_kv(src, dst, len, width, right, rem - 1u64)
+            let mid: u64 = add_clamped_kv(start, width, byte_length);
+            let right: u64 = add_clamped_kv(mid, width, byte_length);
+            merge_two_kv_runs(source, destination, start, mid, mid, right, start, right - start);
+            merge_pass_kv(source, destination, byte_length, width, right, remaining - 1u64)
         },
         false -> {}
     }
@@ -745,21 +751,21 @@ machine merge_pass_kv(
 machine stable_mergesort_kv_loop(
     out: @mutable [KvPair],
     scratch: @mutable [KvPair],
-    len: u64,
+    byte_length: u64,
     width: u64,
-    rem: u64
+    remaining: u64
 )
-    requires len <= 1000000u64 && len <= out.length && len <= scratch.length && width >= 1u64 && width <= 1000000u64
-    terminates by rem {
-    transition width < len && rem > 0u64 {
+    requires byte_length <= 1000000u64 && byte_length <= out.length && byte_length <= scratch.length && width >= 1u64 && width <= 1000000u64
+    terminates by remaining {
+    transition width < byte_length && remaining > 0u64 {
         true -> {
-            merge_pass_kv(@out[..], scratch, len, width, 0u64, len);
-            kv_slices_copy(@scratch[..], out, len, 0u64);
+            merge_pass_kv(@out[..], scratch, byte_length, width, 0u64, byte_length);
+            kv_slices_copy(@scratch[..], out, byte_length, 0u64);
             let next_w: u64 = match width <= 500000u64 {
                 true -> width * 2u64,
-                false -> len
+                false -> byte_length
             };
-            stable_mergesort_kv_loop(out, scratch, len, next_w, rem - 1u64)
+            stable_mergesort_kv_loop(out, scratch, byte_length, next_w, remaining - 1u64)
         },
         false -> {}
     }
@@ -769,28 +775,28 @@ machine compact_kv_slices_loop(
     out: @mutable [KvPair],
     read_i: u64,
     write_i: u64,
-    len: u64,
+    byte_length: u64,
     last_wins: bool8
 ) -> u64
-    requires len <= out.length && read_i <= len && write_i <= read_i
-    ensures result <= len
-    terminates by len - read_i {
-    transition read_i < len {
+    requires byte_length <= out.length && read_i <= byte_length && write_i <= read_i
+    ensures result <= byte_length
+    terminates by byte_length - read_i {
+    transition read_i < byte_length {
         true -> {
-            let cur: KvPair = out[read_i];
-            match write_i > 0u64 && out[write_i - 1u64].key == cur.key {
+            let current: KvPair = out[read_i];
+            match write_i > 0u64 && out[write_i - 1u64].key == current.key {
                 true -> {
                     match last_wins {
                         true -> {
-                            out[write_i - 1u64] = cur;
+                            out[write_i - 1u64] = current;
                         },
                         false -> {}
                     };
-                    compact_kv_slices_loop(out, read_i + 1u64, write_i, len, last_wins)
+                    compact_kv_slices_loop(out, read_i + 1u64, write_i, byte_length, last_wins)
                 },
                 false -> {
-                    out[write_i] = cur;
-                    compact_kv_slices_loop(out, read_i + 1u64, write_i + 1u64, len, last_wins)
+                    out[write_i] = current;
+                    compact_kv_slices_loop(out, read_i + 1u64, write_i + 1u64, byte_length, last_wins)
                 }
             }
         },
@@ -801,26 +807,26 @@ machine compact_kv_slices_loop(
 // Unbounded O(N log N) stable KV table builder mirroring `scalar_expressions.rs`
 // (`build_first_wins` when `last_wins == false`, `build_last_wins` when `true`).
 public machine build_kv_slices(
-    src: @[KvPair],
+    source: @[KvPair],
     last_wins: bool8,
     out: @mutable [KvPair],
     scratch: @mutable [KvPair]
 ) -> KvBuildResult
     ensures result.count <= out.length {
-    let n: u64 = src.length;
-    match n <= 1000000u64 && n <= out.length && n <= scratch.length {
+    let total_count: u64 = source.length;
+    match total_count <= 1000000u64 && total_count <= out.length && total_count <= scratch.length {
         true -> {
-            kv_slices_copy(src, out, n, 0u64);
-            match n <= 1u64 || kv_is_strictly_ascending(@out[..], n, 0u64) {
-                true -> KvBuildResult { ok: true, count: n },
+            kv_slices_copy(source, out, total_count, 0u64);
+            match total_count <= 1u64 || kv_is_strictly_ascending(@out[..], total_count, 0u64) {
+                true -> KvBuildResult { ok: true, count: total_count },
                 false -> {
-                    match !kv_is_non_decreasing(@out[..], n, 0u64) {
+                    match !kv_is_non_decreasing(@out[..], total_count, 0u64) {
                         true -> {
-                            stable_mergesort_kv_loop(out, scratch, n, 1u64, 24u64);
+                            stable_mergesort_kv_loop(out, scratch, total_count, 1u64, 24u64);
                         },
                         false -> {}
                     };
-                    let compacted: u64 = compact_kv_slices_loop(out, 0u64, 0u64, n, last_wins);
+                    let compacted: u64 = compact_kv_slices_loop(out, 0u64, 0u64, total_count, last_wins);
                     KvBuildResult { ok: true, count: compacted }
                 }
             }
@@ -834,11 +840,11 @@ machine lookup_kv_slices_binary(
     key: u64,
     lo: u64,
     hi: u64,
-    rem: u64
+    remaining: u64
 ) -> OptU64
     requires lo <= hi && hi <= rows.length
-    terminates by rem {
-    transition lo < hi && rem > 0u64 {
+    terminates by remaining {
+    transition lo < hi && remaining > 0u64 {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let row: KvPair = rows[mid];
@@ -846,8 +852,8 @@ machine lookup_kv_slices_binary(
                 true -> OptU64 { some: true, value: row.value },
                 false ->
                     match row.key < key {
-                        true -> lookup_kv_slices_binary(rows, key, mid + 1u64, hi, rem - 1u64),
-                        false -> lookup_kv_slices_binary(rows, key, lo, mid, rem - 1u64)
+                        true -> lookup_kv_slices_binary(rows, key, mid + 1u64, hi, remaining - 1u64),
+                        false -> lookup_kv_slices_binary(rows, key, lo, mid, remaining - 1u64)
                     }
             }
         },

@@ -154,9 +154,9 @@ public data InterruptGateAddressResult [copy] {
 }
 
 public machine host_capability_name(
-    cap: u8
+    capacity: u8
 ) -> @[u8] {
-    match cap {
+    match capacity {
         0u8 -> "<unknown>",
         1u8 -> "Process",
         2u8 -> "Stdin",
@@ -197,9 +197,9 @@ public machine host_capability_from_name(
 }
 
 public machine host_operation_name(
-    op: u8
+    operation: u8
 ) -> @[u8] {
-    match op {
+    match operation {
         0u8 -> "<unknown>",
         1u8 -> "exit",
         2u8 -> "exit_group",
@@ -340,9 +340,13 @@ public machine interrupt_gate_address(
     walk_placements(placements, table_bytes as u64, 0u64, 0u64, false, 0u64, false, 0u64)
 
     machine fail_gate(
-        err: u8
+        failure: u8
     ) -> InterruptGateAddressResult {
-        InterruptGateAddressResult { error: err, envelope_offset: 0u32, gate_byte_offset: 0u32 }
+        InterruptGateAddressResult {
+            error: failure,
+            envelope_offset: 0u32,
+            gate_byte_offset: 0u32
+        }
     }
 
     machine walk_bits(
@@ -452,26 +456,27 @@ public machine interrupt_gate_address(
         terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             true -> {
-                let p: BitPlacementInput = placements[placement_index];
-                transition !p.is_bits {
+                let place: BitPlacementInput = placements[placement_index];
+                transition !place.is_bits {
                     true -> fail_gate(GATE_ERR_NOT_BITS_PLACEMENT),
                     _ -> {
-                        transition p.width == 0u64 || p.width > 64u64 || p.container_width == 0u64 || p.container_width > 64u64 || (p.container_width % 8u64) != 0u64 {
+                        transition place.width == 0u64 || place.width > 64u64 || place.container_width == 0u64 || place.container_width > 64u64
+                                || (place.container_width % 8u64) != 0u64 {
                             true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
                             _ -> {
-                                transition p.width > p.container_width || p.source_lsb > 64u64 || p.destination_lsb > 64u64 || p.destination_lsb > p.container_width - p.width
-                                        || p.destination_lsb > 64u64 - p.width || p.source_lsb > 64u64 - p.width {
+                                transition place.width > place.container_width || place.source_lsb > 64u64 || place.destination_lsb > 64u64 || place.destination_lsb > place.container_width - place.width
+                                        || place.destination_lsb > 64u64 - place.width || place.source_lsb > 64u64 - place.width {
                                     true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
                                     _ -> {
-                                        let cbytes: u64 = p.container_width / 8u64;
-                                        transition p.container > table_bytes || cbytes > table_bytes - p.container {
+                                        let cbytes: u64 = place.container_width / 8u64;
+                                        transition place.container > table_bytes || cbytes > table_bytes - place.container {
                                             true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
                                             _ -> {
                                                 let bs: BitLoopState = walk_bits(
-                                                    p.container,
-                                                    p.destination_lsb,
-                                                    p.source_lsb,
-                                                    p.width,
+                                                    place.container,
+                                                    place.destination_lsb,
+                                                    place.source_lsb,
+                                                    place.width,
                                                     0u64,
                                                     covered,
                                                     has_gate,
@@ -480,8 +485,8 @@ public machine interrupt_gate_address(
                                                 transition bs.error != GATE_OK {
                                                     true -> fail_gate(bs.error),
                                                     _ -> {
-                                                        let next_min: u64 = match !has_env || p.container < env_min {
-                                                            true -> p.container,
+                                                        let next_min: u64 = match !has_env || place.container < env_min {
+                                                            true -> place.container,
                                                             _ -> env_min
                                                         };
                                                         walk_placements(

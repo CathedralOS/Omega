@@ -46,19 +46,19 @@ public machine shared_view_declaration(
 }
 
 public machine projection_matches(
-    a: StructuralStorageProjection,
-    b: StructuralStorageProjection
+    left: StructuralStorageProjection,
+    right: StructuralStorageProjection
 ) -> bool8 {
-    match a.kind != b.kind {
+    match left.kind != right.kind {
         true -> false,
         _ ->
-            match a.kind {
-                1u8 -> a.type_id == b.type_id, // PROJ_ENDPOINT
-                2u8 -> a.type_id == b.type_id && a.offset_or_capacity == b.offset_or_capacity && a.length == b.length, // PROJ_COLLECTION_WINDOW
+            match left.kind {
+                1u8 -> left.type_id == right.type_id, // PROJ_ENDPOINT
+                2u8 -> left.type_id == right.type_id && left.offset_or_capacity == right.offset_or_capacity && left.length == right.length, // PROJ_COLLECTION_WINDOW
                 3u8 ->
-                    a.byte_carrier_kind == b.byte_carrier_kind && a.offset_or_capacity == b.offset_or_capacity && a.access_or_scalar == b.access_or_scalar
-                        && a.predicates == b.predicates, // PROJ_BYTE_FIELD
-                4u8 -> a.access_or_scalar == b.access_or_scalar, // PROJ_SCALAR_FIELD
+                    left.byte_carrier_kind == right.byte_carrier_kind && left.offset_or_capacity == right.offset_or_capacity && left.access_or_scalar == right.access_or_scalar
+                        && left.predicates == right.predicates, // PROJ_BYTE_FIELD
+                4u8 -> left.access_or_scalar == right.access_or_scalar, // PROJ_SCALAR_FIELD
                 _ -> false
             }
     }
@@ -67,14 +67,14 @@ public machine projection_matches(
 machine resolve_step(
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc],
-    cur: |sch|::StructuralTypeDesc,
+    current: |sch|::StructuralTypeDesc,
     has_payload: bool8,
     payload_range: |sch|::PoolRange,
     seg: |sch|::PathSegment
 ) -> |sch|::OptTypeId {
     match seg.kind {
         6u8 -> // SEG_REPRESENTATION_VIEW
-            match cur.shape_kind == |sch|::SHAPE_REFERENCE {
+            match current.shape_kind == |sch|::SHAPE_REFERENCE {
                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> {
                     let vidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, seg.arg0);
@@ -87,9 +87,9 @@ machine resolve_step(
         0u8 -> { // SEG_FIELD
             let fr: |sch|::PoolRange = match has_payload {
                 true -> payload_range,
-                _ -> cur.members_range
+                _ -> current.members_range
             };
-            let shape_ok: bool8 = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
+            let shape_ok: bool8 = has_payload || current.shape_kind == |sch|::SHAPE_RECORD || current.shape_kind == |sch|::SHAPE_MIXED;
             match shape_ok && fr.start <= fr.end && fr.end <= fields.length {
                 false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> {
@@ -98,11 +98,11 @@ machine resolve_step(
                     match fidx.found && fidx.index < fslice.length {
                         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                         _ -> {
-                            let f: |sch|::StructuralFieldDesc = fslice[fidx.index];
-                            match f.kind {
-                                0u8 -> |sch|::OptTypeId { found: true, type_id: f.target_or_capacity },
-                                1u8 -> |sch|::unique_owned_byte_decl(decls, f.target_or_capacity),
-                                3u8 -> |sch|::unique_scalar_decl(decls, f.access_or_scalar),
+                            let field: |sch|::StructuralFieldDesc = fslice[fidx.index];
+                            match field.kind {
+                                0u8 -> |sch|::OptTypeId { found: true, type_id: field.target_or_capacity },
+                                1u8 -> |sch|::unique_owned_byte_decl(decls, field.target_or_capacity),
+                                3u8 -> |sch|::unique_scalar_decl(decls, field.access_or_scalar),
                                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
                             }
                         }
@@ -111,13 +111,13 @@ machine resolve_step(
             }
         },
         2u8 -> // SEG_FIXED_INDEX
-            match (cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 < cur.extent) || cur.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
-                true -> |sch|::OptTypeId { found: true, type_id: cur.target_type },
+            match (current.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 < current.extent) || current.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
+                true -> |sch|::OptTypeId { found: true, type_id: current.target_type },
                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
             },
         3u8 -> // SEG_RUNTIME_INDEX
-            match cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY || cur.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
-                true -> |sch|::OptTypeId { found: true, type_id: cur.target_type },
+            match current.shape_kind == |sch|::SHAPE_FIXED_ARRAY || current.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
+                true -> |sch|::OptTypeId { found: true, type_id: current.target_type },
                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
             },
         _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
@@ -147,41 +147,52 @@ machine resolve_path_loop(
     has_payload: bool8,
     payload_range: |sch|::PoolRange,
     path: @[|sch|::PathSegment],
-    i: u64
+    entry_index: u64
 ) -> |sch|::OptTypeId
-    requires cur_idx < decls.length && i <= path.length
-    terminates by path.length - i {
-    match i < path.length {
+    requires cur_idx < decls.length && entry_index <= path.length
+    terminates by path.length - entry_index {
+    match entry_index < path.length {
         false ->
             match has_payload {
                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> |sch|::OptTypeId { found: true, type_id: decls[cur_idx].id }
             },
         _ -> {
-            let seg: |sch|::PathSegment = path[i];
-            let cur: |sch|::StructuralTypeDesc = decls[cur_idx];
+            let seg: |sch|::PathSegment = path[entry_index];
+            let current: |sch|::StructuralTypeDesc = decls[cur_idx];
             match seg.kind == |sch|::SEG_FIXED_RANGE {
                 true -> {
-                    let next_is_rep_view: bool8 = (i + 1u64 < path.length) && path[i + 1u64].kind == |sch|::SEG_REPRESENTATION_VIEW;
-                    match !has_payload && cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 <= seg.arg1 && seg.arg1 <= cur.extent && next_is_rep_view {
-                        true -> resolve_path_loop(decls, fields, cases, cur_idx, false, payload_range, path, i + 1u64),
+                    let next_is_rep_view: bool8 = (entry_index + 1u64 < path.length) && path[entry_index + 1u64].kind == |sch|::SEG_REPRESENTATION_VIEW;
+                    match !has_payload && current.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 <= seg.arg1 && seg.arg1 <= current.extent
+                            && next_is_rep_view {
+                        true -> resolve_path_loop(decls, fields, cases, cur_idx, false, payload_range, path, entry_index + 1u64),
                         _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
                     }
                 },
                 _ ->
                     match seg.kind == |sch|::SEG_CASE {
                         true ->
-                            match has_payload || cur.shape_kind != |sch|::SHAPE_SUM {
+                            match has_payload || current.shape_kind != |sch|::SHAPE_SUM {
                                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                                 _ -> {
-                                    let cr: |sch|::PoolRange = cur.members_range;
+                                    let cr: |sch|::PoolRange = current.members_range;
                                     match cr.start <= cr.end && cr.end <= cases.length {
                                         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                                         _ -> {
                                             let cslice: @[|sch|::StructuralCaseDesc] = @cases[cr.start..cr.end];
                                             let cidx: |sch|::OptIndex = |sch|::find_case_by_id(cslice, seg.arg0);
                                             match cidx.found && cidx.index < cslice.length {
-                                                true -> resolve_path_loop(decls, fields, cases, cur_idx, true, cslice[cidx.index].fields_range, path, i + 1u64),
+                                                true ->
+                                                    resolve_path_loop(
+                                                        decls,
+                                                        fields,
+                                                        cases,
+                                                        cur_idx,
+                                                        true,
+                                                        cslice[cidx.index].fields_range,
+                                                        path,
+                                                        entry_index + 1u64
+                                                    ),
                                                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
                                             }
                                         }
@@ -192,11 +203,11 @@ machine resolve_path_loop(
                             match has_payload && seg.kind != |sch|::SEG_FIELD {
                                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                                 _ -> {
-                                    let next: |sch|::OptTypeId = resolve_step(decls, fields, cur, has_payload, payload_range, seg);
+                                    let next: |sch|::OptTypeId = resolve_step(decls, fields, current, has_payload, payload_range, seg);
                                     match next.found {
                                         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                                         _ ->
-                                            match i + 1u64 < path.length {
+                                            match entry_index + 1u64 < path.length {
                                                 false -> next,
                                                 _ -> {
                                                     let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, next.type_id);
@@ -210,7 +221,7 @@ machine resolve_path_loop(
                                                                 false,
                                                                 |sch|::PoolRange { start: 0u64, end: 0u64 },
                                                                 path,
-                                                                i + 1u64
+                                                                entry_index + 1u64
                                                             ),
                                                         _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
                                                     }
@@ -284,20 +295,20 @@ machine resolve_leaf_field(
                                             match fidx.found && fidx.index < fslice.length {
                                                 false -> proj_none(),
                                                 _ -> {
-                                                    let f: |sch|::StructuralFieldDesc = fslice[fidx.index];
-                                                    match f.kind == |sch|::FIELD_BYTE_BOUNDED_OWNED || f.kind == |sch|::FIELD_BYTE_BORROWED_VIEW {
+                                                    let field: |sch|::StructuralFieldDesc = fslice[fidx.index];
+                                                    match field.kind == |sch|::FIELD_BYTE_BOUNDED_OWNED || field.kind == |sch|::FIELD_BYTE_BORROWED_VIEW {
                                                         true ->
                                                             StructuralStorageProjection {
                                                                 kind: PROJ_BYTE_FIELD,
                                                                 type_id: 0u64,
-                                                                offset_or_capacity: f.target_or_capacity,
+                                                                offset_or_capacity: field.target_or_capacity,
                                                                 length: 0u64,
-                                                                byte_carrier_kind: f.kind,
-                                                                access_or_scalar: f.access_or_scalar,
-                                                                predicates: f.predicates
+                                                                byte_carrier_kind: field.kind,
+                                                                access_or_scalar: field.access_or_scalar,
+                                                                predicates: field.predicates
                                                             },
                                                         _ ->
-                                                            match f.kind == |sch|::FIELD_SCALAR && |sch|::is_valid_scalar_code(f.access_or_scalar) {
+                                                            match field.kind == |sch|::FIELD_SCALAR && |sch|::is_valid_scalar_code(field.access_or_scalar) {
                                                                 true ->
                                                                     StructuralStorageProjection {
                                                                         kind: PROJ_SCALAR_FIELD,
@@ -305,7 +316,7 @@ machine resolve_leaf_field(
                                                                         offset_or_capacity: 0u64,
                                                                         length: 0u64,
                                                                         byte_carrier_kind: 0u8,
-                                                                        access_or_scalar: f.access_or_scalar,
+                                                                        access_or_scalar: field.access_or_scalar,
                                                                         predicates: 0u32
                                                                     },
                                                                 _ -> proj_none()

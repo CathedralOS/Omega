@@ -117,17 +117,17 @@ machine has_prefix(
     machine walk(
         bytes: @[u8],
         prefix: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= prefix.length
+        requires index <= prefix.length
         requires prefix.length <= bytes.length
-        terminates by prefix.length - idx {
-        transition idx == prefix.length {
+        terminates by prefix.length - index {
+        transition index == prefix.length {
             true -> true,
             false -> {
-                transition bytes[idx] != prefix[idx] {
+                transition bytes[index] != prefix[index] {
                     true -> false,
-                    false -> walk(bytes, prefix, idx + 1u64)
+                    false -> walk(bytes, prefix, index + 1u64)
                 }
             }
         }
@@ -523,27 +523,27 @@ public machine is_normal_relative_omg(
 
     machine walk(
         relative: @[u8],
-        idx: u64,
+        index: u64,
         seg_start: u64
     ) -> bool8
-        requires seg_start <= idx
-        requires idx <= relative.length
-        terminates by relative.length - idx {
-        transition idx == relative.length {
-            true -> segment_is_normal(relative, seg_start, idx),
+        requires seg_start <= index
+        requires index <= relative.length
+        terminates by relative.length - index {
+        transition index == relative.length {
+            true -> segment_is_normal(relative, seg_start, index),
             false -> {
-                let b: u8 = relative[idx];
-                transition b == 92u8 || b == 0u8 {
+                let byte: u8 = relative[index];
+                transition byte == 92u8 || byte == 0u8 {
                     true -> false,
                     false -> {
-                        transition b == 47u8 {
+                        transition byte == 47u8 {
                             true -> {
-                                transition segment_is_normal(relative, seg_start, idx) {
-                                    true -> walk(relative, idx + 1u64, idx + 1u64),
+                                transition segment_is_normal(relative, seg_start, index) {
+                                    true -> walk(relative, index + 1u64, index + 1u64),
                                     false -> false
                                 }
                             },
-                            false -> walk(relative, idx + 1u64, seg_start)
+                            false -> walk(relative, index + 1u64, seg_start)
                         }
                     }
                 }

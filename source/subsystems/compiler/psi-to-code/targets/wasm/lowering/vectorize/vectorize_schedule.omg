@@ -390,32 +390,32 @@ machine invalid_schedule(
 }
 
 machine sat_add_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a <= 65535u16 - b {
-        true -> a + b,
+    transition left <= 65535u16 - right {
+        true -> left + right,
         false -> 65535u16
     }
 }
 
 machine max_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a >= b {
-        true -> a,
-        false -> b
+    transition left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a <= b {
-        true -> a,
-        false -> b
+    transition left <= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -434,22 +434,22 @@ machine array_end_checked(
 }
 
 machine arrays_equal(
-    a: @VectorArray,
-    b: @VectorArray
+    left: @VectorArray,
+    right: @VectorArray
 ) -> bool8 {
-    a.base == b.base && a.offset == b.offset && a.count == b.count && a.stride == b.stride
+    left.base == right.base && left.offset == right.offset && left.count == right.count && left.stride == right.stride
 }
 
 machine uniforms_equal(
-    a: @VectorUniform,
-    b: @VectorUniform
+    left: @VectorUniform,
+    right: @VectorUniform
 ) -> bool8 {
-    transition a.kind != b.kind {
+    transition left.kind != right.kind {
         true -> false,
         false ->
-            match a.kind == UNIFORM_LOCAL {
-                true -> a.local == b.local && a.val_type == b.val_type,
-                false -> a.bits == b.bits
+            match left.kind == UNIFORM_LOCAL {
+                true -> left.local == right.local && left.val_type == right.val_type,
+                false -> left.bits == right.bits
             }
     }
 }
@@ -705,9 +705,9 @@ machine schedule_dfs_step(
                 true -> invalid_schedule(),
                 false -> {
                     let top_idx: u64 = pending_len - 1u64;
-                    let idx: u64 = pending[top_idx].index;
+                    let entry_index: u64 = pending[top_idx].index;
                     let is_ready: bool8 = pending[top_idx].ready;
-                    transition idx < node_count {
+                    transition entry_index < node_count {
                         false -> invalid_schedule(),
                         true -> {
                             transition !is_ready {
@@ -721,7 +721,7 @@ machine schedule_dfs_step(
                                         scheduled,
                                         pending,
                                         top_idx,
-                                        idx,
+                                        entry_index,
                                         scheduled_count,
                                         reused_count,
                                         step_count,
@@ -745,7 +745,7 @@ machine schedule_dfs_step(
                                         scheduled,
                                         pending,
                                         top_idx,
-                                        idx,
+                                        entry_index,
                                         scheduled_count,
                                         reused_count,
                                         step_count,
@@ -777,7 +777,7 @@ machine schedule_visit_unready(
     scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
     base_len: u64,
-    idx: u64,
+    entry_index: u64,
     scheduled_count: u64,
     reused_count: u16,
     step_count: u64,
@@ -791,7 +791,7 @@ machine schedule_visit_unready(
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
-    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && idx < node_count
+    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && entry_index < node_count
     requires node_count <= scheduled.length && node_count <= out_reused.length
     requires base_len < pending.length && pending.length == MAX_DFS_STACK
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
@@ -800,11 +800,11 @@ machine schedule_visit_unready(
     transition rem_steps == 0u64 {
         true -> invalid_schedule(),
         false -> {
-            let node_kind: u8 = nodes[idx].kind;
+            let node_kind: u8 = nodes[entry_index].kind;
             transition node_kind == NODE_BROADCAST {
                 true -> {
-                    let was_scheduled: bool8 = scheduled[idx];
-                    scheduled[idx] = true;
+                    let was_scheduled: bool8 = scheduled[entry_index];
+                    scheduled[entry_index] = true;
                     let next_sched: u64 = match was_scheduled {
                         true -> scheduled_count,
                         false ->
@@ -813,7 +813,7 @@ machine schedule_visit_unready(
                                 false -> scheduled_count
                             }
                     };
-                    let b_ins: BroadcastInsertResult = find_or_insert_broadcast(out_broadcasts, broadcast_count, @nodes[idx].uniform);
+                    let b_ins: BroadcastInsertResult = find_or_insert_broadcast(out_broadcasts, broadcast_count, @nodes[entry_index].uniform);
                     transition b_ins.ok && step_count < out_steps.length {
                         false -> invalid_schedule(),
                         true -> {
@@ -857,10 +857,10 @@ machine schedule_visit_unready(
                     }
                 },
                 false -> {
-                    transition scheduled[idx] {
+                    transition scheduled[entry_index] {
                         true -> {
-                            let was_reused: bool8 = out_reused[idx];
-                            out_reused[idx] = true;
+                            let was_reused: bool8 = out_reused[entry_index];
+                            out_reused[entry_index] = true;
                             let next_reused: u16 = match was_reused {
                                 true -> reused_count,
                                 false -> sat_add_u16(reused_count, 1u16)
@@ -868,7 +868,7 @@ machine schedule_visit_unready(
                             transition step_count < out_steps.length {
                                 false -> invalid_schedule(),
                                 true -> {
-                                    out_steps[step_count] = VectorScheduleStep { kind: STEP_REUSE, index: idx };
+                                    out_steps[step_count] = VectorScheduleStep { kind: STEP_REUSE, index: entry_index };
                                     let next_depth: u16 = sat_add_u16(depth, 1u16);
                                     let next_demand: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
                                         loads: demand.loads,
@@ -904,18 +904,18 @@ machine schedule_visit_unready(
                             }
                         },
                         false -> {
-                            scheduled[idx] = true;
+                            scheduled[entry_index] = true;
                             let next_sched: u64 = match scheduled_count < node_count {
                                 true -> scheduled_count + 1u64,
                                 false -> scheduled_count
                             };
-                            pending[base_len] = PendingFrame { index: idx, ready: true };
-                            let node_left: u64 = nodes[idx].left;
-                            let node_right: u64 = nodes[idx].right;
+                            pending[base_len] = PendingFrame { index: entry_index, ready: true };
+                            let node_left: u64 = nodes[entry_index].left;
+                            let node_right: u64 = nodes[entry_index].right;
                             let is_binary: bool8 = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
                             transition is_binary {
                                 true -> {
-                                    transition node_left < idx && node_right < idx && base_len + 3u64 <= MAX_DFS_STACK {
+                                    transition node_left < entry_index && node_right < entry_index && base_len + 3u64 <= MAX_DFS_STACK {
                                         false -> invalid_schedule(),
                                         true -> {
                                             pending[base_len + 1u64] = PendingFrame { index: node_right, ready: false };
@@ -950,7 +950,7 @@ machine schedule_visit_unready(
                                         || node_kind == NODE_PAIRWISE_SUM;
                                     transition is_unary {
                                         true -> {
-                                            transition node_left < idx && base_len + 2u64 <= MAX_DFS_STACK {
+                                            transition node_left < entry_index && base_len + 2u64 <= MAX_DFS_STACK {
                                                 false -> invalid_schedule(),
                                                 true -> {
                                                     pending[base_len + 1u64] = PendingFrame { index: node_left, ready: false };
@@ -1022,7 +1022,7 @@ machine schedule_visit_ready(
     scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
     base_len: u64,
-    idx: u64,
+    entry_index: u64,
     scheduled_count: u64,
     reused_count: u16,
     step_count: u64,
@@ -1036,7 +1036,7 @@ machine schedule_visit_ready(
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
-    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && idx < node_count
+    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && entry_index < node_count
     requires node_count <= scheduled.length && node_count <= out_reused.length
     requires base_len < pending.length && pending.length == MAX_DFS_STACK
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
@@ -1045,14 +1045,14 @@ machine schedule_visit_ready(
     transition rem_steps == 0u64 || step_count >= out_steps.length {
         true -> invalid_schedule(),
         false -> {
-            out_steps[step_count] = VectorScheduleStep { kind: STEP_COMPUTE, index: idx };
-            let node_kind: u8 = nodes[idx].kind;
+            out_steps[step_count] = VectorScheduleStep { kind: STEP_COMPUTE, index: entry_index };
+            let node_kind: u8 = nodes[entry_index].kind;
             transition node_kind == NODE_LOAD {
                 true -> {
-                    transition load_aliases_output(target, @nodes[idx].array, nodes[idx].has_offset) {
+                    transition load_aliases_output(target, @nodes[entry_index].array, nodes[entry_index].has_offset) {
                         true -> invalid_schedule(),
                         false -> {
-                            let widen_cost: u16 = match nodes[idx].widening != WIDENING_NONE {
+                            let widen_cost: u16 = match nodes[entry_index].widening != WIDENING_NONE {
                                 true -> 1u16,
                                 false -> 0u16
                             };
@@ -1066,10 +1066,10 @@ machine schedule_visit_ready(
                                 reduction: demand.reduction
                             };
                             let next_flags: ScheduleFlags = ScheduleFlags {
-                                needs_s2: flags.needs_s2 || nodes[idx].array.stride == 2u64,
-                                needs_s4: flags.needs_s4 || nodes[idx].array.stride == 4u64,
+                                needs_s2: flags.needs_s2 || nodes[entry_index].array.stride == 2u64,
+                                needs_s4: flags.needs_s4 || nodes[entry_index].array.stride == 4u64,
                                 has_abs_diff: flags.has_abs_diff,
-                                has_widening_load: flags.has_widening_load || nodes[idx].widening != WIDENING_NONE
+                                has_widening_load: flags.has_widening_load || nodes[entry_index].widening != WIDENING_NONE
                             };
                             schedule_dfs_step(
                                 target,
@@ -1084,7 +1084,7 @@ machine schedule_visit_ready(
                                 reused_count,
                                 step_count + 1u64,
                                 broadcast_count,
-                                min_u64(capacity, nodes[idx].array.count),
+                                min_u64(capacity, nodes[entry_index].array.count),
                                 next_demand,
                                 next_depth,
                                 next_flags,
@@ -1104,7 +1104,7 @@ machine schedule_visit_ready(
                                 true -> {
                                     let next_depth: u16 = depth - 1u16;
                                     let is_abs_diff: bool8 = node_kind == NODE_ABS_DIFF;
-                                    let is_mul: bool8 = !is_abs_diff && is_multiply_subop(nodes[idx].opcode);
+                                    let is_mul: bool8 = !is_abs_diff && is_multiply_subop(nodes[entry_index].opcode);
                                     let add_mul: u16 = match is_mul {
                                         true -> 1u16,
                                         false -> 0u16
@@ -1160,7 +1160,7 @@ machine schedule_visit_ready(
                                 true -> 2u16,
                                 false ->
                                     match node_kind == NODE_PAIRWISE_SUM {
-                                        true -> pairwise_arith_cost(nodes[idx].pairwise_kind),
+                                        true -> pairwise_arith_cost(nodes[entry_index].pairwise_kind),
                                         false -> 1u16
                                     }
                             };

@@ -82,28 +82,28 @@ public machine vi_push(
 }
 
 machine partition_point_u64_le(
-    arr: @[u64],
+    array: @[u64],
     target: u64,
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= arr.length && span <= arr.length - lo
+    requires lo <= array.length && span <= array.length - lo
     terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= arr.length - lo {
+            transition half < span && half <= array.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    match arr[mid] <= target {
+                    match array[mid] <= target {
                         true -> {
-                            let rem: u64 = span - half;
-                            transition rem >= 1u64 {
-                                true -> partition_point_u64_le(arr, target, mid + 1u64, rem - 1u64),
+                            let remaining: u64 = span - half;
+                            transition remaining >= 1u64 {
+                                true -> partition_point_u64_le(array, target, mid + 1u64, remaining - 1u64),
                                 false -> lo
                             }
                         },
-                        false -> partition_point_u64_le(arr, target, lo, half)
+                        false -> partition_point_u64_le(array, target, lo, half)
                     }
                 },
                 false -> lo
@@ -114,39 +114,39 @@ machine partition_point_u64_le(
 }
 
 machine bsearch_u32_index(
-    arr: @[u32],
+    array: @[u32],
     target: u32,
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= arr.length && span <= arr.length - lo
+    requires lo <= array.length && span <= array.length - lo
     terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= arr.length - lo {
+            transition half < span && half <= array.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = arr[mid];
-                    match cur == target {
+                    let current: u32 = array[mid];
+                    match current == target {
                         true -> mid,
                         false ->
-                            match cur < target {
+                            match current < target {
                                 true -> {
-                                    let rem: u64 = span - half;
-                                    transition rem >= 1u64 {
-                                        true -> bsearch_u32_index(arr, target, mid + 1u64, rem - 1u64),
-                                        false -> arr.length
+                                    let remaining: u64 = span - half;
+                                    transition remaining >= 1u64 {
+                                        true -> bsearch_u32_index(array, target, mid + 1u64, remaining - 1u64),
+                                        false -> array.length
                                     }
                                 },
-                                false -> bsearch_u32_index(arr, target, lo, half)
+                                false -> bsearch_u32_index(array, target, lo, half)
                             }
                     }
                 },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
@@ -226,18 +226,18 @@ machine find_lower_run(
 }
 
 machine linear_contains_u32(
-    arr: @[u32],
+    array: @[u32],
     target: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    transition idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    transition index < array.length {
         false -> false,
         true ->
-            match arr[idx] == target {
+            match array[index] == target {
                 true -> true,
-                false -> linear_contains_u32(arr, target, idx + 1u64)
+                false -> linear_contains_u32(array, target, index + 1u64)
             }
     }
 }
@@ -328,20 +328,20 @@ public machine vi_contains_sorted(
 }
 
 machine is_strictly_increasing_u32(
-    arr: @[u32],
-    idx: u64
+    array: @[u32],
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    transition idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    transition index < array.length {
         true -> {
-            transition idx > 0u64 {
+            transition index > 0u64 {
                 true ->
-                    match arr[idx - 1u64] >= arr[idx] {
+                    match array[index - 1u64] >= array[index] {
                         true -> false,
-                        false -> is_strictly_increasing_u32(arr, idx + 1u64)
+                        false -> is_strictly_increasing_u32(array, index + 1u64)
                     },
-                false -> is_strictly_increasing_u32(arr, idx + 1u64)
+                false -> is_strictly_increasing_u32(array, index + 1u64)
             }
         },
         false -> true
@@ -582,16 +582,16 @@ machine compact_run_dedup(
     terminates by end - read_idx {
     transition read_idx < end {
         true -> {
-            let cur: u32 = higher_ids[read_idx];
-            match !has_last || cur != last_val {
+            let current: u32 = higher_ids[read_idx];
+            match !has_last || current != last_val {
                 true -> {
                     match write_idx != read_idx {
                         true -> {
-                            higher_ids[write_idx] = cur;
+                            higher_ids[write_idx] = current;
                         },
                         false -> {}
                     };
-                    compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx + 1u64, true, cur)
+                    compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx + 1u64, true, current)
                 },
                 false -> compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx, true, last_val)
             }

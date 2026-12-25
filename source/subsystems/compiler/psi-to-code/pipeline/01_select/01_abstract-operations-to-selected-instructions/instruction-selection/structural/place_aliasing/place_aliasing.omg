@@ -478,15 +478,15 @@ public machine trace_exclusive_indirect_return_chain(
         current_store: u32,
         current_place: u32,
         scan_index: u64,
-        acc: HopLookup
+        accumulator: HopLookup
     ) -> HopLookup
         requires scan_index <= events.length
         terminates by events.length - scan_index {
         transition scan_index < events.length {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                match acc.sole_use_ok {
-                    false -> acc,
+                match accumulator.sole_use_ok {
+                    false -> accumulator,
                     true -> {
                         let ev: ReturnHopEvent = events[scan_index];
                         match ev.operation_id == current_producer || ev.operation_id == current_store || ev.mentions_place_id != current_place {
@@ -499,10 +499,10 @@ public machine trace_exclusive_indirect_return_chain(
                                     current_store,
                                     current_place,
                                     scan_index + 1u64,
-                                    acc
+                                    accumulator
                                 ),
                             false -> {
-                                match ev.block_index != owner_block_index || acc.has_next_hop || !ev.is_deferred_store {
+                                match ev.block_index != owner_block_index || accumulator.has_next_hop || !ev.is_deferred_store {
                                     true ->
                                         HopLookup {
                                             sole_use_ok: false,
@@ -646,14 +646,14 @@ public data MentionRange [copy] {
 
 machine entries_sorted_by_place_id_step(
     entries: @[PlaceMentionEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 1u64 <= idx && idx <= entries.length
-    terminates by entries.length - idx {
-    transition idx < entries.length {
+    requires 1u64 <= index && index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
         true ->
-            match entries[idx - 1u64].place_id <= entries[idx].place_id {
-                true -> entries_sorted_by_place_id_step(entries, idx + 1u64),
+            match entries[index - 1u64].place_id <= entries[index].place_id {
+                true -> entries_sorted_by_place_id_step(entries, index + 1u64),
                 false -> false
             },
         false -> true

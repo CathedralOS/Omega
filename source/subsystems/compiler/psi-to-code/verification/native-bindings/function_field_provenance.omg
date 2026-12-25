@@ -130,52 +130,52 @@ data UniqueHit [copy] {
 
 machine find_unique_view_plan(
     plans: @[AccessViewPlanRow],
-    idx: u64,
+    entry_index: u64,
     carrier_id: u64,
     found_count: u64,
     found_idx: u64
 ) -> UniqueHit
-    requires idx <= plans.length
+    requires entry_index <= plans.length
     requires found_count == 0u64 || found_idx < plans.length
     ensures result.count != 1u64 || result.index < plans.length
-    terminates by plans.length - idx {
-    match idx < plans.length {
+    terminates by plans.length - entry_index {
+    match entry_index < plans.length {
         false -> UniqueHit { count: found_count, index: found_idx },
         true ->
-            match plans[idx].carrier_id == carrier_id {
+            match plans[entry_index].carrier_id == carrier_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_view_plan(plans, idx + 1u64, carrier_id, 1u64, idx),
+                        true -> find_unique_view_plan(plans, entry_index + 1u64, carrier_id, 1u64, entry_index),
                         false -> UniqueHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_view_plan(plans, idx + 1u64, carrier_id, found_count, found_idx)
+                false -> find_unique_view_plan(plans, entry_index + 1u64, carrier_id, found_count, found_idx)
             }
     }
 }
 
 machine find_unique_view_field(
     fields: @[AccessViewFieldRow],
-    idx: u64,
+    entry_index: u64,
     end: u64,
     schema_field: u64,
     found_count: u64,
     found_idx: u64
 ) -> UniqueHit
     requires end <= fields.length
-    requires idx <= end
+    requires entry_index <= end
     requires found_count == 0u64 || found_idx < end
     ensures result.count != 1u64 || result.index < fields.length
-    terminates by end - idx {
-    match idx < end {
+    terminates by end - entry_index {
+    match entry_index < end {
         false -> UniqueHit { count: found_count, index: found_idx },
         true ->
-            match fields[idx].schema_field == schema_field {
+            match fields[entry_index].schema_field == schema_field {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_view_field(fields, idx + 1u64, end, schema_field, 1u64, idx),
+                        true -> find_unique_view_field(fields, entry_index + 1u64, end, schema_field, 1u64, entry_index),
                         false -> UniqueHit { count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_view_field(fields, idx + 1u64, end, schema_field, found_count, found_idx)
+                false -> find_unique_view_field(fields, entry_index + 1u64, end, schema_field, found_count, found_idx)
             }
     }
 }
@@ -261,13 +261,13 @@ public data DenseSetInsertResult [copy] {
 }
 
 machine bsearch_u64(
-    arr: @[u64],
+    array: @[u64],
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64,
     target: u64
 ) -> UniqueHit
-    requires upper_bound <= arr.length
+    requires upper_bound <= array.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result.index <= upper_bound
@@ -280,18 +280,18 @@ machine bsearch_u64(
                 false -> UniqueHit { count: 0u64, index: low_index },
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    let value: u64 = arr[middle_index];
+                    let value: u64 = array[middle_index];
                     match {
                         value == target -> UniqueHit { count: 1u64, index: middle_index },
                         value < target -> {
                             let next_low: u64 = middle_index + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                true -> bsearch_u64(arr, next_low, upper_bound, next_span, target),
+                                true -> bsearch_u64(array, next_low, upper_bound, next_span, target),
                                 false -> UniqueHit { count: 0u64, index: low_index }
                             }
                         },
-                        _ -> bsearch_u64(arr, low_index, upper_bound, half_span, target)
+                        _ -> bsearch_u64(array, low_index, upper_bound, half_span, target)
                     }
                 }
             }
@@ -300,18 +300,18 @@ machine bsearch_u64(
 }
 
 machine shift_right_u64(
-    arr: @mutable [u64],
-    pos: u64,
-    cur: u64
+    array: @mutable [u64],
+    position: u64,
+    current: u64
 )
-    requires pos <= cur
-    requires cur < arr.length
-    terminates by cur - pos {
-    match cur > pos {
+    requires position <= current
+    requires current < array.length
+    terminates by current - position {
+    match current > position {
         false -> {},
         true -> {
-            arr[cur] = arr[cur - 1u64];
-            shift_right_u64(arr, pos, cur - 1u64)
+            array[current] = array[current - 1u64];
+            shift_right_u64(array, position, current - 1u64)
         }
     }
 }
@@ -380,20 +380,20 @@ machine is_readable_access(
 
 machine quals_has_root_domain(
     quals: @[ParamQualRow],
-    idx: u64,
+    index: u64,
     end: u64,
     domain_id: u64
 ) -> bool8
     requires end <= quals.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> false,
         true -> {
-            let q: ParamQualRow = quals[idx];
-            match !q.is_projected && q.is_root_empty_steps && q.domain_id == domain_id {
+            let quotient: ParamQualRow = quals[index];
+            match !quotient.is_projected && quotient.is_root_empty_steps && quotient.domain_id == domain_id {
                 true -> true,
-                false -> quals_has_root_domain(quals, idx + 1u64, end, domain_id)
+                false -> quals_has_root_domain(quals, index + 1u64, end, domain_id)
             }
         }
     }
@@ -401,19 +401,19 @@ machine quals_has_root_domain(
 
 machine quals_has_any_domain(
     quals: @[ParamQualRow],
-    idx: u64,
+    index: u64,
     end: u64,
     domain_id: u64
 ) -> bool8
     requires end <= quals.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> false,
         true ->
-            match quals[idx].domain_id == domain_id {
+            match quals[index].domain_id == domain_id {
                 true -> true,
-                false -> quals_has_any_domain(quals, idx + 1u64, end, domain_id)
+                false -> quals_has_any_domain(quals, index + 1u64, end, domain_id)
             }
     }
 }
@@ -488,18 +488,18 @@ public machine parameter_supplies_domain(
 
 machine any_param_supplies_domain(
     params: @[ParamSupplyRow],
-    idx: u64,
+    index: u64,
     quals: @[ParamQualRow],
     domain_id: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> false,
         true ->
-            match parameter_supplies_domain(params[idx], quals, domain_id) {
+            match parameter_supplies_domain(params[index], quals, domain_id) {
                 true -> true,
-                false -> any_param_supplies_domain(params, idx + 1u64, quals, domain_id)
+                false -> any_param_supplies_domain(params, index + 1u64, quals, domain_id)
             }
     }
 }
@@ -527,23 +527,23 @@ public machine boundary_supplies_domain(
 
 machine check_lifecycle_plans_step(
     plans: @[LifecycleCarrierPlan],
-    idx: u64,
+    index: u64,
     carrier_id: u64,
     saw_matching: bool8
 ) -> bool8
-    requires idx <= plans.length
-    terminates by plans.length - idx {
-    match idx < plans.length {
+    requires index <= plans.length
+    terminates by plans.length - index {
+    match index < plans.length {
         false -> saw_matching,
         true -> {
-            let p: LifecycleCarrierPlan = plans[idx];
-            let produces_carrier: bool8 = p.plan_schema_id == carrier_id || p.matches_carrier_view;
-            match !p.matches_target_profile || !produces_carrier {
-                true -> check_lifecycle_plans_step(plans, idx + 1u64, carrier_id, saw_matching),
+            let position: LifecycleCarrierPlan = plans[index];
+            let produces_carrier: bool8 = position.plan_schema_id == carrier_id || position.matches_carrier_view;
+            match !position.matches_target_profile || !produces_carrier {
+                true -> check_lifecycle_plans_step(plans, index + 1u64, carrier_id, saw_matching),
                 false ->
-                    match p.has_boundary_issuer && p.admits_view_extent {
+                    match position.has_boundary_issuer && position.admits_view_extent {
                         false -> false,
-                        true -> check_lifecycle_plans_step(plans, idx + 1u64, carrier_id, true)
+                        true -> check_lifecycle_plans_step(plans, index + 1u64, carrier_id, true)
                     }
             }
         }
@@ -590,28 +590,29 @@ const EVAL_MODE_RETURN: u8 = 1u8;
 const EVAL_MODE_ENTER: u8 = 2u8;
 
 machine route_needs_deps(
-    r: DomainRouteEdge
+    range_value: DomainRouteEdge
 ) -> bool8 {
-    r.kind == ISSUER_ROUTE_VIEW_EXTENT || r.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER || r.kind == ISSUER_ROUTE_PARENT_TABLE_PROJECTION
+    range_value.kind == ISSUER_ROUTE_VIEW_EXTENT || range_value.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER || range_value.kind == ISSUER_ROUTE_PARENT_TABLE_PROJECTION
 }
 
 machine route_dep_precondition(
-    r: DomainRouteEdge
+    range_value: DomainRouteEdge
 ) -> bool8 {
     match {
-        r.kind == ISSUER_ROUTE_VIEW_EXTENT -> !r.authorizes_checked_body,
-        r.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER -> r.wrapper_closure_valid,
-        r.kind == ISSUER_ROUTE_PARENT_TABLE_PROJECTION -> true,
+        range_value.kind == ISSUER_ROUTE_VIEW_EXTENT -> !range_value.authorizes_checked_body,
+        range_value.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER -> range_value.wrapper_closure_valid,
+        range_value.kind == ISSUER_ROUTE_PARENT_TABLE_PROJECTION -> true,
         _ -> false
     }
 }
 
 machine route_immediate_admitted(
-    r: DomainRouteEdge
+    range_value: DomainRouteEdge
 ) -> bool8 {
     match {
-        r.kind == ISSUER_ROUTE_NATIVE_BINDING -> r.native_binding_admitted,
-        r.kind == ISSUER_ROUTE_HANDOFF_ENTRY -> !r.authorizes_checked_body && r.handoff_boundary_supplies && r.external_entry_supplies,
+        range_value.kind == ISSUER_ROUTE_NATIVE_BINDING -> range_value.native_binding_admitted,
+        range_value.kind == ISSUER_ROUTE_HANDOFF_ENTRY ->
+            !range_value.authorizes_checked_body && range_value.handoff_boundary_supplies && range_value.external_entry_supplies,
         _ -> false
     }
 }
@@ -877,17 +878,17 @@ machine eval_domain_graph_step(
 
 machine zero_visited(
     visited: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
     requires count <= visited.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            visited[idx] = false;
-            zero_visited(visited, idx + 1u64, count)
+            visited[index] = false;
+            zero_visited(visited, index + 1u64, count)
         }
     }
 }

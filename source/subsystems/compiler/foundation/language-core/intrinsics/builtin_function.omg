@@ -137,27 +137,27 @@ public data BuiltinFunctionResult [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length, byte_index <= a.length
+        requires left_slice.length == bytes.length, byte_index <= left_slice.length
         reaches none
-        terminates by a.length - byte_index {
+        terminates by left_slice.length - byte_index {
         transition {
-            byte_index >= a.length -> true,
-            a[byte_index] != b[byte_index] -> false,
-            _ -> cmp(a, b, byte_index + 1u64)
+            byte_index >= left_slice.length -> true,
+            left_slice[byte_index] != bytes[byte_index] -> false,
+            _ -> cmp(left_slice, bytes, byte_index + 1u64)
         }
     }
 }

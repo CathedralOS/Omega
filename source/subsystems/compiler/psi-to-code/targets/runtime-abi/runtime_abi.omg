@@ -66,9 +66,9 @@ public data TargetCarrierLayout [copy] {
 public machine fat_descriptor_layout(
     target: NativeTarget
 ) -> FatDescriptorLayout {
-    let ptr: u64 = target.pointer_size;
-    let byte_size: u64 = match ptr <= U64_HALF_MAX {
-        true -> ptr * 2u64,
+    let pointer: u64 = target.pointer_size;
+    let byte_size: u64 = match pointer <= U64_HALF_MAX {
+        true -> pointer * 2u64,
         _ -> U64_MAX
     };
     FatDescriptorLayout { byte_size: byte_size, alignment: target.pointer_alignment }

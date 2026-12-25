@@ -262,24 +262,24 @@ machine parallel_copy(
 
     machine last_reads(
         rows: @[|ir|::ScalarBinding],
-        i: u64,
+        index: u64,
         limit: u64,
         available: @[bool8],
         last_read: @mutable [u64]
     ) -> bool8
-        requires last_read.length == |selected|::MAX_SELECTED_VREGS && i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires last_read.length == |selected|::MAX_SELECTED_VREGS && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let src: u64 = rows[i].argument as u64;
-                let dst: u64 = rows[i].parameter as u64;
-                transition limit <= |selected|::MAX_SELECTED_VREGS && src > 0 && src < limit && dst > 0 && dst < limit && src < available.length
-                        && available[src] {
+                let source: u64 = rows[index].argument as u64;
+                let destination: u64 = rows[index].parameter as u64;
+                transition limit <= |selected|::MAX_SELECTED_VREGS && source > 0 && source < limit && destination > 0 && destination < limit && source < available.length
+                        && available[source] {
                     false -> false,
                     true -> {
-                        last_read[src] = i;
-                        last_reads(rows, i + 1, limit, available, last_read)
+                        last_read[source] = index;
+                        last_reads(rows, index + 1, limit, available, last_read)
                     }
                 }
             }
@@ -288,7 +288,7 @@ machine parallel_copy(
 
     machine copies(
         rows: @[|ir|::ScalarBinding],
-        i: u64,
+        index: u64,
         next: u64,
         last_read: @[u64],
         saved_slots: @mutable [u64],
@@ -301,7 +301,7 @@ machine parallel_copy(
         si_arg_vregs: @mutable [u64],
         si_arg_param_bits: @mutable [u16]
     ) -> bool8
-        requires last_read.length == |selected|::MAX_SELECTED_VREGS && saved_slots.length == |selected|::MAX_SELECTED_VREGS && i <= rows.length
+        requires last_read.length == |selected|::MAX_SELECTED_VREGS && saved_slots.length == |selected|::MAX_SELECTED_VREGS && index <= rows.length
         requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
         requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
         requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
@@ -309,18 +309,18 @@ machine parallel_copy(
         requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let src: u64 = rows[i].argument as u64;
-                let dst: u64 = rows[i].parameter as u64;
+                let source: u64 = rows[index].argument as u64;
+                let destination: u64 = rows[index].parameter as u64;
                 transition {
-                    src >= |selected|::MAX_SELECTED_VREGS || dst >= |selected|::MAX_SELECTED_VREGS -> false,
-                    src == dst ->
+                    source >= |selected|::MAX_SELECTED_VREGS || destination >= |selected|::MAX_SELECTED_VREGS -> false,
+                    source == destination ->
                         copies(
                             rows,
-                            i + 1,
+                            index + 1,
                             next,
                             last_read,
                             saved_slots,
@@ -334,13 +334,13 @@ machine parallel_copy(
                             si_arg_param_bits
                         ),
                     _ -> {
-                        let saved: u64 = saved_slots[src];
+                        let saved: u64 = saved_slots[source];
                         let from: u64 = match saved == 0 {
-                            true -> src,
+                            true -> source,
                             false -> saved
                         };
                         transition {
-                            last_read[dst] <= i -> {
+                            last_read[destination] <= index -> {
                                 transition emit_copy(
                                         out,
                                         si_functions,
@@ -351,13 +351,13 @@ machine parallel_copy(
                                         si_arg_vregs,
                                         si_arg_param_bits,
                                         from,
-                                        dst
+                                        destination
                                     ) {
                                     false -> false,
                                     true ->
                                         copies(
                                             rows,
-                                            i + 1,
+                                            index + 1,
                                             next,
                                             last_read,
                                             saved_slots,
@@ -372,13 +372,13 @@ machine parallel_copy(
                                         )
                                 }
                             },
-                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, dst, next) || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, from, dst) ->
+                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, destination, next) || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, from, destination) ->
                                 false,
                             _ -> {
-                                saved_slots[dst] = next;
+                                saved_slots[destination] = next;
                                 copies(
                                     rows,
-                                    i + 1,
+                                    index + 1,
                                     next + 1,
                                     last_read,
                                     saved_slots,
@@ -409,8 +409,8 @@ machine emit_copy(
     si_trapping: @mutable [|selected|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
-    src: u64,
-    dst: u64
+    source: u64,
+    destination: u64
 ) -> bool8
     requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
@@ -420,20 +420,20 @@ machine emit_copy(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let at: u64 = program.instruction_count;
-    transition at < si_instructions.length && dst < |selected|::MAX_SELECTED_VREGS && src < |selected|::MAX_SELECTED_VREGS {
+    transition at < si_instructions.length && destination < |selected|::MAX_SELECTED_VREGS && source < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
             si_instructions[at] = |selected|::SelectedInstructionEntry {
                 opcode: |selected|::SEL_OP_COPY_I64,
                 register_class: |ir|::REG_CLASS_GPR64,
-                source_left_vreg: src as u16,
-                destination_vreg: (dst) as u16,
+                source_left_vreg: source as u16,
+                destination_vreg: (destination) as u16,
                 ..
             };
             program.instruction_count = at + 1;
-            match dst >= program.vreg_count {
+            match destination >= program.vreg_count {
                 true -> {
-                    program.vreg_count = dst + 1;
+                    program.vreg_count = destination + 1;
                 },
                 false -> {}
             };

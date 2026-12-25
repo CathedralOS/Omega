@@ -221,17 +221,17 @@ machine repeat_stores_scan(
     dag: @[VecDagNodeSpec],
     dag_len: u64,
     store_place: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires dag_len <= dag.length && idx <= dag_len
-    terminates by dag_len - idx {
-    transition idx >= dag_len {
+    requires dag_len <= dag.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index >= dag_len {
         true -> true,
         false -> {
-            let node: VecDagNodeSpec = dag[idx];
+            let node: VecDagNodeSpec = dag[index];
             match node.kind == DAG_NODE_LOAD && node.place_id == store_place {
                 true -> false,
-                false -> repeat_stores_scan(dag, dag_len, store_place, idx + 1u64)
+                false -> repeat_stores_scan(dag, dag_len, store_place, index + 1u64)
             }
         }
     }
@@ -252,15 +252,15 @@ public machine vectorizable_loop_can_repeat_stores(
 machine zero_last_uses_loop(
     out: @mutable [u64],
     dag_len: u64,
-    idx: u64
+    index: u64
 )
-    requires dag_len <= out.length && idx <= dag_len
-    terminates by dag_len - idx {
-    transition idx >= dag_len {
+    requires dag_len <= out.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index >= dag_len {
         true -> {},
         false -> {
-            out[idx] = 0u64;
-            zero_last_uses_loop(out, dag_len, idx + 1u64)
+            out[index] = 0u64;
+            zero_last_uses_loop(out, dag_len, index + 1u64)
         }
     }
 }
@@ -313,16 +313,16 @@ machine last_uses_node_operands(
 machine last_uses_scan_loop(
     dag: @[VecDagNodeSpec],
     dag_len: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [u64]
 )
-    requires dag_len <= dag.length && dag_len <= out.length && idx <= dag_len
-    terminates by dag_len - idx {
-    transition idx >= dag_len {
+    requires dag_len <= dag.length && dag_len <= out.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index >= dag_len {
         true -> {},
         false -> {
-            last_uses_node_operands(dag[idx], idx, dag_len, out);
-            last_uses_scan_loop(dag, dag_len, idx + 1u64, out)
+            last_uses_node_operands(dag[index], index, dag_len, out);
+            last_uses_scan_loop(dag, dag_len, index + 1u64, out)
         }
     }
 }

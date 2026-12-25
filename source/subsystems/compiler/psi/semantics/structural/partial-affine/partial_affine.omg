@@ -228,10 +228,10 @@ public machine requested_word(
             match base < count {
                 false -> 0u64,
                 true -> {
-                    let rem: u64 = count - base;
-                    let declared: u64 = match rem >= 64u64 {
+                    let remaining: u64 = count - base;
+                    let declared: u64 = match remaining >= 64u64 {
                         true -> 0xFFFF_FFFF_FFFF_FFFFu64,
-                        false -> 0xFFFF_FFFF_FFFF_FFFFu64 >>(64u64 - rem)
+                        false -> 0xFFFF_FFFF_FFFF_FFFFu64 >>(64u64 - remaining)
                     };
                     match has_regions {
                         true ->
@@ -320,10 +320,10 @@ machine last_requested_position_words(
         let base: u64 = word_index * 64u64;
         transition bit_pos > 0u64 && base < count {
             true -> {
-                let idx: u64 = base + (bit_pos - 1u64);
+                let index: u64 = base + (bit_pos - 1u64);
                 let max_idx: u64 = count - 1u64;
-                transition idx <= max_idx && idx <= 0xFFFF_FFFF_FFFF_FFFEu64 {
-                    true -> idx + 1u64,
+                transition index <= max_idx && index <= 0xFFFF_FFFF_FFFF_FFFEu64 {
+                    true -> index + 1u64,
                     false -> count
                 }
             },

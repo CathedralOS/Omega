@@ -66,18 +66,18 @@ public data KnownFrameLoadLookupResult [copy] {
 // consecutive `VecLane(v, start_byte + i)` bytes for a single vector register `v`.
 public machine match_vec_lanes(
     slice: @[SymByte],
-    len: u64,
+    byte_length: u64,
     start_byte: u8
 ) -> MatchVregResult
-    requires len <= slice.length && len <= 16u64 && (start_byte as u64) + len <= 255u64 {
-    match len == 0u64 {
+    requires byte_length <= slice.length && byte_length <= 16u64 && (start_byte as u64) + byte_length <= 255u64 {
+    match byte_length == 0u64 {
         true -> MatchVregResult { matched: false, vreg: 0u32 },
         _ -> {
             let first: SymByte = slice[0u64];
             match first.kind == SYM_VEC_LANE && first.byte_or_lane == start_byte {
                 false -> MatchVregResult { matched: false, vreg: 0u32 },
                 _ -> {
-                    let ok: bool8 = check(slice, len, first.vreg, start_byte as u64, 1u64);
+                    let ok: bool8 = check(slice, byte_length, first.vreg, start_byte as u64, 1u64);
                     match ok {
                         true -> MatchVregResult { matched: true, vreg: first.vreg },
                         _ -> MatchVregResult { matched: false, vreg: 0u32 }
@@ -89,19 +89,19 @@ public machine match_vec_lanes(
 
     machine check(
         slice: @[SymByte],
-        len: u64,
+        byte_length: u64,
         vreg: u32,
         start_u64: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires len <= slice.length && i <= len && len <= 16u64 && start_u64 <= 255u64 && start_u64 + len <= 255u64
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= slice.length && index <= byte_length && byte_length <= 16u64 && start_u64 <= 255u64 && start_u64 + byte_length <= 255u64
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let sb: SymByte = slice[i];
-                let expected: u64 = start_u64 + i;
+                let sb: SymByte = slice[index];
+                let expected: u64 = start_u64 + index;
                 match sb.kind == SYM_VEC_LANE && sb.vreg == vreg && (sb.byte_or_lane as u64) == expected {
-                    true -> check(slice, len, vreg, start_u64, i + 1u64),
+                    true -> check(slice, byte_length, vreg, start_u64, index + 1u64),
                     _ -> false
                 }
             },
@@ -114,17 +114,17 @@ public machine match_vec_lanes(
 // consecutive `GprByte(g, i)` bytes starting at byte 0.
 public machine match_gpr_bytes(
     slice: @[SymByte],
-    len: u64
+    byte_length: u64
 ) -> MatchVregResult
-    requires len <= slice.length && len <= 8u64 {
-    match len == 0u64 {
+    requires byte_length <= slice.length && byte_length <= 8u64 {
+    match byte_length == 0u64 {
         true -> MatchVregResult { matched: false, vreg: 0u32 },
         _ -> {
             let first: SymByte = slice[0u64];
             match first.kind == SYM_GPR_BYTE && first.byte_or_lane == 0u8 {
                 false -> MatchVregResult { matched: false, vreg: 0u32 },
                 _ -> {
-                    let ok: bool8 = check(slice, len, first.vreg, 1u64);
+                    let ok: bool8 = check(slice, byte_length, first.vreg, 1u64);
                     match ok {
                         true -> MatchVregResult { matched: true, vreg: first.vreg },
                         _ -> MatchVregResult { matched: false, vreg: 0u32 }
@@ -136,17 +136,17 @@ public machine match_gpr_bytes(
 
     machine check(
         slice: @[SymByte],
-        len: u64,
+        byte_length: u64,
         vreg: u32,
-        i: u64
+        index: u64
     ) -> bool8
-        requires len <= slice.length && i <= len && len <= 8u64
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= slice.length && index <= byte_length && byte_length <= 8u64
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let sb: SymByte = slice[i];
-                match sb.kind == SYM_GPR_BYTE && sb.vreg == vreg && (sb.byte_or_lane as u64) == i {
-                    true -> check(slice, len, vreg, i + 1u64),
+                let sb: SymByte = slice[index];
+                match sb.kind == SYM_GPR_BYTE && sb.vreg == vreg && (sb.byte_or_lane as u64) == index {
+                    true -> check(slice, byte_length, vreg, index + 1u64),
                     _ -> false
                 }
             },
@@ -190,14 +190,14 @@ public machine extract_const_pair(
 
     machine check_const(
         slice: @[SymByte],
-        i: u64
+        index: u64
     ) -> bool8
-        requires slice.length >= 16u64 && i <= 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        requires slice.length >= 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             true ->
-                match slice[i].kind == SYM_CONST {
-                    true -> check_const(slice, i + 1u64),
+                match slice[index].kind == SYM_CONST {
+                    true -> check_const(slice, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -207,19 +207,19 @@ public machine extract_const_pair(
     machine read_le64(
         slice: @[SymByte],
         base: u64,
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires slice.length >= 16u64 && base <= 8u64 && i <= 8u64
-        terminates by 8u64 - i {
-        transition i < 8u64 {
+        requires slice.length >= 16u64 && base <= 8u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let b: u64 = slice[base + i].byte_or_lane as u64;
-                let shift: u64 = i * 8u64;
-                let next_acc: u64 = acc | (b << shift);
-                read_le64(slice, base, i + 1u64, next_acc)
+                let right: u64 = slice[base + index].byte_or_lane as u64;
+                let shift: u64 = index * 8u64;
+                let next_acc: u64 = accumulator | (right << shift);
+                read_le64(slice, base, index + 1u64, next_acc)
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
@@ -240,19 +240,19 @@ public machine intervals_cover_range(
     machine sweep(
         intervals: @[ByteInterval],
         count: u64,
-        i: u64,
+        index: u64,
         covered: u64
     ) -> u64
-        requires count <= intervals.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= intervals.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let iv: ByteInterval = intervals[i];
+                let iv: ByteInterval = intervals[index];
                 let next_cov: u64 = match iv.lo <= covered && iv.hi > covered {
                     true -> iv.hi,
                     _ -> covered
                 };
-                sweep(intervals, count, i + 1u64, next_cov)
+                sweep(intervals, count, index + 1u64, next_cov)
             },
             _ -> covered
         }
@@ -263,11 +263,11 @@ public machine intervals_cover_range(
         count: u64,
         covered: u64,
         end: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
         requires count <= intervals.length
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
                 let next_cov: u64 = sweep(intervals, count, 0u64, covered);
                 match next_cov >= end {
@@ -275,7 +275,7 @@ public machine intervals_cover_range(
                     _ ->
                         match next_cov == covered {
                             true -> false,
-                            _ -> expand(intervals, count, next_cov, end, rem - 1u64)
+                            _ -> expand(intervals, count, next_cov, end, remaining - 1u64)
                         }
                 }
             },
@@ -308,18 +308,18 @@ public machine can_invert_fallthrough(
         cursor: u64,
         fallthrough_next: @[u64],
         num_blocks: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
         requires num_blocks <= fallthrough_next.length
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             true ->
                 match cursor == NO_BLOCK {
                     true -> true,
                     false ->
                         match cursor >= num_blocks || cursor == block_id {
                             true -> false,
-                            false -> walk(block_id, fallthrough_next[cursor], fallthrough_next, num_blocks, rem - 1u64)
+                            false -> walk(block_id, fallthrough_next[cursor], fallthrough_next, num_blocks, remaining - 1u64)
                         }
                 },
             _ -> false
@@ -668,32 +668,32 @@ public machine collect_settled_blocks_into(
     }
 
     machine clear_bool_slice(
-        buf: @mutable [bool8],
-        idx: u64
+        buffer: @mutable [bool8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = false;
-                clear_bool_slice(buf, idx + 1u64)
+                buffer[index] = false;
+                clear_bool_slice(buffer, index + 1u64)
             }
         }
     }
 
     machine fill_bool_slice(
-        buf: @mutable [bool8],
-        idx: u64,
-        val: bool8
+        buffer: @mutable [bool8],
+        index: u64,
+        value: bool8
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = val;
-                fill_bool_slice(buf, idx + 1u64, val)
+                buffer[index] = value;
+                fill_bool_slice(buffer, index + 1u64, value)
             }
         }
     }
@@ -701,23 +701,23 @@ public machine collect_settled_blocks_into(
     machine mark_loop(
         blocks: @[u32],
         flags: @mutable [bool8],
-        idx: u64,
+        index: u64,
         overflowed: bool8
     ) -> bool8
-        requires idx <=
+        requires index <=
         blocks.length
         terminates by
-        blocks.length - idx {
-        transition idx < blocks.length {
+        blocks.length - index {
+        transition index < blocks.length {
             false -> overflowed,
             true -> {
-                let b: u64 = blocks[idx] as u64;
-                match b < flags.length {
+                let right: u64 = blocks[index] as u64;
+                match right < flags.length {
                     true -> {
-                        flags[b] = true;
-                        mark_loop(blocks, flags, idx + 1u64, overflowed)
+                        flags[right] = true;
+                        mark_loop(blocks, flags, index + 1u64, overflowed)
                     },
-                    false -> mark_loop(blocks, flags, idx + 1u64, true)
+                    false -> mark_loop(blocks, flags, index + 1u64, true)
                 }
             }
         }
@@ -742,44 +742,44 @@ public machine count_vreg_uses_with_spills_into(
     tally_slice(spill_access_vregs, counts, 0u64, ok2)
 
     machine zero_counts(
-        buf: @mutable [u32],
-        idx: u64
+        buffer: @mutable [u32],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 0u32;
-                zero_counts(buf, idx + 1u64)
+                buffer[index] = 0u32;
+                zero_counts(buffer, index + 1u64)
             }
         }
     }
 
     machine tally_slice(
         vregs: @[u32],
-        buf: @mutable [u32],
-        idx: u64,
+        buffer: @mutable [u32],
+        index: u64,
         all_in_bounds: bool8
     ) -> bool8
-        requires idx <= vregs.length
-        terminates by vregs.length - idx {
-        transition idx < vregs.length {
+        requires index <= vregs.length
+        terminates by vregs.length - index {
+        transition index < vregs.length {
             false -> all_in_bounds,
             true -> {
-                let v: u64 = vregs[idx] as u64;
-                match v < buf.length {
+                let value: u64 = vregs[index] as u64;
+                match value < buffer.length {
                     true -> {
-                        let cur: u32 = buf[v];
-                        match cur < 4294967295u32 {
+                        let current: u32 = buffer[value];
+                        match current < 4294967295u32 {
                             true -> {
-                                buf[v] = cur + 1u32;
+                                buffer[value] = current + 1u32;
                             },
                             false -> {}
                         };
-                        tally_slice(vregs, buf, idx + 1u64, all_in_bounds)
+                        tally_slice(vregs, buffer, index + 1u64, all_in_bounds)
                     },
-                    false -> tally_slice(vregs, buf, idx + 1u64, false)
+                    false -> tally_slice(vregs, buffer, index + 1u64, false)
                 }
             }
         }

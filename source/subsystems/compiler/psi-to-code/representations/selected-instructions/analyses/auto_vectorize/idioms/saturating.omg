@@ -150,16 +150,16 @@ machine entry_constant_loop(
     transition remaining == 0u64 {
         true -> EntryConstResult { found: false, value: 0i64 },
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let defines_reg: bool8 = entry_insts[idx].has_def && entry_insts[idx].def_vreg == register;
+            let index: u64 = remaining - 1u64;
+            let defines_reg: bool8 = entry_insts[index].has_def && entry_insts[index].def_vreg == register;
             match !defines_reg {
-                true -> entry_constant_loop(entry_insts, idx, register),
+                true -> entry_constant_loop(entry_insts, index, register),
                 false ->
-                    match entry_insts[idx].kind == ENTRY_CONST_MATERIALIZE_I64 {
-                        true -> EntryConstResult { found: true, value: entry_insts[idx].immediate },
+                    match entry_insts[index].kind == ENTRY_CONST_MATERIALIZE_I64 {
+                        true -> EntryConstResult { found: true, value: entry_insts[index].immediate },
                         false ->
-                            match entry_insts[idx].kind == ENTRY_CONST_COPY_I64 {
-                                true -> entry_constant_loop(entry_insts, idx, entry_insts[idx].src_vreg),
+                            match entry_insts[index].kind == ENTRY_CONST_COPY_I64 {
+                                true -> entry_constant_loop(entry_insts, index, entry_insts[index].src_vreg),
                                 false -> EntryConstResult { found: false, value: 0i64 }
                             }
                     }
@@ -176,10 +176,10 @@ public machine entry_constant_lookup(
 }
 
 machine bool_xor(
-    a: bool8,
-    b: bool8
+    left_flag: bool8,
+    flag: bool8
 ) -> bool8 {
-    a != b
+    left_flag != flag
 }
 
 machine saturating_bound_check_values(

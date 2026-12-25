@@ -226,8 +226,8 @@ machine transfer_value(
     let source: |lpir|::LoweredInst = program.insts[slot];
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id as u32);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id as u32) as u64;
-    let op: u8 = source.op;
-    let field: bool8 = op == |lpir|::OP_FIELD_READ && |check_workspace|::val_origin_has_field_at(workspace, slot);
+    let operation: u8 = source.op;
+    let field: bool8 = operation == |lpir|::OP_FIELD_READ && |check_workspace|::val_origin_has_field_at(workspace, slot);
     let root: u32 = match field {
         true -> |check_workspace|::val_origin_local_at(workspace, slot),
         false -> source.arg_a
@@ -242,11 +242,11 @@ machine transfer_value(
             match field && root == 0 {
                 true -> AffineTransferKind::FieldNoRoot,
                 false ->
-                    match op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field {
+                    match operation == |lpir|::OP_LOAD_LOCAL || operation == |lpir|::OP_PARAM || field {
                         true -> AffineTransferKind::LoadedOrField,
                         false ->
-                            match op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL
-                                    || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL {
+                            match operation == |lpir|::OP_STRUCT_INIT || operation == |lpir|::OP_CASE_INIT || operation == |lpir|::OP_CALL || operation == |lpir|::OP_BOUNDARY_CALL
+                                    || operation == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL {
                                 true -> AffineTransferKind::ProducedValue,
                                 false -> AffineTransferKind::Skip
                             }

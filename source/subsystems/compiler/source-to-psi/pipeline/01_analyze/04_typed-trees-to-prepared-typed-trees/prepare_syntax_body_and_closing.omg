@@ -1365,14 +1365,14 @@ machine close_specialized_types(
             true -> any_composite,
             false -> {
                 let kind: u8 = pool.kind[slot];
-                let a: u32 = pool.data_a[slot];
+                let left: u32 = pool.data_a[slot];
                 let hit: bool8 = match {
                     kind == |tside|::TY_KIND_GENERIC_PARAM ->
-                        a > 0u32 && (a as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(a - 1u32) as u64] == owner,
+                        left > 0u32 && (left as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(left - 1u32) as u64] == owner,
                     kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC ->
-                        a > 0u32 && (a as u64) <= slot && has_bit(bits, (a as u64) - 1u64),
+                        left > 0u32 && (left as u64) <= slot && has_bit(bits, (left as u64) - 1u64),
                     kind == |tside|::TY_KIND_ARRAY ->
-                        (a > 0u32 && (a as u64) <= slot && has_bit(bits, (a as u64) - 1u64)) || array_len_owned(resolved, pool, slot, owner),
+                        (left > 0u32 && (left as u64) <= slot && has_bit(bits, (left as u64) - 1u64)) || array_len_owned(resolved, pool, slot, owner),
                     kind == |tside|::TY_KIND_GENERIC_INSTANCE -> args_depend(pool, bits, slot, pool.data_b[slot] as u64, pool.data_c[slot] as u64),
                     _ -> false
                 };
@@ -1597,13 +1597,16 @@ machine close_specialized_types(
             true -> {},
             false -> {
                 let kind: u8 = typed.pool.kind[slot];
-                let a: u32 = typed.pool.data_a[slot];
+                let left: u32 = typed.pool.data_a[slot];
                 let is_open: bool8 = match {
                     kind == |tside|::TY_KIND_GENERIC_PARAM -> true,
                     kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC ->
-                        a > 0u32 && (a as u64) <= slot && has_bit(open_bits, (a as u64) - 1u64),
+                        left > 0u32 && (left as u64) <= slot && has_bit(open_bits, (left as u64) - 1u64),
                     kind == |tside|::TY_KIND_ARRAY ->
-                        (a > 0u32 && (a as u64) <= slot && has_bit(open_bits, (a as u64) - 1u64)) || (|tside|::array_length(@typed.pool, (slot + 1u64) as u32) in |tside|::FixedArrayLength::ConstParameter),
+                        (left > 0u32 && (left as u64) <= slot && has_bit(open_bits, (left as u64) - 1u64)) || (|tside|::array_length(
+                            @typed.pool,
+                            (slot + 1u64) as u32
+                        ) in |tside|::FixedArrayLength::ConstParameter),
                     kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
                         args_depend(@typed.pool, open_bits, slot, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64),
                     _ -> false
@@ -1614,7 +1617,7 @@ machine close_specialized_types(
                         let receiver: u32 = (slot + 1u64) as u32;
                         match kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::valid_data_application(typed, receiver) {
                             true -> {
-                                let owner: u32 = a;
+                                let owner: u32 = left;
                                 let sym_limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
                                     true -> resolved.symbol_count as u64,
                                     false -> |rside|::MAX_SYMBOLS

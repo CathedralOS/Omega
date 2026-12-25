@@ -55,33 +55,33 @@ public data LegalizationDiagnostic [copy] {
 }
 
 public machine attribute_legalization_error(
-    err: LegalizationDiagnostic,
+    error: LegalizationDiagnostic,
     machine: u64,
     has_operation: bool8,
     operation: u64
 ) -> LegalizationDiagnostic {
-    match err.kind == LEG_ERR_INSTRUCTION_METADATA && !err.has_machine {
+    match error.kind == LEG_ERR_INSTRUCTION_METADATA && !error.has_machine {
         true ->
             LegalizationDiagnostic {
-                kind: err.kind,
+                kind: error.kind,
                 has_machine: true,
                 machine: machine,
-                has_operation: err.has_operation || has_operation,
-                operation: match err.has_operation {
-                    true -> err.operation,
+                has_operation: error.has_operation || has_operation,
+                operation: match error.has_operation {
+                    true -> error.operation,
                     false -> operation
                 }
             },
         false ->
-            match err.kind == LEG_ERR_SOURCE_CUSTODY_MISMATCH && !err.has_machine && !err.has_operation {
+            match error.kind == LEG_ERR_SOURCE_CUSTODY_MISMATCH && !error.has_machine && !error.has_operation {
                 true -> LegalizationDiagnostic {
-                        kind: err.kind,
+                        kind: error.kind,
                         has_machine: true,
                         machine: machine,
                         has_operation: has_operation,
                         operation: operation
                     },
-                false -> err
+                false -> error
             }
     }
 }
@@ -114,43 +114,43 @@ public data ProviderBindingOut [copy] {
 
 machine bind_provider_executions_slice_loop(
     settlements: @[AdmittedSettlementSpec],
-    idx: u64
+    index: u64
 ) -> ProviderBindingOut
-    requires idx <= settlements.length
-    terminates by settlements.length - idx {
-    transition idx < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    transition index < settlements.length {
         false -> ProviderBindingOut {
                 err: LERR_OK,
                 failing_boundary: 0u64,
                 bound_count: settlements.length
             },
         true -> {
-            let s: AdmittedSettlementSpec = settlements[idx];
-            match !s.boundary_known_in_plan {
+            let state: AdmittedSettlementSpec = settlements[index];
+            match !state.boundary_known_in_plan {
                 true -> ProviderBindingOut {
                         err: LERR_UNKNOWN_BOUNDARY_SETTLEMENT,
-                        failing_boundary: s.boundary_id,
-                        bound_count: idx
+                        failing_boundary: state.boundary_id,
+                        bound_count: index
                     },
                 false ->
-                    match s.execution_kind == BEXEC_PROVIDER {
+                    match state.execution_kind == BEXEC_PROVIDER {
                         true ->
-                            match s.provider_plan_id == 0u64 || s.provider_exec_id == 0u64 || s.provider_exec_fp == 0u64 || s.normalized_root_id == 0u64
-                                    || s.boundary_contract_fp == 0u64 {
+                            match state.provider_plan_id == 0u64 || state.provider_exec_id == 0u64 || state.provider_exec_fp == 0u64 || state.normalized_root_id == 0u64
+                                    || state.boundary_contract_fp == 0u64 {
                                 true -> ProviderBindingOut {
                                         err: LERR_PROVIDER_EXECUTION_BINDING,
-                                        failing_boundary: s.boundary_id,
-                                        bound_count: idx
+                                        failing_boundary: state.boundary_id,
+                                        bound_count: index
                                     },
-                                false -> bind_provider_executions_slice_loop(settlements, idx + 1u64)
+                                false -> bind_provider_executions_slice_loop(settlements, index + 1u64)
                             },
                         false ->
-                            match s.execution_kind == BEXEC_NATIVE_BINDING || s.execution_kind == BEXEC_COMPILER_BUILTIN {
-                                true -> bind_provider_executions_slice_loop(settlements, idx + 1u64),
+                            match state.execution_kind == BEXEC_NATIVE_BINDING || state.execution_kind == BEXEC_COMPILER_BUILTIN {
+                                true -> bind_provider_executions_slice_loop(settlements, index + 1u64),
                                 false -> ProviderBindingOut {
                                         err: LERR_PROVIDER_EXECUTION_BINDING,
-                                        failing_boundary: s.boundary_id,
-                                        bound_count: idx
+                                        failing_boundary: state.boundary_id,
+                                        bound_count: index
                                     }
                             }
                     }
@@ -181,21 +181,21 @@ public data LoweringContext [copy] {
 machine check_target_opt_rules_slice_loop(
     target_arch: u8,
     rules: @[u8],
-    idx: u64
+    index: u64
 ) -> u16
-    requires idx <= rules.length
-    terminates by rules.length - idx {
-    transition idx < rules.length {
+    requires index <= rules.length
+    terminates by rules.length - index {
+    transition index < rules.length {
         false -> LERR_OK,
         true -> {
-            let r: u8 = rules[idx];
-            match r == OPT_UNSIGNED_POW2_REM_MASK {
-                true -> check_target_opt_rules_slice_loop(target_arch, rules, idx + 1u64),
+            let range_value: u8 = rules[index];
+            match range_value == OPT_UNSIGNED_POW2_REM_MASK {
+                true -> check_target_opt_rules_slice_loop(target_arch, rules, index + 1u64),
                 false ->
-                    match r == OPT_X86_SCALED_INDEXED_LOAD {
+                    match range_value == OPT_X86_SCALED_INDEXED_LOAD {
                         true ->
                             match target_arch == ARCH_X86_64 {
-                                true -> check_target_opt_rules_slice_loop(target_arch, rules, idx + 1u64),
+                                true -> check_target_opt_rules_slice_loop(target_arch, rules, index + 1u64),
                                 false -> LERR_TARGET_OPT_ARCHITECTURE
                             },
                         false -> LERR_UNCONSUMED_OPT_PHASE
@@ -384,38 +384,38 @@ machine sort_and_dedup_u64_prefix(
 machine collect_private_refs_slice_loop(
     raw: @[u64],
     out_ids: @mutable [u64],
-    acc: PrivateRefIngestState,
-    idx: u64
+    accumulator: PrivateRefIngestState,
+    index: u64
 ) -> PrivateRefIngestState
-    requires acc.count <= out_ids.length && idx <= raw.length
+    requires accumulator.count <= out_ids.length && index <= raw.length
     ensures result.count <= out_ids.length
-    terminates by raw.length - idx {
-    transition idx < raw.length {
-        false -> acc,
+    terminates by raw.length - index {
+    transition index < raw.length {
+        false -> accumulator,
         true -> {
-            let value: u64 = raw[idx];
-            transition acc.count < out_ids.length {
+            let value: u64 = raw[index];
+            transition accumulator.count < out_ids.length {
                 true -> {
-                    let next_sorted: bool8 = match acc.count == 0u64 {
+                    let next_sorted: bool8 = match accumulator.count == 0u64 {
                         true -> true,
-                        false -> acc.strictly_sorted && out_ids[acc.count - 1u64] < value
+                        false -> accumulator.strictly_sorted && out_ids[accumulator.count - 1u64] < value
                     };
-                    out_ids[acc.count] = value;
+                    out_ids[accumulator.count] = value;
                     collect_private_refs_slice_loop(
                         raw,
                         out_ids,
                         PrivateRefIngestState {
-                            count: acc.count + 1u64,
-                            overflowed: acc.overflowed,
+                            count: accumulator.count + 1u64,
+                            overflowed: accumulator.overflowed,
                             strictly_sorted: next_sorted
                         },
-                        idx + 1u64
+                        index + 1u64
                     )
                 },
                 false -> {
-                    let compacted_count: u64 = match acc.strictly_sorted {
-                        true -> acc.count,
-                        false -> sort_and_dedup_u64_prefix(out_ids, acc.count)
+                    let compacted_count: u64 = match accumulator.strictly_sorted {
+                        true -> accumulator.count,
+                        false -> sort_and_dedup_u64_prefix(out_ids, accumulator.count)
                     };
                     let already_present: bool8 = binary_search_u64_exact(@out_ids[..], 0u64, compacted_count, value);
                     match already_present {
@@ -425,10 +425,10 @@ machine collect_private_refs_slice_loop(
                                 out_ids,
                                 PrivateRefIngestState {
                                     count: compacted_count,
-                                    overflowed: acc.overflowed,
+                                    overflowed: accumulator.overflowed,
                                     strictly_sorted: true
                                 },
-                                idx + 1u64
+                                index + 1u64
                             ),
                         false -> {
                             transition compacted_count < out_ids.length {
@@ -443,10 +443,10 @@ machine collect_private_refs_slice_loop(
                                         out_ids,
                                         PrivateRefIngestState {
                                             count: compacted_count + 1u64,
-                                            overflowed: acc.overflowed,
+                                            overflowed: accumulator.overflowed,
                                             strictly_sorted: next_sorted
                                         },
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                                 },
                                 false ->
@@ -458,7 +458,7 @@ machine collect_private_refs_slice_loop(
                                             overflowed: true,
                                             strictly_sorted: true
                                         },
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         }
@@ -533,16 +533,16 @@ data MinFmaOut [copy] {
 machine find_entry_machine_slice_loop(
     funcs: @[CoordinationFuncSpec],
     entry_machine: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= funcs.length
-    terminates by funcs.length - idx {
-    transition idx < funcs.length {
+    requires index <= funcs.length
+    terminates by funcs.length - index {
+    transition index < funcs.length {
         false -> false,
         true ->
-            match funcs[idx].machine_id == entry_machine {
+            match funcs[index].machine_id == entry_machine {
                 true -> true,
-                false -> find_entry_machine_slice_loop(funcs, entry_machine, idx + 1u64)
+                false -> find_entry_machine_slice_loop(funcs, entry_machine, index + 1u64)
             }
     }
 }
@@ -551,23 +551,23 @@ machine find_min_fma_slice_loop(
     funcs: @[CoordinationFuncSpec],
     found: bool8,
     best: u64,
-    idx: u64
+    index: u64
 ) -> MinFmaOut
-    requires idx <= funcs.length
-    terminates by funcs.length - idx {
-    transition idx < funcs.length {
+    requires index <= funcs.length
+    terminates by funcs.length - index {
+    transition index < funcs.length {
         false -> MinFmaOut { min_op_id: best, found: found },
         true -> {
-            let f: CoordinationFuncSpec = funcs[idx];
-            match f.has_fma_op {
+            let function: CoordinationFuncSpec = funcs[index];
+            match function.has_fma_op {
                 true -> {
-                    let next_best: u64 = match !found || f.min_fma_op_id < best {
-                        true -> f.min_fma_op_id,
+                    let next_best: u64 = match !found || function.min_fma_op_id < best {
+                        true -> function.min_fma_op_id,
                         false -> best
                     };
-                    find_min_fma_slice_loop(funcs, true, next_best, idx + 1u64)
+                    find_min_fma_slice_loop(funcs, true, next_best, index + 1u64)
                 },
-                false -> find_min_fma_slice_loop(funcs, found, best, idx + 1u64)
+                false -> find_min_fma_slice_loop(funcs, found, best, index + 1u64)
             }
         }
     }
@@ -575,11 +575,11 @@ machine find_min_fma_slice_loop(
 
 machine lower_functions_slice_loop(
     funcs: @[CoordinationFuncSpec],
-    idx: u64
+    index: u64
 ) -> CoordinationOut
-    requires idx <= funcs.length
-    terminates by funcs.length - idx {
-    transition idx < funcs.length {
+    requires index <= funcs.length
+    terminates by funcs.length - index {
+    transition index < funcs.length {
         false -> CoordinationOut {
                 err: LERR_OK,
                 failing_machine: 0u64,
@@ -587,33 +587,33 @@ machine lower_functions_slice_loop(
                 lowered_func_count: funcs.length
             },
         true -> {
-            let f: CoordinationFuncSpec = funcs[idx];
-            match f.machine_id != f.unit_machine_id {
+            let function: CoordinationFuncSpec = funcs[index];
+            match function.machine_id != function.unit_machine_id {
                 true -> CoordinationOut {
                         err: LERR_FUNCTION_CONTRACT,
-                        failing_machine: f.machine_id,
+                        failing_machine: function.machine_id,
                         failing_op_id: 0u64,
-                        lowered_func_count: idx
+                        lowered_func_count: index
                     },
                 false ->
-                    match f.has_unsupported_scalar_boundary_call {
+                    match function.has_unsupported_scalar_boundary_call {
                         true ->
                             CoordinationOut {
                                 err: LERR_SCALAR_BOUNDARY_REQUIRES_NATIVE,
-                                failing_machine: f.machine_id,
-                                failing_op_id: f.unsupported_scalar_op_id,
-                                lowered_func_count: idx
+                                failing_machine: function.machine_id,
+                                failing_op_id: function.unsupported_scalar_op_id,
+                                lowered_func_count: index
                             },
                         false ->
-                            match !f.lower_ok {
+                            match !function.lower_ok {
                                 true ->
                                     CoordinationOut {
                                         err: LERR_CONTROL_FLOW_LOWERING,
-                                        failing_machine: f.machine_id,
+                                        failing_machine: function.machine_id,
                                         failing_op_id: 0u64,
-                                        lowered_func_count: idx
+                                        lowered_func_count: index
                                     },
-                                false -> lower_functions_slice_loop(funcs, idx + 1u64)
+                                false -> lower_functions_slice_loop(funcs, index + 1u64)
                             }
                     }
             }
@@ -754,47 +754,47 @@ public data EmissionFactsSummary [copy] {
 
 machine project_emission_ops_slice_loop(
     ops: @[EmissionOpSpec],
-    acc: EmissionFactsSummary,
-    idx: u64
+    accumulator: EmissionFactsSummary,
+    index: u64
 ) -> EmissionFactsSummary
-    requires idx <= ops.length
-    requires acc.occurrence_count <= idx && acc.boundary_site_count <= idx && acc.descriptor_count <= idx
-    requires acc.primitive_local_count <= idx && acc.scalar_call_result_count <= idx && acc.ram_obligation_count <= idx
-    terminates by ops.length - idx {
-    transition idx < ops.length {
-        false -> acc,
+    requires index <= ops.length
+    requires accumulator.occurrence_count <= index && accumulator.boundary_site_count <= index && accumulator.descriptor_count <= index
+    requires accumulator.primitive_local_count <= index && accumulator.scalar_call_result_count <= index && accumulator.ram_obligation_count <= index
+    terminates by ops.length - index {
+    transition index < ops.length {
+        false -> accumulator,
         true -> {
-            let op: EmissionOpSpec = ops[idx];
-            let k: u8 = op.kind;
-            let next_boundary: u64 = match k == EF_OP_BOUNDARY_CALL || k == EF_OP_EXTERNAL_COMPLETION {
-                true -> acc.boundary_site_count + 1u64,
-                false -> acc.boundary_site_count
+            let operation: EmissionOpSpec = ops[index];
+            let key: u8 = operation.kind;
+            let next_boundary: u64 = match key == EF_OP_BOUNDARY_CALL || key == EF_OP_EXTERNAL_COMPLETION {
+                true -> accumulator.boundary_site_count + 1u64,
+                false -> accumulator.boundary_site_count
             };
-            let next_desc: u64 = match k == EF_OP_BYTE_SUBSLICE || k == EF_OP_ELEMENT_VIEW || k == EF_OP_BYTE_LITERAL {
-                true -> acc.descriptor_count + 1u64,
-                false -> acc.descriptor_count
+            let next_desc: u64 = match key == EF_OP_BYTE_SUBSLICE || key == EF_OP_ELEMENT_VIEW || key == EF_OP_BYTE_LITERAL {
+                true -> accumulator.descriptor_count + 1u64,
+                false -> accumulator.descriptor_count
             };
-            let next_prim: u64 = match k == EF_OP_ESTABLISH_PRIMITIVE_LOCAL {
-                true -> acc.primitive_local_count + 1u64,
-                false -> acc.primitive_local_count
+            let next_prim: u64 = match key == EF_OP_ESTABLISH_PRIMITIVE_LOCAL {
+                true -> accumulator.primitive_local_count + 1u64,
+                false -> accumulator.primitive_local_count
             };
-            let next_scalar: u64 = match (k == EF_OP_CALL_STRUCTURAL || k == EF_OP_BOUNDARY_CALL) && op.has_scalar_result {
-                true -> acc.scalar_call_result_count + 1u64,
-                false -> acc.scalar_call_result_count
+            let next_scalar: u64 = match (key == EF_OP_CALL_STRUCTURAL || key == EF_OP_BOUNDARY_CALL) && operation.has_scalar_result {
+                true -> accumulator.scalar_call_result_count + 1u64,
+                false -> accumulator.scalar_call_result_count
             };
-            let next_ram: u64 = match k == EF_OP_ESTABLISH_ACCESS_REF || k == EF_OP_BOUNDARY_CALL || k == EF_OP_EXTERNAL_COMPLETION {
-                true -> acc.ram_obligation_count + 1u64,
-                false -> acc.ram_obligation_count
+            let next_ram: u64 = match key == EF_OP_ESTABLISH_ACCESS_REF || key == EF_OP_BOUNDARY_CALL || key == EF_OP_EXTERNAL_COMPLETION {
+                true -> accumulator.ram_obligation_count + 1u64,
+                false -> accumulator.ram_obligation_count
             };
             let next_acc: EmissionFactsSummary = EmissionFactsSummary {
-                occurrence_count: acc.occurrence_count + 1u64,
+                occurrence_count: accumulator.occurrence_count + 1u64,
                 boundary_site_count: next_boundary,
                 descriptor_count: next_desc,
                 primitive_local_count: next_prim,
                 scalar_call_result_count: next_scalar,
                 ram_obligation_count: next_ram
             };
-            project_emission_ops_slice_loop(ops, next_acc, idx + 1u64)
+            project_emission_ops_slice_loop(ops, next_acc, index + 1u64)
         }
     }
 }
@@ -976,11 +976,11 @@ machine project_roster_rows_slice_loop(
     machine_id: u64,
     rows: @[RosterRowSpec],
     emitted: u64,
-    idx: u64
+    index: u64
 ) -> LegalizedRosterOut
-    requires emitted <= idx && idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires emitted <= index && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false ->
             LegalizedRosterOut {
                 diag: LegalizationDiagnostic {
@@ -994,11 +994,11 @@ machine project_roster_rows_slice_loop(
                 projected_param_count: 0u64
             },
         true -> {
-            let r: RosterRowSpec = rows[idx];
-            match r.is_cleanup_call {
-                true -> project_roster_rows_slice_loop(machine_id, rows, emitted, idx + 1u64),
+            let row: RosterRowSpec = rows[index];
+            match row.is_cleanup_call {
+                true -> project_roster_rows_slice_loop(machine_id, rows, emitted, index + 1u64),
                 false ->
-                    match !r.project_ok {
+                    match !row.project_ok {
                         true ->
                             LegalizedRosterOut {
                                 diag: attribute_legalization_error(
@@ -1011,12 +1011,12 @@ machine project_roster_rows_slice_loop(
                                     },
                                     machine_id,
                                     true,
-                                    r.op_id
+                                    row.op_id
                                 ),
                                 projected_instruction_count: emitted,
                                 projected_param_count: 0u64
                             },
-                        false -> project_roster_rows_slice_loop(machine_id, rows, emitted + 1u64, idx + 1u64)
+                        false -> project_roster_rows_slice_loop(machine_id, rows, emitted + 1u64, index + 1u64)
                     }
             }
         }
@@ -1025,16 +1025,16 @@ machine project_roster_rows_slice_loop(
 
 machine check_scalar_params_slice_loop(
     param_types_valid: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= param_types_valid.length
-    terminates by param_types_valid.length - idx {
-    transition idx < param_types_valid.length {
+    requires index <= param_types_valid.length
+    terminates by param_types_valid.length - index {
+    transition index < param_types_valid.length {
         false -> true,
         true ->
-            match !param_types_valid[idx] {
+            match !param_types_valid[index] {
                 true -> false,
-                false -> check_scalar_params_slice_loop(param_types_valid, idx + 1u64)
+                false -> check_scalar_params_slice_loop(param_types_valid, index + 1u64)
             }
     }
 }

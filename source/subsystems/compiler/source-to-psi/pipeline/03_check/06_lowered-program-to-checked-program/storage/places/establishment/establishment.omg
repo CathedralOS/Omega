@@ -121,20 +121,20 @@ machine path_matches_declared_step(
     steps: @[PathStep],
     declared_pool: @[PathStep],
     decl_offset: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= steps.length
+    requires byte_length <= steps.length
     requires decl_offset <= declared_pool.length
-    requires len <= declared_pool.length - decl_offset
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= declared_pool.length - decl_offset
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match step_matches_declared(steps[idx], declared_pool[decl_offset + idx]) {
+            match step_matches_declared(steps[index], declared_pool[decl_offset + index]) {
                 false -> false,
-                true -> path_matches_declared_step(steps, declared_pool, decl_offset, len, idx + 1u64)
+                true -> path_matches_declared_step(steps, declared_pool, decl_offset, byte_length, index + 1u64)
             }
     }
 }
@@ -155,21 +155,21 @@ public machine matches_projected_qualification(
 machine zero_case_prefix_step(
     nodes: @[ZeroPathNode],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= nodes.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let n: ZeroPathNode = nodes[idx];
-            match n.segment_kind == STEP_CASE {
-                false -> zero_case_prefix_step(nodes, count, idx + 1u64),
+            let total_count: ZeroPathNode = nodes[index];
+            match total_count.segment_kind == STEP_CASE {
+                false -> zero_case_prefix_step(nodes, count, index + 1u64),
                 true ->
-                    match n.owner_shape == SHAPE_SUM && n.has_zero_case && n.zero_case_id == n.segment_value {
+                    match total_count.owner_shape == SHAPE_SUM && total_count.has_zero_case && total_count.zero_case_id == total_count.segment_value {
                         false -> false,
-                        true -> zero_case_prefix_step(nodes, count, idx + 1u64)
+                        true -> zero_case_prefix_step(nodes, count, index + 1u64)
                     }
             }
         }
@@ -197,30 +197,30 @@ public machine zero_case_resolved(
 machine zero_scalar_prefix_step(
     nodes: @[ZeroPathNode],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= nodes.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let n: ZeroPathNode = nodes[idx];
-            let allowed: bool8 = match n.segment_kind == STEP_FIELD {
+            let total_count: ZeroPathNode = nodes[index];
+            let allowed: bool8 = match total_count.segment_kind == STEP_FIELD {
                 true -> true,
                 false ->
-                    match n.segment_kind == STEP_CASE {
-                        true -> n.owner_shape == SHAPE_SUM && n.has_zero_case && n.zero_case_id == n.segment_value,
+                    match total_count.segment_kind == STEP_CASE {
+                        true -> total_count.owner_shape == SHAPE_SUM && total_count.has_zero_case && total_count.zero_case_id == total_count.segment_value,
                         false ->
-                            match n.segment_kind == STEP_FIXED_INDEX || n.segment_kind == STEP_ANY_INDEX {
-                                true -> n.owner_shape == SHAPE_FIXED_ARRAY,
+                            match total_count.segment_kind == STEP_FIXED_INDEX || total_count.segment_kind == STEP_ANY_INDEX {
+                                true -> total_count.owner_shape == SHAPE_FIXED_ARRAY,
                                 false -> false
                             }
                     }
             };
             match allowed {
                 false -> false,
-                true -> zero_scalar_prefix_step(nodes, count, idx + 1u64)
+                true -> zero_scalar_prefix_step(nodes, count, index + 1u64)
             }
         }
     }
@@ -303,37 +303,37 @@ machine upper_bound_data_domain(
 }
 
 machine clear_bool_slice_step(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            buf[idx] = false;
-            clear_bool_slice_step(buf, count, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_slice_step(buffer, count, index + 1u64)
         }
     }
 }
 
 machine mark_clauses_step(
     rows: @[DataDomainRow],
-    pos: u64,
+    position: u64,
     end: u64,
     owed_count: u64,
     named: @mutable [bool8]
 ) -> u64
     requires end <= rows.length
-    requires pos <= end
+    requires position <= end
     requires owed_count <= named.length
-    terminates by end - pos {
-    match pos < end {
+    terminates by end - position {
+    match position < end {
         false -> MINTED_OK,
         true -> {
-            let clause: u64 = rows[pos].clause_index;
+            let clause: u64 = rows[position].clause_index;
             match clause < owed_count && clause < named.length {
                 false -> MINTED_ERR_OUT_OF_RANGE_CLAUSE,
                 true ->
@@ -341,7 +341,7 @@ machine mark_clauses_step(
                         true -> MINTED_ERR_DUPLICATE_CLAUSE,
                         false -> {
                             named[clause] = true;
-                            mark_clauses_step(rows, pos + 1u64, end, owed_count, named)
+                            mark_clauses_step(rows, position + 1u64, end, owed_count, named)
                         }
                     }
             }
@@ -352,17 +352,17 @@ machine mark_clauses_step(
 machine all_clauses_named_step(
     named: @[bool8],
     owed_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires owed_count <= named.length
-    requires idx <= owed_count
-    terminates by owed_count - idx {
-    match idx < owed_count {
+    requires index <= owed_count
+    terminates by owed_count - index {
+    match index < owed_count {
         false -> true,
         true ->
-            match named[idx] {
+            match named[index] {
                 false -> false,
-                true -> all_clauses_named_step(named, owed_count, idx + 1u64)
+                true -> all_clauses_named_step(named, owed_count, index + 1u64)
             }
     }
 }
@@ -371,41 +371,49 @@ machine check_owed_minted_step(
     ops: @[OperationOwedRow],
     data_domain_sorted: @[DataDomainRow],
     named_scratch: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> MintedCheckResult
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> MintedCheckResult { status: MINTED_OK, failing_operation_id: 0u64 },
         true -> {
-            let op: OperationOwedRow = ops[idx];
-            match op.owed_clause_count <= named_scratch.length {
+            let operation: OperationOwedRow = ops[index];
+            match operation.owed_clause_count <= named_scratch.length {
                 false -> MintedCheckResult {
                         status: MINTED_ERR_SCRATCH_TOO_SMALL,
-                        failing_operation_id: op.operation_id
+                        failing_operation_id: operation.operation_id
                     },
                 true -> {
                     let start: u64 = match data_domain_sorted.length == 0u64 {
                         true -> 0u64,
-                        false -> lower_bound_data_domain(data_domain_sorted, 0u64, 0u64, data_domain_sorted.length, data_domain_sorted.length, op.operation_id)
+                        false ->
+                            lower_bound_data_domain(
+                                data_domain_sorted,
+                                0u64,
+                                0u64,
+                                data_domain_sorted.length,
+                                data_domain_sorted.length,
+                                operation.operation_id
+                            )
                     };
                     let has_rows: bool8 = match start < data_domain_sorted.length {
-                        true -> data_domain_sorted[start].operation_id == op.operation_id,
+                        true -> data_domain_sorted[start].operation_id == operation.operation_id,
                         false -> false
                     };
                     match has_rows {
                         false ->
-                            match op.owed_clause_count == 0u64 {
-                                true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, idx + 1u64),
+                            match operation.owed_clause_count == 0u64 {
+                                true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, index + 1u64),
                                 false -> MintedCheckResult {
                                         status: MINTED_ERR_MISSING_CLAUSE,
-                                        failing_operation_id: op.operation_id
+                                        failing_operation_id: operation.operation_id
                                     }
                             },
                         true -> {
-                            match op.owed_clause_count > 0u64 {
+                            match operation.owed_clause_count > 0u64 {
                                 true -> {
-                                    _ = clear_bool_slice_step(named_scratch, op.owed_clause_count, 0u64);
+                                    _ = clear_bool_slice_step(named_scratch, operation.owed_clause_count, 0u64);
                                 },
                                 false -> {}
                             };
@@ -415,18 +423,21 @@ machine check_owed_minted_step(
                                 start,
                                 data_domain_sorted.length,
                                 data_domain_sorted.length,
-                                op.operation_id
+                                operation.operation_id
                             );
-                            let mark_status: u64 = mark_clauses_step(data_domain_sorted, start, end, op.owed_clause_count, named_scratch);
+                            let mark_status: u64 = mark_clauses_step(data_domain_sorted, start, end, operation.owed_clause_count, named_scratch);
                             match mark_status != MINTED_OK {
-                                true -> MintedCheckResult { status: mark_status, failing_operation_id: op.operation_id },
+                                true -> MintedCheckResult {
+                                        status: mark_status,
+                                        failing_operation_id: operation.operation_id
+                                    },
                                 false ->
-                                    match all_clauses_named_step(named_scratch, op.owed_clause_count, 0u64) {
+                                    match all_clauses_named_step(named_scratch, operation.owed_clause_count, 0u64) {
                                         false -> MintedCheckResult {
                                                 status: MINTED_ERR_MISSING_CLAUSE,
-                                                failing_operation_id: op.operation_id
+                                                failing_operation_id: operation.operation_id
                                             },
-                                        true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, idx + 1u64)
+                                        true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, index + 1u64)
                                     }
                             }
                         }

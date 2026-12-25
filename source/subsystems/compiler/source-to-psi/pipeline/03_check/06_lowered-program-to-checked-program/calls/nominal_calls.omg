@@ -109,19 +109,19 @@ data SiteOutcome [copy] {
 }
 
 machine cmp_nominal_pair(
-    a: NominalTypePair,
-    b: NominalTypePair
+    left: NominalTypePair,
+    right: NominalTypePair
 ) -> i8 {
-    match a.owner_machine < b.owner_machine {
+    match left.owner_machine < right.owner_machine {
         true -> -1i8,
         false ->
-            match a.owner_machine > b.owner_machine {
+            match left.owner_machine > right.owner_machine {
                 true -> 1i8,
                 false ->
-                    match a.structural_type < b.structural_type {
+                    match left.structural_type < right.structural_type {
                         true -> -1i8,
                         false ->
-                            match a.structural_type > b.structural_type {
+                            match left.structural_type > right.structural_type {
                                 true -> 1i8,
                                 false -> 0i8
                             }
@@ -185,24 +185,24 @@ machine cmp_call_key(
 }
 
 machine check_machines_ordered(
-    i: u64,
+    index: u64,
     count: u64,
     machines: @[MachineRosterRow]
 ) -> bool8
-    requires i <= count
+    requires index <= count
     requires count <= machines.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match i == 0u64 {
+            match index == 0u64 {
                 true -> check_machines_ordered(1u64, count, machines),
                 false -> {
-                    let prev: MachineRosterRow = machines[i - 1u64];
-                    let cur: MachineRosterRow = machines[i];
-                    match prev.machine_id >= cur.machine_id {
+                    let prev: MachineRosterRow = machines[index - 1u64];
+                    let current: MachineRosterRow = machines[index];
+                    match prev.machine_id >= current.machine_id {
                         true -> false,
-                        false -> check_machines_ordered(i + 1u64, count, machines)
+                        false -> check_machines_ordered(index + 1u64, count, machines)
                     }
                 }
             }
@@ -210,24 +210,24 @@ machine check_machines_ordered(
 }
 
 machine check_nominal_types_ordered(
-    i: u64,
+    index: u64,
     count: u64,
     types: @[NominalTypePair]
 ) -> bool8
-    requires i <= count
+    requires index <= count
     requires count <= types.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match i == 0u64 {
+            match index == 0u64 {
                 true -> check_nominal_types_ordered(1u64, count, types),
                 false -> {
-                    let prev: NominalTypePair = types[i - 1u64];
-                    let cur: NominalTypePair = types[i];
-                    match cmp_nominal_pair(prev, cur) >= 0i8 {
+                    let prev: NominalTypePair = types[index - 1u64];
+                    let current: NominalTypePair = types[index];
+                    match cmp_nominal_pair(prev, current) >= 0i8 {
                         true -> false,
-                        false -> check_nominal_types_ordered(i + 1u64, count, types)
+                        false -> check_nominal_types_ordered(index + 1u64, count, types)
                     }
                 }
             }
@@ -235,36 +235,36 @@ machine check_nominal_types_ordered(
 }
 
 machine check_nominal_calls_ordered(
-    i: u64,
+    index: u64,
     count: u64,
     rows: @[NominalCallRow]
 ) -> bool8
-    requires i <= count
+    requires index <= count
     requires count <= rows.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match i == 0u64 {
+            match index == 0u64 {
                 true -> check_nominal_calls_ordered(1u64, count, rows),
                 false -> {
-                    let a: NominalCallRow = rows[i - 1u64];
-                    let b: NominalCallRow = rows[i];
+                    let left: NominalCallRow = rows[index - 1u64];
+                    let right: NominalCallRow = rows[index];
                     let ord: i8 = cmp_call_key(
-                        a.caller,
-                        a.site_kind,
-                        a.site_id,
-                        a.pos_kind,
-                        a.pos_ordinal,
-                        b.caller,
-                        b.site_kind,
-                        b.site_id,
-                        b.pos_kind,
-                        b.pos_ordinal
+                        left.caller,
+                        left.site_kind,
+                        left.site_id,
+                        left.pos_kind,
+                        left.pos_ordinal,
+                        right.caller,
+                        right.site_kind,
+                        right.site_id,
+                        right.pos_kind,
+                        right.pos_ordinal
                     );
                     match ord >= 0i8 {
                         true -> false,
-                        false -> check_nominal_calls_ordered(i + 1u64, count, rows)
+                        false -> check_nominal_calls_ordered(index + 1u64, count, rows)
                     }
                 }
             }
@@ -338,8 +338,8 @@ machine contains_nominal_type(
             let mid: u64 = lo + (span / 2u64);
             match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
                 true -> {
-                    let cur: NominalTypePair = types[mid];
-                    let ord: i8 = cmp_nominal_pair(cur, target);
+                    let current: NominalTypePair = types[mid];
+                    let ord: i8 = cmp_nominal_pair(current, target);
                     match ord == 0i8 {
                         true -> true,
                         false ->
@@ -476,8 +476,19 @@ machine find_nominal_call(
             let mid: u64 = lo + (span / 2u64);
             match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
                 true -> {
-                    let r: NominalCallRow = rows[mid];
-                    let ord: i8 = cmp_call_key(r.caller, r.site_kind, r.site_id, r.pos_kind, r.pos_ordinal, caller, site_kind, site_id, pos_kind, pos_ordinal);
+                    let row: NominalCallRow = rows[mid];
+                    let ord: i8 = cmp_call_key(
+                        row.caller,
+                        row.site_kind,
+                        row.site_id,
+                        row.pos_kind,
+                        row.pos_ordinal,
+                        caller,
+                        site_kind,
+                        site_id,
+                        pos_kind,
+                        pos_ordinal
+                    );
                     match ord == 0i8 {
                         true -> SearchIdx { found: true, index: mid },
                         false ->
@@ -494,41 +505,41 @@ machine find_nominal_call(
 }
 
 machine machine_has_structural_param_type(
-    i: u64,
+    index: u64,
     count: u64,
     start: u64,
     target_ty: u32,
     formals: @[StructuralFormalRow]
 ) -> bool8
-    requires i <= count
+    requires index <= count
     requires start <= formals.length
     requires count <= formals.length - start
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false -> {
-            let f: StructuralFormalRow = formals[start + i];
-            match f.structural_type == target_ty {
+            let field_value: StructuralFormalRow = formals[start + index];
+            match field_value.structural_type == target_ty {
                 true -> true,
-                false -> machine_has_structural_param_type(i + 1u64, count, start, target_ty, formals)
+                false -> machine_has_structural_param_type(index + 1u64, count, start, target_ty, formals)
             }
         }
     }
 }
 
 machine verify_nominal_types_backed(
-    i: u64,
+    entry_index: u64,
     type_count: u64,
     machine_count: u64,
     types: @[NominalTypePair],
     machines: @[MachineRosterRow],
     formals: @[StructuralFormalRow]
 ) -> NominalValidationResult
-    requires i <= type_count
+    requires entry_index <= type_count
     requires type_count <= types.length
     requires machine_count <= machines.length
-    terminates by type_count - i {
-    match i >= type_count {
+    terminates by type_count - entry_index {
+    match entry_index >= type_count {
         true -> NominalValidationResult {
                 status: NOMINAL_OK,
                 fault_machine: 0u32,
@@ -536,7 +547,7 @@ machine verify_nominal_types_backed(
                 observed_count: 0u64
             },
         false -> {
-            let pair: NominalTypePair = types[i];
+            let pair: NominalTypePair = types[entry_index];
             let found: SearchIdx = find_machine_by_id(machine_count, pair.owner_machine, machines);
             match !found.found || found.index >= machines.length {
                 true ->
@@ -547,19 +558,25 @@ machine verify_nominal_types_backed(
                         observed_count: 0u64
                     },
                 false -> {
-                    let m: MachineRosterRow = machines[found.index];
-                    let in_params: bool8 = match m.structural_params_start <= formals.length {
+                    let machine_entry: MachineRosterRow = machines[found.index];
+                    let in_params: bool8 = match machine_entry.structural_params_start <= formals.length {
                         true ->
-                            match m.structural_params_count <= formals.length - m.structural_params_start {
+                            match machine_entry.structural_params_count <= formals.length - machine_entry.structural_params_start {
                                 true ->
-                                    machine_has_structural_param_type(0u64, m.structural_params_count, m.structural_params_start, pair.structural_type, formals),
+                                    machine_has_structural_param_type(
+                                        0u64,
+                                        machine_entry.structural_params_count,
+                                        machine_entry.structural_params_start,
+                                        pair.structural_type,
+                                        formals
+                                    ),
                                 false -> false
                             },
                         false -> false
                     };
-                    let in_result: bool8 = m.has_structural_result && m.result_structural_type == pair.structural_type;
-                    match (in_params || in_result) && m.value_parameter_count > 0u32 {
-                        true -> verify_nominal_types_backed(i + 1u64, type_count, machine_count, types, machines, formals),
+                    let in_result: bool8 = machine_entry.has_structural_result && machine_entry.result_structural_type == pair.structural_type;
+                    match (in_params || in_result) && machine_entry.value_parameter_count > 0u32 {
+                        true -> verify_nominal_types_backed(entry_index + 1u64, type_count, machine_count, types, machines, formals),
                         false ->
                             NominalValidationResult {
                                 status: NOMINAL_ERR_NO_CONST_DEPENDENT_SLOT,
@@ -575,23 +592,23 @@ machine verify_nominal_types_backed(
 }
 
 machine any_const_arg_below_start(
-    i: u64,
+    index: u64,
     count: u64,
     start_idx: u64,
     min_param: u32,
     const_args: @[ConstArgBindingRow]
 ) -> bool8
-    requires i <= count
+    requires index <= count
     requires start_idx <= const_args.length
     requires count <= const_args.length - start_idx
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false -> {
-            let b: ConstArgBindingRow = const_args[start_idx + i];
-            match b.parameter_ordinal < min_param {
+            let right: ConstArgBindingRow = const_args[start_idx + index];
+            match right.parameter_ordinal < min_param {
                 true -> true,
-                false -> any_const_arg_below_start(i + 1u64, count, start_idx, min_param, const_args)
+                false -> any_const_arg_below_start(index + 1u64, count, start_idx, min_param, const_args)
             }
         }
     }
@@ -703,7 +720,7 @@ machine validate_site_params(
                 true -> p_idx as u32,
                 false -> 4294967295u32
             };
-            let r: SiteOutcome = validate_one_position(
+            let range_value: SiteOutcome = validate_one_position(
                 caller,
                 site.site_kind,
                 site.site_id,
@@ -720,15 +737,15 @@ machine validate_site_params(
                 nominal_calls,
                 const_args
             );
-            match r.status != NOMINAL_OK {
-                true -> r,
+            match range_value.status != NOMINAL_OK {
+                true -> range_value,
                 false ->
-                    match observed <= 18446744073709551614u64 && r.observed <= 1u64 {
+                    match observed <= 18446744073709551614u64 && range_value.observed <= 1u64 {
                         true ->
                             validate_site_params(
                                 p_idx + 1u64,
                                 p_count,
-                                observed + r.observed,
+                                observed + range_value.observed,
                                 caller,
                                 site,
                                 callee,
@@ -983,7 +1000,7 @@ machine walk_callers(
                         observed_count: observed
                     },
                 false -> {
-                    let res: NominalValidationResult = validate_caller_sites(
+                    let outcome: NominalValidationResult = validate_caller_sites(
                         0u64,
                         caller.call_sites_count,
                         observed,
@@ -999,13 +1016,13 @@ machine walk_callers(
                         nominal_calls,
                         const_args
                     );
-                    match res.status != NOMINAL_OK {
-                        true -> res,
+                    match outcome.status != NOMINAL_OK {
+                        true -> outcome,
                         false ->
                             walk_callers(
                                 m_idx + 1u64,
                                 machine_count,
-                                res.observed_count,
+                                outcome.observed_count,
                                 type_count,
                                 call_count,
                                 machines,

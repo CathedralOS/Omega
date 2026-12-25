@@ -21,25 +21,25 @@ public data TargetAddrResult [copy] {
 
 machine read_u32_le(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none {
-    let b0: u32 = bytes[off] as u32;
-    let b1: u32 = bytes[off + 1u64] as u32;
-    let b2: u32 = bytes[off + 2u64] as u32;
-    let b3: u32 = bytes[off + 3u64] as u32;
+    let b0: u32 = bytes[offset] as u32;
+    let b1: u32 = bytes[offset + 1u64] as u32;
+    let b2: u32 = bytes[offset + 2u64] as u32;
+    let b3: u32 = bytes[offset + 3u64] as u32;
     b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
 }
 
 machine read_u64_le(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u64
-    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
     reaches none {
-    let lo: u64 = read_u32_le(bytes, off) as u64;
-    let hi: u64 = read_u32_le(bytes, off + 4u64) as u64;
+    let lo: u64 = read_u32_le(bytes, offset) as u64;
+    let hi: u64 = read_u32_le(bytes, offset + 4u64) as u64;
     lo | (hi << 32u64)
 }
 
@@ -111,10 +111,10 @@ public machine decode_aarch64_page_target(
                             match (imm21 & 0x100000u32) == 0u32 {
                                 true -> {
                                     let delta: u64 = (imm21 as u64) * 4096u64;
-                                    let p: TargetAddrResult = checked_add_u64(instr_page, delta);
-                                    match p.status != FIV_OK {
-                                        true -> p,
-                                        false -> checked_add_u64(p.address, page_off)
+                                    let position: TargetAddrResult = checked_add_u64(instr_page, delta);
+                                    match position.status != FIV_OK {
+                                        true -> position,
+                                        false -> checked_add_u64(position.address, page_off)
                                     }
                                 },
                                 false -> {
@@ -132,12 +132,12 @@ public machine decode_aarch64_page_target(
     }
 
     machine checked_add_u64(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> TargetAddrResult
         reaches none {
-        match a <= 18446744073709551615u64 - b {
-            true -> TargetAddrResult { status: FIV_OK, address: a + b },
+        match left <= 18446744073709551615u64 - right {
+            true -> TargetAddrResult { status: FIV_OK, address: left + right },
             false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
         }
     }
@@ -254,29 +254,29 @@ public machine validate_native_code_layout_words(
     machine check_regions(
         data: @[u8],
         text_addr: u64,
-        pos: u64,
+        position: u64,
         offs: @[u64],
         lens: @[u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires offs.length == lens.length && idx <= offs.length
+        requires offs.length == lens.length && index <= offs.length
         reaches none
-        terminates by offs.length - idx {
-        transition idx < offs.length {
+        terminates by offs.length - index {
+        transition index < offs.length {
             false -> FIV_OK,
             true -> {
-                let off_i: u64 = offs[idx];
-                match data.length >= 16u64 && pos <= data.length - 16u64 && pos <= 18446744073709551599u64 {
+                let off_i: u64 = offs[index];
+                match data.length >= 16u64 && position <= data.length - 16u64 && position <= 18446744073709551599u64 {
                     false -> FIV_ERR_TRUNCATED,
                     true ->
                         match text_addr <= 18446744073709551615u64 - off_i {
                             false -> FIV_ERR_OVERFLOW,
                             true -> {
-                                let base_w: u64 = read_u64_le(data, pos);
-                                let len_w: u64 = read_u64_le(data, pos + 8u64);
-                                match base_w < text_addr || base_w - text_addr != off_i || len_w != lens[idx] {
+                                let base_w: u64 = read_u64_le(data, position);
+                                let len_w: u64 = read_u64_le(data, position + 8u64);
+                                match base_w < text_addr || base_w - text_addr != off_i || len_w != lens[index] {
                                     true -> FIV_ERR_WORD_MISMATCH,
-                                    false -> check_regions(data, text_addr, pos + 16u64, offs, lens, idx + 1u64)
+                                    false -> check_regions(data, text_addr, position + 16u64, offs, lens, index + 1u64)
                                 }
                             }
                         }
@@ -308,21 +308,21 @@ public machine validate_byte_literal_pool_bytes(
     }
 
     machine cmp_bytes(
-        a: @[u8],
+        left_slice: @[u8],
         sa: u64,
-        b: @[u8],
+        bytes: @[u8],
         sb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && sa <= a.length && sb <= b.length
+        requires index <= byte_length && sa <= left_slice.length && sb <= bytes.length
         reaches none
-        terminates by len - i {
-        transition i < len && sa < a.length && sb < b.length {
-            false -> (i >= len),
+        terminates by byte_length - index {
+        transition index < byte_length && sa < left_slice.length && sb < bytes.length {
+            false -> (index >= byte_length),
             true ->
-                match a[sa] == b[sb] {
-                    true -> cmp_bytes(a, sa + 1u64, b, sb + 1u64, len, i + 1u64),
+                match left_slice[sa] == bytes[sb] {
+                    true -> cmp_bytes(left_slice, sa + 1u64, bytes, sb + 1u64, byte_length, index + 1u64),
                     false -> false
                 }
         }
@@ -369,26 +369,26 @@ public machine validate_compiler_region_bijection(
         r_offs: @[u64],
         r_szs: @[u64],
         r_syms: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
         requires e_offs.length == e_szs.length
             && e_offs.length == e_syms.length
             && r_offs.length == r_szs.length
             && r_offs.length == r_syms.length
             && e_offs.length == r_offs.length
-            && idx <= e_offs.length
+            && index <= e_offs.length
         reaches none
-        terminates by e_offs.length - idx {
-        transition idx < e_offs.length {
+        terminates by e_offs.length - index {
+        transition index < e_offs.length {
             false -> true,
             true -> {
-                let eq: bool8 = e_offs[idx] == r_offs[idx] && e_szs[idx] == r_szs[idx] && e_syms[idx] == r_syms[idx];
-                let ordered: bool8 = match idx == 0u64 {
+                let eq: bool8 = e_offs[index] == r_offs[index] && e_szs[index] == r_szs[index] && e_syms[index] == r_syms[index];
+                let ordered: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> span_less(e_offs[idx - 1u64], e_szs[idx - 1u64], e_syms[idx - 1u64], e_offs[idx], e_szs[idx], e_syms[idx])
+                    false -> span_less(e_offs[index - 1u64], e_szs[index - 1u64], e_syms[index - 1u64], e_offs[index], e_szs[index], e_syms[index])
                 };
                 match eq && ordered {
-                    true -> check_exact_order_and_unique(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, idx + 1u64),
+                    true -> check_exact_order_and_unique(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, index + 1u64),
                     false -> false
                 }
             }
@@ -396,26 +396,26 @@ public machine validate_compiler_region_bijection(
     }
 
     machine count_hits(
-        off: u64,
-        sz: u64,
+        offset: u64,
+        size: u64,
         sym: u32,
         r_offs: @[u64],
         r_szs: @[u64],
         r_syms: @[u32],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires r_offs.length == r_szs.length && r_offs.length == r_syms.length && idx <= r_offs.length && acc <= idx
+        requires r_offs.length == r_szs.length && r_offs.length == r_syms.length && index <= r_offs.length && accumulator <= index
         reaches none
-        terminates by r_offs.length - idx {
-        transition idx < r_offs.length && acc < 2u64 {
-            false -> acc,
+        terminates by r_offs.length - index {
+        transition index < r_offs.length && accumulator < 2u64 {
+            false -> accumulator,
             true -> {
-                let next_acc: u64 = match r_offs[idx] == off && r_szs[idx] == sz && r_syms[idx] == sym {
-                    true -> acc + 1u64,
-                    false -> acc
+                let next_acc: u64 = match r_offs[index] == offset && r_szs[index] == size && r_syms[index] == sym {
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
-                count_hits(off, sz, sym, r_offs, r_szs, r_syms, idx + 1u64, next_acc)
+                count_hits(offset, size, sym, r_offs, r_szs, r_syms, index + 1u64, next_acc)
             }
         }
     }
@@ -427,29 +427,29 @@ public machine validate_compiler_region_bijection(
         r_offs: @[u64],
         r_szs: @[u64],
         r_syms: @[u32],
-        idx: u64
+        index: u64
     ) -> u8
         requires e_offs.length == e_szs.length
             && e_offs.length == e_syms.length
             && r_offs.length == r_szs.length
             && r_offs.length == r_syms.length
-            && idx <= e_offs.length
+            && index <= e_offs.length
         reaches none
-        terminates by e_offs.length - idx {
-        transition idx < e_offs.length {
+        terminates by e_offs.length - index {
+        transition index < e_offs.length {
             false -> FIV_OK,
             true ->
-                match count_hits(e_offs[idx], e_szs[idx], e_syms[idx], e_offs, e_szs, e_syms, 0u64, 0u64) == 1u64 && count_hits(
-                        e_offs[idx],
-                        e_szs[idx],
-                        e_syms[idx],
+                match count_hits(e_offs[index], e_szs[index], e_syms[index], e_offs, e_szs, e_syms, 0u64, 0u64) == 1u64 && count_hits(
+                        e_offs[index],
+                        e_szs[index],
+                        e_syms[index],
                         r_offs,
                         r_szs,
                         r_syms,
                         0u64,
                         0u64
                     ) == 1u64 {
-                    true -> check_all(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, idx + 1u64),
+                    true -> check_all(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, index + 1u64),
                     false -> FIV_ERR_REGION_MISMATCH
                 }
         }

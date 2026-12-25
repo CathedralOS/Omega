@@ -86,11 +86,11 @@ machine lookup_decl_loop(
                     match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                         false -> LookupSlot { found: false, slot: lo },
                         true -> {
-                            let cur: u64 = decls[mid].type_id;
-                            match cur == type_id {
+                            let current: u64 = decls[mid].type_id;
+                            match current == type_id {
                                 true -> LookupSlot { found: true, slot: mid },
                                 false ->
-                                    match cur < type_id {
+                                    match current < type_id {
                                         true -> lookup_decl_loop(decls, type_id, mid + 1u64, hi),
                                         false -> lookup_decl_loop(decls, type_id, lo, mid)
                                     }
@@ -113,45 +113,45 @@ public machine has_duplicate_decl_ids(
 
 machine bounded_index(
     start: u64,
-    off: u64,
+    offset: u64,
     limit: u64
 ) -> u64
     ensures result <= limit {
-    transition start <= limit && off < limit - start {
-        true -> start + off,
+    transition start <= limit && offset < limit - start {
+        true -> start + offset,
         false -> limit
     }
 }
 
 machine all_decl_shapes_valid(
     decls: @[ClaimTypeDecl],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx >= decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index >= decls.length {
         true -> true,
         false ->
-            match decls[idx].shape <= SHAPE_SCALAR {
+            match decls[index].shape <= SHAPE_SCALAR {
                 false -> false,
-                true -> all_decl_shapes_valid(decls, idx + 1u64)
+                true -> all_decl_shapes_valid(decls, index + 1u64)
             }
     }
 }
 
 machine has_duplicate_decl_loop(
     decls: @[ClaimTypeDecl],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= decls.length
-    requires idx >= 1u64
-    terminates by decls.length - idx {
-    match idx >= decls.length {
+    requires index <= decls.length
+    requires index >= 1u64
+    terminates by decls.length - index {
+    match index >= decls.length {
         true -> false,
         false ->
-            match decls[idx - 1u64].type_id >= decls[idx].type_id {
+            match decls[index - 1u64].type_id >= decls[index].type_id {
                 true -> true,
-                false -> has_duplicate_decl_loop(decls, idx + 1u64)
+                false -> has_duplicate_decl_loop(decls, index + 1u64)
             }
     }
 }
@@ -190,17 +190,17 @@ public machine prepare_claim_roster(
 
 machine clear_states_loop(
     states: @mutable [u8],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires len <= states.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= states.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> {},
         false -> {
-            states[idx] = STATE_UNKNOWN;
-            clear_states_loop(states, len, idx + 1u64)
+            states[index] = STATE_UNKNOWN;
+            clear_states_loop(states, byte_length, index + 1u64)
         }
     }
 }
@@ -327,9 +327,9 @@ machine prepare_roster_outer_loop(
                         false -> {
                             states[slot] = STATE_ACTIVE;
                             stack[0u64] = RosterFrame { slot: slot, next_child: 0u64, found_claim: false };
-                            let err: u32 = roster_dfs_loop(decls, child_ids, states, stack, 1u64, decls.length);
-                            match err != ERR_OK {
-                                true -> err,
+                            let error: u32 = roster_dfs_loop(decls, child_ids, states, stack, 1u64, decls.length);
+                            match error != ERR_OK {
+                                true -> error,
                                 false -> prepare_roster_outer_loop(decls, child_ids, states, stack, slot + 1u64)
                             }
                         }
@@ -452,17 +452,17 @@ public machine sorted_paths_have_duplicate(
 
 machine sorted_paths_dup_loop(
     sorted_keys: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= sorted_keys.length
-    requires idx >= 1u64
-    terminates by sorted_keys.length - idx {
-    match idx >= sorted_keys.length {
+    requires index <= sorted_keys.length
+    requires index >= 1u64
+    terminates by sorted_keys.length - index {
+    match index >= sorted_keys.length {
         true -> false,
         false ->
-            match sorted_keys[idx - 1u64] >= sorted_keys[idx] {
+            match sorted_keys[index - 1u64] >= sorted_keys[index] {
                 true -> true,
-                false -> sorted_paths_dup_loop(sorted_keys, idx + 1u64)
+                false -> sorted_paths_dup_loop(sorted_keys, index + 1u64)
             }
     }
 }

@@ -10,17 +10,17 @@ public data FixedIntCarrier [copy] {
 }
 
 public machine carrier_eq(
-    a: FixedIntCarrier,
-    b: FixedIntCarrier
+    left: FixedIntCarrier,
+    right: FixedIntCarrier
 ) -> bool8 {
-    a.sign == b.sign && a.bits == b.bits
+    left.sign == right.sign && left.bits == right.bits
 }
 
 public machine carrier_lt(
-    a: FixedIntCarrier,
-    b: FixedIntCarrier
+    left: FixedIntCarrier,
+    right: FixedIntCarrier
 ) -> bool8 {
-    a.sign < b.sign || (a.sign == b.sign && a.bits < b.bits)
+    left.sign < right.sign || (left.sign == right.sign && left.bits < right.bits)
 }
 
 // Standard fixed-slot builtin widths (u8/u16/u32/u64/u128, i8/i16/i32/i64/i128) already occupy
@@ -32,26 +32,26 @@ public machine carrier_has_fixed_roster_slot(
 }
 
 machine parse_decimal_bits(
-    buf: @[u8],
-    i: u64,
-    lim: u64,
-    acc: u64
+    buffer: @[u8],
+    index: u64,
+    limit: u64,
+    accumulator: u64
 ) -> u64
-    requires i <= lim && lim <= buf.length
-    terminates by lim - i {
-    transition i < lim {
+    requires index <= limit && limit <= buffer.length
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            let b: u8 = buf[i];
-            transition b >= 48u8 && b <= 57u8 {
+            let byte: u8 = buffer[index];
+            transition byte >= 48u8 && byte <= 57u8 {
                 false -> 0u64,
                 true -> {
                     // Reject leading zeros (e.g. `u08`, `u0`).
-                    transition i == 1u64 && b == 48u8 {
+                    transition index == 1u64 && byte == 48u8 {
                         true -> 0u64,
                         _ -> {
-                            let digit: u64 = (b - 48u8) as u64;
-                            transition acc <= 1000000u64 {
-                                true -> parse_decimal_bits(buf, i + 1u64, lim, acc * 10u64 + digit),
+                            let digit: u64 = (byte - 48u8) as u64;
+                            transition accumulator <= 1000000u64 {
+                                true -> parse_decimal_bits(buffer, index + 1u64, limit, accumulator * 10u64 + digit),
                                 _ -> 0u64
                             }
                         }
@@ -59,7 +59,7 @@ machine parse_decimal_bits(
                 }
             }
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -111,15 +111,15 @@ machine si_lower_bound_slice(
 
 machine si_shift_right_slice(
     carriers: @mutable [FixedIntCarrier],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < carriers.length
-    terminates by cur - pos {
-    transition cur > pos {
+    requires position <= current && current < carriers.length
+    terminates by current - position {
+    transition current > position {
         true -> {
-            carriers[cur] = carriers[cur - 1u64];
-            si_shift_right_slice(carriers, pos, cur - 1u64)
+            carriers[current] = carriers[current - 1u64];
+            si_shift_right_slice(carriers, position, current - 1u64)
         },
         false -> {}
     }
@@ -130,50 +130,50 @@ machine si_shift_right_slice(
 // (`ok = false`) when a new distinct carrier exceeds `carriers.length`.
 public machine si_insert_sorted_unique_slice(
     carriers: @mutable [FixedIntCarrier],
-    len: u64,
-    c: FixedIntCarrier
+    byte_length: u64,
+    count: FixedIntCarrier
 ) -> SpelledIntInsertResult
-    requires len <= carriers.length
+    requires byte_length <= carriers.length
     ensures result.new_len <= carriers.length {
-    transition len == 0u64 {
+    transition byte_length == 0u64 {
         true ->
             match carriers.length > 0u64 {
                 true -> {
-                    carriers[0u64] = c;
+                    carriers[0u64] = count;
                     SpelledIntInsertResult { ok: true, inserted: true, new_len: 1u64 }
                 },
                 false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: 0u64 }
             },
         false -> {
-            let last: FixedIntCarrier = carriers[len - 1u64];
-            transition carrier_lt(last, c) {
+            let last: FixedIntCarrier = carriers[byte_length - 1u64];
+            transition carrier_lt(last, count) {
                 true ->
-                    match len < carriers.length {
+                    match byte_length < carriers.length {
                         true -> {
-                            carriers[len] = c;
-                            SpelledIntInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
+                            carriers[byte_length] = count;
+                            SpelledIntInsertResult { ok: true, inserted: true, new_len: byte_length + 1u64 }
                         },
-                        false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: len }
+                        false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: byte_length }
                     },
                 false -> {
-                    transition carrier_eq(last, c) {
-                        true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: len },
+                    transition carrier_eq(last, count) {
+                        true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: byte_length },
                         false -> {
-                            let pos: u64 = si_lower_bound_slice(@carriers[..], len, 0u64, len, c);
-                            let dup: bool8 = match pos < len {
-                                true -> carrier_eq(carriers[pos], c),
+                            let position: u64 = si_lower_bound_slice(@carriers[..], byte_length, 0u64, byte_length, count);
+                            let dup: bool8 = match position < byte_length {
+                                true -> carrier_eq(carriers[position], count),
                                 false -> false
                             };
                             transition dup {
-                                true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: len },
+                                true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: byte_length },
                                 false ->
-                                    match len < carriers.length && pos <= len {
+                                    match byte_length < carriers.length && position <= byte_length {
                                         true -> {
-                                            si_shift_right_slice(carriers, pos, len);
-                                            carriers[pos] = c;
-                                            SpelledIntInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
+                                            si_shift_right_slice(carriers, position, byte_length);
+                                            carriers[position] = count;
+                                            SpelledIntInsertResult { ok: true, inserted: true, new_len: byte_length + 1u64 }
                                         },
-                                        false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: len }
+                                        false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: byte_length }
                                     }
                             }
                         }
@@ -190,16 +190,16 @@ public machine si_record_name_slice(
     carriers: @mutable [FixedIntCarrier],
     carrier_len: u64,
     family_heads: bool8,
-    buf: @[u8],
-    len: u64
+    buffer: @[u8],
+    byte_length: u64
 ) -> SpelledIntRecordResult
     requires carrier_len <= carriers.length
     ensures result.new_len <= carriers.length {
-    let lim: u64 = match len <= buf.length {
-        true -> len,
-        false -> buf.length
+    let limit: u64 = match byte_length <= buffer.length {
+        true -> byte_length,
+        false -> buffer.length
     };
-    transition lim == 0u64 {
+    transition limit == 0u64 {
         true -> SpelledIntRecordResult {
                 ok: true,
                 inserted: false,
@@ -207,7 +207,7 @@ public machine si_record_name_slice(
                 family_heads: family_heads
             },
         false -> {
-            let b0: u8 = buf[0u64];
+            let b0: u8 = buffer[0u64];
             // 'u' = 117, 'i' = 105
             transition b0 == 117u8 || b0 == 105u8 {
                 false -> SpelledIntRecordResult {
@@ -217,7 +217,7 @@ public machine si_record_name_slice(
                         family_heads: family_heads
                     },
                 true -> {
-                    transition lim == 1u64 {
+                    transition limit == 1u64 {
                         true -> SpelledIntRecordResult {
                                 ok: true,
                                 inserted: false,
@@ -225,7 +225,7 @@ public machine si_record_name_slice(
                                 family_heads: true
                             },
                         false -> {
-                            let bits: u64 = parse_decimal_bits(buf, 1u64, lim, 0u64);
+                            let bits: u64 = parse_decimal_bits(buffer, 1u64, limit, 0u64);
                             transition bits > 0u64 && !carrier_has_fixed_roster_slot(bits) {
                                 true -> {
                                     let sign: u8 = match b0 == 117u8 {

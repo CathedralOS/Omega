@@ -99,17 +99,17 @@ public data ParticipantProtocolRow [copy] {
 }
 
 machine bit_not(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    x ^ U64_MAX
+    first_value ^ U64_MAX
 }
 
 machine saturating_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= U64_MAX - b {
-        true -> a + b,
+    match left <= U64_MAX - right {
+        true -> left + right,
         false -> U64_MAX
     }
 }
@@ -167,28 +167,28 @@ public machine write_effect_implies(
 }
 
 public machine write_effect_meet(
-    a: WriteEffectRow,
-    b: WriteEffectRow
+    left: WriteEffectRow,
+    right: WriteEffectRow
 ) -> WriteEffectRow {
-    match a.kind == b.kind {
+    match left.kind == right.kind {
         false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 },
         true ->
-            match a.kind {
+            match left.kind {
                 0u64 ->
-                    match a.value == b.value {
-                        true -> a,
+                    match left.value == right.value {
+                        true -> left,
                         false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
                     },
                 1u64 -> {
-                    let both: u64 = a.value & b.value;
+                    let both: u64 = left.value & right.value;
                     match both != 0u64 {
                         true -> WriteEffectRow { kind: EFF_FETCH_OR_CONST, value: both },
                         false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
                     }
                 },
                 2u64 ->
-                    match a.value == b.value {
-                        true -> a,
+                    match left.value == right.value {
+                        true -> left,
                         false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
                     },
                 _ -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
@@ -199,31 +199,31 @@ public machine write_effect_meet(
 // --- Universal masked-subgraph acyclicity (masked_cycles.rs) ---
 
 machine clear_u64_loop(
-    buf: @mutable [u64],
-    idx: u64
+    buffer: @mutable [u64],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            clear_u64_loop(buf, idx + 1u64)
+            buffer[index] = 0u64;
+            clear_u64_loop(buffer, index + 1u64)
         }
     }
 }
 
 machine clear_bool_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_loop(buf, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_loop(buffer, index + 1u64)
         }
     }
 }
@@ -241,9 +241,9 @@ machine find_next_masked_edge(
     match edge_idx < edges.length {
         false -> edges.length,
         true -> {
-            let e: MaskedCfgEdgeRow = edges[edge_idx];
-            let active: bool8 = e.from_block == from_node && e.from_block < block_count && e.to_block < block_count && e.from_block < reachable.length
-                && e.to_block < reachable.length && !e.must_unmask && !e.consumed_wake_edge && reachable[e.from_block] && reachable[e.to_block];
+            let edge: MaskedCfgEdgeRow = edges[edge_idx];
+            let active: bool8 = edge.from_block == from_node && edge.from_block < block_count && edge.to_block < block_count && edge.from_block < reachable.length
+                && edge.to_block < reachable.length && !edge.must_unmask && !edge.consumed_wake_edge && reachable[edge.from_block] && reachable[edge.to_block];
             match active {
                 true -> edge_idx,
                 false -> find_next_masked_edge(edges, reachable, block_count, from_node, edge_idx + 1u64)
@@ -276,28 +276,28 @@ machine masked_dfs_loop(
                 true -> false,
                 false -> {
                     let top: u64 = stack_len - 1u64;
-                    let u: u64 = stack_node[top];
+                    let unit_value: u64 = stack_node[top];
                     let scan_from: u64 = stack_edge[top];
                     match scan_from <= edges.length {
                         false -> false,
                         true -> {
-                            let next_e: u64 = find_next_masked_edge(edges, reachable, block_count, u, scan_from);
+                            let next_e: u64 = find_next_masked_edge(edges, reachable, block_count, unit_value, scan_from);
                             match next_e < edges.length {
                                 false ->
-                                    match u < color.length {
+                                    match unit_value < color.length {
                                         false -> false,
                                         true -> {
-                                            color[u] = 2u64;
+                                            color[unit_value] = 2u64;
                                             masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, top, white_count, stack_rem - 1u64)
                                         }
                                     },
                                 true -> {
                                     stack_edge[top] = next_e + 1u64;
-                                    let v: u64 = edges[next_e].to_block;
-                                    match v < color.length {
+                                    let value: u64 = edges[next_e].to_block;
+                                    match value < color.length {
                                         false -> false,
                                         true -> {
-                                            let cv: u64 = color[v];
+                                            let cv: u64 = color[value];
                                             match cv == 1u64 {
                                                 true -> false,
                                                 false ->
@@ -323,8 +323,8 @@ machine masked_dfs_loop(
                                                                     match 1000001u64 * next_w + next_s < 1000001u64 * white_count + stack_rem {
                                                                         false -> false,
                                                                         true -> {
-                                                                            color[v] = 1u64;
-                                                                            stack_node[stack_len] = v;
+                                                                            color[value] = 1u64;
+                                                                            stack_node[stack_len] = value;
                                                                             stack_edge[stack_len] = 0u64;
                                                                             masked_dfs_loop(
                                                                                 block_count,
@@ -417,26 +417,26 @@ machine unproved(
 // --- Monotone fixed-point wait discharge (kernel.rs Check 2) ---
 
 machine write_discharges_wait(
-    w: MustWriteRow,
+    writer: MustWriteRow,
     wait: WaitObligationRow
 ) -> bool8 {
-    wait.exact_path && w.exact_path && wait.resource_id == w.resource_id && write_effect_implies(w.effect, wait.predicate)
+    wait.exact_path && writer.exact_path && wait.resource_id == writer.resource_id && write_effect_implies(writer.effect, wait.predicate)
 }
 
 machine any_write_discharges_range(
     writes: @[MustWriteRow],
-    idx: u64,
+    index: u64,
     end: u64,
     wait: WaitObligationRow
 ) -> bool8
-    requires idx <= end && end <= writes.length
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end && end <= writes.length
+    terminates by end - index {
+    match index < end {
         false -> false,
         true ->
-            match write_discharges_wait(writes[idx], wait) {
+            match write_discharges_wait(writes[index], wait) {
                 true -> true,
-                false -> any_write_discharges_range(writes, idx + 1u64, end, wait)
+                false -> any_write_discharges_range(writes, index + 1u64, end, wait)
             }
     }
 }
@@ -502,22 +502,22 @@ machine wait_discharge_pass_loop(
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
     unblocked: @mutable [bool8],
-    idx: u64,
+    index: u64,
     progressed: bool8
 ) -> bool8
-    requires idx <= participants.length
-    terminates by participants.length - idx {
-    match idx < participants.length {
+    requires index <= participants.length
+    terminates by participants.length - index {
+    match index < participants.length {
         false -> progressed,
         true ->
-            match idx < unblocked.length {
+            match index < unblocked.length {
                 false -> progressed,
                 true -> {
-                    let p: WaitParticipantRow = participants[idx];
-                    match unblocked[idx] || p.may_diverge || p.may_crash || p.has_unknown_call {
-                        true -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, progressed),
+                    let position: WaitParticipantRow = participants[index];
+                    match unblocked[index] || position.may_diverge || position.may_crash || position.has_unknown_call {
+                        true -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, index + 1u64, progressed),
                         false -> {
-                            let ok: bool8 = match p.wait_start <= waits.length && p.wait_len <= waits.length - p.wait_start {
+                            let ok: bool8 = match position.wait_start <= waits.length && position.wait_len <= waits.length - position.wait_start {
                                 true ->
                                     all_waits_discharged_loop(
                                         initial_writes,
@@ -525,17 +525,17 @@ machine wait_discharge_pass_loop(
                                         waits,
                                         participant_writes,
                                         @unblocked[..],
-                                        p.wait_start,
-                                        p.wait_start + p.wait_len
+                                        position.wait_start,
+                                        position.wait_start + position.wait_len
                                     ),
                                 false -> false
                             };
                             match ok {
                                 true -> {
-                                    unblocked[idx] = true;
-                                    wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, true)
+                                    unblocked[index] = true;
+                                    wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, index + 1u64, true)
                                 },
-                                false -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, progressed)
+                                false -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, index + 1u64, progressed)
                             }
                         }
                     }
@@ -545,20 +545,20 @@ machine wait_discharge_pass_loop(
 }
 
 machine count_false_bool_loop(
-    buf: @[bool8],
-    idx: u64,
-    acc: u64
+    buffer: @[bool8],
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
-        false -> acc,
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
+        false -> accumulator,
         true -> {
-            let inc: u64 = match buf[idx] {
+            let inc: u64 = match buffer[index] {
                 true -> 0u64,
                 false -> 1u64
             };
-            count_false_bool_loop(buf, idx + 1u64, saturating_add(acc, inc))
+            count_false_bool_loop(buffer, index + 1u64, saturating_add(accumulator, inc))
         }
     }
 }
@@ -598,12 +598,12 @@ machine find_unsatisfied_wait_range(
     match w_idx < w_end {
         false -> failure_ok(),
         true -> {
-            let w: WaitObligationRow = waits[w_idx];
-            match wait_is_discharged(initial_writes, participants, participant_writes, unblocked, 0u64, w) {
+            let width: WaitObligationRow = waits[w_idx];
+            match wait_is_discharged(initial_writes, participants, participant_writes, unblocked, 0u64, width) {
                 false -> SyncFailure {
                         cause: CAUSE_UNPROVED,
-                        machine_id: w.machine_id,
-                        operation_id: w.operation_id
+                        machine_id: width.machine_id,
+                        operation_id: width.operation_id
                     },
                 true -> find_unsatisfied_wait_range(initial_writes, participants, waits, participant_writes, unblocked, w_idx + 1u64, w_end)
             }
@@ -627,8 +627,8 @@ machine verify_all_waits_loop(
             match p_idx < unblocked.length && unblocked[p_idx] {
                 true -> verify_all_waits_loop(initial_writes, participants, waits, participant_writes, unblocked, p_idx + 1u64),
                 false -> {
-                    let p: WaitParticipantRow = participants[p_idx];
-                    let fail: SyncFailure = match p.wait_start <= waits.length && p.wait_len <= waits.length - p.wait_start {
+                    let position: WaitParticipantRow = participants[p_idx];
+                    let fail: SyncFailure = match position.wait_start <= waits.length && position.wait_len <= waits.length - position.wait_start {
                         true ->
                             find_unsatisfied_wait_range(
                                 initial_writes,
@@ -636,8 +636,8 @@ machine verify_all_waits_loop(
                                 waits,
                                 participant_writes,
                                 unblocked,
-                                p.wait_start,
-                                p.wait_start + p.wait_len
+                                position.wait_start,
+                                position.wait_start + position.wait_len
                             ),
                         false -> unproved()
                     };
@@ -668,20 +668,20 @@ public machine check_wait_discharge(
 machine init_signals_loop(
     initial_signals: @[u64],
     enabled: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= initial_signals.length
-    terminates by initial_signals.length - idx {
-    match idx < initial_signals.length {
+    requires index <= initial_signals.length
+    terminates by initial_signals.length - index {
+    match index < initial_signals.length {
         false -> {},
         true -> {
-            let sig: u64 = initial_signals[idx];
+            let sig: u64 = initial_signals[index];
             match sig < enabled.length {
                 true -> {
                     enabled[sig] = true;
-                    init_signals_loop(initial_signals, enabled, idx + 1u64)
+                    init_signals_loop(initial_signals, enabled, index + 1u64)
                 },
-                false -> init_signals_loop(initial_signals, enabled, idx + 1u64)
+                false -> init_signals_loop(initial_signals, enabled, index + 1u64)
             }
         }
     }
@@ -706,18 +706,18 @@ machine load_pool_capacities(
 machine any_alt_signal_enabled(
     alt_signals: @[u64],
     enabled: @[bool8],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end && end <= alt_signals.length
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end && end <= alt_signals.length
+    terminates by end - index {
+    match index < end {
         false -> false,
         true -> {
-            let s: u64 = alt_signals[idx];
-            match s < enabled.length && enabled[s] {
+            let state: u64 = alt_signals[index];
+            match state < enabled.length && enabled[state] {
                 true -> true,
-                false -> any_alt_signal_enabled(alt_signals, enabled, idx + 1u64, end)
+                false -> any_alt_signal_enabled(alt_signals, enabled, index + 1u64, end)
             }
         }
     }
@@ -1583,15 +1583,15 @@ public machine check_lock_order_acyclic_csr(
 
     machine ordered(
         offsets: @[u64],
-        n: u64
+        count: u64
     ) -> bool8
-        requires n < offsets.length
-        terminates by n {
-        match n > 0u64 {
+        requires count < offsets.length
+        terminates by count {
+        match count > 0u64 {
             false -> true,
             true ->
-                match offsets[n - 1u64] <= offsets[n] {
-                    true -> ordered(offsets, n - 1u64),
+                match offsets[count - 1u64] <= offsets[count] {
+                    true -> ordered(offsets, count - 1u64),
                     false -> false
                 }
         }

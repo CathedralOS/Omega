@@ -44,17 +44,17 @@ public machine lattice_anchor(
 }
 
 public machine lattice_meet(
-    a: RootLattice,
-    b: RootLattice
+    left: RootLattice,
+    right: RootLattice
 ) -> RootLattice {
-    match a.tag == LATTICE_TOP {
-        true -> b,
+    match left.tag == LATTICE_TOP {
+        true -> right,
         _ ->
-            match b.tag == LATTICE_TOP {
-                true -> a,
+            match right.tag == LATTICE_TOP {
+                true -> left,
                 _ ->
-                    match a.tag != LATTICE_BOTTOM && a.tag == b.tag && a.id == b.id {
-                        true -> a,
+                    match left.tag != LATTICE_BOTTOM && left.tag == right.tag && left.id == right.id {
+                        true -> left,
                         _ -> lattice_bottom()
                     }
             }
@@ -82,17 +82,17 @@ machine eval_slot_edges(
     roots: @[RootLattice],
     edge_kind: @[u8],
     edge_val: @[u64],
-    j: u64,
+    inner_index: u64,
     end: u64,
-    acc: RootLattice
+    accumulator: RootLattice
 ) -> RootLattice
-    requires edge_kind.length == edge_val.length && j <= end && end <= edge_kind.length
-    terminates by end - j {
-    transition j < end {
-        false -> acc,
+    requires edge_kind.length == edge_val.length && inner_index <= end && end <= edge_kind.length
+    terminates by end - inner_index {
+    transition inner_index < end {
+        false -> accumulator,
         _ -> {
-            let ek: u8 = edge_kind[j];
-            let ev: u64 = edge_val[j];
+            let ek: u8 = edge_kind[inner_index];
+            let ev: u64 = edge_val[inner_index];
             let contrib: RootLattice = match ek == EDGE_INVARIANT {
                 true -> lattice_invariant(ev),
                 _ ->
@@ -101,7 +101,7 @@ machine eval_slot_edges(
                         _ -> lattice_bottom()
                     }
             };
-            eval_slot_edges(roots, edge_kind, edge_val, j + 1u64, end, lattice_meet(acc, contrib))
+            eval_slot_edges(roots, edge_kind, edge_val, inner_index + 1u64, end, lattice_meet(accumulator, contrib))
         }
     }
 }
@@ -179,15 +179,15 @@ machine relax_roots_passes(
 machine init_roots(
     roots: @mutable [RootLattice],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= roots.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= roots.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         _ -> {
-            roots[i] = lattice_top();
-            init_roots(roots, count, i + 1u64)
+            roots[index] = lattice_top();
+            init_roots(roots, count, index + 1u64)
         }
     }
 }
@@ -218,33 +218,33 @@ public machine solve_slot_roots(
 }
 
 machine clear_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= buf.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         _ -> {
-            buf[i] = 0u64;
-            clear_u64(buf, count, i + 1u64)
+            buffer[index] = 0u64;
+            clear_u64(buffer, count, index + 1u64)
         }
     }
 }
 
 machine clear_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= buf.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         _ -> {
-            buf[i] = 0u8;
-            clear_u8(buf, count, i + 1u64)
+            buffer[index] = 0u8;
+            clear_u8(buffer, count, index + 1u64)
         }
     }
 }
@@ -253,19 +253,19 @@ machine count_in_degrees(
     edge_targets: @[u64],
     block_count: u64,
     in_deg: @mutable [u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires block_count <= in_deg.length && i <= edge_targets.length
-    terminates by edge_targets.length - i {
-    transition i < edge_targets.length {
+    requires block_count <= in_deg.length && index <= edge_targets.length
+    terminates by edge_targets.length - index {
+    transition index < edge_targets.length {
         false -> true,
         _ -> {
-            let t: u64 = edge_targets[i];
-            match t < block_count && t < in_deg.length && in_deg[t] < edge_targets.length {
+            let target: u64 = edge_targets[index];
+            match target < block_count && target < in_deg.length && in_deg[target] < edge_targets.length {
                 false -> false,
                 _ -> {
-                    in_deg[t] = in_deg[t] + 1u64;
-                    count_in_degrees(edge_targets, block_count, in_deg, i + 1u64)
+                    in_deg[target] = in_deg[target] + 1u64;
+                    count_in_degrees(edge_targets, block_count, in_deg, index + 1u64)
                 }
             }
         }

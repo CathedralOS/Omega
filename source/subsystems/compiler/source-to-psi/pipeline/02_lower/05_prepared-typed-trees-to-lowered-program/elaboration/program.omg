@@ -97,33 +97,33 @@ public data PublishForwardedSliceResult [copy] {
 machine find_body_step(
     bodies: @[BodySummarySpec],
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= bodies.length
-    terminates by bodies.length - idx {
-    match idx == bodies.length {
+    requires index <= bodies.length
+    terminates by bodies.length - index {
+    match index == bodies.length {
         true -> bodies.length,
         false ->
-            match bodies[idx].machine_id == machine_id {
-                true -> idx,
-                false -> find_body_step(bodies, machine_id, idx + 1u64)
+            match bodies[index].machine_id == machine_id {
+                true -> index,
+                false -> find_body_step(bodies, machine_id, index + 1u64)
             }
     }
 }
 
 machine u64s_is_sorted_loop(
     items: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= items.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= items.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false ->
-            match idx > 0u64 && items[idx] < items[idx - 1u64] {
+            match index > 0u64 && items[index] < items[index - 1u64] {
                 true -> false,
-                false -> u64s_is_sorted_loop(items, len, idx + 1u64)
+                false -> u64s_is_sorted_loop(items, byte_length, index + 1u64)
             }
     }
 }
@@ -166,16 +166,16 @@ machine u64s_sift_down(
 
 machine u64s_heapify_loop(
     items: @mutable [u64],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 )
-    requires len <= items.length && idx <= len
-    terminates by idx {
-    transition idx > 0u64 {
+    requires byte_length <= items.length && index <= byte_length
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
-            u64s_sift_down(items, parent, len);
-            u64s_heapify_loop(items, parent, len)
+            let parent: u64 = index - 1u64;
+            u64s_sift_down(items, parent, byte_length);
+            u64s_heapify_loop(items, parent, byte_length)
         },
         false -> {}
     }
@@ -190,9 +190,9 @@ machine u64s_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: u64 = items[0u64];
+            let temporary: u64 = items[0u64];
             items[0u64] = items[last];
-            items[last] = tmp;
+            items[last] = temporary;
             u64s_sift_down(items, 0u64, last);
             u64s_extract_loop(items, last)
         },
@@ -206,14 +206,14 @@ machine sort_u64_step(
     _idx: u64
 ) -> u64
     requires _idx <= count {
-    let len: u64 = match count <= items.length {
+    let byte_length: u64 = match count <= items.length {
         true -> count,
         false -> items.length
     };
-    match len > 1u64 && !u64s_is_sorted_loop(items, len, 1u64) {
+    match byte_length > 1u64 && !u64s_is_sorted_loop(items, byte_length, 1u64) {
         true -> {
-            u64s_heapify_loop(items, len / 2u64, len);
-            u64s_extract_loop(items, len);
+            u64s_heapify_loop(items, byte_length / 2u64, byte_length);
+            u64s_extract_loop(items, byte_length);
             count
         },
         false -> count
@@ -221,23 +221,23 @@ machine sort_u64_step(
 }
 
 machine copy_u64s_step(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> count,
         false -> {
-            match idx < src.length && idx < dst.length {
+            match index < source.length && index < destination.length {
                 true -> {
-                    dst[idx] = src[idx];
+                    destination[index] = source[index];
                 },
                 false -> {}
             };
-            copy_u64s_step(src, dst, count, idx + 1u64)
+            copy_u64s_step(source, destination, count, index + 1u64)
         }
     }
 }
@@ -245,16 +245,16 @@ machine copy_u64s_step(
 machine has_adjacent_dup_step(
     items: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count || idx + 1u64 >= count {
+    requires index <= count
+    terminates by count - index {
+    match index == count || index + 1u64 >= count {
         true -> false,
         false ->
-            match idx < items.length && idx + 1u64 < items.length && items[idx] == items[idx + 1u64] {
+            match index < items.length && index + 1u64 < items.length && items[index] == items[index + 1u64] {
                 true -> true,
-                false -> has_adjacent_dup_step(items, count, idx + 1u64)
+                false -> has_adjacent_dup_step(items, count, index + 1u64)
             }
     }
 }
@@ -262,21 +262,21 @@ machine has_adjacent_dup_step(
 machine check_req_bodies_step(
     requirements: @[u64],
     bodies: @[BodySummarySpec],
-    idx: u64
+    index: u64
 ) -> ValidateReqsResult
-    requires idx <= requirements.length
-    terminates by requirements.length - idx {
-    match idx == requirements.length {
+    requires index <= requirements.length
+    terminates by requirements.length - index {
+    match index == requirements.length {
         true -> ValidateReqsResult { status: REQ_OK, offending_machine: 0u64 },
         false -> {
-            let req_id: u64 = requirements[idx];
+            let req_id: u64 = requirements[index];
             let bidx: u64 = find_body_step(bodies, req_id, 0u64);
             match bidx >= bodies.length {
                 true -> ValidateReqsResult { status: REQ_ERR_MISSING_BODY, offending_machine: req_id },
                 false ->
                     match bodies[bidx].statement_count != 0u64 {
                         true -> ValidateReqsResult { status: REQ_ERR_NON_EMPTY_BODY, offending_machine: req_id },
-                        false -> check_req_bodies_step(requirements, bodies, idx + 1u64)
+                        false -> check_req_bodies_step(requirements, bodies, index + 1u64)
                     }
             }
         }
@@ -312,16 +312,16 @@ public machine validate_requirements_slice(
 machine find_relation_decl_step(
     relations: @[CallbackRelationEntry],
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= relations.length
-    terminates by relations.length - idx {
-    match idx == relations.length {
+    requires index <= relations.length
+    terminates by relations.length - index {
+    match index == relations.length {
         true -> relations.length,
         false ->
-            match relations[idx].machine_id == machine_id {
-                true -> idx,
-                false -> find_relation_decl_step(relations, machine_id, idx + 1u64)
+            match relations[index].machine_id == machine_id {
+                true -> index,
+                false -> find_relation_decl_step(relations, machine_id, index + 1u64)
             }
     }
 }
@@ -330,16 +330,16 @@ machine find_remap_target_step(
     remap: @[DeclRemapPair],
     remap_count: u64,
     from_decl: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= remap_count
-    terminates by remap_count - idx {
-    match idx == remap_count {
+    requires index <= remap_count
+    terminates by remap_count - index {
+    match index == remap_count {
         true -> remap_count,
         false ->
-            match idx < remap.length && remap[idx].from_decl == from_decl {
-                true -> idx,
-                false -> find_remap_target_step(remap, remap_count, from_decl, idx + 1u64)
+            match index < remap.length && remap[index].from_decl == from_decl {
+                true -> index,
+                false -> find_remap_target_step(remap, remap_count, from_decl, index + 1u64)
             }
     }
 }
@@ -451,8 +451,8 @@ machine any_decl_in_remap_step(
         false ->
             match start <= app_decls.length && offset < app_decls.length - start {
                 true -> {
-                    let d: u64 = app_decls[start + offset];
-                    let hit: u64 = find_remap_target_step(remap, remap_count, d, 0u64);
+                    let depth: u64 = app_decls[start + offset];
+                    let hit: u64 = find_remap_target_step(remap, remap_count, depth, 0u64);
                     match hit < remap_count {
                         true -> true,
                         false -> any_decl_in_remap_step(app_decls, start, count, offset + 1u64, remap, remap_count)
@@ -475,16 +475,16 @@ public machine prop_visited_word_count(
 machine zero_prop_visited_prefix(
     visited: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
     requires limit <= visited.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> {},
         true -> {
-            visited[idx] = 0u64;
-            zero_prop_visited_prefix(visited, limit, idx + 1u64)
+            visited[index] = 0u64;
+            zero_prop_visited_prefix(visited, limit, index + 1u64)
         }
     }
 }
@@ -659,12 +659,12 @@ machine remap_decls_slice_step(
         false -> {
             let next_rep: u64 = match start <= app_decls.length && offset < app_decls.length - start {
                 true -> {
-                    let idx: u64 = start + offset;
-                    let d: u64 = app_decls[idx];
-                    let hit: u64 = find_remap_target_step(remap, remap_count, d, 0u64);
+                    let index: u64 = start + offset;
+                    let depth: u64 = app_decls[index];
+                    let hit: u64 = find_remap_target_step(remap, remap_count, depth, 0u64);
                     match hit < remap_count && hit < remap.length {
                         true -> {
-                            app_decls[idx] = remap[hit].to_decl;
+                            app_decls[index] = remap[hit].to_decl;
                             match replaced < 18446744073709551615u64 {
                                 true -> replaced + 1u64,
                                 false -> replaced
@@ -938,7 +938,7 @@ machine publish_forwarded_apps_step(
     nodes: @[PropNode],
     children: @[u64],
     app_decls: @mutable [u64],
-    idx: u64,
+    index: u64,
     remap_scratch: @mutable [DeclRemapPair],
     prop_stack: @mutable [u64],
     prop_visited_words: @mutable [u64],
@@ -946,16 +946,16 @@ machine publish_forwarded_apps_step(
     applied_count: u64,
     skipped_count: u64
 ) -> PublishForwardedSliceResult
-    requires idx <= applications.length
-    terminates by applications.length - idx {
-    match idx == applications.length {
+    requires index <= applications.length
+    terminates by applications.length - index {
+    match index == applications.length {
         true -> PublishForwardedSliceResult {
                 ok: true,
                 applied_count: applied_count,
                 skipped_unmatched_clauses: skipped_count
             },
         false -> {
-            let app: StaticReachApplicationSpec = applications[idx];
+            let app: StaticReachApplicationSpec = applications[index];
             let remap_res: BuildRemapResult = build_app_remap_step(args, app.arg_start, app.arg_count, 0u64, relations, remap_scratch, 0u64);
             match !remap_res.ok {
                 true -> PublishForwardedSliceResult {
@@ -964,7 +964,7 @@ machine publish_forwarded_apps_step(
                         skipped_unmatched_clauses: skipped_count
                     },
                 false -> {
-                    let res: PublishForwardedSliceResult = match remap_res.remap_count == 0u64 {
+                    let outcome: PublishForwardedSliceResult = match remap_res.remap_count == 0u64 {
                         true -> PublishForwardedSliceResult {
                                 ok: true,
                                 applied_count: applied_count,
@@ -988,8 +988,8 @@ machine publish_forwarded_apps_step(
                                 skipped_count
                             )
                     };
-                    match !res.ok {
-                        true -> res,
+                    match !outcome.ok {
+                        true -> outcome,
                         false ->
                             publish_forwarded_apps_step(
                                 relations,
@@ -999,13 +999,13 @@ machine publish_forwarded_apps_step(
                                 nodes,
                                 children,
                                 app_decls,
-                                idx + 1u64,
+                                index + 1u64,
                                 remap_scratch,
                                 prop_stack,
                                 prop_visited_words,
                                 out_applied,
-                                res.applied_count,
-                                res.skipped_unmatched_clauses
+                                outcome.applied_count,
+                                outcome.skipped_unmatched_clauses
                             )
                     }
                 }
@@ -1065,17 +1065,17 @@ public machine requirements_strictly_ascending(
 
     machine check_step(
         requirements: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= requirements.length
-        terminates by requirements.length - idx {
-        match idx >= requirements.length {
+        requires index >= 1u64
+        requires index <= requirements.length
+        terminates by requirements.length - index {
+        match index >= requirements.length {
             true -> true,
             false ->
-                match requirements[idx - 1u64] < requirements[idx] {
+                match requirements[index - 1u64] < requirements[index] {
                     false -> false,
-                    true -> check_step(requirements, idx + 1u64)
+                    true -> check_step(requirements, index + 1u64)
                 }
         }
     }
@@ -1095,17 +1095,17 @@ public machine is_requirement_member(
 
     machine linear_probe(
         requirements: @[u64],
-        idx: u64,
+        index: u64,
         target: u64
     ) -> bool8
-        requires idx <= requirements.length
-        terminates by requirements.length - idx {
-        match idx >= requirements.length {
+        requires index <= requirements.length
+        terminates by requirements.length - index {
+        match index >= requirements.length {
             true -> false,
             false ->
-                match requirements[idx] == target {
+                match requirements[index] == target {
                     true -> true,
-                    false -> linear_probe(requirements, idx + 1u64, target)
+                    false -> linear_probe(requirements, index + 1u64, target)
                 }
         }
     }
@@ -1123,11 +1123,11 @@ public machine is_requirement_member(
             true -> false,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
-                let cur: u64 = requirements[mid];
-                match cur == target {
+                let current: u64 = requirements[mid];
+                match current == target {
                     true -> true,
                     false ->
-                        match cur < target {
+                        match current < target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 match high - next_low < high - low {

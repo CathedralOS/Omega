@@ -39,53 +39,62 @@ public data ElfRelaEntry [copy] {
 }
 
 machine read_le_u32(
-    buf: @[u8],
-    off: u64
+    buffer: @[u8],
+    offset: u64
 ) -> u32
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
     reaches none {
-    |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64])
+    |cb|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64])
 }
 
 machine read_le_u64(
-    buf: @[u8],
-    off: u64
+    buffer: @[u8],
+    offset: u64
 ) -> u64
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
     reaches none {
-    |cb|::u64_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64], buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64])
+    |cb|::u64_from_le_bytes(
+        buffer[offset],
+        buffer[offset + 1u64],
+        buffer[offset + 2u64],
+        buffer[offset + 3u64],
+        buffer[offset + 4u64],
+        buffer[offset + 5u64],
+        buffer[offset + 6u64],
+        buffer[offset + 7u64]
+    )
 }
 
 machine put_le_u32(
-    dst: @mutable [u8],
-    off: u64,
-    v: u32
+    destination: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
     reaches none {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    destination[offset] = bytes[0];
+    destination[offset + 1u64] = bytes[1];
+    destination[offset + 2u64] = bytes[2];
+    destination[offset + 3u64] = bytes[3];
 }
 
 machine put_le_u64(
-    dst: @mutable [u8],
-    off: u64,
-    v: u64
+    destination: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
     reaches none {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
-    dst[off + 4u64] = b[4];
-    dst[off + 5u64] = b[5];
-    dst[off + 6u64] = b[6];
-    dst[off + 7u64] = b[7];
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    destination[offset] = bytes[0];
+    destination[offset + 1u64] = bytes[1];
+    destination[offset + 2u64] = bytes[2];
+    destination[offset + 3u64] = bytes[3];
+    destination[offset + 4u64] = bytes[4];
+    destination[offset + 5u64] = bytes[5];
+    destination[offset + 6u64] = bytes[6];
+    destination[offset + 7u64] = bytes[7];
 }
 
 // Validates that an import call relocation in `.text` retains its exact
@@ -173,42 +182,42 @@ public machine validate_general_slot(
 // Encodes `Elf64_Rela` 24-byte records into `out` starting at `pos`.
 public machine encode_rela_table(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     entries: @[ElfRelaEntry]
 ) -> |cb|::WriteResult
-    requires pos <= out.length
+    requires position <= out.length
     reaches none {
-    loop (out, pos, entries, 0u64)
+    loop (out, position, entries, 0u64)
 
     machine loop(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         entries: @[ElfRelaEntry],
-        idx: u64
+        index: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length && idx <= entries.length
+        requires position <= out.length && index <= entries.length
         reaches none
-        terminates by entries.length - idx {
-        transition idx < entries.length {
-            false -> |cb|::WriteResult { ok: true, next_pos: pos },
+        terminates by entries.length - index {
+        transition index < entries.length {
+            false -> |cb|::WriteResult { ok: true, next_pos: position },
             true ->
-                match out.length < 24u64 || pos > out.length - 24u64 {
-                    true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                match out.length < 24u64 || position > out.length - 24u64 {
+                    true -> |cb|::WriteResult { ok: false, next_pos: position },
                     false -> {
-                        let e: ElfRelaEntry = entries[idx];
-                        let info: u64 = ((e.symbol_index as u64) << 32u64) | (e.reloc_type as u64);
-                        put_le_u64(out, pos, e.offset);
-                        put_le_u64(out, pos + 8u64, info);
-                        let add_bytes: [u8; 8] = |cb|::i64_to_le_bytes(e.addend);
-                        out[pos + 16u64] = add_bytes[0];
-                        out[pos + 17u64] = add_bytes[1];
-                        out[pos + 18u64] = add_bytes[2];
-                        out[pos + 19u64] = add_bytes[3];
-                        out[pos + 20u64] = add_bytes[4];
-                        out[pos + 21u64] = add_bytes[5];
-                        out[pos + 22u64] = add_bytes[6];
-                        out[pos + 23u64] = add_bytes[7];
-                        loop (out, pos + 24u64, entries, idx + 1u64)
+                        let entry: ElfRelaEntry = entries[index];
+                        let info: u64 = ((entry.symbol_index as u64) << 32u64) | (entry.reloc_type as u64);
+                        put_le_u64(out, position, entry.offset);
+                        put_le_u64(out, position + 8u64, info);
+                        let add_bytes: [u8; 8] = |cb|::i64_to_le_bytes(entry.addend);
+                        out[position + 16u64] = add_bytes[0];
+                        out[position + 17u64] = add_bytes[1];
+                        out[position + 18u64] = add_bytes[2];
+                        out[position + 19u64] = add_bytes[3];
+                        out[position + 20u64] = add_bytes[4];
+                        out[position + 21u64] = add_bytes[5];
+                        out[position + 22u64] = add_bytes[6];
+                        out[position + 23u64] = add_bytes[7];
+                        loop (out, position + 24u64, entries, index + 1u64)
                     }
                 }
         }
@@ -219,7 +228,7 @@ public machine encode_rela_table(
 // after proving the field holds an exact zero placeholder under its mutable mask.
 // Mirrors `apply_fixup` in `dynamic_relocation.rs`.
 public machine apply_elf_fixup(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     kind: u8,
     source_address: u64,
@@ -228,14 +237,14 @@ public machine apply_elf_fixup(
     reaches none {
     match kind == FIXUP_ABSOLUTE64 {
         true ->
-            match buf.length < 8u64 || offset > buf.length - 8u64 {
+            match buffer.length < 8u64 || offset > buffer.length - 8u64 {
                 true -> RELOC_ERR_INVALID,
                 false -> {
-                    let orig: u64 = read_le_u64(buf, offset);
+                    let orig: u64 = read_le_u64(buffer, offset);
                     match orig != 0u64 {
                         true -> RELOC_ERR_PLACEHOLDER,
                         false -> {
-                            put_le_u64(buf, offset, target_address);
+                            put_le_u64(buffer, offset, target_address);
                             RELOC_OK
                         }
                     }
@@ -245,13 +254,13 @@ public machine apply_elf_fixup(
             match kind > FIXUP_AARCH64_BRANCH26 {
                 true -> RELOC_ERR_INVALID,
                 false ->
-                    match buf.length < 4u64 || offset > buf.length - 4u64 {
+                    match buffer.length < 4u64 || offset > buffer.length - 4u64 {
                         true -> RELOC_ERR_INVALID,
                         false ->
                             match kind >= FIXUP_AARCH64_PAGE21 && ((offset & 3u64) != 0u64 || (source_address & 3u64) != 0u64) {
                                 true -> RELOC_ERR_ALIGNMENT,
                                 false -> {
-                                    let orig: u32 = read_le_u32(buf, offset);
+                                    let orig: u32 = read_le_u32(buffer, offset);
                                     let mask: u32 = match kind {
                                         0u8 -> 0xffffffffu32,
                                         1u8 -> 0x60ffffe0u32,
@@ -261,7 +270,7 @@ public machine apply_elf_fixup(
                                     };
                                     match (orig & mask) != 0u32 {
                                         true -> RELOC_ERR_PLACEHOLDER,
-                                        false -> patch_word32(buf, offset, kind, orig, mask, source_address, target_address)
+                                        false -> patch_word32(buffer, offset, kind, orig, mask, source_address, target_address)
                                     }
                                 }
                             }
@@ -270,7 +279,7 @@ public machine apply_elf_fixup(
     }
 
     machine patch_word32(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         offset: u64,
         kind: u8,
         orig: u32,
@@ -278,7 +287,7 @@ public machine apply_elf_fixup(
         source_address: u64,
         target_address: u64
     ) -> u8
-        requires buf.length >= 4u64 && offset <= buf.length - 4u64
+        requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
         reaches none {
         match kind {
             0u8 ->
@@ -292,7 +301,7 @@ public machine apply_elf_fixup(
                                 match diff > 2147483647u64 {
                                     true -> RELOC_ERR_RANGE,
                                     false -> {
-                                        put_le_u32(buf, offset, diff as u32);
+                                        put_le_u32(buffer, offset, diff as u32);
                                         RELOC_OK
                                     }
                                 }
@@ -303,7 +312,7 @@ public machine apply_elf_fixup(
                                     true -> RELOC_ERR_RANGE,
                                     false -> {
                                         let enc: u32 = ((4294967296u64 - back) & 0xffffffffu64) as u32;
-                                        put_le_u32(buf, offset, enc);
+                                        put_le_u32(buffer, offset, enc);
                                         RELOC_OK
                                     }
                                 }
@@ -322,7 +331,7 @@ public machine apply_elf_fixup(
                             false -> {
                                 let imm: u32 = dp as u32;
                                 let bits: u32 = ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
-                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                                 RELOC_OK
                             }
                         }
@@ -334,7 +343,7 @@ public machine apply_elf_fixup(
                             false -> {
                                 let imm: u32 = ((2097152u64 - bp) & 0x1fffffu64) as u32;
                                 let bits: u32 = ((imm & 3u32) << 29u32) | (((imm >> 2u32) & 0x7ffffu32) << 5u32);
-                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                                 RELOC_OK
                             }
                         }
@@ -348,7 +357,7 @@ public machine apply_elf_fixup(
                     false -> {
                         let imm12: u32 = (page_off >> 3u64) as u32;
                         let bits: u32 = (imm12 & 0xfffu32) << 10u32;
-                        put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                        put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                         RELOC_OK
                     }
                 }
@@ -356,7 +365,7 @@ public machine apply_elf_fixup(
             3u8 -> {
                 let imm12: u32 = (target_address & 0xfffu64) as u32;
                 let bits: u32 = imm12 << 10u32;
-                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                 RELOC_OK
             },
             4u8 ->
@@ -374,7 +383,7 @@ public machine apply_elf_fixup(
                                             true -> RELOC_ERR_RANGE,
                                             false -> {
                                                 let bits: u32 = (words as u32) & 0x03ffffffu32;
-                                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                                put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                                                 RELOC_OK
                                             }
                                         }
@@ -391,7 +400,7 @@ public machine apply_elf_fixup(
                                             true -> RELOC_ERR_RANGE,
                                             false -> {
                                                 let bits: u32 = ((67108864u64 - words) & 0x03ffffffu64) as u32;
-                                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                                put_le_u32(buffer, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
                                                 RELOC_OK
                                             }
                                         }
@@ -529,13 +538,13 @@ public machine check_general_relocations_non_overlapping(
         transition slot_index < sorted_offsets.length {
             false -> RELOC_OK,
             true -> {
-                let off: u64 = sorted_offsets[slot_index];
-                match off > 18446744073709551607u64 {
+                let offset: u64 = sorted_offsets[slot_index];
+                match offset > 18446744073709551607u64 {
                     true -> RELOC_ERR_RANGE,
                     false ->
-                        match has_prev && prev_end > off {
+                        match has_prev && prev_end > offset {
                             true -> RELOC_ERR_OVERLAP,
-                            false -> scan_slots(sorted_offsets, slot_index + 1u64, true, off + 8u64)
+                            false -> scan_slots(sorted_offsets, slot_index + 1u64, true, offset + 8u64)
                         }
                 }
             }

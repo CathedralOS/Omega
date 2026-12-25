@@ -60,18 +60,18 @@ const COLOR_ACTIVE: u8 = 1u8;
 const COLOR_DONE: u8 = 2u8;
 
 machine clear_u8_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            buf[idx] = 0u8;
-            clear_u8_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = 0u8;
+            clear_u8_slice_loop(buffer, count, index + 1u64)
         }
     }
 }
@@ -79,18 +79,18 @@ machine clear_u8_slice_loop(
 machine sum_csr_step_budget_loop(
     nodes: @[TypeNodeSpan],
     children_len: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> StepBudgetOutcome
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    transition idx == nodes.length {
-        true -> StepBudgetOutcome { ok: true, steps: acc },
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    transition index == nodes.length {
+        true -> StepBudgetOutcome { ok: true, steps: accumulator },
         false -> {
-            let node: TypeNodeSpan = nodes[idx];
-            match node.child_start <= children_len && node.child_len <= children_len - node.child_start && node.child_len < 18446744073709551615u64 - acc {
+            let node: TypeNodeSpan = nodes[index];
+            match node.child_start <= children_len && node.child_len <= children_len - node.child_start && node.child_len < 18446744073709551615u64 - accumulator {
                 false -> StepBudgetOutcome { ok: false, steps: 0u64 },
-                true -> sum_csr_step_budget_loop(nodes, children_len, idx + 1u64, acc + node.child_len + 1u64)
+                true -> sum_csr_step_budget_loop(nodes, children_len, index + 1u64, accumulator + node.child_len + 1u64)
             }
         }
     }
@@ -292,14 +292,14 @@ public machine zero_establishes_linear_csr(
     worklist: @mutable [u64],
     seen: @mutable [u8]
 ) -> bool8 {
-    let n: u64 = nodes.length;
-    match root < n && worklist.length >= n && seen.length >= n {
+    let count: u64 = nodes.length;
+    match root < count && worklist.length >= count && seen.length >= count {
         false -> true,
         true -> {
-            clear_u8_slice_loop(seen, n, 0u64);
+            clear_u8_slice_loop(seen, count, 0u64);
             seen[root] = 1u8;
             worklist[0u64] = root;
-            zero_claim_bfs_csr_loop(nodes, children, n, @mutable worklist[0u64..n], @mutable seen[0u64..n], 0u64, 1u64)
+            zero_claim_bfs_csr_loop(nodes, children, count, @mutable worklist[0u64..count], @mutable seen[0u64..count], 0u64, 1u64)
         }
     }
 }

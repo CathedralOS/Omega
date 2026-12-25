@@ -141,7 +141,7 @@ public machine decode_integer_type_wire(
 // matching `decode_integer_type_wire` and Rust `terms/scalar_types.rs::encode_integer_type`.
 public machine encode_integer_type_wire(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     scalar: ScalarTypeWire
 ) -> u8 {
     let kind: u8 = scalar.sub_tag;
@@ -154,11 +154,11 @@ public machine encode_integer_type_wire(
         kind < INT_WIRE_SIGNED || kind > INT_WIRE_UNBOUNDED_UNSIGNED -> |err|::CODEC_ERR_INVALID_TAG,
         kind <= INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == INT_WIRE_ADDRESS, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
         kind > INT_WIRE_ADDRESS && scalar.width_bits != 0u16 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-        writer.offset > buf.length || needed > buf.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
+        writer.offset > buffer.length || needed > buffer.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
-            let status: u8 = |w|::write_u8(writer, buf, kind);
+            let status: u8 = |w|::write_u8(writer, buffer, kind);
             match status == |err|::CODEC_OK && kind <= INT_WIRE_ADDRESS {
-                true -> |w|::write_u16(writer, buf, scalar.width_bits),
+                true -> |w|::write_u16(writer, buffer, scalar.width_bits),
                 false -> status
             }
         }
@@ -178,24 +178,24 @@ public machine boolean_width(
 
 public machine encode_scalar_type_wire(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     scalar: ScalarTypeWire
 ) -> u8 {
     match scalar.tag {
         1u8 ->
             match scalar.width_bits == 0 && scalar.sub_tag == 0 && scalar.contract_id == 0 {
-                true -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
+                true -> |w|::write_u8(writer, buffer, SCALAR_BOOLEAN),
                 false -> |err|::CODEC_ERR_INVALID_TAG
             },
         5u8 -> {
             transition {
                 scalar.width_bits == 0 || scalar.width_bits > 4096 || scalar.width_bits == BOOLEAN_STORAGE_BITS || scalar.sub_tag != 0 || scalar.contract_id != 0 ->
                     |err|::CODEC_ERR_INVALID_TAG,
-                writer.offset > buf.length || 3 > buf.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
+                writer.offset > buffer.length || 3 > buffer.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
-                    let status: u8 = |w|::write_u8(writer, buf, SCALAR_BOOLEAN_BITS);
+                    let status: u8 = |w|::write_u8(writer, buffer, SCALAR_BOOLEAN_BITS);
                     transition status == |err|::CODEC_OK {
-                        true -> |w|::write_u16(writer, buf, scalar.width_bits),
+                        true -> |w|::write_u16(writer, buffer, scalar.width_bits),
                         false -> status
                     }
                 }
@@ -211,12 +211,12 @@ public machine encode_scalar_type_wire(
                 kind < INT_WIRE_SIGNED || kind > INT_WIRE_UNBOUNDED_UNSIGNED -> |err|::CODEC_ERR_INVALID_TAG,
                 kind <= INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == INT_WIRE_ADDRESS, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
                 kind > INT_WIRE_ADDRESS && scalar.width_bits != 0u16 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-                writer.offset > buf.length || needed > buf.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
+                writer.offset > buffer.length || needed > buffer.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
-                    let tag_status: u8 = |w|::write_u8(writer, buf, SCALAR_INTEGER);
+                    let tag_status: u8 = |w|::write_u8(writer, buffer, SCALAR_INTEGER);
                     match tag_status != |err|::CODEC_OK {
                         true -> tag_status,
-                        false -> encode_integer_type_wire(writer, buf, scalar)
+                        false -> encode_integer_type_wire(writer, buffer, scalar)
                     }
                 }
             }
@@ -225,19 +225,19 @@ public machine encode_scalar_type_wire(
             match scalar.sub_tag == FLOAT_BINARY32 || scalar.sub_tag == FLOAT_BINARY64 {
                 false -> |err|::CODEC_ERR_INVALID_TAG,
                 true -> {
-                    let s1: u8 = |w|::write_u8(writer, buf, SCALAR_IEEE_FLOAT);
+                    let s1: u8 = |w|::write_u8(writer, buffer, SCALAR_IEEE_FLOAT);
                     match s1 != |err|::CODEC_OK {
                         true -> s1,
-                        false -> |w|::write_u8(writer, buf, scalar.sub_tag)
+                        false -> |w|::write_u8(writer, buffer, scalar.sub_tag)
                     }
                 }
             }
         },
         4u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SCALAR_CALLABLE);
+            let s1: u8 = |w|::write_u8(writer, buffer, SCALAR_CALLABLE);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_id(writer, buf, scalar.contract_id)
+                false -> |w|::write_id(writer, buffer, scalar.contract_id)
             }
         },
         _ -> |err|::CODEC_ERR_INVALID_TAG
@@ -320,57 +320,57 @@ public machine decode_scalar_type_wire(
 
 public machine encode_structural_place_kind(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     place: StructuralPlaceWire
 ) -> u8 {
     match place.tag {
         1u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_PARAMETER);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_PARAMETER);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_u32(writer, buf, place.ordinal_or_pos)
+                false -> |w|::write_u32(writer, buffer, place.ordinal_or_pos)
             }
         },
-        2u8 -> |w|::write_u8(writer, buf, PLACE_RESULT),
+        2u8 -> |w|::write_u8(writer, buffer, PLACE_RESULT),
         3u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_TRIVIAL_AFFINE_LOCAL);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_TRIVIAL_AFFINE_LOCAL);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_u32(writer, buf, place.ordinal_or_pos);
+                    let s2: u8 = |w|::write_u32(writer, buffer, place.ordinal_or_pos);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_id(writer, buf, place.id_a)
+                        false -> |w|::write_id(writer, buffer, place.id_a)
                     }
                 }
             }
         },
         4u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_BYTE_SEQUENCE_LITERAL);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_BYTE_SEQUENCE_LITERAL);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_u32(writer, buf, place.ordinal_or_pos);
+                    let s2: u8 = |w|::write_u32(writer, buffer, place.ordinal_or_pos);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_id(writer, buf, place.id_a)
+                        false -> |w|::write_id(writer, buffer, place.id_a)
                     }
                 }
             }
         },
         5u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_PROVIDER_ATTACHMENT);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_PROVIDER_ATTACHMENT);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buf, place.id_a);
+                    let s2: u8 = |w|::write_id(writer, buffer, place.id_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
                         false -> {
-                            let s3: u8 = |w|::write_id(writer, buf, place.id_b);
+                            let s3: u8 = |w|::write_id(writer, buffer, place.id_b);
                             match s3 != |err|::CODEC_OK {
                                 true -> s3,
-                                false -> |w|::write_id(writer, buf, place.id_c)
+                                false -> |w|::write_id(writer, buffer, place.id_c)
                             }
                         }
                     }
@@ -378,35 +378,35 @@ public machine encode_structural_place_kind(
             }
         },
         6u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_OPERATION_RESULT);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_OPERATION_RESULT);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buf, place.id_a);
+                    let s2: u8 = |w|::write_id(writer, buffer, place.id_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_id(writer, buf, place.id_b)
+                        false -> |w|::write_id(writer, buffer, place.id_b)
                     }
                 }
             }
         },
         7u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_TRIVIAL_AFFINE_CONSTRUCTED);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_TRIVIAL_AFFINE_CONSTRUCTED);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_u32(writer, buf, place.ordinal_or_pos);
+                    let s2: u8 = |w|::write_u32(writer, buffer, place.ordinal_or_pos);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
                         false -> {
-                            let s3: u8 = |w|::write_id(writer, buf, place.id_a);
+                            let s3: u8 = |w|::write_id(writer, buffer, place.id_a);
                             match s3 != |err|::CODEC_OK {
                                 true -> s3,
                                 false -> {
-                                    let s4: u8 = |w|::write_id(writer, buf, place.id_b);
+                                    let s4: u8 = |w|::write_id(writer, buffer, place.id_b);
                                     match s4 != |err|::CODEC_OK {
                                         true -> s4,
-                                        false -> |w|::write_u64(writer, buf, place.index)
+                                        false -> |w|::write_u64(writer, buffer, place.index)
                                     }
                                 }
                             }
@@ -416,14 +416,14 @@ public machine encode_structural_place_kind(
             }
         },
         8u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, PLACE_BLOCK_PARAMETER);
+            let s1: u8 = |w|::write_u8(writer, buffer, PLACE_BLOCK_PARAMETER);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buf, place.id_a);
+                    let s2: u8 = |w|::write_id(writer, buffer, place.id_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_u32(writer, buf, place.ordinal_or_pos)
+                        false -> |w|::write_u32(writer, buffer, place.ordinal_or_pos)
                     }
                 }
             }
@@ -648,73 +648,73 @@ public machine decode_structural_place_kind(
 
 public machine encode_path_segment(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     seg: StructuralPathSeg
 ) -> u8 {
     match seg.tag {
         1u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SEG_FIELD);
+            let s1: u8 = |w|::write_u8(writer, buffer, SEG_FIELD);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_u32(writer, buf, seg.field_index)
+                false -> |w|::write_u32(writer, buffer, seg.field_index)
             }
         },
         2u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SEG_FIXED_INDEX);
+            let s1: u8 = |w|::write_u8(writer, buffer, SEG_FIXED_INDEX);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_u64(writer, buf, seg.u64_a)
+                false -> |w|::write_u64(writer, buffer, seg.u64_a)
             }
         },
-        3u8 -> |w|::write_u8(writer, buf, SEG_REFERENT),
+        3u8 -> |w|::write_u8(writer, buffer, SEG_REFERENT),
         4u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SEG_FIXED_RANGE);
+            let s1: u8 = |w|::write_u8(writer, buffer, SEG_FIXED_RANGE);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_u64(writer, buf, seg.u64_a);
+                    let s2: u8 = |w|::write_u64(writer, buffer, seg.u64_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_u64(writer, buf, seg.u64_b)
+                        false -> |w|::write_u64(writer, buffer, seg.u64_b)
                     }
                 }
             }
         },
         6u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SEG_RUNTIME_INDEX);
+            let s1: u8 = |w|::write_u8(writer, buffer, SEG_RUNTIME_INDEX);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buf, seg.u64_a);
+                    let s2: u8 = |w|::write_id(writer, buffer, seg.u64_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        false -> |w|::write_id(writer, buf, seg.u64_b)
+                        false -> |w|::write_id(writer, buffer, seg.u64_b)
                     }
                 }
             }
         },
         7u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SEG_CASE);
+            let s1: u8 = |w|::write_u8(writer, buffer, SEG_CASE);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> |w|::write_id(writer, buf, seg.u64_a)
+                false -> |w|::write_id(writer, buffer, seg.u64_a)
             }
         },
         8u8 -> {
-            let s1: u8 = |w|::write_u8(writer, buf, SEG_REPRESENTATION_VIEW);
+            let s1: u8 = |w|::write_u8(writer, buffer, SEG_REPRESENTATION_VIEW);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 false -> {
-                    let s2: u8 = |w|::write_id(writer, buf, seg.u64_a);
+                    let s2: u8 = |w|::write_id(writer, buffer, seg.u64_a);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
                         false -> {
-                            let s3: u8 = |w|::write_bool(writer, buf, seg.has_scalar);
+                            let s3: u8 = |w|::write_bool(writer, buffer, seg.has_scalar);
                             match s3 != |err|::CODEC_OK {
                                 true -> s3,
                                 false ->
                                     match seg.has_scalar {
-                                        true -> encode_scalar_type_wire(writer, buf, seg.stored_scalar),
+                                        true -> encode_scalar_type_wire(writer, buffer, seg.stored_scalar),
                                         false -> |err|::CODEC_OK
                                     }
                             }
@@ -723,7 +723,7 @@ public machine encode_path_segment(
                 }
             }
         },
-        10u8 -> |w|::write_u8(writer, buf, SEG_ALL_ELEMENTS),
+        10u8 -> |w|::write_u8(writer, buffer, SEG_ALL_ELEMENTS),
         _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -920,17 +920,17 @@ public machine decode_path_segment_with_tag(
 
 machine pl_check_operand_loop(
     path: @StructuralPathList,
-    idx: u64,
-    len: u64
+    index: u64,
+    length: u64
 ) -> bool8
-    requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= length && length <= PL_MAX_SEGMENTS
+    terminates by length - index {
+    transition index < length {
         true -> {
-            let tag: u8 = path.segments[idx].tag;
+            let tag: u8 = path.segments[index].tag;
             transition tag == SEG_REPRESENTATION_VIEW || tag == SEG_ALL_ELEMENTS {
                 true -> false,
-                false -> pl_check_operand_loop(path, idx + 1u64, len)
+                false -> pl_check_operand_loop(path, index + 1u64, length)
             }
         },
         false -> true
@@ -939,17 +939,17 @@ machine pl_check_operand_loop(
 
 machine pl_check_lifetime_loop(
     path: @StructuralPathList,
-    idx: u64,
-    len: u64
+    index: u64,
+    length: u64
 ) -> bool8
-    requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= length && length <= PL_MAX_SEGMENTS
+    terminates by length - index {
+    transition index < length {
         true -> {
-            let tag: u8 = path.segments[idx].tag;
+            let tag: u8 = path.segments[index].tag;
             let ok: bool8 = tag == SEG_FIELD || tag == SEG_CASE || tag == SEG_FIXED_INDEX || tag == SEG_REFERENT || tag == SEG_ALL_ELEMENTS;
             transition ok {
-                true -> pl_check_lifetime_loop(path, idx + 1u64, len),
+                true -> pl_check_lifetime_loop(path, index + 1u64, length),
                 false -> false
             }
         },
@@ -959,19 +959,19 @@ machine pl_check_lifetime_loop(
 
 machine pl_encode_segs_loop(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     path: @StructuralPathList,
-    idx: u64,
-    len: u64
+    index: u64,
+    length: u64
 ) -> u8
-    requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= length && length <= PL_MAX_SEGMENTS
+    terminates by length - index {
+    transition index < length {
         true -> {
-            let st: u8 = encode_path_segment(writer, buf, path.segments[idx]);
+            let st: u8 = encode_path_segment(writer, buffer, path.segments[index]);
             match st != |err|::CODEC_OK {
                 true -> st,
-                false -> pl_encode_segs_loop(writer, buf, path, idx + 1u64, len)
+                false -> pl_encode_segs_loop(writer, buffer, path, index + 1u64, length)
             }
         },
         false -> |err|::CODEC_OK
@@ -981,13 +981,13 @@ machine pl_encode_segs_loop(
 machine pl_decode_segs_loop(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     count: u64,
     out: @mutable StructuralPathList
 ) -> u8
-    requires idx <= count && count <= PL_MAX_SEGMENTS
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= PL_MAX_SEGMENTS
+    terminates by count - index {
+    transition index < count {
         true -> {
             let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             match rtag.status != |err|::CODEC_OK {
@@ -997,8 +997,8 @@ machine pl_decode_segs_loop(
                     match rseg.status != |err|::CODEC_OK {
                         true -> rseg.status,
                         false -> {
-                            out.segments[idx] = rseg.value;
-                            pl_decode_segs_loop(reader, bytes, idx + 1u64, count, out)
+                            out.segments[index] = rseg.value;
+                            pl_decode_segs_loop(reader, bytes, index + 1u64, count, out)
                         }
                     }
                 }
@@ -1010,17 +1010,17 @@ machine pl_decode_segs_loop(
 
 public machine encode_qualification_path(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     path: @StructuralPathList
 ) -> u8 {
-    let len: u64 = path.len;
-    match len <= PL_MAX_SEGMENTS {
+    let length: u64 = path.len;
+    match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let s1: u8 = |w|::write_len(writer, buf, len);
+            let s1: u8 = |w|::write_len(writer, buffer, length);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> pl_encode_segs_loop(writer, buf, path, 0u64, len)
+                false -> pl_encode_segs_loop(writer, buffer, path, 0u64, length)
             }
         }
     }
@@ -1054,16 +1054,16 @@ public machine decode_qualification_path(
 
 public machine encode_structural_path(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     path: @StructuralPathList
 ) -> u8 {
-    let len: u64 = path.len;
-    match len <= PL_MAX_SEGMENTS {
+    let length: u64 = path.len;
+    match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
-            match pl_check_operand_loop(path, 0u64, len) {
+            match pl_check_operand_loop(path, 0u64, length) {
                 false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                true -> encode_qualification_path(writer, buf, path)
+                true -> encode_qualification_path(writer, buffer, path)
             }
     }
 }
@@ -1077,11 +1077,11 @@ public machine decode_structural_path(
     match st != |err|::CODEC_OK {
         true -> st,
         false -> {
-            let len: u64 = out.len;
-            match len <= PL_MAX_SEGMENTS {
+            let length: u64 = out.len;
+            match length <= PL_MAX_SEGMENTS {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true ->
-                    match pl_check_operand_loop(out, 0u64, len) {
+                    match pl_check_operand_loop(out, 0u64, length) {
                         false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         true -> |err|::CODEC_OK
                     }
@@ -1092,16 +1092,16 @@ public machine decode_structural_path(
 
 public machine encode_declared_lifetime_path(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     path: @StructuralPathList
 ) -> u8 {
-    let len: u64 = path.len;
-    match len <= PL_MAX_SEGMENTS {
+    let length: u64 = path.len;
+    match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
-            match pl_check_lifetime_loop(path, 0u64, len) {
+            match pl_check_lifetime_loop(path, 0u64, length) {
                 false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                true -> encode_qualification_path(writer, buf, path)
+                true -> encode_qualification_path(writer, buffer, path)
             }
     }
 }
@@ -1115,11 +1115,11 @@ public machine decode_declared_lifetime_path(
     match st != |err|::CODEC_OK {
         true -> st,
         false -> {
-            let len: u64 = out.len;
-            match len <= PL_MAX_SEGMENTS {
+            let length: u64 = out.len;
+            match length <= PL_MAX_SEGMENTS {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                 true ->
-                    match pl_check_lifetime_loop(out, 0u64, len) {
+                    match pl_check_lifetime_loop(out, 0u64, length) {
                         false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         true -> |err|::CODEC_OK
                     }
@@ -1130,32 +1130,32 @@ public machine decode_declared_lifetime_path(
 
 machine pl_encode_origin_loop(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     path: @StructuralPathList,
-    idx: u64,
-    len: u64
+    index: u64,
+    length: u64
 ) -> u8
-    requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= length && length <= PL_MAX_SEGMENTS
+    terminates by length - index {
+    transition index < length {
         true -> {
-            let seg: StructuralPathSeg = path.segments[idx];
+            let seg: StructuralPathSeg = path.segments[index];
             match seg.tag == SEG_ALL_ELEMENTS {
                 true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
                     match seg.tag == SEG_ORIGIN_ELEMENT {
                         true -> {
-                            let s1: u8 = |w|::write_u8(writer, buf, SEG_ORIGIN_ELEMENT);
+                            let s1: u8 = |w|::write_u8(writer, buffer, SEG_ORIGIN_ELEMENT);
                             match s1 != |err|::CODEC_OK {
                                 true -> s1,
-                                false -> pl_encode_origin_loop(writer, buf, path, idx + 1u64, len)
+                                false -> pl_encode_origin_loop(writer, buffer, path, index + 1u64, length)
                             }
                         },
                         false -> {
-                            let st: u8 = encode_path_segment(writer, buf, seg);
+                            let st: u8 = encode_path_segment(writer, buffer, seg);
                             match st != |err|::CODEC_OK {
                                 true -> st,
-                                false -> pl_encode_origin_loop(writer, buf, path, idx + 1u64, len)
+                                false -> pl_encode_origin_loop(writer, buffer, path, index + 1u64, length)
                             }
                         }
                     }
@@ -1168,14 +1168,14 @@ machine pl_encode_origin_loop(
 machine pl_decode_origin_loop(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     count: u64,
     out: @mutable StructuralPathList
 ) -> u8
-    requires idx <= count && count <= PL_MAX_SEGMENTS
-    terminates by count - idx {
+    requires index <= count && count <= PL_MAX_SEGMENTS
+    terminates by count - index {
     let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    transition idx < count {
+    transition index < count {
         true -> {
             let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             match rtag.status != |err|::CODEC_OK {
@@ -1183,7 +1183,7 @@ machine pl_decode_origin_loop(
                 false ->
                     match rtag.value == SEG_ORIGIN_ELEMENT {
                         true -> {
-                            out.segments[idx] = StructuralPathSeg {
+                            out.segments[index] = StructuralPathSeg {
                                 tag: SEG_ORIGIN_ELEMENT,
                                 field_index: 0u32,
                                 u64_a: 0u64,
@@ -1191,7 +1191,7 @@ machine pl_decode_origin_loop(
                                 has_scalar: false,
                                 stored_scalar: zero_scalar
                             };
-                            pl_decode_origin_loop(reader, bytes, idx + 1u64, count, out)
+                            pl_decode_origin_loop(reader, bytes, index + 1u64, count, out)
                         },
                         false ->
                             match rtag.value == SEG_ALL_ELEMENTS {
@@ -1201,8 +1201,8 @@ machine pl_decode_origin_loop(
                                     match rseg.status != |err|::CODEC_OK {
                                         true -> rseg.status,
                                         false -> {
-                                            out.segments[idx] = rseg.value;
-                                            pl_decode_origin_loop(reader, bytes, idx + 1u64, count, out)
+                                            out.segments[index] = rseg.value;
+                                            pl_decode_origin_loop(reader, bytes, index + 1u64, count, out)
                                         }
                                     }
                                 }
@@ -1216,17 +1216,17 @@ machine pl_decode_origin_loop(
 
 public machine encode_reference_origin_path(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     path: @StructuralPathList
 ) -> u8 {
-    let len: u64 = path.len;
-    match len <= PL_MAX_SEGMENTS {
+    let length: u64 = path.len;
+    match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
-            let s1: u8 = |w|::write_len(writer, buf, len);
+            let s1: u8 = |w|::write_len(writer, buffer, length);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> pl_encode_origin_loop(writer, buf, path, 0u64, len)
+                false -> pl_encode_origin_loop(writer, buffer, path, 0u64, length)
             }
         }
     }

@@ -26,15 +26,15 @@ public data AliasOwnerUpdateMode [copy] {
 
 machine clear_visited_step(
     visited: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= visited.length
-    terminates by visited.length - idx {
-    match idx >= visited.length {
-        true -> idx,
+    requires index <= visited.length
+    terminates by visited.length - index {
+    match index >= visited.length {
+        true -> index,
         false -> {
-            visited[idx] = false;
-            clear_visited_step(visited, idx + 1u64)
+            visited[index] = false;
+            clear_visited_step(visited, index + 1u64)
         }
     }
 }

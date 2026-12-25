@@ -160,22 +160,22 @@ public machine host_trust_accept(
 }
 
 public machine host_trust_eq(
-    a: @HostProducerTrust,
-    b: @HostProducerTrust
+    left: @HostProducerTrust,
+    right: @HostProducerTrust
 ) -> bool8 {
-    host_trust_is_valid(a) && host_trust_is_valid(b) && a.token == b.token
+    host_trust_is_valid(left) && host_trust_is_valid(right) && left.token == right.token
 }
 
 machine empty_authorized(
 ) -> AuthorizedTerminalArtifact {
-    mutable z: AuthorizedTerminalArtifact;
-    z
+    mutable third_value: AuthorizedTerminalArtifact;
+    third_value
 }
 
 machine empty_contained(
 ) -> ContainedTerminalArtifact {
-    mutable z: ContainedTerminalArtifact;
-    z
+    mutable third_value: ContainedTerminalArtifact;
+    third_value
 }
 
 // Validates a prepared artifact handle's identity and preparation status without
@@ -249,10 +249,10 @@ public machine authorized_by(
 }
 
 public machine authorized_eq(
-    a: @AuthorizedTerminalArtifact,
-    b: @AuthorizedTerminalArtifact
+    left: @AuthorizedTerminalArtifact,
+    right: @AuthorizedTerminalArtifact
 ) -> bool8 {
-    host_trust_eq(@a.producer, @b.producer) && artifact_identity_eq(@a.identity, @b.identity)
+    host_trust_eq(@left.producer, @right.producer) && artifact_identity_eq(@left.identity, @right.identity)
 }
 
 public machine authorized_require_artifact(

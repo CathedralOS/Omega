@@ -49,15 +49,15 @@ machine classify_receiver_dispatch_loop(
     match remaining_budget == 0u32 {
         true -> DISPATCH_ORDINARY,
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false ->
                     match saw_projection {
                         true -> DISPATCH_PROJECTED,
                         false -> DISPATCH_ORDINARY
                     },
                 true -> {
-                    let node: ReceiverPathNode = nodes[idx];
+                    let node: ReceiverPathNode = nodes[index];
                     let next_budget: u32 = remaining_budget - 1u32;
                     match node.kind == PATH_NODE_CALL {
                         true -> DISPATCH_NEEDS_RESULT_TYPE,
@@ -112,8 +112,8 @@ machine resolve_stamp_target_loop(
                 needs_write: false
             },
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> StampOutcome {
                         reached_name: false,
                         target_node: 0u32,
@@ -122,7 +122,7 @@ machine resolve_stamp_target_loop(
                         needs_write: false
                     },
                 true -> {
-                    let node: ReceiverPathNode = nodes[idx];
+                    let node: ReceiverPathNode = nodes[index];
                     let next_budget: u32 = remaining_budget - 1u32;
                     match node.kind == PATH_NODE_NAME {
                         true ->

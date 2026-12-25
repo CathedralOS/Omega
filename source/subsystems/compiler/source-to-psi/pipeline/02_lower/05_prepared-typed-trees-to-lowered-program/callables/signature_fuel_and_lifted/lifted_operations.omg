@@ -121,17 +121,17 @@ public data LiftFunctionResult [copy] {
 }
 
 machine clear_bool_scratch(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_scratch(buf, count, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_scratch(buffer, count, index + 1u64)
         }
     }
 }
@@ -139,15 +139,15 @@ machine clear_bool_scratch(
 machine all_received_loop(
     received: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= received.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= received.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match received[idx] {
-                true -> all_received_loop(received, count, idx + 1u64),
+            match received[index] {
+                true -> all_received_loop(received, count, index + 1u64),
                 false -> false
             }
     }
@@ -165,18 +165,18 @@ machine check_lift_args_slice_loop(
     class_params: @mutable u64,
     distinct_count: @mutable u64,
     status: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires args.length == param_entries.length
     requires formals.length <= received.length
     requires formals.length <= class_seen.length
-    requires idx <= args.length
-    terminates by args.length - idx {
-    transition idx == args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index == args.length {
         true -> true,
         false -> {
-            let arg: LiftArgSpec = args[idx];
-            let inner: u64 = param_entries[idx];
+            let arg: LiftArgSpec = args[index];
+            let inner: u64 = param_entries[index];
             let step_ok: bool8 = match arg.is_formal {
                 false -> {
                     $bijective = false;
@@ -205,17 +205,17 @@ machine check_lift_args_slice_loop(
                                     received[arg.formal_slot] = true;
                                 }
                             };
-                            match arg.formal_slot == idx {
+                            match arg.formal_slot == index {
                                 false -> {
                                     $define_order_ok = false;
                                 },
                                 true -> {}
                             };
-                            let f: LiftFormalSpec = formals[arg.formal_slot];
-                            match f.entry == inner {
+                            let field_value: LiftFormalSpec = formals[arg.formal_slot];
+                            match field_value.entry == inner {
                                 true -> true,
                                 false ->
-                                    match f.is_quotient && f.carrier == inner {
+                                    match field_value.is_quotient && field_value.carrier == inner {
                                         false -> {
                                             $status = lift_err_type_mismatch();
                                             false
@@ -250,7 +250,7 @@ machine check_lift_args_slice_loop(
                         class_params,
                         distinct_count,
                         status,
-                        idx + 1u64
+                        index + 1u64
                     ),
                 false -> false
             }

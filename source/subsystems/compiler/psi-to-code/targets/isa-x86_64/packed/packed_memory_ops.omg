@@ -152,15 +152,15 @@ machine append_legacy_movdqu(
     mutable buffer: [u8; 8];
     buffer[0u64] = 243u8; // 0xf3
     let rex: u8 = 64u8 | ((xmm_reg >> 3u8) << 2u8) | (base_gpr >> 3u8);
-    let p0: u64 = match rex != 64u8 {
+    let first_param: u64 = match rex != 64u8 {
         true -> {
             buffer[1u64] = rex;
             2u64
         },
         false -> 1u64
     };
-    buffer[p0] = 15u8; // 0x0f
-    buffer[p0 + 1u64] = match is_load {
+    buffer[first_param] = 15u8; // 0x0f
+    buffer[first_param + 1u64] = match is_load {
         true -> 111u8, // 0x6f
         false -> 127u8 // 0x7f
     };
@@ -169,19 +169,19 @@ machine append_legacy_movdqu(
         true -> 64u8,
         false -> 0u8
     };
-    buffer[p0 + 2u64] = mod_bits | ((xmm_reg & 7u8) << 3u8) | low_base;
+    buffer[first_param + 2u64] = mod_bits | ((xmm_reg & 7u8) << 3u8) | low_base;
     let total_len: u64 = match low_base == 4u8 {
         true -> {
-            buffer[p0 + 3u64] = 36u8; // 0x24 SIB
-            p0 + 4u64
+            buffer[first_param + 3u64] = 36u8; // 0x24 SIB
+            first_param + 4u64
         },
         false ->
             match low_base == 5u8 {
                 true -> {
-                    buffer[p0 + 3u64] = 0u8; // disp8 = 0
-                    p0 + 4u64
+                    buffer[first_param + 3u64] = 0u8; // disp8 = 0
+                    first_param + 4u64
                 },
-                false -> p0 + 3u64
+                false -> first_param + 3u64
             }
     };
     copy_fixed_bytes_loop(output, position, @buffer[..], 0u64, total_len)
@@ -215,7 +215,7 @@ public machine append_crypto_instruction(
         false -> fail_at(position),
         true -> {
             mutable buffer: [u8; 8];
-            let p0: u64 = match operation <= CRYPTO_AES_DECRYPT_LAST_ROUND {
+            let first_param: u64 = match operation <= CRYPTO_AES_DECRYPT_LAST_ROUND {
                 true -> {
                     buffer[0u64] = 102u8; // 0x66
                     1u64
@@ -223,18 +223,18 @@ public machine append_crypto_instruction(
                 false -> 0u64
             };
             let rex: u8 = 64u8 | ((destination_xmm >> 3u8) << 2u8) | (source_xmm >> 3u8);
-            let p1: u64 = match rex != 64u8 {
+            let second_param: u64 = match rex != 64u8 {
                 true -> {
-                    buffer[p0] = rex;
-                    p0 + 1u64
+                    buffer[first_param] = rex;
+                    first_param + 1u64
                 },
-                false -> p0
+                false -> first_param
             };
-            buffer[p1] = 15u8; // 0x0f
-            buffer[p1 + 1u64] = 56u8; // 0x38
-            buffer[p1 + 2u64] = crypto_opcode(operation);
-            buffer[p1 + 3u64] = 192u8 | ((destination_xmm & 7u8) << 3u8) | (source_xmm & 7u8);
-            copy_fixed_bytes_loop(output, position, @buffer[..], 0u64, p1 + 4u64)
+            buffer[second_param] = 15u8; // 0x0f
+            buffer[second_param + 1u64] = 56u8; // 0x38
+            buffer[second_param + 2u64] = crypto_opcode(operation);
+            buffer[second_param + 3u64] = 192u8 | ((destination_xmm & 7u8) << 3u8) | (source_xmm & 7u8);
+            copy_fixed_bytes_loop(output, position, @buffer[..], 0u64, second_param + 4u64)
         }
     }
 }

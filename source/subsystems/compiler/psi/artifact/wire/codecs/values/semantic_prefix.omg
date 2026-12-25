@@ -54,8 +54,8 @@ public machine has_text(
     names: @[IdentitySlot],
     id: u32
 ) -> bool8 {
-    let i: u64 = id as u64;
-    i != 0 && i < names.length && names[i].start < names[i].end && names[i].end <= bytes.length
+    let index: u64 = id as u64;
+    index != 0 && index < names.length && names[index].start < names[index].end && names[index].end <= bytes.length
 }
 
 // The intern table owns UTF-8 validation and uniqueness. Its live rows
@@ -185,38 +185,38 @@ machine decode_sized(
 
 machine read_entry(
     encoded: @[u8],
-    pos: @mutable |records|::WireReader,
+    position: @mutable |records|::WireReader,
     needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
-    let present: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
+    let present: |records|::ReadU8Result = |records|::read_u8(position, encoded);
     transition {
         present.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-        present.value == 0 -> read_count(encoded, pos, needed, slots, work, CallableEntry::None),
-        present.value == 1 -> read_callable(encoded, pos, needed, slots, work),
+        present.value == 0 -> read_count(encoded, position, needed, slots, work, CallableEntry::None),
+        present.value == 1 -> read_callable(encoded, position, needed, slots, work),
         _ -> PrefixResult::InvalidEntry
     }
 }
 
 machine read_callable(
     encoded: @[u8],
-    pos: @mutable |records|::WireReader,
+    position: @mutable |records|::WireReader,
     needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
-    let tag: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
+    let tag: |records|::ReadU8Result = |records|::read_u8(position, encoded);
     transition {
         tag.status != |err|::CODEC_OK -> PrefixResult::Truncated,
         tag.value != 1 && tag.value != 2 -> PrefixResult::InvalidEntry,
         _ -> {
-            let id: |records|::ReadU64Result = |records|::read_id(pos, encoded);
+            let id: |records|::ReadU64Result = |records|::read_id(position, encoded);
             transition {
                 id.status == |err|::CODEC_ERR_UNEXPECTED_END -> PrefixResult::Truncated,
                 id.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
-                tag.value == 1 -> read_count(encoded, pos, needed, slots, work, CallableEntry::Machine { id: id.value }),
-                _ -> read_count(encoded, pos, needed, slots, work, CallableEntry::Boundary { id: id.value })
+                tag.value == 1 -> read_count(encoded, position, needed, slots, work, CallableEntry::Machine { id: id.value }),
+                _ -> read_count(encoded, position, needed, slots, work, CallableEntry::Boundary { id: id.value })
             }
         }
     }
@@ -226,23 +226,23 @@ machine charge(
     work: @mutable |loading|::LoadAccount,
     units: u64
 ) -> bool8 {
-    let res: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
-    $work = res.account;
-    res.status == |loading|::LOAD_OK
+    let outcome: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
+    $work = outcome.account;
+    outcome.status == |loading|::LOAD_OK
 }
 
 machine read_count(
     encoded: @[u8],
-    pos: @mutable |records|::WireReader,
+    position: @mutable |records|::WireReader,
     needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount,
     entry: CallableEntry
 ) -> PrefixResult {
-    let n: |records|::ReadU32Result = |records|::read_u32(pos, encoded);
-    let count: u64 = n.value as u64;
+    let total_count: |records|::ReadU32Result = |records|::read_u32(position, encoded);
+    let count: u64 = total_count.value as u64;
     transition {
-        n.status != |err|::CODEC_OK || count > |records|::reader_remaining(pos, encoded) / 4 -> PrefixResult::Truncated,
+        total_count.status != |err|::CODEC_OK || count > |records|::reader_remaining(position, encoded) / 4 -> PrefixResult::Truncated,
         count == 0 -> PrefixResult::InvalidIdentities,
         _ -> {
             let size: u64 = count * 2;
@@ -251,8 +251,8 @@ machine read_count(
                 size < count || size > slots.length -> PrefixResult::ResourceLimit,
                 charge(work, size) -> {
                     clear_slots(@mutable slots[count..size], 0);
-                    let start: u64 = pos.offset;
-                    read_identities(encoded, pos, @mutable slots[0..size], work, entry, count, start, 0)
+                    let start: u64 = position.offset;
+                    read_identities(encoded, position, @mutable slots[0..size], work, entry, count, start, 0)
                 },
                 _ -> PrefixResult::ResourceLimit
             }
@@ -277,7 +277,7 @@ public machine clear_slots(
 
 machine read_identities(
     encoded: @[u8],
-    pos: @mutable |records|::WireReader,
+    position: @mutable |records|::WireReader,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount,
     entry: CallableEntry,
@@ -290,16 +290,17 @@ machine read_identities(
     transition identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
-            mutable peek: |records|::WireReader = |records|::WireReader { offset: pos.offset };
-            let len: |records|::ReadU32Result = |records|::read_u32(@mutable peek, encoded);
+            mutable peek: |records|::WireReader = |records|::WireReader { offset: position.offset };
+            let byte_length: |records|::ReadU32Result = |records|::read_u32(@mutable peek, encoded);
             transition {
-                len.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-                (len.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (identity_index == 0) != (len.value == 0) -> PrefixResult::InvalidIdentities,
-                (len.value as u64) > |records|::reader_remaining(@peek, encoded) -> PrefixResult::Truncated,
-                !charge(work, len.value as u64) -> PrefixResult::ResourceLimit,
+                byte_length.status != |err|::CODEC_OK -> PrefixResult::Truncated,
+                (byte_length.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (identity_index == 0) != (byte_length.value == 0) ->
+                    PrefixResult::InvalidIdentities,
+                (byte_length.value as u64) > |records|::reader_remaining(@peek, encoded) -> PrefixResult::Truncated,
+                !charge(work, byte_length.value as u64) -> PrefixResult::ResourceLimit,
                 _ -> {
-                    let span: |records|::ReadSpanResult = |records|::read_string_span(pos, encoded);
-                    let end: u64 = pos.offset;
+                    let span: |records|::ReadSpanResult = |records|::read_string_span(position, encoded);
+                    let end: u64 = position.offset;
                     transition {
                         span.status != |err|::CODEC_OK || span.start > end || end > encoded.length -> PrefixResult::InvalidIdentities,
                         _ -> {
@@ -309,7 +310,7 @@ machine read_identities(
                                 false -> register_identity(encoded, slots, count, identity_index, work)
                             };
                             match status {
-                                InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, start, identity_index + 1),
+                                InsertResult::Added -> read_identities(encoded, position, slots, work, entry, count, start, identity_index + 1),
                                 InsertResult::Duplicate -> PrefixResult::InvalidIdentities,
                                 InsertResult::Exhausted -> PrefixResult::ResourceLimit
                             }
@@ -322,7 +323,7 @@ machine read_identities(
                 entry: entry,
                 identity_count: count,
                 identity_start: start,
-                next: pos.offset
+                next: position.offset
             }
     }
 }
@@ -405,10 +406,10 @@ machine insert(
                         prior.start > prior.end || prior.end > encoded.length || current.start > current.end || current.end > encoded.length ->
                             InsertResult::Exhausted,
                         _ -> {
-                            let len: u64 = current.end - current.start;
-                            let same_len: bool8 = prior.end - prior.start == len;
+                            let byte_length: u64 = current.end - current.start;
+                            let same_len: bool8 = prior.end - prior.start == byte_length;
                             transition {
-                                same_len && !charge(work, len) -> InsertResult::Exhausted,
+                                same_len && !charge(work, byte_length) -> InsertResult::Exhausted,
                                 same_len && same_bytes(@encoded[current.start..current.end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
                                 _ -> {
                                     let next: u64 = match bucket + 1 < slots.length {
@@ -427,22 +428,22 @@ machine insert(
 }
 
 machine same_bytes(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    right_slice: @[u8],
     byte_index: u64
 ) -> bool8
-    requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index {
+    requires byte_index <= left_slice.length && byte_index <= right_slice.length
+    terminates by left_slice.length - byte_index {
     transition {
-        a.length != b.length -> false,
-        a.length >= 8u64 && byte_index <= a.length - 8u64 ->
-            match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
-                true -> same_bytes(a, b, byte_index + 8u64),
+        left_slice.length != right_slice.length -> false,
+        left_slice.length >= 8u64 && byte_index <= left_slice.length - 8u64 ->
+            match |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(right_slice, byte_index) {
+                true -> same_bytes(left_slice, right_slice, byte_index + 8u64),
                 _ -> false
             },
-        byte_index < a.length ->
-            match a[byte_index] == b[byte_index] {
-                true -> same_bytes(a, b, byte_index + 1u64),
+        byte_index < left_slice.length ->
+            match left_slice[byte_index] == right_slice[byte_index] {
+                true -> same_bytes(left_slice, right_slice, byte_index + 1u64),
                 _ -> false
             },
         _ -> true

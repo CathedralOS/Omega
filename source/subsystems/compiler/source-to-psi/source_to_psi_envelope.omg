@@ -825,12 +825,12 @@ public machine compute_lowered_proof_digests(
 
     machine clamp_extent(
         count: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        ensures result <= cap {
-        match count <= cap {
+        ensures result <= capacity {
+        match count <= capacity {
             true -> count,
-            false -> cap
+            false -> capacity
         }
     }
 

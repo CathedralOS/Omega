@@ -22,18 +22,18 @@ public data HoistSelectionResult [copy] {
 // 2. Higher use_count first.
 // 3. Earlier (block_idx, conv_pos) first.
 machine hoist_cand_lt(
-    a: HoistCandidate,
-    b: HoistCandidate
+    left: HoistCandidate,
+    right: HoistCandidate
 ) -> bool8 {
-    match a.has_mat_pair != b.has_mat_pair {
-        true -> a.has_mat_pair,
+    match left.has_mat_pair != right.has_mat_pair {
+        true -> left.has_mat_pair,
         _ -> {
-            match a.use_count != b.use_count {
-                true -> a.use_count > b.use_count,
+            match left.use_count != right.use_count {
+                true -> left.use_count > right.use_count,
                 _ -> {
-                    match a.block_idx != b.block_idx {
-                        true -> a.block_idx < b.block_idx,
-                        _ -> a.conv_pos < b.conv_pos
+                    match left.block_idx != right.block_idx {
+                        true -> left.block_idx < right.block_idx,
+                        _ -> left.conv_pos < right.conv_pos
                     }
                 }
             }
@@ -128,10 +128,10 @@ machine sort_hoist_heapsort(
 }
 
 machine same_hoist_key(
-    a: HoistCandidate,
-    b: HoistCandidate
+    left: HoistCandidate,
+    right: HoistCandidate
 ) -> bool8 {
-    a.fp_key_kind == b.fp_key_kind && a.fp_key_bits == b.fp_key_bits && a.fp_class == b.fp_class
+    left.fp_key_kind == right.fp_key_kind && left.fp_key_bits == right.fp_key_bits && left.fp_class == right.fp_class
 }
 
 machine hoisted_key_exists(
@@ -155,27 +155,27 @@ machine hoisted_key_exists(
 
 machine select_hoist_loop(
     cands: @[HoistCandidate],
-    len: u64,
+    byte_length: u64,
     budget: u64,
     hoisted: @mutable [HoistCandidate],
-    idx: u64,
+    index: u64,
     distinct: u64,
     actions: u64
 ) -> HoistSelectionResult
-    requires len <= cands.length && idx <= len && distinct <= hoisted.length && actions <= idx
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= cands.length && index <= byte_length && distinct <= hoisted.length && actions <= index
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let cand: HoistCandidate = cands[idx];
+            let cand: HoistCandidate = cands[index];
             match hoisted_key_exists(hoisted, distinct, cand, 0u64) {
-                true -> select_hoist_loop(cands, len, budget, hoisted, idx + 1u64, distinct, actions + 1u64),
+                true -> select_hoist_loop(cands, byte_length, budget, hoisted, index + 1u64, distinct, actions + 1u64),
                 _ -> {
                     match distinct < budget && distinct < hoisted.length {
                         true -> {
                             hoisted[distinct] = cand;
-                            select_hoist_loop(cands, len, budget, hoisted, idx + 1u64, distinct + 1u64, actions + 1u64)
+                            select_hoist_loop(cands, byte_length, budget, hoisted, index + 1u64, distinct + 1u64, actions + 1u64)
                         },
-                        _ -> select_hoist_loop(cands, len, budget, hoisted, idx + 1u64, distinct, actions)
+                        _ -> select_hoist_loop(cands, byte_length, budget, hoisted, index + 1u64, distinct, actions)
                     }
                 }
             }
@@ -188,17 +188,17 @@ machine select_hoist_loop(
 // constants while deduplicating additional occurrences inside the loop.
 public machine select_float_hoist_candidates(
     cands: @mutable [HoistCandidate],
-    len: u64,
+    byte_length: u64,
     budget: u64,
     hoisted_out: @mutable [HoistCandidate]
 ) -> HoistSelectionResult
-    requires len <= cands.length {
-    match len > 1u64 {
+    requires byte_length <= cands.length {
+    match byte_length > 1u64 {
         true -> {
-            sort_hoist_heapsort(cands, len);
-            select_hoist_loop(cands, len, budget, hoisted_out, 0u64, 0u64, 0u64)
+            sort_hoist_heapsort(cands, byte_length);
+            select_hoist_loop(cands, byte_length, budget, hoisted_out, 0u64, 0u64, 0u64)
         },
-        _ -> select_hoist_loop(cands, len, budget, hoisted_out, 0u64, 0u64, 0u64)
+        _ -> select_hoist_loop(cands, byte_length, budget, hoisted_out, 0u64, 0u64, 0u64)
     }
 }
 
@@ -228,9 +228,9 @@ machine vreg_use_count(
     use_counts: @[u32],
     vreg: u32
 ) -> u32 {
-    let idx: u64 = vreg as u64;
-    match idx < use_counts.length {
-        true -> use_counts[idx],
+    let index: u64 = vreg as u64;
+    match index < use_counts.length {
+        true -> use_counts[index],
         _ -> 2u32
     }
 }
@@ -238,15 +238,15 @@ machine vreg_use_count(
 machine settlement_at_or_after(
     settlement_indices: @[u64],
     call_idx: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= settlement_indices.length
-    terminates by settlement_indices.length - idx {
-    transition idx < settlement_indices.length {
+    requires index <= settlement_indices.length
+    terminates by settlement_indices.length - index {
+    transition index < settlement_indices.length {
         true -> {
-            match settlement_indices[idx] >= call_idx {
+            match settlement_indices[index] >= call_idx {
                 true -> true,
-                _ -> settlement_at_or_after(settlement_indices, call_idx, idx + 1u64)
+                _ -> settlement_at_or_after(settlement_indices, call_idx, index + 1u64)
             }
         },
         _ -> false

@@ -93,77 +93,77 @@ public data CodecWordResult [copy] {
 }
 
 machine fail_at(
-    pos: u64
+    position: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == pos {
-    |io|::AppendBytesResult { ok: false, next_len: pos }
+    ensures result.next_len == position {
+    |io|::AppendBytesResult { ok: false, next_len: position }
 }
 
 machine push_w(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     word: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    match out.length >= 4u64 && pos <= out.length - 4u64 {
+    match out.length >= 4u64 && position <= out.length - 4u64 {
         true -> {
-            let b: [u8; 4] = |cb|::u32_to_le_bytes(word);
-            out[pos] = b[0u64];
-            out[pos + 1u64] = b[1u64];
-            out[pos + 2u64] = b[2u64];
-            out[pos + 3u64] = b[3u64];
-            |io|::AppendBytesResult { ok: true, next_len: pos + 4u64 }
+            let bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
+            out[position] = bytes[0u64];
+            out[position + 1u64] = bytes[1u64];
+            out[position + 2u64] = bytes[2u64];
+            out[position + 3u64] = bytes[3u64];
+            |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
 machine push_w2(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w(out, pos, w0);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w(out, r0.next_len, w1),
-        _ -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w(out, position, w0);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w(out, first_value.next_len, w1),
+        _ -> fail_at(position)
     }
 }
 
 machine push_w3(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32,
     w2: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w(out, r0.next_len, w2),
-        _ -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w2(out, position, w0, w1);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w(out, first_value.next_len, w2),
+        _ -> fail_at(position)
     }
 }
 
 machine push_w4(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32,
     w2: u32,
     w3: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w2(out, r0.next_len, w2, w3),
-        _ -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w2(out, position, w0, w1);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w2(out, first_value.next_len, w2, w3),
+        _ -> fail_at(position)
     }
 }
 
@@ -271,44 +271,44 @@ public machine word_f_to_i(
 // ---------------------------------------------------------------------------
 
 public machine encode_copy_bytes_a64(
-    src: u8,
-    dst: u8,
+    source: u8,
+    destination: u8,
     count: u8,
-    cur: u8,
+    current: u8,
     byte: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let regs_ok: bool8 = src <= 30u8 && dst <= 30u8 && count <= 30u8 && cur <= 30u8 && byte <= 30u8 && cur != src && cur != dst && cur != count
-        && byte != src && byte != dst && byte != count && byte != cur;
+    let regs_ok: bool8 = source <= 30u8 && destination <= 30u8 && count <= 30u8 && current <= 30u8 && byte <= 30u8 && current != source && current != destination
+        && current != count && byte != source && byte != destination && byte != count && byte != current;
     transition regs_ok {
         true -> {
-            let r0: |io|::AppendBytesResult = push_w4(
+            let first_value: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
-                |sfe|::word_movz(cur, 8u16, 0u8),
-                |sfe|::word_cmp_reg(cur, count),
+                |sfe|::word_movz(current, 8u16, 0u8),
+                |sfe|::word_cmp_reg(current, count),
                 |sfe|::word_b_cond(|sfe|::COND_HI, 7i64),
-                |sfe|::word_rri12(3506438144u32, cur, cur, 8u16)
+                |sfe|::word_rri12(3506438144u32, current, current, 8u16)
             );
-            transition r0.ok && r0.next_len <= out.length {
+            transition first_value.ok && first_value.next_len <= out.length {
                 true -> {
-                    let r1: |io|::AppendBytesResult = push_w4(
+                    let second_value: |io|::AppendBytesResult = push_w4(
                         out,
-                        r0.next_len,
-                        |sfe|::word_rrr(4167067648u32, byte, src, cur), // 0xf860_6800 ldr
-                        |sfe|::word_rrr(4162873344u32, byte, dst, cur), // 0xf820_6800 str
-                        |sfe|::word_rri12(2432696320u32, cur, cur, 16u16),
-                        |sfe|::word_cmp_reg(cur, count)
+                        first_value.next_len,
+                        |sfe|::word_rrr(4167067648u32, byte, source, current), // 0xf860_6800 ldr
+                        |sfe|::word_rrr(4162873344u32, byte, destination, current), // 0xf820_6800 str
+                        |sfe|::word_rri12(2432696320u32, current, current, 16u16),
+                        |sfe|::word_cmp_reg(current, count)
                     );
-                    transition r1.ok && r1.next_len <= out.length {
+                    transition second_value.ok && second_value.next_len <= out.length {
                         true -> {
                             let r2: |io|::AppendBytesResult = push_w4(
                                 out,
-                                r1.next_len,
+                                second_value.next_len,
                                 |sfe|::word_b_cond(|sfe|::COND_LS, -5i64),
-                                |sfe|::word_rri12(3506438144u32, cur, cur, 8u16),
-                                |sfe|::word_cmp_reg(cur, count),
+                                |sfe|::word_rri12(3506438144u32, current, current, 8u16),
+                                |sfe|::word_cmp_reg(current, count),
                                 |sfe|::word_b_cond(|sfe|::COND_EQ, 6i64)
                             );
                             transition r2.ok && r2.next_len <= out.length {
@@ -316,10 +316,10 @@ public machine encode_copy_bytes_a64(
                                     let r3: |io|::AppendBytesResult = push_w4(
                                         out,
                                         r2.next_len,
-                                        |sfe|::word_rrr(945842176u32, byte, src, cur), // 0x3860_6800 ldrb
-                                        |sfe|::word_rrr(941647872u32, byte, dst, cur), // 0x3820_6800 strb
-                                        |sfe|::word_rri12(2432696320u32, cur, cur, 1u16),
-                                        |sfe|::word_cmp_reg(cur, count)
+                                        |sfe|::word_rrr(945842176u32, byte, source, current), // 0x3860_6800 ldrb
+                                        |sfe|::word_rrr(941647872u32, byte, destination, current), // 0x3820_6800 strb
+                                        |sfe|::word_rri12(2432696320u32, current, current, 1u16),
+                                        |sfe|::word_cmp_reg(current, count)
                                     );
                                     transition r3.ok && r3.next_len <= out.length {
                                         true -> push_w(out, r3.next_len, |sfe|::word_b_cond(|sfe|::COND_NE, -4i64)),
@@ -340,52 +340,52 @@ public machine encode_copy_bytes_a64(
 }
 
 public machine encode_zero_bytes_a64(
-    dst: u8,
+    destination: u8,
     count: u8,
-    cur: u8,
+    current: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition dst <= 30u8 && count <= 30u8 && cur <= 30u8 && cur != dst && cur != count {
+    transition destination <= 30u8 && count <= 30u8 && current <= 30u8 && current != destination && current != count {
         true -> {
-            let stp_neg32: u32 = 2835349504u32 | (124u32 << 15u32) | (31u32 << 10u32) | ((cur as u32) << 5u32) | 31u32;
-            let stp_neg16: u32 = 2835349504u32 | (126u32 << 15u32) | (31u32 << 10u32) | ((cur as u32) << 5u32) | 31u32;
-            let r0: |io|::AppendBytesResult = push_w4(
+            let stp_neg32: u32 = 2835349504u32 | (124u32 << 15u32) | (31u32 << 10u32) | ((current as u32) << 5u32) | 31u32;
+            let stp_neg16: u32 = 2835349504u32 | (126u32 << 15u32) | (31u32 << 10u32) | ((current as u32) << 5u32) | 31u32;
+            let first_value: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
-                |sfe|::word_movz(cur, 32u16, 0u8),
-                |sfe|::word_cmp_reg(cur, count),
+                |sfe|::word_movz(current, 32u16, 0u8),
+                |sfe|::word_cmp_reg(current, count),
                 |sfe|::word_b_cond(|sfe|::COND_HI, 9i64),
-                |sfe|::word_rrr(2332033024u32, cur, cur, dst)
+                |sfe|::word_rrr(2332033024u32, current, current, destination)
             );
-            transition r0.ok && r0.next_len <= out.length {
+            transition first_value.ok && first_value.next_len <= out.length {
                 true -> {
-                    let r1: |io|::AppendBytesResult = push_w4(
+                    let second_value: |io|::AppendBytesResult = push_w4(
                         out,
-                        r0.next_len,
+                        first_value.next_len,
                         stp_neg32,
                         stp_neg16,
-                        |sfe|::word_rrr(3405774848u32, cur, cur, dst),
-                        |sfe|::word_rri12(2969567232u32, cur, cur, 32u16) // 0xb100_0000 adds
+                        |sfe|::word_rrr(3405774848u32, current, current, destination),
+                        |sfe|::word_rri12(2969567232u32, current, current, 32u16) // 0xb100_0000 adds
                     );
-                    transition r1.ok && r1.next_len <= out.length {
+                    transition second_value.ok && second_value.next_len <= out.length {
                         true -> {
                             let r2: |io|::AppendBytesResult = push_w4(
                                 out,
-                                r1.next_len,
+                                second_value.next_len,
                                 |sfe|::word_b_cond(|sfe|::COND_HS, 3i64),
-                                |sfe|::word_cmp_reg(cur, count),
+                                |sfe|::word_cmp_reg(current, count),
                                 |sfe|::word_b_cond(|sfe|::COND_LS, -7i64),
-                                |sfe|::word_rri12(3506438144u32, cur, cur, 16u16)
+                                |sfe|::word_rri12(3506438144u32, current, current, 16u16)
                             );
                             transition r2.ok && r2.next_len <= out.length {
                                 true -> {
                                     let r3: |io|::AppendBytesResult = push_w4(
                                         out,
                                         r2.next_len,
-                                        |sfe|::word_cmp_reg(cur, count),
+                                        |sfe|::word_cmp_reg(current, count),
                                         |sfe|::word_b_cond(|sfe|::COND_HI, 5i64),
-                                        |sfe|::word_rrr(2332033024u32, cur, cur, dst),
+                                        |sfe|::word_rrr(2332033024u32, current, current, destination),
                                         stp_neg16
                                     );
                                     transition r3.ok && r3.next_len <= out.length {
@@ -393,10 +393,10 @@ public machine encode_zero_bytes_a64(
                                             let r4: |io|::AppendBytesResult = push_w4(
                                                 out,
                                                 r3.next_len,
-                                                |sfe|::word_rrr(3405774848u32, cur, cur, dst),
-                                                |sfe|::word_rri12(2432696320u32, cur, cur, 16u16),
-                                                |sfe|::word_rri12(3506438144u32, cur, cur, 8u16),
-                                                |sfe|::word_cmp_reg(cur, count)
+                                                |sfe|::word_rrr(3405774848u32, current, current, destination),
+                                                |sfe|::word_rri12(2432696320u32, current, current, 16u16),
+                                                |sfe|::word_rri12(3506438144u32, current, current, 8u16),
+                                                |sfe|::word_cmp_reg(current, count)
                                             );
                                             transition r4.ok && r4.next_len <= out.length {
                                                 true -> {
@@ -404,27 +404,27 @@ public machine encode_zero_bytes_a64(
                                                         out,
                                                         r4.next_len,
                                                         |sfe|::word_b_cond(|sfe|::COND_HI, 4i64),
-                                                        |sfe|::word_rri12(3506438144u32, cur, cur, 8u16),
-                                                        |sfe|::word_rrr(4162873344u32, 31u8, dst, cur),
-                                                        |sfe|::word_rri12(2432696320u32, cur, cur, 16u16)
+                                                        |sfe|::word_rri12(3506438144u32, current, current, 8u16),
+                                                        |sfe|::word_rrr(4162873344u32, 31u8, destination, current),
+                                                        |sfe|::word_rri12(2432696320u32, current, current, 16u16)
                                                     );
                                                     transition r5.ok && r5.next_len <= out.length {
                                                         true -> {
                                                             let r6: |io|::AppendBytesResult = push_w4(
                                                                 out,
                                                                 r5.next_len,
-                                                                |sfe|::word_rri12(3506438144u32, cur, cur, 8u16),
-                                                                |sfe|::word_cmp_reg(cur, count),
+                                                                |sfe|::word_rri12(3506438144u32, current, current, 8u16),
+                                                                |sfe|::word_cmp_reg(current, count),
                                                                 |sfe|::word_b_cond(|sfe|::COND_EQ, 5i64),
-                                                                |sfe|::word_rrr(941647872u32, 31u8, dst, cur)
+                                                                |sfe|::word_rrr(941647872u32, 31u8, destination, current)
                                                             );
                                                             transition r6.ok && r6.next_len <= out.length {
                                                                 true ->
                                                                     push_w3(
                                                                         out,
                                                                         r6.next_len,
-                                                                        |sfe|::word_rri12(2432696320u32, cur, cur, 1u16),
-                                                                        |sfe|::word_cmp_reg(cur, count),
+                                                                        |sfe|::word_rri12(2432696320u32, current, current, 1u16),
+                                                                        |sfe|::word_cmp_reg(current, count),
                                                                         |sfe|::word_b_cond(|sfe|::COND_NE, -3i64)
                                                                     ),
                                                                 _ -> fail_at(0u64)
@@ -456,8 +456,8 @@ machine pstep(
     has_label: bool8,
     label: u8,
     kind: u8,
-    r0: u8,
-    r1: u8,
+    first_value: u8,
+    second_value: u8,
     r2_or_cond: u8,
     imm_or_target: u16
 ) -> |sfe|::PlanStep {
@@ -465,8 +465,8 @@ machine pstep(
         has_label: has_label,
         label: label,
         kind: kind,
-        r0: r0,
-        r1: r1,
+        r0: first_value,
+        r1: second_value,
         r2_or_cond: r2_or_cond,
         imm_or_target: imm_or_target
     }
@@ -477,36 +477,36 @@ public machine encode_compare_byte_sequences_a64(
     lc: u8,
     rb: u8,
     rc: u8,
-    cur: u8,
+    current: u8,
     lbyte: u8,
     rbyte: u8,
-    res: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let ok_in: bool8 = lb <= 30u8 && lc <= 30u8 && rb <= 30u8 && rc <= 30u8 && cur <= 30u8 && lbyte <= 30u8 && rbyte <= 30u8 && res <= 30u8;
-    let ok_early: bool8 = cur != lb && cur != lc && cur != rb && cur != rc && lbyte != lb && lbyte != lc && lbyte != rb && lbyte != rc && lbyte != cur
-        && rbyte != lb && rbyte != lc && rbyte != rb && rbyte != rc && rbyte != cur && rbyte != lbyte && res != lb && res != lc && res != rb && res != rc
-        && res != cur && res != lbyte && res != rbyte;
+    let ok_in: bool8 = lb <= 30u8 && lc <= 30u8 && rb <= 30u8 && rc <= 30u8 && current <= 30u8 && lbyte <= 30u8 && rbyte <= 30u8 && outcome <= 30u8;
+    let ok_early: bool8 = current != lb && current != lc && current != rb && current != rc && lbyte != lb && lbyte != lc && lbyte != rb && lbyte != rc
+        && lbyte != current && rbyte != lb && rbyte != lc && rbyte != rb && rbyte != rc && rbyte != current && rbyte != lbyte && outcome != lb
+        && outcome != lc && outcome != rb && outcome != rc && outcome != current && outcome != lbyte && outcome != rbyte;
     transition ok_in && ok_early {
         true -> {
             let plan: [|sfe|::PlanStep; 16] = [
-                pstep(false, 0u8, |sfe|::STEP_ZERO, cur, 0u8, 0u8, 0u16),
+                pstep(false, 0u8, |sfe|::STEP_ZERO, current, 0u8, 0u8, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_ZERO, lbyte, 0u8, 0u8, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_ZERO, rbyte, 0u8, 0u8, 0u16),
-                pstep(false, 0u8, |sfe|::STEP_ZERO, res, 0u8, 0u8, 0u16),
+                pstep(false, 0u8, |sfe|::STEP_ZERO, outcome, 0u8, 0u8, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_CMP_REG, lc, rc, 0u8, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, |sfe|::COND_NE, 2u16),
                 pstep(false, 0u8, |sfe|::STEP_CBZ, lc, 0u8, 0u8, 1u16),
-                pstep(true, 0u8, |sfe|::STEP_LDRB_REG, lbyte, lb, cur, 0u16),
-                pstep(false, 0u8, |sfe|::STEP_LDRB_REG, rbyte, rb, cur, 0u16),
+                pstep(true, 0u8, |sfe|::STEP_LDRB_REG, lbyte, lb, current, 0u16),
+                pstep(false, 0u8, |sfe|::STEP_LDRB_REG, rbyte, rb, current, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_CMP_REG, lbyte, rbyte, 0u8, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, |sfe|::COND_NE, 2u16),
-                pstep(false, 0u8, |sfe|::STEP_ADD_IMM, cur, cur, 0u8, 1u16),
-                pstep(false, 0u8, |sfe|::STEP_CMP_REG, cur, lc, 0u8, 0u16),
+                pstep(false, 0u8, |sfe|::STEP_ADD_IMM, current, current, 0u8, 1u16),
+                pstep(false, 0u8, |sfe|::STEP_CMP_REG, current, lc, 0u8, 0u16),
                 pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, |sfe|::COND_NE, 0u16),
-                pstep(true, 1u8, |sfe|::STEP_ONE, res, 0u8, 0u8, 0u16),
-                pstep(true, 2u8, |sfe|::STEP_ZERO, cur, 0u8, 0u8, 0u16)
+                pstep(true, 1u8, |sfe|::STEP_ONE, outcome, 0u8, 0u8, 0u16),
+                pstep(true, 2u8, |sfe|::STEP_ZERO, current, 0u8, 0u8, 0u16)
             ];
             |sfe|::assemble_plan_words(@plan[..], out)
         },
@@ -516,23 +516,23 @@ public machine encode_compare_byte_sequences_a64(
 
 machine push_step(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     st: |sfe|::PlanStep
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length
+    requires position <= steps.length
     ensures result.next_len <= steps.length {
-    match pos < steps.length {
+    match position < steps.length {
         true -> {
-            steps[pos] = st;
-            |io|::AppendBytesResult { ok: true, next_len: pos + 1u64 }
+            steps[position] = st;
+            |io|::AppendBytesResult { ok: true, next_len: position + 1u64 }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
 machine push_cmp_br(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     has_lbl: bool8,
     lbl: u8,
     byte_reg: u8,
@@ -540,83 +540,83 @@ machine push_cmp_br(
     cond: u8,
     target: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length
+    requires position <= steps.length
     ensures result.next_len <= steps.length {
-    let r0: |io|::AppendBytesResult = push_step(steps, pos, pstep(has_lbl, lbl, |sfe|::STEP_CMP_IMM, byte_reg, 0u8, 0u8, imm));
-    transition r0.ok && r0.next_len <= steps.length {
-        true -> push_step(steps, r0.next_len, pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, cond, target as u16)),
-        _ -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_step(steps, position, pstep(has_lbl, lbl, |sfe|::STEP_CMP_IMM, byte_reg, 0u8, 0u8, imm));
+    transition first_value.ok && first_value.next_len <= steps.length {
+        true -> push_step(steps, first_value.next_len, pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, cond, target as u16)),
+        _ -> fail_at(position)
     }
 }
 
 machine append_utf8_cont_check(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     base: u8,
     cursor: u8,
     byte: u8,
-    off: u16,
+    offset: u16,
     lo: u16,
     hi: u16
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length
+    requires position <= steps.length
     ensures result.next_len <= steps.length {
-    let r0: |io|::AppendBytesResult = push_step(steps, pos, pstep(false, 0u8, |sfe|::STEP_ADD_IMM, byte, cursor, 0u8, off));
-    transition r0.ok && r0.next_len <= steps.length {
+    let first_value: |io|::AppendBytesResult = push_step(steps, position, pstep(false, 0u8, |sfe|::STEP_ADD_IMM, byte, cursor, 0u8, offset));
+    transition first_value.ok && first_value.next_len <= steps.length {
         true -> {
-            let r1: |io|::AppendBytesResult = push_step(steps, r0.next_len, pstep(false, 0u8, |sfe|::STEP_LDRB_REG, byte, base, byte, 0u16));
-            transition r1.ok && r1.next_len <= steps.length {
+            let second_value: |io|::AppendBytesResult = push_step(steps, first_value.next_len, pstep(false, 0u8, |sfe|::STEP_LDRB_REG, byte, base, byte, 0u16));
+            transition second_value.ok && second_value.next_len <= steps.length {
                 true -> {
-                    let r2: |io|::AppendBytesResult = push_cmp_br(steps, r1.next_len, false, 0u8, byte, lo, |sfe|::COND_LO, SL_FAIL);
+                    let r2: |io|::AppendBytesResult = push_cmp_br(steps, second_value.next_len, false, 0u8, byte, lo, |sfe|::COND_LO, SL_FAIL);
                     transition r2.ok && r2.next_len <= steps.length {
                         true -> push_cmp_br(steps, r2.next_len, false, 0u8, byte, hi, |sfe|::COND_HI, SL_FAIL),
-                        _ -> fail_at(pos)
+                        _ -> fail_at(position)
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> fail_at(position)
             }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
 machine append_utf8_cont_tail(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     base: u8,
     cursor: u8,
     byte: u8,
     width: u8,
-    off: u8,
+    offset: u8,
     low: u16,
     high: u16
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length && width <= 3u8 && off >= 1u8 && off <= 4u8
+    requires position <= steps.length && width <= 3u8 && offset >= 1u8 && offset <= 4u8
     ensures result.next_len <= steps.length
-    terminates by 4u8 - off {
-    transition off <= width {
+    terminates by 4u8 - offset {
+    transition offset <= width {
         true -> {
-            let lo: u16 = match off == 1u8 {
+            let lo: u16 = match offset == 1u8 {
                 true -> low,
                 _ -> 128u16
             };
-            let hi: u16 = match off == 1u8 {
+            let hi: u16 = match offset == 1u8 {
                 true -> high,
                 _ -> 191u16
             };
-            let r0: |io|::AppendBytesResult = append_utf8_cont_check(steps, pos, base, cursor, byte, off as u16, lo, hi);
-            transition r0.ok && r0.next_len <= steps.length {
-                true -> append_utf8_cont_tail(steps, r0.next_len, base, cursor, byte, width, off + 1u8, low, high),
-                _ -> fail_at(pos)
+            let first_value: |io|::AppendBytesResult = append_utf8_cont_check(steps, position, base, cursor, byte, offset as u16, lo, hi);
+            transition first_value.ok && first_value.next_len <= steps.length {
+                true -> append_utf8_cont_tail(steps, first_value.next_len, base, cursor, byte, width, offset + 1u8, low, high),
+                _ -> fail_at(position)
             }
         },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+        _ -> |io|::AppendBytesResult { ok: true, next_len: position }
     }
 }
 
 machine append_utf8_group(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     base: u8,
     count: u8,
     cursor: u8,
@@ -626,17 +626,17 @@ machine append_utf8_group(
     low: u16,
     high: u16
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length && width <= 3u8
+    requires position <= steps.length && width <= 3u8
     ensures result.next_len <= steps.length {
-    let r0: |io|::AppendBytesResult = push_step(steps, pos, pstep(true, label, |sfe|::STEP_ADD_IMM, byte, cursor, 0u8, width as u16));
-    transition r0.ok && r0.next_len <= steps.length {
+    let first_value: |io|::AppendBytesResult = push_step(steps, position, pstep(true, label, |sfe|::STEP_ADD_IMM, byte, cursor, 0u8, width as u16));
+    transition first_value.ok && first_value.next_len <= steps.length {
         true -> {
-            let r1: |io|::AppendBytesResult = push_step(steps, r0.next_len, pstep(false, 0u8, |sfe|::STEP_CMP_REG, byte, count, 0u8, 0u16));
-            transition r1.ok && r1.next_len <= steps.length {
+            let second_value: |io|::AppendBytesResult = push_step(steps, first_value.next_len, pstep(false, 0u8, |sfe|::STEP_CMP_REG, byte, count, 0u8, 0u16));
+            transition second_value.ok && second_value.next_len <= steps.length {
                 true -> {
                     let r2: |io|::AppendBytesResult = push_step(
                         steps,
-                        r1.next_len,
+                        second_value.next_len,
                         pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, |sfe|::COND_HS, SL_FAIL as u16)
                     );
                     transition r2.ok && r2.next_len <= steps.length {
@@ -651,19 +651,19 @@ machine append_utf8_group(
                                     );
                                     transition r4.ok && r4.next_len <= steps.length {
                                         true -> push_step(steps, r4.next_len, pstep(false, 0u8, |sfe|::STEP_B, 0u8, 0u8, 0u8, SL_LOOP as u16)),
-                                        _ -> fail_at(pos)
+                                        _ -> fail_at(position)
                                     }
                                 },
-                                _ -> fail_at(pos)
+                                _ -> fail_at(position)
                             }
                         },
-                        _ -> fail_at(pos)
+                        _ -> fail_at(position)
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> fail_at(position)
             }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
@@ -744,16 +744,16 @@ machine build_utf8_scan_steps(
 
 machine build_utf8_dispatch_and_groups(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     base: u8,
     count: u8,
     cursor: u8,
     byte: u8,
     result_reg: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length
+    requires position <= steps.length
     ensures result.next_len <= steps.length {
-    let d0: |io|::AppendBytesResult = push_cmp_br(steps, pos, false, 0u8, byte, 128u16, |sfe|::COND_LO, SL_ADVANCE1);
+    let d0: |io|::AppendBytesResult = push_cmp_br(steps, position, false, 0u8, byte, 128u16, |sfe|::COND_LO, SL_ADVANCE1);
     transition d0.ok && d0.next_len <= steps.length {
         true -> {
             let d1: |io|::AppendBytesResult = push_cmp_br(steps, d0.next_len, false, 0u8, byte, 194u16, |sfe|::COND_LO, SL_FAIL);
@@ -830,52 +830,52 @@ machine build_utf8_dispatch_and_groups(
                                                                                                 byte,
                                                                                                 result_reg
                                                                                             ),
-                                                                                        _ -> fail_at(pos)
+                                                                                        _ -> fail_at(position)
                                                                                     }
                                                                                 },
-                                                                                _ -> fail_at(pos)
+                                                                                _ -> fail_at(position)
                                                                             }
                                                                         },
-                                                                        _ -> fail_at(pos)
+                                                                        _ -> fail_at(position)
                                                                     }
                                                                 },
-                                                                _ -> fail_at(pos)
+                                                                _ -> fail_at(position)
                                                             }
                                                         },
-                                                        _ -> fail_at(pos)
+                                                        _ -> fail_at(position)
                                                     }
                                                 },
-                                                _ -> fail_at(pos)
+                                                _ -> fail_at(position)
                                             }
                                         },
-                                        _ -> fail_at(pos)
+                                        _ -> fail_at(position)
                                     }
                                 },
-                                _ -> fail_at(pos)
+                                _ -> fail_at(position)
                             }
                         },
-                        _ -> fail_at(pos)
+                        _ -> fail_at(position)
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> fail_at(position)
             }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
 machine build_utf8_groups_and_tail(
     steps: @mutable [|sfe|::PlanStep],
-    pos: u64,
+    position: u64,
     base: u8,
     count: u8,
     cursor: u8,
     byte: u8,
     result_reg: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= steps.length
+    requires position <= steps.length
     ensures result.next_len <= steps.length {
-    let g0: |io|::AppendBytesResult = append_utf8_group(steps, pos, base, count, cursor, byte, SL_CONT1, 1u8, 128u16, 191u16);
+    let g0: |io|::AppendBytesResult = append_utf8_group(steps, position, base, count, cursor, byte, SL_CONT1, 1u8, 128u16, 191u16);
     transition g0.ok && g0.next_len <= steps.length {
         true -> {
             let g1: |io|::AppendBytesResult = append_utf8_group(steps, g0.next_len, base, count, cursor, byte, SL_CONT2_ANY, 2u8, 128u16, 191u16);
@@ -955,34 +955,34 @@ machine build_utf8_groups_and_tail(
                                                                                         t2.next_len,
                                                                                         pstep(true, SL_DONE, |sfe|::STEP_ZERO, cursor, 0u8, 0u8, 0u16)
                                                                                     ),
-                                                                                _ -> fail_at(pos)
+                                                                                _ -> fail_at(position)
                                                                             }
                                                                         },
-                                                                        _ -> fail_at(pos)
+                                                                        _ -> fail_at(position)
                                                                     }
                                                                 },
-                                                                _ -> fail_at(pos)
+                                                                _ -> fail_at(position)
                                                             }
                                                         },
-                                                        _ -> fail_at(pos)
+                                                        _ -> fail_at(position)
                                                     }
                                                 },
-                                                _ -> fail_at(pos)
+                                                _ -> fail_at(position)
                                             }
                                         },
-                                        _ -> fail_at(pos)
+                                        _ -> fail_at(position)
                                     }
                                 },
-                                _ -> fail_at(pos)
+                                _ -> fail_at(position)
                             }
                         },
-                        _ -> fail_at(pos)
+                        _ -> fail_at(position)
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> fail_at(position)
             }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
@@ -1051,69 +1051,96 @@ public machine encode_scan_byte_sequence_a64(
 
 public machine encode_codec_step_word(
     step_kind: u8,
-    r0: u8,
-    r1: u8,
+    first_value: u8,
+    second_value: u8,
     r2: u8,
     target: u64,
-    pos: u64
+    position: u64
 ) -> CodecWordResult {
-    transition r0 <= 30u8 && r1 <= 30u8 && r2 <= 30u8 {
+    transition first_value <= 30u8 && second_value <= 30u8 && r2 <= 30u8 {
         true -> {
             transition {
-                step_kind == CODEC_ZERO -> CodecWordResult { ok: true, word: |sfe|::word_movz(r0, 0u16, 0u8) },
-                step_kind == CODEC_COPY -> CodecWordResult { ok: true, word: |sfe|::word_mov(r0, r1) },
-                step_kind == CODEC_BYTE_COUNT -> CodecWordResult { ok: true, word: |sfs|::word_ubfm(true, r0, r1, 0u8, 7u8) },
+                step_kind == CODEC_ZERO -> CodecWordResult { ok: true, word: |sfe|::word_movz(first_value, 0u16, 0u8) },
+                step_kind == CODEC_COPY -> CodecWordResult { ok: true, word: |sfe|::word_mov(first_value, second_value) },
+                step_kind == CODEC_BYTE_COUNT -> CodecWordResult {
+                        ok: true,
+                        word: |sfs|::word_ubfm(true, first_value, second_value, 0u8, 7u8)
+                    },
                 step_kind == CODEC_SUB_ONE -> CodecWordResult {
                         ok: true,
-                        word: |sfe|::word_rri12(3506438144u32, r0, r0, 1u16)
+                        word: |sfe|::word_rri12(3506438144u32, first_value, first_value, 1u16)
                     },
                 step_kind == CODEC_ADD_ONE -> CodecWordResult {
                         ok: true,
-                        word: |sfe|::word_rri12(2432696320u32, r0, r0, 1u16)
+                        word: |sfe|::word_rri12(2432696320u32, first_value, first_value, 1u16)
                     },
-                step_kind == CODEC_LOAD_BYTE -> CodecWordResult { ok: true, word: |sfe|::word_rrr(945842176u32, r0, r1, r2) },
-                step_kind == CODEC_STORE_BYTE -> CodecWordResult { ok: true, word: |sfe|::word_rrr(941647872u32, r0, r1, r2) },
-                step_kind == CODEC_SIGN_BYTE -> CodecWordResult { ok: true, word: word_sbfm(true, r0, r0, 0u8, 7u8) },
-                step_kind == CODEC_SHL8 -> CodecWordResult { ok: true, word: |sfs|::word_ubfm(true, r0, r0, 56u8, 55u8) },
-                step_kind == CODEC_SHR8 -> CodecWordResult { ok: true, word: |sfs|::word_ubfm(true, r0, r0, 8u8, 63u8) },
-                step_kind == CODEC_OR -> CodecWordResult { ok: true, word: |sfe|::word_rrr(2852126720u32, r0, r0, r1) },
-                step_kind == CODEC_COMPARE -> CodecWordResult { ok: true, word: |sfe|::word_cmp_reg(r0, r1) },
+                step_kind == CODEC_LOAD_BYTE -> CodecWordResult {
+                        ok: true,
+                        word: |sfe|::word_rrr(945842176u32, first_value, second_value, r2)
+                    },
+                step_kind == CODEC_STORE_BYTE -> CodecWordResult {
+                        ok: true,
+                        word: |sfe|::word_rrr(941647872u32, first_value, second_value, r2)
+                    },
+                step_kind == CODEC_SIGN_BYTE -> CodecWordResult {
+                        ok: true,
+                        word: word_sbfm(true, first_value, first_value, 0u8, 7u8)
+                    },
+                step_kind == CODEC_SHL8 -> CodecWordResult {
+                        ok: true,
+                        word: |sfs|::word_ubfm(true, first_value, first_value, 56u8, 55u8)
+                    },
+                step_kind == CODEC_SHR8 -> CodecWordResult {
+                        ok: true,
+                        word: |sfs|::word_ubfm(true, first_value, first_value, 8u8, 63u8)
+                    },
+                step_kind == CODEC_OR -> CodecWordResult {
+                        ok: true,
+                        word: |sfe|::word_rrr(2852126720u32, first_value, first_value, second_value)
+                    },
+                step_kind == CODEC_COMPARE -> CodecWordResult {
+                        ok: true,
+                        word: |sfe|::word_cmp_reg(first_value, second_value)
+                    },
                 step_kind == CODEC_TEST_SIGNED -> {
-                    transition target <= 8191u64 && pos <= 8191u64 {
+                    transition target <= 8191u64 && position <= 8191u64 {
                         true -> {
-                            let d: i64 = (target as i64) - (pos as i64);
-                            let imm14: u32 = match d >= 0i64 {
-                                true -> d as u32,
-                                _ -> (16384u64 - ((0i64 - d) as u64)) as u32
+                            let depth: i64 = (target as i64) - (position as i64);
+                            let imm14: u32 = match depth >= 0i64 {
+                                true -> depth as u32,
+                                _ -> (16384u64 - ((0i64 - depth) as u64)) as u32
                             };
-                            CodecWordResult { ok: true, word: 910163968u32 | (imm14 << 5u32) | (r0 as u32) } // 0x3640_0000
+                            CodecWordResult {
+                                ok: true,
+                                word: 910163968u32 | (imm14 << 5u32) | (first_value as u32)
+                            } // 0x3640_0000
                         },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
                 },
                 step_kind == CODEC_ZERO_BRANCH -> {
-                    transition target <= 262143u64 && pos <= 262143u64 {
+                    transition target <= 262143u64 && position <= 262143u64 {
                         true -> CodecWordResult {
                                 ok: true,
-                                word: |sfe|::word_cbz(r0, (target as i64) - (pos as i64))
+                                word: |sfe|::word_cbz(first_value, (target as i64) - (position as i64))
                             },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
                 },
                 step_kind == CODEC_LESS_BRANCH -> {
-                    transition target <= 262143u64 && pos <= 262143u64 {
+                    transition target <= 262143u64 && position <= 262143u64 {
                         true -> CodecWordResult {
                                 ok: true,
-                                word: |sfe|::word_b_cond(|sfe|::COND_LO, (target as i64) - (pos as i64))
+                                word: |sfe|::word_b_cond(|sfe|::COND_LO, (target as i64) - (position as i64))
                             },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
                 },
                 step_kind == CODEC_BRANCH -> {
-                    transition target <= 33554431u64 && pos <= 33554431u64 {
+                    transition target <= 33554431u64 && position <= 33554431u64 {
                         true -> CodecWordResult {
                                 ok: true,
-                                word: |sfe|::word_b((target as i64) - (pos as i64))
+                                word: |sfe|::word_b((target as i64) - (position as i64))
                             },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
@@ -1157,7 +1184,7 @@ public machine encode_encoded_scalar_fast_prefix(
                 true -> 960495616u32, // 0x3940_0000
                 _ -> 956301312u32 // 0x3900_0000
             };
-            let r0: |io|::AppendBytesResult = push_w4(
+            let first_value: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
                 |sfs|::word_ubfm(true, count, codec, 0u8, 7u8),
@@ -1165,21 +1192,21 @@ public machine encode_encoded_scalar_fast_prefix(
                 |sfe|::word_b_cond(|sfe|::COND_NE, 3i64),
                 |sfe|::word_ldst_imm(op8, val_or_res, address, 0u32)
             );
-            transition r0.ok && r0.next_len <= out.length {
+            transition first_value.ok && first_value.next_len <= out.length {
                 true -> {
-                    let r1: |io|::AppendBytesResult = push_w4(
+                    let second_value: |io|::AppendBytesResult = push_w4(
                         out,
-                        r0.next_len,
+                        first_value.next_len,
                         |sfe|::word_b(13i64 + slow_len),
                         |sfe|::word_cmp_imm(true, cmp_reg, 4u16),
                         |sfe|::word_b_cond(|sfe|::COND_NE, 3i64),
                         |sfe|::word_ldst_imm(op4, val_or_res, address, 0u32)
                     );
-                    transition r1.ok && r1.next_len <= out.length {
+                    transition second_value.ok && second_value.next_len <= out.length {
                         true -> {
                             let r2: |io|::AppendBytesResult = push_w4(
                                 out,
-                                r1.next_len,
+                                second_value.next_len,
                                 |sfe|::word_b(9i64 + slow_len),
                                 |sfe|::word_cmp_imm(true, cmp_reg, 2u16),
                                 |sfe|::word_b_cond(|sfe|::COND_NE, 3i64),
@@ -1219,17 +1246,17 @@ public machine encode_encoded_scalar_fast_prefix(
 
 machine append_materialize_top_down_tail(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     bits: u64,
     rd: u8,
-    rem: u8
+    remaining: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && rd < 32u8 && rem <= 3u8
+    requires position <= out.length && rd < 32u8 && remaining <= 3u8
     ensures result.next_len <= out.length
-    terminates by rem {
-    transition rem > 0u8 {
+    terminates by remaining {
+    transition remaining > 0u8 {
         true -> {
-            let shift: u8 = rem - 1u8;
+            let shift: u8 = remaining - 1u8;
             let imm: u16 = match shift {
                 2u8 -> ((bits >> 32u64) & 65535u64) as u16,
                 1u8 -> ((bits >> 16u64) & 65535u64) as u16,
@@ -1237,31 +1264,31 @@ machine append_materialize_top_down_tail(
             };
             transition imm != 0u16 {
                 true -> {
-                    let r0: |io|::AppendBytesResult = push_w(out, pos, |sfs|::word_movk(rd, imm, shift));
-                    transition r0.ok && r0.next_len <= out.length {
-                        true -> append_materialize_top_down_tail(out, r0.next_len, bits, rd, shift),
-                        _ -> fail_at(pos)
+                    let first_value: |io|::AppendBytesResult = push_w(out, position, |sfs|::word_movk(rd, imm, shift));
+                    transition first_value.ok && first_value.next_len <= out.length {
+                        true -> append_materialize_top_down_tail(out, first_value.next_len, bits, rd, shift),
+                        _ -> fail_at(position)
                     }
                 },
-                _ -> append_materialize_top_down_tail(out, pos, bits, rd, shift)
+                _ -> append_materialize_top_down_tail(out, position, bits, rd, shift)
             }
         },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+        _ -> |io|::AppendBytesResult { ok: true, next_len: position }
     }
 }
 
 public machine append_materialize_top_down(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     bits: u64,
     rd: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && rd < 32u8
+    requires position <= out.length && rd < 32u8
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w(out, pos, |sfe|::word_movz(rd, ((bits >> 48u64) & 65535u64) as u16, 3u8));
-    transition r0.ok && r0.next_len <= out.length {
-        true -> append_materialize_top_down_tail(out, r0.next_len, bits, rd, 3u8),
-        _ -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_movz(rd, ((bits >> 48u64) & 65535u64) as u16, 3u8));
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> append_materialize_top_down_tail(out, first_value.next_len, bits, rd, 3u8),
+        _ -> fail_at(position)
     }
 }
 
@@ -1278,34 +1305,34 @@ machine rounding_fpcr_mode(
 
 machine append_directed_wrap(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     rounding: u8,
     double: bool8,
-    res: u8,
+    outcome: u8,
     op_word: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && res <= 30u8
+    requires position <= out.length && outcome <= 30u8
     ensures result.next_len <= out.length {
     let mode: u16 = rounding_fpcr_mode(rounding);
-    let r0: |io|::AppendBytesResult = push_w4(
+    let first_value: |io|::AppendBytesResult = push_w4(
         out,
-        pos,
-        3577431040u32 | (res as u32), // 0xd53b_4400 mrs res, fpcr
-        |sfs|::word_rr(2662268928u32, REG_M, res), // 0x9eaf_0000
-        |sfe|::word_movz(res, mode << 6u16, 1u8),
-        3575333888u32 | (res as u32) // 0xd51b_4400 msr fpcr, res
+        position,
+        3577431040u32 | (outcome as u32), // 0xd53b_4400 mrs res, fpcr
+        |sfs|::word_rr(2662268928u32, REG_M, outcome), // 0x9eaf_0000
+        |sfe|::word_movz(outcome, mode << 6u16, 1u8),
+        3575333888u32 | (outcome as u32) // 0xd51b_4400 msr fpcr, res
     );
-    transition r0.ok && r0.next_len <= out.length {
+    transition first_value.ok && first_value.next_len <= out.length {
         true ->
             push_w4(
                 out,
-                r0.next_len,
+                first_value.next_len,
                 op_word,
-                |sfs|::word_rr(2662203392u32, res, REG_M), // 0x9eae_0000
-                3575333888u32 | (res as u32),
-                |sfs|::word_fmov_to_g(double, res, REG_L)
+                |sfs|::word_rr(2662203392u32, outcome, REG_M), // 0x9eae_0000
+                3575333888u32 | (outcome as u32),
+                |sfs|::word_fmov_to_g(double, outcome, REG_L)
             ),
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
@@ -1337,13 +1364,13 @@ machine word_ror_self(
 }
 
 machine encode_ieee_predicate(
-    op: u8,
+    operation: u8,
     double: bool8,
-    src: u8,
-    res: u8,
+    source: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires src <= 30u8 && res <= 30u8
+    requires source <= 30u8 && outcome <= 30u8
     ensures result.next_len <= out.length {
     let exp_first: u8 = match double {
         true -> 52u8,
@@ -1370,63 +1397,63 @@ machine encode_ieee_predicate(
         _ -> 0x51000000u32
     };
     transition {
-        op == IEEE_IS_NAN ->
+        operation == IEEE_IS_NAN ->
             push_w4(
                 out,
                 0u64,
-                |sfs|::word_fmov_to_v(double, REG_L, src),
+                |sfs|::word_fmov_to_v(double, REG_L, source),
                 word_f_cmp(true, double, REG_L, REG_L, REG_L),
-                |sfs|::word_fmov_to_g(double, res, REG_L),
-                |sfe|::word_rri12(add_op, res, res, 1u16)
+                |sfs|::word_fmov_to_g(double, outcome, REG_L),
+                |sfe|::word_rri12(add_op, outcome, outcome, 1u16)
             ),
-        op == IEEE_IS_FINITE ->
+        operation == IEEE_IS_FINITE ->
             push_w4(
                 out,
                 0u64,
-                |sfs|::word_ubfm(double, res, src, exp_first, exp_end),
-                |sfe|::word_rri12(sub_op, res, res, exp_max),
-                |sfe|::word_cbz(res, 2i64),
-                |sfe|::word_movz(res, 1u16, 0u8)
+                |sfs|::word_ubfm(double, outcome, source, exp_first, exp_end),
+                |sfe|::word_rri12(sub_op, outcome, outcome, exp_max),
+                |sfe|::word_cbz(outcome, 2i64),
+                |sfe|::word_movz(outcome, 1u16, 0u8)
             ),
-        op == IEEE_IS_NORMAL -> {
-            let r0: |io|::AppendBytesResult = push_w4(
+        operation == IEEE_IS_NORMAL -> {
+            let first_value: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
-                |sfs|::word_ubfm(double, res, src, exp_first, exp_end),
-                |sfe|::word_cbz(res, 4i64),
-                |sfe|::word_rri12(sub_op, res, res, exp_max),
-                |sfe|::word_cbz(res, 2i64)
+                |sfs|::word_ubfm(double, outcome, source, exp_first, exp_end),
+                |sfe|::word_cbz(outcome, 4i64),
+                |sfe|::word_rri12(sub_op, outcome, outcome, exp_max),
+                |sfe|::word_cbz(outcome, 2i64)
             );
-            transition r0.ok && r0.next_len <= out.length {
-                true -> push_w(out, r0.next_len, |sfe|::word_movz(res, 1u16, 0u8)),
+            transition first_value.ok && first_value.next_len <= out.length {
+                true -> push_w(out, first_value.next_len, |sfe|::word_movz(outcome, 1u16, 0u8)),
                 _ -> fail_at(0u64)
             }
         },
-        op == IEEE_IS_INFINITE -> {
-            let r0: |io|::AppendBytesResult = push_w4(
+        operation == IEEE_IS_INFINITE -> {
+            let low_word: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
-                |sfs|::word_ubfm(double, res, src, 0u8, mag_end),
-                word_ror_self(double, res, exp_first),
-                |sfe|::word_rri12(sub_op, res, res, exp_max),
-                |sfe|::word_cbz(res, 3i64)
+                |sfs|::word_ubfm(double, outcome, source, 0u8, mag_end),
+                word_ror_self(double, outcome, exp_first),
+                |sfe|::word_rri12(sub_op, outcome, outcome, exp_max),
+                |sfe|::word_cbz(outcome, 3i64)
             );
-            transition r0.ok && r0.next_len <= out.length {
-                true -> push_w3(out, r0.next_len, |sfe|::word_movz(res, 0u16, 0u8), |sfe|::word_b(2i64), |sfe|::word_movz(res, 1u16, 0u8)),
+            transition low_word.ok && low_word.next_len <= out.length {
+                true -> push_w3(out, low_word.next_len, |sfe|::word_movz(outcome, 0u16, 0u8), |sfe|::word_b(2i64), |sfe|::word_movz(outcome, 1u16, 0u8)),
                 _ -> fail_at(0u64)
             }
         },
         _ -> {
-            let r0: |io|::AppendBytesResult = push_w4(
+            let left_value: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
-                |sfs|::word_ubfm(double, res, src, 0u8, mag_end),
-                |sfe|::word_cbz(res, 6i64),
-                |sfs|::word_ubfm(double, res, res, exp_first, mag_end),
-                |sfe|::word_cbz(res, 3i64)
+                |sfs|::word_ubfm(double, outcome, source, 0u8, mag_end),
+                |sfe|::word_cbz(outcome, 6i64),
+                |sfs|::word_ubfm(double, outcome, outcome, exp_first, mag_end),
+                |sfe|::word_cbz(outcome, 3i64)
             );
-            transition r0.ok && r0.next_len <= out.length {
-                true -> push_w3(out, r0.next_len, |sfe|::word_movz(res, 0u16, 0u8), |sfe|::word_b(2i64), |sfe|::word_movz(res, 1u16, 0u8)),
+            transition left_value.ok && left_value.next_len <= out.length {
+                true -> push_w3(out, left_value.next_len, |sfe|::word_movz(outcome, 0u16, 0u8), |sfe|::word_b(2i64), |sfe|::word_movz(outcome, 1u16, 0u8)),
                 _ -> fail_at(0u64)
             }
         }
@@ -1435,13 +1462,13 @@ machine encode_ieee_predicate(
 
 machine encode_ieee_classify(
     double: bool8,
-    src: u8,
-    res: u8,
+    source: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires src <= 30u8 && res <= 30u8
+    requires source <= 30u8 && outcome <= 30u8
     ensures result.next_len <= out.length {
-    let restore: u32 = |sfs|::word_fmov_to_g(true, res, REG_L);
+    let restore: u32 = |sfs|::word_fmov_to_g(true, outcome, REG_L);
     let exp_first: u8 = match double {
         true -> 52u8,
         _ -> 23u8
@@ -1462,32 +1489,32 @@ machine encode_ieee_classify(
         true -> 51u8,
         _ -> 22u8
     };
-    let r0: |io|::AppendBytesResult = push_w4(
+    let first_value: |io|::AppendBytesResult = push_w4(
         out,
         0u64,
-        |sfs|::word_fmov_to_v(double, REG_L, src),
-        |sfs|::word_ubfm(true, res, src, exp_first, exp_end),
-        |sfe|::word_cbz(res, 5i64),
-        |sfe|::word_rri12(3506438144u32, res, res, exp_max)
+        |sfs|::word_fmov_to_v(double, REG_L, source),
+        |sfs|::word_ubfm(true, outcome, source, exp_first, exp_end),
+        |sfe|::word_cbz(outcome, 5i64),
+        |sfe|::word_rri12(3506438144u32, outcome, outcome, exp_max)
     );
-    transition r0.ok && r0.next_len <= out.length {
+    transition first_value.ok && first_value.next_len <= out.length {
         true -> {
-            let r1: |io|::AppendBytesResult = push_w4(
+            let second_value: |io|::AppendBytesResult = push_w4(
                 out,
-                r0.next_len,
-                |sfe|::word_cbz(res, 10i64),
-                |sfe|::word_movz(res, 2u16, 0u8),
+                first_value.next_len,
+                |sfe|::word_cbz(outcome, 10i64),
+                |sfe|::word_movz(outcome, 2u16, 0u8),
                 |sfe|::word_b(14i64),
                 restore
             );
-            transition r1.ok && r1.next_len <= out.length {
+            transition second_value.ok && second_value.next_len <= out.length {
                 true -> {
                     let r2: |io|::AppendBytesResult = push_w4(
                         out,
-                        r1.next_len,
-                        |sfs|::word_ubfm(true, res, res, 0u8, mag_end),
-                        |sfe|::word_cbz(res, 3i64),
-                        |sfe|::word_movz(res, 3u16, 0u8),
+                        second_value.next_len,
+                        |sfs|::word_ubfm(true, outcome, outcome, 0u8, mag_end),
+                        |sfe|::word_cbz(outcome, 3i64),
+                        |sfe|::word_movz(outcome, 3u16, 0u8),
                         |sfe|::word_b(9i64)
                     );
                     transition r2.ok && r2.next_len <= out.length {
@@ -1495,20 +1522,20 @@ machine encode_ieee_classify(
                             let r3: |io|::AppendBytesResult = push_w4(
                                 out,
                                 r2.next_len,
-                                |sfe|::word_movz(res, 4u16, 0u8),
+                                |sfe|::word_movz(outcome, 4u16, 0u8),
                                 |sfe|::word_b(7i64),
                                 restore,
-                                |sfs|::word_ubfm(true, res, res, 0u8, frac_end)
+                                |sfs|::word_ubfm(true, outcome, outcome, 0u8, frac_end)
                             );
                             transition r3.ok && r3.next_len <= out.length {
                                 true -> {
                                     let r4: |io|::AppendBytesResult = push_w4(
                                         out,
                                         r3.next_len,
-                                        |sfe|::word_cbz(res, 3i64),
-                                        |sfe|::word_movz(res, 0u16, 0u8),
+                                        |sfe|::word_cbz(outcome, 3i64),
+                                        |sfe|::word_movz(outcome, 0u16, 0u8),
                                         |sfe|::word_b(2i64),
-                                        |sfe|::word_movz(res, 1u16, 0u8)
+                                        |sfe|::word_movz(outcome, 1u16, 0u8)
                                     );
                                     transition r4.ok && r4.next_len <= out.length {
                                         true -> {
@@ -1519,18 +1546,18 @@ machine encode_ieee_classify(
                                             let r5: |io|::AppendBytesResult = push_w4(
                                                 out,
                                                 r4.next_len,
-                                                |sfe|::word_cbz(res, 8i64),
-                                                |sfs|::word_fmov_to_v(true, REG_R, res),
+                                                |sfe|::word_cbz(outcome, 8i64),
+                                                |sfs|::word_fmov_to_v(true, REG_R, outcome),
                                                 restore,
-                                                |sfs|::word_ubfm(true, res, res, sign_bit, 63u8)
+                                                |sfs|::word_ubfm(true, outcome, outcome, sign_bit, 63u8)
                                             );
                                             transition r5.ok && r5.next_len <= out.length {
                                                 true ->
                                                     push_w4(
                                                         out,
                                                         r5.next_len,
-                                                        |sfs|::word_ubfm(true, res, res, 32u8, 31u8),
-                                                        |sfs|::word_fmov_to_v(true, REG_L, res),
+                                                        |sfs|::word_ubfm(true, outcome, outcome, 32u8, 31u8),
+                                                        |sfs|::word_fmov_to_v(true, REG_L, outcome),
                                                         |sfe|::word_rrr(245373952u32, REG_L, REG_L, REG_R), // 0x0ea0_1c00 orr
                                                         restore
                                                     ),
@@ -1555,31 +1582,31 @@ machine encode_ieee_classify(
 
 machine append_trunc_bound_check(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     bound: u64,
     left_v: u8,
     right_v: u8,
-    res: u8
+    outcome: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && left_v < 32u8 && right_v < 32u8 && res <= 30u8
+    requires position <= out.length && left_v < 32u8 && right_v < 32u8 && outcome <= 30u8
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = append_materialize_top_down(out, pos, bound, res);
-    transition r0.ok && r0.next_len <= out.length {
+    let first_value: |io|::AppendBytesResult = append_materialize_top_down(out, position, bound, outcome);
+    transition first_value.ok && first_value.next_len <= out.length {
         true -> {
-            let r1: |io|::AppendBytesResult = push_w4(
+            let second_value: |io|::AppendBytesResult = push_w4(
                 out,
-                r0.next_len,
-                |sfs|::word_fmov_to_v(true, REG_R, res),
+                first_value.next_len,
+                |sfs|::word_fmov_to_v(true, REG_R, outcome),
                 word_f_cmp(false, true, REG_M, left_v, right_v),
-                |sfs|::word_fmov_to_g(true, res, REG_M),
-                |sfe|::word_cbnz(res, 2i64)
+                |sfs|::word_fmov_to_g(true, outcome, REG_M),
+                |sfe|::word_cbnz(outcome, 2i64)
             );
-            transition r1.ok && r1.next_len <= out.length {
-                true -> push_w(out, r1.next_len, |sfe|::BRK_0),
-                _ -> fail_at(pos)
+            transition second_value.ok && second_value.next_len <= out.length {
+                true -> push_w(out, second_value.next_len, |sfe|::BRK_0),
+                _ -> fail_at(position)
             }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
@@ -1604,15 +1631,15 @@ machine int_carrier_signed(
 machine encode_trapping_trunc(
     double: bool8,
     carrier: u8,
-    src: u8,
-    res: u8,
+    source: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires src <= 30u8 && res <= 30u8 && carrier <= |sfs|::CARRIER_I64
+    requires source <= 30u8 && outcome <= 30u8 && carrier <= |sfs|::CARRIER_I64
     ensures result.next_len <= out.length {
-    let p0: |io|::AppendBytesResult = match double {
-        true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, src)),
-        _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, src), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
+    let first_param: |io|::AppendBytesResult = match double {
+        true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, source)),
+        _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, source), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
     };
     let bits: u8 = int_carrier_bits(carrier);
     let signed_c: bool8 = int_carrier_signed(carrier);
@@ -1631,17 +1658,17 @@ machine encode_trapping_trunc(
         },
         _ -> 13830554455654793216u64 // (-1.0_f64).to_bits() = 0xbff0_0000_0000_0000
     };
-    transition p0.ok && p0.next_len <= out.length {
+    transition first_param.ok && first_param.next_len <= out.length {
         true -> {
-            let p1: |io|::AppendBytesResult = append_trunc_bound_check(out, p0.next_len, lower, REG_L, REG_R, res);
-            transition p1.ok && p1.next_len <= out.length {
+            let second_param: |io|::AppendBytesResult = append_trunc_bound_check(out, first_param.next_len, lower, REG_L, REG_R, outcome);
+            transition second_param.ok && second_param.next_len <= out.length {
                 true -> {
-                    let p2: |io|::AppendBytesResult = append_trunc_bound_check(out, p1.next_len, upper, REG_R, REG_L, res);
+                    let p2: |io|::AppendBytesResult = append_trunc_bound_check(out, second_param.next_len, upper, REG_R, REG_L, outcome);
                     transition p2.ok && p2.next_len <= out.length {
                         true -> {
-                            let cvt: u32 = word_f_to_i(bits == 64u8, true, !signed_c, res, REG_L);
+                            let cvt: u32 = word_f_to_i(bits == 64u8, true, !signed_c, outcome, REG_L);
                             match signed_c && bits <= 32u8 {
-                                true -> push_w2(out, p2.next_len, cvt, word_sbfm(true, res, res, 0u8, 31u8)),
+                                true -> push_w2(out, p2.next_len, cvt, word_sbfm(true, outcome, outcome, 0u8, 31u8)),
                                 _ -> push_w(out, p2.next_len, cvt)
                             }
                         },
@@ -1679,44 +1706,44 @@ machine narrow_trunc_max_bits(
 machine encode_narrow_trunc(
     double: bool8,
     carrier: u8,
-    src: u8,
-    res: u8,
+    source: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires src <= 30u8 && res <= 30u8 && carrier <= |sfs|::CARRIER_I64
+    requires source <= 30u8 && outcome <= 30u8 && carrier <= |sfs|::CARRIER_I64
     ensures result.next_len <= out.length {
-    let p0: |io|::AppendBytesResult = match double {
-        true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, src)),
-        _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, src), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
+    let first_param: |io|::AppendBytesResult = match double {
+        true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, source)),
+        _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, source), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
     };
     let signed_c: bool8 = int_carrier_signed(carrier);
-    transition p0.ok && p0.next_len <= out.length {
+    transition first_param.ok && first_param.next_len <= out.length {
         true -> {
-            let p1: |io|::AppendBytesResult = append_materialize_top_down(out, p0.next_len, narrow_trunc_min_bits(carrier), res);
-            transition p1.ok && p1.next_len <= out.length {
+            let second_param: |io|::AppendBytesResult = append_materialize_top_down(out, first_param.next_len, narrow_trunc_min_bits(carrier), outcome);
+            transition second_param.ok && second_param.next_len <= out.length {
                 true -> {
                     let p2: |io|::AppendBytesResult = push_w2(
                         out,
-                        p1.next_len,
-                        |sfs|::word_fmov_to_v(true, REG_R, res),
+                        second_param.next_len,
+                        |sfs|::word_fmov_to_v(true, REG_R, outcome),
                         |sfs|::word_f_two(true, 4u32, REG_L, REG_L, REG_R)
                     );
                     transition p2.ok && p2.next_len <= out.length {
                         true -> {
-                            let p3: |io|::AppendBytesResult = append_materialize_top_down(out, p2.next_len, narrow_trunc_max_bits(carrier), res);
+                            let p3: |io|::AppendBytesResult = append_materialize_top_down(out, p2.next_len, narrow_trunc_max_bits(carrier), outcome);
                             transition p3.ok && p3.next_len <= out.length {
                                 true -> {
                                     let p4: |io|::AppendBytesResult = push_w2(
                                         out,
                                         p3.next_len,
-                                        |sfs|::word_fmov_to_v(true, REG_R, res),
+                                        |sfs|::word_fmov_to_v(true, REG_R, outcome),
                                         |sfs|::word_f_two(true, 5u32, REG_L, REG_L, REG_R)
                                     );
                                     transition p4.ok && p4.next_len <= out.length {
                                         true -> {
-                                            let cvt: u32 = word_f_to_i(false, true, !signed_c, res, REG_L);
+                                            let cvt: u32 = word_f_to_i(false, true, !signed_c, outcome, REG_L);
                                             match signed_c {
-                                                true -> push_w2(out, p4.next_len, cvt, word_sbfm(true, res, res, 0u8, 31u8)),
+                                                true -> push_w2(out, p4.next_len, cvt, word_sbfm(true, outcome, outcome, 0u8, 31u8)),
                                                 _ -> push_w(out, p4.next_len, cvt)
                                             }
                                         },
@@ -1737,13 +1764,13 @@ machine encode_narrow_trunc(
 }
 
 machine ieee_binary_op_code(
-    op: u8
+    operation: u8
 ) -> u32
     ensures result <= 3u32 {
     transition {
-        op == IEEE_MUL || op == IEEE_DIRECTED_MUL -> 0u32,
-        op == IEEE_DIV || op == IEEE_DIRECTED_DIV -> 1u32,
-        op == IEEE_ADD || op == IEEE_DIRECTED_ADD -> 2u32,
+        operation == IEEE_MUL || operation == IEEE_DIRECTED_MUL -> 0u32,
+        operation == IEEE_DIV || operation == IEEE_DIRECTED_DIV -> 1u32,
+        operation == IEEE_ADD || operation == IEEE_DIRECTED_ADD -> 2u32,
         _ -> 3u32
     }
 }
@@ -1753,10 +1780,10 @@ machine encode_ieee_compare(
     double: bool8,
     lhs: u8,
     rhs: u8,
-    res: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires lhs <= 30u8 && rhs <= 30u8 && res <= 30u8
+    requires lhs <= 30u8 && rhs <= 30u8 && outcome <= 30u8
     ensures result.next_len <= out.length {
     transition cmp_rel > |sfs|::FLOAT_REL_GE {
         true -> fail_at(0u64),
@@ -1774,19 +1801,19 @@ machine encode_ieee_compare(
                 _ -> 0x11000000u32
             };
             let finish: u32 = match cmp_rel == |sfs|::FLOAT_REL_NE {
-                true -> |sfe|::word_rri12(add_op, res, res, 1u16),
-                _ -> |sfs|::word_ubfm(true, res, res, 0u8, 0u8)
+                true -> |sfe|::word_rri12(add_op, outcome, outcome, 1u16),
+                _ -> |sfs|::word_ubfm(true, outcome, outcome, 0u8, 0u8)
             };
-            let p0: |io|::AppendBytesResult = push_w4(
+            let first_param: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
                 |sfs|::word_fmov_to_v(double, REG_L, lhs),
                 |sfs|::word_fmov_to_v(double, REG_R, rhs),
                 cmp_word,
-                |sfs|::word_fmov_to_g(double, res, REG_M)
+                |sfs|::word_fmov_to_g(double, outcome, REG_M)
             );
-            transition p0.ok && p0.next_len <= out.length {
-                true -> push_w(out, p0.next_len, finish),
+            transition first_param.ok && first_param.next_len <= out.length {
+                true -> push_w(out, first_param.next_len, finish),
                 _ -> fail_at(0u64)
             }
         }
@@ -1794,124 +1821,135 @@ machine encode_ieee_compare(
 }
 
 public machine encode_ieee_float_arithmetic(
-    op: u8,
+    operation: u8,
     double: bool8,
     rounding: u8,
     cmp_rel: u8,
     int_carrier: u8,
-    r0: u8,
-    r1: u8,
+    first_value: u8,
+    second_value: u8,
     r2: u8,
-    res: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition r0 <= 30u8 && r1 <= 30u8 && r2 <= 30u8 && res <= 30u8 && rounding <= ROUND_TOWARD_NEG_INF && int_carrier <= |sfs|::CARRIER_I64 {
+    transition first_value <= 30u8 && second_value <= 30u8 && r2 <= 30u8 && outcome <= 30u8 && rounding <= ROUND_TOWARD_NEG_INF && int_carrier <= |sfs|::CARRIER_I64 {
         true -> {
             transition {
-                op <= IEEE_DIV ->
+                operation <= IEEE_DIV ->
                     push_w4(
                         out,
                         0u64,
-                        |sfs|::word_fmov_to_v(double, REG_L, r0),
-                        |sfs|::word_fmov_to_v(double, REG_R, r1),
-                        |sfs|::word_f_two(double, ieee_binary_op_code(op), REG_L, REG_L, REG_R),
-                        |sfs|::word_fmov_to_g(double, res, REG_L)
+                        |sfs|::word_fmov_to_v(double, REG_L, first_value),
+                        |sfs|::word_fmov_to_v(double, REG_R, second_value),
+                        |sfs|::word_f_two(double, ieee_binary_op_code(operation), REG_L, REG_L, REG_R),
+                        |sfs|::word_fmov_to_g(double, outcome, REG_L)
                     ),
-                op >= IEEE_DIRECTED_ADD && op <= IEEE_DIRECTED_DIV -> {
-                    let p0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfs|::word_fmov_to_v(double, REG_L, r0), |sfs|::word_fmov_to_v(double, REG_R, r1));
-                    transition p0.ok && p0.next_len <= out.length {
+                operation >= IEEE_DIRECTED_ADD && operation <= IEEE_DIRECTED_DIV -> {
+                    let first_param: |io|::AppendBytesResult = push_w2(
+                        out,
+                        0u64,
+                        |sfs|::word_fmov_to_v(double, REG_L, first_value),
+                        |sfs|::word_fmov_to_v(double, REG_R, second_value)
+                    );
+                    transition first_param.ok && first_param.next_len <= out.length {
                         true ->
                             append_directed_wrap(
                                 out,
-                                p0.next_len,
+                                first_param.next_len,
                                 rounding,
                                 double,
-                                res,
-                                |sfs|::word_f_two(double, ieee_binary_op_code(op), REG_L, REG_L, REG_R)
+                                outcome,
+                                |sfs|::word_f_two(double, ieee_binary_op_code(operation), REG_L, REG_L, REG_R)
                             ),
                         _ -> fail_at(0u64)
                     }
                 },
-                op == IEEE_DIRECTED_SQRT -> {
-                    let p0: |io|::AppendBytesResult = push_w(out, 0u64, |sfs|::word_fmov_to_v(double, REG_L, r0));
-                    transition p0.ok && p0.next_len <= out.length {
-                        true -> append_directed_wrap(out, p0.next_len, rounding, double, res, |sfs|::word_f_one(double, 3u32, REG_L, REG_L)),
+                operation == IEEE_DIRECTED_SQRT -> {
+                    let first_point: |io|::AppendBytesResult = push_w(out, 0u64, |sfs|::word_fmov_to_v(double, REG_L, first_value));
+                    transition first_point.ok && first_point.next_len <= out.length {
+                        true -> append_directed_wrap(out, first_point.next_len, rounding, double, outcome, |sfs|::word_f_one(double, 3u32, REG_L, REG_L)),
                         _ -> fail_at(0u64)
                     }
                 },
-                op >= IEEE_IS_NAN && op <= IEEE_IS_SUBNORMAL -> encode_ieee_predicate(op, double, r0, res, out),
-                op == IEEE_CLASSIFY -> encode_ieee_classify(double, r0, res, out),
-                op == IEEE_COMPARE -> encode_ieee_compare(cmp_rel, double, r0, r1, res, out),
-                op == IEEE_FMA || op == IEEE_DIRECTED_FMA -> {
-                    let p0: |io|::AppendBytesResult = push_w3(
+                operation >= IEEE_IS_NAN && operation <= IEEE_IS_SUBNORMAL -> encode_ieee_predicate(operation, double, first_value, outcome, out),
+                operation == IEEE_CLASSIFY -> encode_ieee_classify(double, first_value, outcome, out),
+                operation == IEEE_COMPARE -> encode_ieee_compare(cmp_rel, double, first_value, second_value, outcome, out),
+                operation == IEEE_FMA || operation == IEEE_DIRECTED_FMA -> {
+                    let first_param_2: |io|::AppendBytesResult = push_w3(
                         out,
                         0u64,
-                        |sfs|::word_fmov_to_v(double, REG_L, r0),
-                        |sfs|::word_fmov_to_v(double, REG_R, r1),
+                        |sfs|::word_fmov_to_v(double, REG_L, first_value),
+                        |sfs|::word_fmov_to_v(double, REG_R, second_value),
                         |sfs|::word_fmov_to_v(double, REG_M, r2)
                     );
-                    transition p0.ok && p0.next_len <= out.length {
+                    transition first_param_2.ok && first_param_2.next_len <= out.length {
                         true -> {
                             let fused: u32 = word_fmadd(double, REG_L, REG_L, REG_R, REG_M);
-                            match op == IEEE_DIRECTED_FMA {
-                                true -> append_directed_wrap(out, p0.next_len, rounding, double, res, fused),
-                                _ -> push_w2(out, p0.next_len, fused, |sfs|::word_fmov_to_g(double, res, REG_L))
+                            match operation == IEEE_DIRECTED_FMA {
+                                true -> append_directed_wrap(out, first_param_2.next_len, rounding, double, outcome, fused),
+                                _ -> push_w2(out, first_param_2.next_len, fused, |sfs|::word_fmov_to_g(double, outcome, REG_L))
                             }
                         },
                         _ -> fail_at(0u64)
                     }
                 },
-                op == IEEE_MUL_THEN_ADD -> {
-                    let p0: |io|::AppendBytesResult = push_w4(
+                operation == IEEE_MUL_THEN_ADD -> {
+                    let first_param_3: |io|::AppendBytesResult = push_w4(
                         out,
                         0u64,
-                        |sfs|::word_fmov_to_v(double, REG_L, r0),
-                        |sfs|::word_fmov_to_v(double, REG_R, r1),
+                        |sfs|::word_fmov_to_v(double, REG_L, first_value),
+                        |sfs|::word_fmov_to_v(double, REG_R, second_value),
                         |sfs|::word_f_two(double, 0u32, REG_L, REG_L, REG_R),
                         |sfs|::word_fmov_to_v(double, REG_R, r2)
                     );
-                    transition p0.ok && p0.next_len <= out.length {
-                        true -> push_w2(out, p0.next_len, |sfs|::word_f_two(double, 2u32, REG_L, REG_L, REG_R), |sfs|::word_fmov_to_g(double, res, REG_L)),
+                    transition first_param_3.ok && first_param_3.next_len <= out.length {
+                        true ->
+                            push_w2(
+                                out,
+                                first_param_3.next_len,
+                                |sfs|::word_f_two(double, 2u32, REG_L, REG_L, REG_R),
+                                |sfs|::word_fmov_to_g(double, outcome, REG_L)
+                            ),
                         _ -> fail_at(0u64)
                     }
                 },
-                op == IEEE_MIN || op == IEEE_MAX -> {
-                    let a: u8 = match op == IEEE_MIN {
+                operation == IEEE_MIN || operation == IEEE_MAX -> {
+                    let first_byte: u8 = match operation == IEEE_MIN {
                         true -> REG_R,
                         _ -> REG_L
                     };
-                    let b: u8 = match op == IEEE_MIN {
+                    let byte: u8 = match operation == IEEE_MIN {
                         true -> REG_L,
                         _ -> REG_R
                     };
-                    let p0: |io|::AppendBytesResult = push_w4(
+                    let first_param_4: |io|::AppendBytesResult = push_w4(
                         out,
                         0u64,
-                        |sfs|::word_fmov_to_v(double, REG_L, r0),
-                        |sfs|::word_fmov_to_v(double, REG_R, r1),
-                        word_f_cmp(false, double, REG_M, a, b),
+                        |sfs|::word_fmov_to_v(double, REG_L, first_value),
+                        |sfs|::word_fmov_to_v(double, REG_R, second_value),
+                        word_f_cmp(false, double, REG_M, first_byte, byte),
                         |sfe|::word_rrr(778050560u32, REG_M, REG_L, REG_R) // 0x2e60_1c00 bsl
                     );
-                    transition p0.ok && p0.next_len <= out.length {
-                        true -> push_w(out, p0.next_len, |sfs|::word_fmov_to_g(double, res, REG_M)),
+                    transition first_param_4.ok && first_param_4.next_len <= out.length {
+                        true -> push_w(out, first_param_4.next_len, |sfs|::word_fmov_to_g(double, outcome, REG_M)),
                         _ -> fail_at(0u64)
                     }
                 },
-                op == IEEE_NEGATE || op == IEEE_SQRT -> {
-                    let unary_code: u32 = match op == IEEE_NEGATE {
+                operation == IEEE_NEGATE || operation == IEEE_SQRT -> {
+                    let unary_code: u32 = match operation == IEEE_NEGATE {
                         true -> 2u32,
                         _ -> 3u32
                     };
                     push_w3(
                         out,
                         0u64,
-                        |sfs|::word_fmov_to_v(double, REG_L, r0),
+                        |sfs|::word_fmov_to_v(double, REG_L, first_value),
                         |sfs|::word_f_one(double, unary_code, REG_L, REG_L),
-                        |sfs|::word_fmov_to_g(double, res, REG_L)
+                        |sfs|::word_fmov_to_g(double, outcome, REG_L)
                     )
                 },
-                op == IEEE_CONVERT_FORMAT -> {
+                operation == IEEE_CONVERT_FORMAT -> {
                     let cvt_code: u32 = match double {
                         true -> 5u32,
                         _ -> 4u32
@@ -1919,28 +1957,28 @@ public machine encode_ieee_float_arithmetic(
                     push_w3(
                         out,
                         0u64,
-                        |sfs|::word_fmov_to_v(!double, REG_L, r0),
+                        |sfs|::word_fmov_to_v(!double, REG_L, first_value),
                         |sfs|::word_f_one(!double, cvt_code, REG_L, REG_L),
-                        |sfs|::word_fmov_to_g(double, res, REG_L)
+                        |sfs|::word_fmov_to_g(double, outcome, REG_L)
                     )
                 },
-                op == IEEE_TRUNC_TRAPPING -> encode_trapping_trunc(double, int_carrier, r0, res, out),
-                op == IEEE_TRUNC_SATURATING -> {
+                operation == IEEE_TRUNC_TRAPPING -> encode_trapping_trunc(double, int_carrier, first_value, outcome, out),
+                operation == IEEE_TRUNC_SATURATING -> {
                     let bits: u8 = int_carrier_bits(int_carrier);
                     let signed_c: bool8 = int_carrier_signed(int_carrier);
                     transition bits < 32u8 {
-                        true -> encode_narrow_trunc(double, int_carrier, r0, res, out),
+                        true -> encode_narrow_trunc(double, int_carrier, first_value, outcome, out),
                         _ -> {
-                            let w0: u32 = |sfs|::word_fmov_to_v(double, REG_L, r0);
-                            let w1: u32 = word_f_to_i(bits == 64u8, double, !signed_c, res, REG_L);
+                            let w0: u32 = |sfs|::word_fmov_to_v(double, REG_L, first_value);
+                            let w1: u32 = word_f_to_i(bits == 64u8, double, !signed_c, outcome, REG_L);
                             match signed_c && bits == 32u8 {
-                                true -> push_w3(out, 0u64, w0, w1, word_sbfm(true, res, res, 0u8, 31u8)),
+                                true -> push_w3(out, 0u64, w0, w1, word_sbfm(true, outcome, outcome, 0u8, 31u8)),
                                 _ -> push_w2(out, 0u64, w0, w1)
                             }
                         }
                     }
                 },
-                op == IEEE_FROM_INT -> {
+                operation == IEEE_FROM_INT -> {
                     let bits: u8 = int_carrier_bits(int_carrier);
                     let signed_c: bool8 = int_carrier_signed(int_carrier);
                     transition bits < 32u8 {
@@ -1950,12 +1988,12 @@ public machine encode_ieee_float_arithmetic(
                                 _ -> 7u8
                             };
                             let ext_w: u32 = match signed_c {
-                                true -> word_sbfm(false, res, r0, 0u8, imms),
-                                _ -> |sfs|::word_ubfm(false, res, r0, 0u8, imms)
+                                true -> word_sbfm(false, outcome, first_value, 0u8, imms),
+                                _ -> |sfs|::word_ubfm(false, outcome, first_value, 0u8, imms)
                             };
-                            push_w3(out, 0u64, ext_w, word_i_to_f(false, double, !signed_c, REG_L, res), |sfs|::word_fmov_to_g(double, res, REG_L))
+                            push_w3(out, 0u64, ext_w, word_i_to_f(false, double, !signed_c, REG_L, outcome), |sfs|::word_fmov_to_g(double, outcome, REG_L))
                         },
-                        _ -> push_w2(out, 0u64, word_i_to_f(bits == 64u8, double, !signed_c, REG_L, r0), |sfs|::word_fmov_to_g(double, res, REG_L))
+                        _ -> push_w2(out, 0u64, word_i_to_f(bits == 64u8, double, !signed_c, REG_L, first_value), |sfs|::word_fmov_to_g(double, outcome, REG_L))
                     }
                 },
                 _ -> fail_at(0u64)
@@ -1970,16 +2008,16 @@ public machine encode_ieee_float_arithmetic(
 // Emits 4 insns (16 B) for 64 B, 6 insns (24 B) for 72/80 B, and 10 insns
 // (40 B) for 136/160 B with zero branches, loop counters, or `nzcv` writes.
 public machine encode_const_vector_copy_bytes_a64(
-    src: u8,
-    dst: u8,
+    source: u8,
+    destination: u8,
     byte_count: u64,
     scratch: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let regs_ok: bool8 = src <= 30u8 && dst <= 30u8 && scratch <= 30u8 && scratch != src && scratch != dst;
+    let regs_ok: bool8 = source <= 30u8 && destination <= 30u8 && scratch <= 30u8 && scratch != source && scratch != destination;
     transition regs_ok && byte_count <= 256u64 && byte_count % 8u64 == 0u64 {
-        true -> copy_chunks_64(src, dst, scratch, 0u64, byte_count, 0u64, out),
+        true -> copy_chunks_64(source, destination, scratch, 0u64, byte_count, 0u64, out),
         false -> fail_at(0u64)
     }
 
@@ -2002,15 +2040,15 @@ public machine encode_const_vector_copy_bytes_a64(
     }
 
     machine copy_chunks_64(
-        src: u8,
-        dst: u8,
+        source: u8,
+        destination: u8,
         scratch: u8,
         offset: u64,
         total: u64,
-        pos: u64,
+        position: u64,
         out: @mutable [u8]
     ) -> |io|::AppendBytesResult
-        requires offset <= total && total <= 256u64 && total % 8u64 == 0u64 && offset % 16u64 == 0u64 && pos <= out.length
+        requires offset <= total && total <= 256u64 && total % 8u64 == 0u64 && offset % 16u64 == 0u64 && position <= out.length
         ensures result.next_len <= out.length
         terminates by total - offset {
         transition total - offset >= 64u64 {
@@ -2018,21 +2056,21 @@ public machine encode_const_vector_copy_bytes_a64(
                 let imm7: u32 = (offset / 16u64) as u32;
                 let step: |io|::AppendBytesResult = push_w4(
                     out,
-                    pos,
-                    word_ldp_q(0u8, 1u8, src, imm7),
-                    word_ldp_q(2u8, 3u8, src, imm7 + 2u32),
-                    word_stp_q(0u8, 1u8, dst, imm7),
-                    word_stp_q(2u8, 3u8, dst, imm7 + 2u32)
+                    position,
+                    word_ldp_q(0u8, 1u8, source, imm7),
+                    word_ldp_q(2u8, 3u8, source, imm7 + 2u32),
+                    word_stp_q(0u8, 1u8, destination, imm7),
+                    word_stp_q(2u8, 3u8, destination, imm7 + 2u32)
                 );
                 transition step.ok && step.next_len <= out.length {
-                    true -> copy_chunks_64(src, dst, scratch, offset + 64u64, total, step.next_len, out),
+                    true -> copy_chunks_64(source, destination, scratch, offset + 64u64, total, step.next_len, out),
                     false -> fail_at(0u64)
                 }
             },
             false -> {
-                let rem: u64 = total - offset;
-                transition rem % 8u64 == 0u64 {
-                    true -> copy_tail(src, dst, scratch, offset, rem, pos, out),
+                let remaining: u64 = total - offset;
+                transition remaining % 8u64 == 0u64 {
+                    true -> copy_tail(source, destination, scratch, offset, remaining, position, out),
                     false -> fail_at(0u64)
                 }
             }
@@ -2040,74 +2078,79 @@ public machine encode_const_vector_copy_bytes_a64(
     }
 
     machine copy_tail(
-        src: u8,
-        dst: u8,
+        source: u8,
+        destination: u8,
         scratch: u8,
         offset: u64,
-        rem: u64,
-        pos: u64,
+        remaining: u64,
+        position: u64,
         out: @mutable [u8]
     ) -> |io|::AppendBytesResult
-        requires offset <= 256u64 && rem < 64u64 && offset % 16u64 == 0u64 && rem % 8u64 == 0u64 && pos <= out.length
+        requires offset <= 256u64 && remaining < 64u64 && offset % 16u64 == 0u64 && remaining % 8u64 == 0u64 && position <= out.length
         ensures result.next_len <= out.length {
         let imm7: u32 = (offset / 16u64) as u32;
         let q_imm: u32 = (offset / 16u64) as u32;
         let x_imm: u32 = (offset / 8u64) as u32;
         transition {
-            rem == 0u64 -> |io|::AppendBytesResult { ok: true, next_len: pos },
-            rem == 8u64 ->
+            remaining == 0u64 -> |io|::AppendBytesResult { ok: true, next_len: position },
+            remaining == 8u64 ->
                 push_w2(
                     out,
-                    pos,
-                    0xf9400000u32 | (x_imm << 10u32) | ((src as u32) << 5u32) | (scratch as u32),
-                    0xf9000000u32 | (x_imm << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                    position,
+                    0xf9400000u32 | (x_imm << 10u32) | ((source as u32) << 5u32) | (scratch as u32),
+                    0xf9000000u32 | (x_imm << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
                 ),
-            rem == 16u64 ->
-                push_w2(out, pos, 0x3dc00000u32 | (q_imm << 10u32) | ((src as u32) << 5u32), 0x3d800000u32 | (q_imm << 10u32) | ((dst as u32) << 5u32)),
-            rem == 24u64 ->
+            remaining == 16u64 ->
+                push_w2(
+                    out,
+                    position,
+                    0x3dc00000u32 | (q_imm << 10u32) | ((source as u32) << 5u32),
+                    0x3d800000u32 | (q_imm << 10u32) | ((destination as u32) << 5u32)
+                ),
+            remaining == 24u64 ->
                 push_w4(
                     out,
-                    pos,
-                    0x3dc00000u32 | (q_imm << 10u32) | ((src as u32) << 5u32),
-                    0xf9400000u32 | ((x_imm + 2u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32),
-                    0x3d800000u32 | (q_imm << 10u32) | ((dst as u32) << 5u32),
-                    0xf9000000u32 | ((x_imm + 2u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                    position,
+                    0x3dc00000u32 | (q_imm << 10u32) | ((source as u32) << 5u32),
+                    0xf9400000u32 | ((x_imm + 2u32) << 10u32) | ((source as u32) << 5u32) | (scratch as u32),
+                    0x3d800000u32 | (q_imm << 10u32) | ((destination as u32) << 5u32),
+                    0xf9000000u32 | ((x_imm + 2u32) << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
                 ),
-            rem == 32u64 -> push_w2(out, pos, word_ldp_q(0u8, 1u8, src, imm7), word_stp_q(0u8, 1u8, dst, imm7)),
-            rem == 40u64 ->
+            remaining == 32u64 -> push_w2(out, position, word_ldp_q(0u8, 1u8, source, imm7), word_stp_q(0u8, 1u8, destination, imm7)),
+            remaining == 40u64 ->
                 push_w4(
                     out,
-                    pos,
-                    word_ldp_q(0u8, 1u8, src, imm7),
-                    0xf9400000u32 | ((x_imm + 4u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32),
-                    word_stp_q(0u8, 1u8, dst, imm7),
-                    0xf9000000u32 | ((x_imm + 4u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                    position,
+                    word_ldp_q(0u8, 1u8, source, imm7),
+                    0xf9400000u32 | ((x_imm + 4u32) << 10u32) | ((source as u32) << 5u32) | (scratch as u32),
+                    word_stp_q(0u8, 1u8, destination, imm7),
+                    0xf9000000u32 | ((x_imm + 4u32) << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
                 ),
-            rem == 48u64 ->
+            remaining == 48u64 ->
                 push_w4(
                     out,
-                    pos,
-                    word_ldp_q(0u8, 1u8, src, imm7),
-                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((src as u32) << 5u32) | 2u32,
-                    word_stp_q(0u8, 1u8, dst, imm7),
-                    0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((dst as u32) << 5u32) | 2u32
+                    position,
+                    word_ldp_q(0u8, 1u8, source, imm7),
+                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((source as u32) << 5u32) | 2u32,
+                    word_stp_q(0u8, 1u8, destination, imm7),
+                    0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((destination as u32) << 5u32) | 2u32
                 ),
             _ -> {
                 let s1: |io|::AppendBytesResult = push_w3(
                     out,
-                    pos,
-                    word_ldp_q(0u8, 1u8, src, imm7),
-                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((src as u32) << 5u32) | 2u32,
-                    0xf9400000u32 | ((x_imm + 6u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32)
+                    position,
+                    word_ldp_q(0u8, 1u8, source, imm7),
+                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((source as u32) << 5u32) | 2u32,
+                    0xf9400000u32 | ((x_imm + 6u32) << 10u32) | ((source as u32) << 5u32) | (scratch as u32)
                 );
                 transition s1.ok && s1.next_len <= out.length {
                     true ->
                         push_w3(
                             out,
                             s1.next_len,
-                            word_stp_q(0u8, 1u8, dst, imm7),
-                            0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((dst as u32) << 5u32) | 2u32,
-                            0xf9000000u32 | ((x_imm + 6u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                            word_stp_q(0u8, 1u8, destination, imm7),
+                            0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((destination as u32) << 5u32) | 2u32,
+                            0xf9000000u32 | ((x_imm + 6u32) << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
                         ),
                     false -> fail_at(0u64)
                 }
@@ -2120,13 +2163,13 @@ public machine encode_const_vector_copy_bytes_a64(
 // `stp xzr, xzr` pairs + `str xzr`/`str wzr`/`strh wzr`/`strb wzr` tail.
 // Mirrors `isa-aarch64/src/selected_form_encoding/operations/fixed_length.rs`.
 public machine encode_const_zero_bytes_a64(
-    dst: u8,
+    destination: u8,
     byte_count: u64,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition dst <= 30u8 && byte_count <= 256u64 {
-        true -> zero_pairs(dst, 0u64, byte_count, 0u64, out),
+    transition destination <= 30u8 && byte_count <= 256u64 {
+        true -> zero_pairs(destination, 0u64, byte_count, 0u64, out),
         false -> fail_at(0u64)
     }
 
@@ -2139,73 +2182,73 @@ public machine encode_const_zero_bytes_a64(
     }
 
     machine zero_pairs(
-        dst: u8,
+        destination: u8,
         offset: u64,
         total: u64,
-        pos: u64,
+        position: u64,
         out: @mutable [u8]
     ) -> |io|::AppendBytesResult
-        requires dst <= 30u8 && offset <= total && total <= 256u64 && pos <= out.length
+        requires destination <= 30u8 && offset <= total && total <= 256u64 && position <= out.length
         ensures result.next_len <= out.length
         terminates by total - offset {
         transition total - offset >= 16u64 {
             true -> {
-                let s: |io|::AppendBytesResult = push_w(out, pos, word_stp_xzr(dst, offset));
-                transition s.ok && s.next_len <= out.length {
-                    true -> zero_pairs(dst, offset + 16u64, total, s.next_len, out),
-                    false -> fail_at(pos)
+                let state: |io|::AppendBytesResult = push_w(out, position, word_stp_xzr(destination, offset));
+                transition state.ok && state.next_len <= out.length {
+                    true -> zero_pairs(destination, offset + 16u64, total, state.next_len, out),
+                    false -> fail_at(position)
                 }
             },
-            false -> zero_tail(dst, offset, total - offset, pos, out)
+            false -> zero_tail(destination, offset, total - offset, position, out)
         }
     }
 
     machine zero_tail(
-        dst: u8,
+        destination: u8,
         offset: u64,
-        rem: u64,
-        pos: u64,
+        remaining: u64,
+        position: u64,
         out: @mutable [u8]
     ) -> |io|::AppendBytesResult
-        requires dst <= 30u8 && offset <= 256u64 && rem < 16u64 && offset + rem <= 256u64 && pos <= out.length
+        requires destination <= 30u8 && offset <= 256u64 && remaining < 16u64 && offset + remaining <= 256u64 && position <= out.length
         ensures result.next_len <= out.length
-        terminates by rem {
+        terminates by remaining {
         transition {
-            rem >= 8u64 -> {
-                let s: |io|::AppendBytesResult = push_w(
+            remaining >= 8u64 -> {
+                let state: |io|::AppendBytesResult = push_w(
                     out,
-                    pos,
-                    0xf900_0000u32 | ((((offset / 8u64) as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32
+                    position,
+                    0xf900_0000u32 | ((((offset / 8u64) as u32) & 0xfffu32) << 10u32) | ((destination as u32) << 5u32) | 31u32
                 );
-                transition s.ok && s.next_len <= out.length {
-                    true -> zero_tail(dst, offset + 8u64, rem - 8u64, s.next_len, out),
-                    false -> fail_at(pos)
+                transition state.ok && state.next_len <= out.length {
+                    true -> zero_tail(destination, offset + 8u64, remaining - 8u64, state.next_len, out),
+                    false -> fail_at(position)
                 }
             },
-            rem >= 4u64 -> {
-                let s: |io|::AppendBytesResult = push_w(
+            remaining >= 4u64 -> {
+                let slice: |io|::AppendBytesResult = push_w(
                     out,
-                    pos,
-                    0xb900_0000u32 | ((((offset / 4u64) as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32
+                    position,
+                    0xb900_0000u32 | ((((offset / 4u64) as u32) & 0xfffu32) << 10u32) | ((destination as u32) << 5u32) | 31u32
                 );
-                transition s.ok && s.next_len <= out.length {
-                    true -> zero_tail(dst, offset + 4u64, rem - 4u64, s.next_len, out),
-                    false -> fail_at(pos)
+                transition slice.ok && slice.next_len <= out.length {
+                    true -> zero_tail(destination, offset + 4u64, remaining - 4u64, slice.next_len, out),
+                    false -> fail_at(position)
                 }
             },
-            rem >= 2u64 -> {
-                let s: |io|::AppendBytesResult = push_w(
+            remaining >= 2u64 -> {
+                let size: |io|::AppendBytesResult = push_w(
                     out,
-                    pos,
-                    0x7900_0000u32 | ((((offset / 2u64) as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32
+                    position,
+                    0x7900_0000u32 | ((((offset / 2u64) as u32) & 0xfffu32) << 10u32) | ((destination as u32) << 5u32) | 31u32
                 );
-                transition s.ok && s.next_len <= out.length {
-                    true -> zero_tail(dst, offset + 2u64, rem - 2u64, s.next_len, out),
-                    false -> fail_at(pos)
+                transition size.ok && size.next_len <= out.length {
+                    true -> zero_tail(destination, offset + 2u64, remaining - 2u64, size.next_len, out),
+                    false -> fail_at(position)
                 }
             },
-            rem >= 1u64 -> push_w(out, pos, 0x3900_0000u32 | (((offset as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32),
-            _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+            remaining >= 1u64 -> push_w(out, position, 0x3900_0000u32 | (((offset as u32) & 0xfffu32) << 10u32) | ((destination as u32) << 5u32) | 31u32),
+            _ -> |io|::AppendBytesResult { ok: true, next_len: position }
         }
     }
 }

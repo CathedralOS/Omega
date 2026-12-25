@@ -96,23 +96,23 @@ public data OptFunctionIndex [copy] {
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        match i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             false -> true,
             true ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 }
         }
@@ -120,10 +120,10 @@ public machine digest32_eq(
 }
 
 public machine target_eq(
-    a: |tp|::NativeTarget,
-    b: |tp|::NativeTarget
+    left: |tp|::NativeTarget,
+    right: |tp|::NativeTarget
 ) -> bool8 {
-    a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
+    left.architecture == right.architecture && left.object_format == right.object_format && left.pointer_size == right.pointer_size && left.pointer_alignment == right.pointer_alignment
 }
 
 // Mirrors `PostAllocationMachinePlan::function` with O(1) dense 1-based MachineId probe + linear fallback.
@@ -148,17 +148,17 @@ public machine find_machine_function(
     }
 
     machine scan(
-        buf: @[|inst|::PostAllocationMachineFunction],
+        buffer: @[|inst|::PostAllocationMachineFunction],
         target: u64,
-        i: u64
+        entry_index: u64
     ) -> OptFunctionIndex
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires entry_index <= buffer.length
+        terminates by buffer.length - entry_index {
+        transition entry_index < buffer.length {
             true -> {
-                transition buf[i].machine_id == target {
-                    true -> OptFunctionIndex { found: true, index: i },
-                    false -> scan(buf, target, i + 1u64)
+                transition buffer[entry_index].machine_id == target {
+                    true -> OptFunctionIndex { found: true, index: entry_index },
+                    false -> scan(buffer, target, entry_index + 1u64)
                 }
             },
             false -> OptFunctionIndex { found: false, index: 0u64 }
@@ -188,17 +188,17 @@ public machine find_selected_function(
     }
 
     machine scan(
-        buf: @[SelectedFunctionSummary],
+        buffer: @[SelectedFunctionSummary],
         target: u64,
-        i: u64
+        entry_index: u64
     ) -> OptFunctionIndex
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires entry_index <= buffer.length
+        terminates by buffer.length - entry_index {
+        transition entry_index < buffer.length {
             true -> {
-                transition buf[i].machine_id == target {
-                    true -> OptFunctionIndex { found: true, index: i },
-                    false -> scan(buf, target, i + 1u64)
+                transition buffer[entry_index].machine_id == target {
+                    true -> OptFunctionIndex { found: true, index: entry_index },
+                    false -> scan(buffer, target, entry_index + 1u64)
                 }
             },
             false -> OptFunctionIndex { found: false, index: 0u64 }
@@ -297,14 +297,14 @@ public machine validate_current_program_integrity(
         sel_ids: @[u32],
         phys_slice: @[|inst|::PostAllocationMachineInstruction],
         term_id: u32,
-        i: u64
+        index: u64
     ) -> u8
-        requires phys_slice.length > 0u64 && sel_ids.length == phys_slice.length - 1u64 && i <= sel_ids.length
-        terminates by sel_ids.length - i {
-        match i < sel_ids.length {
+        requires phys_slice.length > 0u64 && sel_ids.length == phys_slice.length - 1u64 && index <= sel_ids.length
+        terminates by sel_ids.length - index {
+        match index < sel_ids.length {
             true ->
-                match sel_ids[i] == phys_slice[i].instruction_id {
-                    true -> check_insts(sel_ids, phys_slice, term_id, i + 1u64),
+                match sel_ids[index] == phys_slice[index].instruction_id {
+                    true -> check_insts(sel_ids, phys_slice, term_id, index + 1u64),
                     false -> VAL_ERR_INSTRUCTION_ROSTER_MISMATCH
                 },
             false ->
@@ -320,15 +320,15 @@ public machine validate_current_program_integrity(
         sel_inst_ids: @[u32],
         pb_slice: @[|inst|::PostAllocationMachineBlock],
         phys_insts: @[|inst|::PostAllocationMachineInstruction],
-        i: u64
+        index: u64
     ) -> u8
-        requires sb_slice.length == pb_slice.length && i <= sb_slice.length
-        terminates by sb_slice.length - i {
-        match i < sb_slice.length {
+        requires sb_slice.length == pb_slice.length && index <= sb_slice.length
+        terminates by sb_slice.length - index {
+        match index < sb_slice.length {
             false -> VAL_OK,
             true -> {
-                let sb: SelectedBlockSummary = sb_slice[i];
-                let pb: |inst|::PostAllocationMachineBlock = pb_slice[i];
+                let sb: SelectedBlockSummary = sb_slice[index];
+                let pb: |inst|::PostAllocationMachineBlock = pb_slice[index];
                 let s_valid: bool8 = sb.ordinary_inst_range.start <= sb.ordinary_inst_range.end && sb.ordinary_inst_range.end <= sel_inst_ids.length;
                 let p_valid: bool8 = pb.instructions_range.start <= pb.instructions_range.end && pb.instructions_range.end <= phys_insts.length;
                 match sb.block_id != pb.block_id || !s_valid || !p_valid {
@@ -342,7 +342,7 @@ public machine validate_current_program_integrity(
                                 let ie: u8 = check_insts(s_slice, p_slice, sb.terminator_inst_id, 0u64);
                                 match ie != VAL_OK {
                                     true -> ie,
-                                    false -> check_blocks(sb_slice, sel_inst_ids, pb_slice, phys_insts, i + 1u64)
+                                    false -> check_blocks(sb_slice, sel_inst_ids, pb_slice, phys_insts, index + 1u64)
                                 }
                             }
                         }
@@ -359,15 +359,15 @@ public machine validate_current_program_integrity(
         phys_functions: @[|inst|::PostAllocationMachineFunction],
         phys_blocks: @[|inst|::PostAllocationMachineBlock],
         phys_insts: @[|inst|::PostAllocationMachineInstruction],
-        i: u64
+        index: u64
     ) -> u8
-        requires sel_functions.length == phys_functions.length && i <= sel_functions.length
-        terminates by sel_functions.length - i {
-        match i < sel_functions.length {
+        requires sel_functions.length == phys_functions.length && index <= sel_functions.length
+        terminates by sel_functions.length - index {
+        match index < sel_functions.length {
             false -> VAL_OK,
             true -> {
-                let sf: SelectedFunctionSummary = sel_functions[i];
-                let pf: |inst|::PostAllocationMachineFunction = phys_functions[i];
+                let sf: SelectedFunctionSummary = sel_functions[index];
+                let pf: |inst|::PostAllocationMachineFunction = phys_functions[index];
                 let meta_ok: bool8 = sf.machine_id == pf.machine_id && sf.local_storage_slot_count == pf.local_storage_slot_count && sf.outgoing_argument_count == pf.outgoing_argument_count;
                 match !meta_ok {
                     true -> VAL_ERR_FUNCTION_ROSTER_MISMATCH,
@@ -385,7 +385,8 @@ public machine validate_current_program_integrity(
                                         let be: u8 = check_blocks(sb_slice, sel_inst_ids, pb_slice, phys_insts, 0u64);
                                         match be != VAL_OK {
                                             true -> be,
-                                            false -> check_functions(sel_functions, sel_blocks, sel_inst_ids, phys_functions, phys_blocks, phys_insts, i + 1u64)
+                                            false ->
+                                                check_functions(sel_functions, sel_blocks, sel_inst_ids, phys_functions, phys_blocks, phys_insts, index + 1u64)
                                         }
                                     }
                                 }
@@ -489,22 +490,22 @@ public machine validate_current_program(
     }
 
     machine check_selected_chunks(
-        cur: @[SelectedFunctionSummary],
+        current: @[SelectedFunctionSummary],
         orig: @[SelectedFunctionSummary],
-        i: u64
+        index: u64
     ) -> bool8
-        requires cur.length == orig.length
-        requires i <= cur.length
-        terminates by cur.length - i {
-        transition i < cur.length {
+        requires current.length == orig.length
+        requires index <= current.length
+        terminates by current.length - index {
+        transition index < current.length {
             true -> {
-                let a: SelectedFunctionSummary = cur[i];
-                let b: SelectedFunctionSummary = orig[i];
-                let ok: bool8 = a.machine_id == b.machine_id && a.local_storage_slot_count == b.local_storage_slot_count && a.outgoing_argument_count == b.outgoing_argument_count
-                    && digest32_eq(@a.contracts_digest, @b.contracts_digest) && a.entry_block_id == b.entry_block_id && a.blocks_range.start == b.blocks_range.start
-                    && a.blocks_range.end == b.blocks_range.end;
+                let left: SelectedFunctionSummary = current[index];
+                let right: SelectedFunctionSummary = orig[index];
+                let ok: bool8 = left.machine_id == right.machine_id && left.local_storage_slot_count == right.local_storage_slot_count && left.outgoing_argument_count == right.outgoing_argument_count
+                    && digest32_eq(@left.contracts_digest, @right.contracts_digest) && left.entry_block_id == right.entry_block_id && left.blocks_range.start == right.blocks_range.start
+                    && left.blocks_range.end == right.blocks_range.end;
                 transition ok {
-                    true -> check_selected_chunks(cur, orig, i + 1u64),
+                    true -> check_selected_chunks(current, orig, index + 1u64),
                     false -> false
                 }
             },

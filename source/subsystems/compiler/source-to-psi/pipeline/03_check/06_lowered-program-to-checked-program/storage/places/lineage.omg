@@ -95,9 +95,9 @@ public machine seg_case(
 }
 
 public machine seg_fixed_index(
-    idx: u64
+    index: u64
 ) -> Segment {
-    Segment { kind: SEG_FIXED_INDEX, a: idx, b: 0u64 }
+    Segment { kind: SEG_FIXED_INDEX, a: index, b: 0u64 }
 }
 
 public machine seg_fixed_range(
@@ -129,13 +129,13 @@ public machine seg_referent(
 }
 
 public machine compare_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u8 {
-    match a < b {
+    match left < right {
         true -> ORD_LESS,
         false ->
-            match a > b {
+            match left > right {
                 true -> ORD_GREATER,
                 false -> ORD_EQUAL
             }
@@ -143,18 +143,18 @@ public machine compare_u64(
 }
 
 public machine compare_segment(
-    x: Segment,
-    y: Segment
+    first_value: Segment,
+    second_value: Segment
 ) -> u8 {
-    match x.kind < y.kind {
+    match first_value.kind < second_value.kind {
         true -> ORD_LESS,
         false ->
-            match x.kind > y.kind {
+            match first_value.kind > second_value.kind {
                 true -> ORD_GREATER,
                 false -> {
-                    let ord_a: u8 = compare_u64(x.a, y.a);
+                    let ord_a: u8 = compare_u64(first_value.a, second_value.a);
                     match ord_a == ORD_EQUAL {
-                        true -> compare_u64(x.b, y.b),
+                        true -> compare_u64(first_value.b, second_value.b),
                         false -> ord_a
                     }
                 }
@@ -163,10 +163,10 @@ public machine compare_segment(
 }
 
 public machine segment_eq(
-    x: Segment,
-    y: Segment
+    first_value: Segment,
+    second_value: Segment
 ) -> bool8 {
-    x.kind == y.kind && x.a == y.a && x.b == y.b
+    first_value.kind == second_value.kind && first_value.a == second_value.a && first_value.b == second_value.b
 }
 
 machine compare_root_native(
@@ -209,11 +209,11 @@ machine search_u64_sorted(
             match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let val: u64 = siblings[mid];
-                    match val == target {
+                    let value: u64 = siblings[mid];
+                    match value == target {
                         true -> true,
                         false ->
-                            match val < target {
+                            match value < target {
                                 true -> search_u64_sorted(siblings, target, next_lo, hi, limit),
                                 false -> search_u64_sorted(siblings, target, lo, mid, limit)
                             }
@@ -228,23 +228,23 @@ public machine fields_intersects(
     fields: OverlappingFields,
     field_offsets: @[u64],
     field_siblings: @[u64],
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    match a == b {
+    match left == right {
         true -> true,
         false ->
             match fields.edge_count == 0u64 {
                 true -> false,
                 false ->
-                    match a < fields.field_count && a + 1u64 < field_offsets.length {
+                    match left < fields.field_count && left + 1u64 < field_offsets.length {
                         false -> false,
                         true -> {
-                            let start: u64 = field_offsets[a];
-                            let end: u64 = field_offsets[a + 1u64];
+                            let start: u64 = field_offsets[left];
+                            let end: u64 = field_offsets[left + 1u64];
                             match start <= end && end <= field_siblings.length {
                                 false -> true,
-                                true -> search_u64_sorted(field_siblings, b, start, end, end)
+                                true -> search_u64_sorted(field_siblings, right, start, end, end)
                             }
                         }
                     }
@@ -288,29 +288,32 @@ public machine may_overlap_paths(
     match ls < le && rs < re {
         false -> true,
         true -> {
-            let l: Segment = left[ls];
-            let r: Segment = right[rs];
-            match segment_eq(l, r) {
+            let left_bound: Segment = left[ls];
+            let range_value: Segment = right[rs];
+            match segment_eq(left_bound, range_value) {
                 true -> may_overlap_paths(fields, field_offsets, field_siblings, left, ls + 1u64, le, right, rs + 1u64, re),
                 false ->
-                    match l.kind == SEG_FIELD && r.kind == SEG_FIELD {
-                        true -> fields_intersects(fields, field_offsets, field_siblings, l.a, r.a),
+                    match left_bound.kind == SEG_FIELD && range_value.kind == SEG_FIELD {
+                        true -> fields_intersects(fields, field_offsets, field_siblings, left_bound.a, range_value.a),
                         false ->
-                            match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_RANGE {
-                                true -> l.a >= l.b || r.a >= r.b || (l.a < r.b && r.a < l.b),
+                            match left_bound.kind == SEG_FIXED_RANGE && range_value.kind == SEG_FIXED_RANGE {
+                                true ->
+                                    left_bound.a >= left_bound.b || range_value.a >= range_value.b || (left_bound.a < range_value.b && range_value.a < left_bound.b),
                                 false ->
-                                    match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_INDEX {
-                                        true -> l.a >= l.b || (r.a >= l.a && r.a < l.b),
+                                    match left_bound.kind == SEG_FIXED_RANGE && range_value.kind == SEG_FIXED_INDEX {
+                                        true -> left_bound.a >= left_bound.b || (range_value.a >= left_bound.a && range_value.a < left_bound.b),
                                         false ->
-                                            match l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_RANGE {
-                                                true -> r.a >= r.b || (l.a >= r.a && l.a < r.b),
+                                            match left_bound.kind == SEG_FIXED_INDEX && range_value.kind == SEG_FIXED_RANGE {
+                                                true -> range_value.a >= range_value.b || (left_bound.a >= range_value.a && left_bound.a < range_value.b),
                                                 false ->
-                                                    match (is_dynamic_index(l) && is_any_element_index(r)) || (l.kind == SEG_FIXED_INDEX && is_dynamic_index(r)) {
+                                                    match (is_dynamic_index(left_bound) && is_any_element_index(range_value)) || (left_bound.kind == SEG_FIXED_INDEX
+                                                            && is_dynamic_index(range_value)) {
                                                         true ->
                                                             may_overlap_paths(fields, field_offsets, field_siblings, left, ls + 1u64, le, right, rs + 1u64, re),
                                                         false ->
-                                                            match (l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_INDEX) || (l.kind == SEG_EXTENT
-                                                                    && is_fixed_or_runtime_index(r)) || (is_fixed_or_runtime_index(l) && r.kind == SEG_EXTENT) {
+                                                            match (left_bound.kind == SEG_FIXED_INDEX && range_value.kind == SEG_FIXED_INDEX)
+                                                                    || (left_bound.kind == SEG_EXTENT && is_fixed_or_runtime_index(range_value))
+                                                                    || (is_fixed_or_runtime_index(left_bound) && range_value.kind == SEG_EXTENT) {
                                                                 true -> false,
                                                                 false -> true
                                                             }
@@ -325,26 +328,26 @@ public machine may_overlap_paths(
 }
 
 machine single_segment_may_overlap_empty_fields(
-    l: Segment,
-    r: Segment
+    length: Segment,
+    range_value: Segment
 ) -> bool8 {
-    match segment_eq(l, r) {
+    match segment_eq(length, range_value) {
         true -> true,
         false ->
-            match l.kind == SEG_FIELD && r.kind == SEG_FIELD {
+            match length.kind == SEG_FIELD && range_value.kind == SEG_FIELD {
                 true -> false,
                 false ->
-                    match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_RANGE {
-                        true -> l.a >= l.b || r.a >= r.b || (l.a < r.b && r.a < l.b),
+                    match length.kind == SEG_FIXED_RANGE && range_value.kind == SEG_FIXED_RANGE {
+                        true -> length.a >= length.b || range_value.a >= range_value.b || (length.a < range_value.b && range_value.a < length.b),
                         false ->
-                            match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_INDEX {
-                                true -> l.a >= l.b || (r.a >= l.a && r.a < l.b),
+                            match length.kind == SEG_FIXED_RANGE && range_value.kind == SEG_FIXED_INDEX {
+                                true -> length.a >= length.b || (range_value.a >= length.a && range_value.a < length.b),
                                 false ->
-                                    match l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_RANGE {
-                                        true -> r.a >= r.b || (l.a >= r.a && l.a < r.b),
+                                    match length.kind == SEG_FIXED_INDEX && range_value.kind == SEG_FIXED_RANGE {
+                                        true -> range_value.a >= range_value.b || (length.a >= range_value.a && length.a < range_value.b),
                                         false ->
-                                            match (l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_INDEX) || (l.kind == SEG_EXTENT && is_fixed_or_runtime_index(r))
-                                                    || (is_fixed_or_runtime_index(l) && r.kind == SEG_EXTENT) {
+                                            match (length.kind == SEG_FIXED_INDEX && range_value.kind == SEG_FIXED_INDEX) || (length.kind == SEG_EXTENT
+                                                    && is_fixed_or_runtime_index(range_value)) || (is_fixed_or_runtime_index(length) && range_value.kind == SEG_EXTENT) {
                                                 true -> false,
                                                 false -> true
                                             }
@@ -369,9 +372,9 @@ machine reverse_segments_step(
             match lo < back && back - (lo + 1u64) < hi - lo {
                 false -> {},
                 true -> {
-                    let tmp: Segment = out[lo];
+                    let temporary: Segment = out[lo];
                     out[lo] = out[back];
-                    out[back] = tmp;
+                    out[back] = temporary;
                     reverse_segments_step(out, lo + 1u64, back)
                 }
             }
@@ -435,13 +438,13 @@ public machine resolve_lineage(
 
 machine addr_len(
     seg_offsets: @[u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires seg_offsets.length > 0u64 && idx < seg_offsets.length - 1u64 {
-    let s: u64 = seg_offsets[idx];
-    let e: u64 = seg_offsets[idx + 1u64];
-    match s <= e {
-        true -> e - s,
+    requires seg_offsets.length > 0u64 && index < seg_offsets.length - 1u64 {
+    let state: u64 = seg_offsets[index];
+    let entry: u64 = seg_offsets[index + 1u64];
+    match state <= entry {
+        true -> entry - state,
         false -> 0u64
     }
 }
@@ -449,17 +452,17 @@ machine addr_len(
 machine addr_seg(
     seg_offsets: @[u64],
     segments: @[Segment],
-    idx: u64,
+    index: u64,
     depth: u64
 ) -> Segment
-    requires idx < seg_offsets.length {
-    let s: u64 = seg_offsets[idx];
-    match s <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
+    requires index < seg_offsets.length {
+    let state: u64 = seg_offsets[index];
+    match state <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
         false -> seg_any_element(),
         true -> {
-            let pos: u64 = s + depth;
-            match pos < segments.length {
-                true -> segments[pos],
+            let position: u64 = state + depth;
+            match position < segments.length {
+                true -> segments[position],
                 false -> seg_any_element()
             }
         }
@@ -629,8 +632,8 @@ machine check_field_siblings_in_right(
         false -> false,
         true -> {
             let other: Segment = seg_field(field_siblings[sib_at]);
-            let pos: u64 = partition_less_seg(r_offsets, r_segs, depth, other, r_start, r_end, r_end);
-            match pos < r_end && segment_eq(addr_seg(r_offsets, r_segs, pos, depth), other) {
+            let position: u64 = partition_less_seg(r_offsets, r_segs, depth, other, r_start, r_end, r_end);
+            match position < r_end && segment_eq(addr_seg(r_offsets, r_segs, position, depth), other) {
                 true -> true,
                 false -> check_field_siblings_in_right(field_siblings, sib_at + 1u64, sib_end, r_offsets, r_segs, r_start, r_end, depth)
             }
@@ -910,14 +913,14 @@ machine overlap_paths_step(
                                         true -> {
                                             let l0: u64 = l_offsets[frame.ls];
                                             let l1: u64 = l_offsets[frame.ls + 1u64];
-                                            let r0: u64 = r_offsets[frame.rs];
-                                            let r1: u64 = r_offsets[frame.rs + 1u64];
-                                            let hit: bool8 = match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
+                                            let first_value: u64 = r_offsets[frame.rs];
+                                            let second_value: u64 = r_offsets[frame.rs + 1u64];
+                                            let hit: bool8 = match l0 <= l1 && l1 <= l_segs.length && first_value <= second_value && second_value <= r_segs.length {
                                                 false -> true,
                                                 true -> {
                                                     let l_cur: u64 = clamped_advance(l0, frame.depth, l1);
-                                                    let r_cur: u64 = clamped_advance(r0, frame.depth, r1);
-                                                    may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l_cur, l1, r_segs, r_cur, r1)
+                                                    let r_cur: u64 = clamped_advance(first_value, frame.depth, second_value);
+                                                    may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l_cur, l1, r_segs, r_cur, second_value)
                                                 }
                                             };
                                             match hit {
@@ -1224,11 +1227,11 @@ public machine overlap_families(
                 true -> {
                     let l0: u64 = l_offsets[0u64];
                     let l1: u64 = l_offsets[1u64];
-                    let r0: u64 = r_offsets[0u64];
-                    let r1: u64 = r_offsets[1u64];
-                    match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
+                    let first_value: u64 = r_offsets[0u64];
+                    let second_value: u64 = r_offsets[1u64];
+                    match l0 <= l1 && l1 <= l_segs.length && first_value <= second_value && second_value <= r_segs.length {
                         false -> true,
-                        true -> may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l0, l1, r_segs, r0, r1)
+                        true -> may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l0, l1, r_segs, first_value, second_value)
                     }
                 }
             },
@@ -1305,24 +1308,24 @@ machine case_key_gt(
 }
 
 machine zero_u64_slice(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     at: u64,
     end: u64
 )
-    requires at <= end && end <= buf.length
+    requires at <= end && end <= buffer.length
     terminates by end - at {
     match at < end {
         false -> {},
         true -> {
-            buf[at] = 0u64;
-            zero_u64_slice(buf, at + 1u64, end)
+            buffer[at] = 0u64;
+            zero_u64_slice(buffer, at + 1u64, end)
         }
     }
 }
 
 machine boundaries_pass1(
     origins: @[BoundaryOrigin],
-    idx: u64,
+    index: u64,
     place_count: u64,
     op_count: u64,
     has_prev_content: bool8,
@@ -1342,16 +1345,16 @@ machine boundaries_pass1(
     total_call_contents: u64,
     total_call_cases: u64
 ) -> StorageBoundariesResult
-    requires idx <= origins.length
-    requires total_call_contents <= idx
-    requires total_call_cases <= idx
+    requires index <= origins.length
+    requires total_call_contents <= index
+    requires total_call_cases <= index
     requires place_count <= entry_values.length
     requires entry_case_count <= entry_cases.length
     requires op_count <= call_content_counts.length
     requires op_count <= call_case_counts.length
     ensures result.entry_case_count <= entry_cases.length
-    terminates by origins.length - idx {
-    match idx < origins.length {
+    terminates by origins.length - index {
+    match index < origins.length {
         false ->
             StorageBoundariesResult {
                 status: STATUS_OK,
@@ -1360,7 +1363,7 @@ machine boundaries_pass1(
                 call_case_count: total_call_cases
             },
         true -> {
-            let row: BoundaryOrigin = origins[idx];
+            let row: BoundaryOrigin = origins[index];
             match row.kind == ORIGIN_STORAGE_CONTENT {
                 true -> {
                     let order_ok: bool8 = !has_prev_content || content_key_gt(
@@ -1382,10 +1385,10 @@ machine boundaries_pass1(
                         false ->
                             match row.has_after {
                                 false -> {
-                                    entry_values[row.place] = idx + 1u64;
+                                    entry_values[row.place] = index + 1u64;
                                     boundaries_pass1(
                                         origins,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         place_count,
                                         op_count,
                                         true,
@@ -1425,7 +1428,7 @@ machine boundaries_pass1(
                                             };
                                             boundaries_pass1(
                                                 origins,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 place_count,
                                                 op_count,
                                                 true,
@@ -1483,10 +1486,10 @@ machine boundaries_pass1(
                                                         call_case_count: 0u64
                                                     },
                                                 true -> {
-                                                    entry_cases[entry_case_count] = CaseName { place: row.place, case_id: row.case_id, value_id: idx };
+                                                    entry_cases[entry_case_count] = CaseName { place: row.place, case_id: row.case_id, value_id: index };
                                                     boundaries_pass1(
                                                         origins,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         place_count,
                                                         op_count,
                                                         has_prev_content,
@@ -1527,7 +1530,7 @@ machine boundaries_pass1(
                                                     };
                                                     boundaries_pass1(
                                                         origins,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         place_count,
                                                         op_count,
                                                         has_prev_content,
@@ -1564,7 +1567,7 @@ machine boundaries_pass1(
                                 true ->
                                     boundaries_pass1(
                                         origins,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         place_count,
                                         op_count,
                                         has_prev_content,
@@ -1597,21 +1600,21 @@ machine prefix_sum_offsets(
     cursors: @mutable [u64],
     at: u64,
     op_count: u64,
-    acc: u64
+    accumulator: u64
 )
     requires at <= op_count && op_count <= counts.length
     requires op_count < offsets.length && op_count <= cursors.length
     terminates by op_count - at {
     match at < op_count {
         false -> {
-            offsets[at] = acc;
+            offsets[at] = accumulator;
         },
         true -> {
-            offsets[at] = acc;
-            cursors[at] = acc;
-            let c: u64 = counts[at];
-            let next_acc: u64 = match c <= 18446744073709551615u64 - acc {
-                true -> acc + c,
+            offsets[at] = accumulator;
+            cursors[at] = accumulator;
+            let count: u64 = counts[at];
+            let next_acc: u64 = match count <= 18446744073709551615u64 - accumulator {
+                true -> accumulator + count,
                 false -> 18446744073709551615u64
             };
             prefix_sum_offsets(counts, offsets, cursors, at + 1u64, op_count, next_acc)
@@ -1621,28 +1624,28 @@ machine prefix_sum_offsets(
 
 machine boundaries_pass2(
     origins: @[BoundaryOrigin],
-    idx: u64,
+    index: u64,
     op_count: u64,
     call_content_cursors: @mutable [u64],
     call_contents: @mutable [CallContent],
     call_case_cursors: @mutable [u64],
     call_cases: @mutable [CaseName]
 )
-    requires idx <= origins.length
+    requires index <= origins.length
     requires op_count <= call_content_cursors.length
     requires op_count <= call_case_cursors.length
-    terminates by origins.length - idx {
-    match idx < origins.length {
+    terminates by origins.length - index {
+    match index < origins.length {
         false -> {},
         true -> {
-            let row: BoundaryOrigin = origins[idx];
+            let row: BoundaryOrigin = origins[index];
             match row.kind == ORIGIN_STORAGE_CONTENT && row.has_after && row.after_call < op_count {
                 true -> {
-                    let pos: u64 = call_content_cursors[row.after_call];
-                    match pos < call_contents.length {
+                    let position: u64 = call_content_cursors[row.after_call];
+                    match position < call_contents.length {
                         true -> {
-                            call_contents[pos] = CallContent { place: row.place, value_id: idx };
-                            call_content_cursors[row.after_call] = pos + 1u64;
+                            call_contents[position] = CallContent { place: row.place, value_id: index };
+                            call_content_cursors[row.after_call] = position + 1u64;
                         },
                         false -> {}
                     };
@@ -1650,11 +1653,11 @@ machine boundaries_pass2(
                 false -> {
                     match row.kind == ORIGIN_STORAGE_CASE && row.has_after && row.after_call < op_count {
                         true -> {
-                            let pos: u64 = call_case_cursors[row.after_call];
-                            match pos < call_cases.length {
+                            let cursor_position: u64 = call_case_cursors[row.after_call];
+                            match cursor_position < call_cases.length {
                                 true -> {
-                                    call_cases[pos] = CaseName { place: row.place, case_id: row.case_id, value_id: idx };
-                                    call_case_cursors[row.after_call] = pos + 1u64;
+                                    call_cases[cursor_position] = CaseName { place: row.place, case_id: row.case_id, value_id: index };
+                                    call_case_cursors[row.after_call] = cursor_position + 1u64;
                                 },
                                 false -> {}
                             };
@@ -1663,7 +1666,7 @@ machine boundaries_pass2(
                     };
                 }
             };
-            boundaries_pass2(origins, idx + 1u64, op_count, call_content_cursors, call_contents, call_case_cursors, call_cases)
+            boundaries_pass2(origins, index + 1u64, op_count, call_content_cursors, call_contents, call_case_cursors, call_cases)
         }
     }
 }

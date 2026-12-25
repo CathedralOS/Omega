@@ -113,20 +113,20 @@ public machine mark_multi_def_vregs(
         transition def_index < defs.length {
             false -> multi_count,
             true -> {
-                let v: u64 = defs[def_index] as u64;
-                match v < def_counts.length && v < multi_def.length {
+                let value: u64 = defs[def_index] as u64;
+                match value < def_counts.length && value < multi_def.length {
                     false -> walk(defs, def_counts, multi_def, def_index + 1u64, multi_count),
                     true -> {
-                        let cur: u32 = def_counts[v];
-                        let next: u32 = match cur < 4294967295u32 {
-                            true -> cur + 1u32,
-                            false -> cur
+                        let current: u32 = def_counts[value];
+                        let next: u32 = match current < 4294967295u32 {
+                            true -> current + 1u32,
+                            false -> current
                         };
-                        def_counts[v] = next;
-                        let newly_multi: bool8 = next > 1u32 && !multi_def[v];
+                        def_counts[value] = next;
+                        let newly_multi: bool8 = next > 1u32 && !multi_def[value];
                         match newly_multi {
                             true -> {
-                                multi_def[v] = true;
+                                multi_def[value] = true;
                                 let inc: u64 = match multi_count < multi_def.length {
                                     true -> multi_count + 1u64,
                                     false -> multi_count
@@ -154,24 +154,24 @@ public machine mark_multi_def_vregs(
         transition param_index < params.length {
             false -> multi_count,
             true -> {
-                let v: u64 = params[param_index] as u64;
-                match v < def_counts.length && v < block_param_seen.length && v < multi_def.length {
+                let value: u64 = params[param_index] as u64;
+                match value < def_counts.length && value < block_param_seen.length && value < multi_def.length {
                     false -> walk_block_params(params, def_counts, block_param_seen, multi_def, param_index + 1u64, multi_count),
                     true ->
-                        match block_param_seen[v] {
+                        match block_param_seen[value] {
                             true -> walk_block_params(params, def_counts, block_param_seen, multi_def, param_index + 1u64, multi_count),
                             false -> {
-                                block_param_seen[v] = true;
-                                let cur: u32 = def_counts[v];
-                                let next: u32 = match cur < 4294967295u32 {
-                                    true -> cur + 1u32,
-                                    false -> cur
+                                block_param_seen[value] = true;
+                                let current: u32 = def_counts[value];
+                                let next: u32 = match current < 4294967295u32 {
+                                    true -> current + 1u32,
+                                    false -> current
                                 };
-                                def_counts[v] = next;
-                                let newly_multi: bool8 = next > 1u32 && !multi_def[v];
+                                def_counts[value] = next;
+                                let newly_multi: bool8 = next > 1u32 && !multi_def[value];
                                 match newly_multi {
                                     true -> {
-                                        multi_def[v] = true;
+                                        multi_def[value] = true;
                                         let inc: u64 = match multi_count < multi_def.length {
                                             true -> multi_count + 1u64,
                                             false -> multi_count
@@ -240,9 +240,9 @@ public machine propagate_local_slot_ptrs(
         transition edge_index < edges.length {
             false -> {},
             true -> {
-                let e: PtrEdge = edges[edge_index];
-                let src_idx: u64 = e.src as u64;
-                let dst_idx: u64 = e.dst as u64;
+                let edge: PtrEdge = edges[edge_index];
+                let src_idx: u64 = edge.src as u64;
+                let dst_idx: u64 = edge.dst as u64;
                 match src_idx < ptr_table.length && ptr_table[src_idx].valid {
                     false -> verify_settled(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64),
                     true -> {
@@ -260,7 +260,7 @@ public machine propagate_local_slot_ptrs(
                             true -> slot_sizes[s_idx] as u64,
                             false -> 0u64
                         };
-                        let sum64: u64 = (src_entry.offset as u64) + (e.byte_offset as u64);
+                        let sum64: u64 = (src_entry.offset as u64) + (edge.byte_offset as u64);
                         let settled_ok: bool8 = !src_md && !dst_md && sum64 <= slot_sz && sum64 <= 4294967295u64 && dst_idx < ptr_table.length
                             && ptr_table[dst_idx].valid && ptr_table[dst_idx].slot == src_entry.slot && ptr_table[dst_idx].offset == (sum64 as u32);
                         match settled_ok {
@@ -307,9 +307,9 @@ public machine propagate_local_slot_ptrs(
         transition edge_index < edges.length {
             false -> added,
             true -> {
-                let e: PtrEdge = edges[edge_index];
-                let src_idx: u64 = e.src as u64;
-                let dst_idx: u64 = e.dst as u64;
+                let edge: PtrEdge = edges[edge_index];
+                let src_idx: u64 = edge.src as u64;
+                let dst_idx: u64 = edge.dst as u64;
                 match src_idx < ptr_table.length {
                     false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added),
                     true -> {
@@ -341,7 +341,7 @@ public machine propagate_local_slot_ptrs(
                                             true -> slot_sizes[s_idx] as u64,
                                             false -> 0u64
                                         };
-                                        let sum64: u64 = (src_entry.offset as u64) + (e.byte_offset as u64);
+                                        let sum64: u64 = (src_entry.offset as u64) + (edge.byte_offset as u64);
                                         let within_bounds: bool8 = sum64 <= slot_sz && sum64 <= 4294967295u64;
                                         match !dst_md && within_bounds {
                                             true -> {
@@ -371,7 +371,7 @@ public machine propagate_local_slot_ptrs(
                                                     false -> {
                                                         ptr_table[dst_idx] = SlotPtrEntry {
                                                             valid: true,
-                                                            block_idx: e.block_idx,
+                                                            block_idx: edge.block_idx,
                                                             slot: src_entry.slot,
                                                             offset: sum64 as u32
                                                         };
@@ -429,8 +429,8 @@ public machine verify_local_slot_uses(
         transition use_index < uses.length {
             false -> newly_escaped,
             true -> {
-                let u: PtrUse = uses[use_index];
-                let p_idx: u64 = u.ptr_vreg as u64;
+                let unit_value: PtrUse = uses[use_index];
+                let p_idx: u64 = unit_value.ptr_vreg as u64;
                 match p_idx < ptr_table.length {
                     false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, newly_escaped),
                     true -> {
@@ -439,55 +439,55 @@ public machine verify_local_slot_uses(
                             false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, newly_escaped),
                             true -> {
                                 let s_idx: u64 = entry.slot as u64;
-                                let sz: u64 = match s_idx < slot_sizes.length {
+                                let size: u64 = match s_idx < slot_sizes.length {
                                     true -> slot_sizes[s_idx] as u64,
                                     false -> 0u64
                                 };
-                                let off: u64 = entry.offset as u64;
-                                let aux_idx: u64 = u.aux_vreg as u64;
-                                let ok: bool8 = match u.kind {
+                                let field_offset: u64 = entry.offset as u64;
+                                let aux_idx: u64 = unit_value.aux_vreg as u64;
+                                let ok: bool8 = match unit_value.kind {
                                     1u8 ->
-                                        match u.op_pos == 0u8 && aux_idx < ptr_table.length {
+                                        match unit_value.op_pos == 0u8 && aux_idx < ptr_table.length {
                                             false -> false,
                                             true -> {
                                                 let dst_entry: SlotPtrEntry = ptr_table[aux_idx];
-                                                let sum64: u64 = off + (u.byte_offset as u64);
-                                                dst_entry.valid && dst_entry.slot == entry.slot && sum64 <= sz && (dst_entry.offset as u64) == sum64
+                                                let sum64: u64 = field_offset + (unit_value.byte_offset as u64);
+                                                dst_entry.valid && dst_entry.slot == entry.slot && sum64 <= size && (dst_entry.offset as u64) == sum64
                                             }
                                         },
                                     2u8 ->
-                                        match u.op_pos == 0u8 && aux_idx < has_const.length && aux_idx < const_vals.length {
+                                        match unit_value.op_pos == 0u8 && aux_idx < has_const.length && aux_idx < const_vals.length {
                                             false -> false,
                                             true ->
                                                 match has_const[aux_idx] {
                                                     false -> false,
                                                     true -> {
-                                                        let len: u64 = const_vals[aux_idx];
-                                                        len > 0u64 && len <= sz && off <= sz - len
+                                                        let byte_length: u64 = const_vals[aux_idx];
+                                                        byte_length > 0u64 && byte_length <= size && field_offset <= size - byte_length
                                                     }
                                                 }
                                         },
                                     3u8 ->
-                                        match u.op_pos == 0u8 && aux_idx < has_const.length && aux_idx < const_vals.length {
+                                        match unit_value.op_pos == 0u8 && aux_idx < has_const.length && aux_idx < const_vals.length {
                                             false -> false,
                                             true ->
                                                 match has_const[aux_idx] {
                                                     false -> false,
                                                     true -> {
-                                                        let w: u64 = const_vals[aux_idx];
-                                                        let valid_w: bool8 = w == 1u64 || w == 2u64 || w == 4u64 || w == 8u64;
-                                                        valid_w && w <= sz && off <= sz - w
+                                                        let word: u64 = const_vals[aux_idx];
+                                                        let valid_w: bool8 = word == 1u64 || word == 2u64 || word == 4u64 || word == 8u64;
+                                                        valid_w && word <= size && field_offset <= size - word
                                                     }
                                                 }
                                         },
                                     4u8 -> {
-                                        let w: u64 = u.width as u64;
-                                        let bo: u64 = u.byte_offset as u64;
-                                        u.op_pos == 0u8 && w > 0u64 && off + bo + w <= sz
+                                        let window: u64 = unit_value.width as u64;
+                                        let bo: u64 = unit_value.byte_offset as u64;
+                                        unit_value.op_pos == 0u8 && window > 0u64 && field_offset + bo + window <= size
                                     },
                                     5u8 -> {
-                                        let w: u64 = u.width as u64;
-                                        u.op_pos <= u.in_count && w > 0u64 && off + w <= sz
+                                        let weight: u64 = unit_value.width as u64;
+                                        unit_value.op_pos <= unit_value.in_count && weight > 0u64 && field_offset + weight <= size
                                     },
                                     _ -> false
                                 };
@@ -535,8 +535,8 @@ public machine clear_dead_edge_transfer_bindings(
         transition binding_index < bindings.length {
             false -> false,
             true -> {
-                let b: EtBinding = bindings[binding_index];
-                match b.is_et_continuation && b.active {
+                let right: EtBinding = bindings[binding_index];
+                match right.is_et_continuation && right.active {
                     true -> true,
                     false -> has_active(bindings, binding_index + 1u64)
                 }
@@ -556,26 +556,26 @@ public machine clear_dead_edge_transfer_bindings(
         transition binding_index < bindings.length {
             false -> cleared,
             true -> {
-                let b: EtBinding = bindings[binding_index];
-                match b.is_et_continuation && b.active {
+                let right: EtBinding = bindings[binding_index];
+                match right.is_et_continuation && right.active {
                     false -> walk(bindings, non_escaping, accessed, binding_index + 1u64, cleared),
                     true -> {
-                        let d: u64 = b.dest_slot as u64;
-                        let is_ne: bool8 = match d < non_escaping.length {
-                            true -> non_escaping[d],
+                        let depth: u64 = right.dest_slot as u64;
+                        let is_ne: bool8 = match depth < non_escaping.length {
+                            true -> non_escaping[depth],
                             false -> false
                         };
-                        let is_acc: bool8 = match d < accessed.length {
-                            true -> accessed[d],
+                        let is_acc: bool8 = match depth < accessed.length {
+                            true -> accessed[depth],
                             false -> true
                         };
-                        match (is_ne || b.is_prunable) && !is_acc {
+                        match (is_ne || right.is_prunable) && !is_acc {
                             true -> {
                                 bindings[binding_index] = EtBinding {
-                                    is_et_continuation: b.is_et_continuation,
+                                    is_et_continuation: right.is_et_continuation,
                                     active: false,
-                                    dest_slot: b.dest_slot,
-                                    is_prunable: b.is_prunable
+                                    dest_slot: right.dest_slot,
+                                    is_prunable: right.is_prunable
                                 };
                                 let next_c: u64 = match cleared < bindings.length {
                                     true -> cleared + 1u64,

@@ -8,15 +8,15 @@ machine find_machine_block_by_id(
     first_block: u64,
     block_count: u64,
     block_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= block_count, first_block <= input.
+    requires index <= block_count, first_block <= input.
     blocks.count, block_count <= input.
     blocks.count - first_block
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
     ensures result <= block_count {
-    |machine_graph|::find_machine_block_by_id_top(input, first_block, block_count, block_id, idx)
+    |machine_graph|::find_machine_block_by_id_top(input, first_block, block_count, block_id, index)
 }
 
 machine validate_rank_value_slice(
@@ -268,8 +268,8 @@ machine is_strict_edge_in_comp(
     first: u64,
     count: u64,
     edge_id: u64,
-    src: u64,
-    dst: u64,
+    source: u64,
+    destination: u64,
     offset: u64
 ) -> bool8
     requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
@@ -279,9 +279,9 @@ machine is_strict_edge_in_comp(
         true -> false,
         false -> {
             let re: |canon|::PublishedRankedEdge = input.ranked_edges[first + offset];
-            transition re.comparison == |canon|::RANK_CMP_STRICT && re.edge_id == edge_id && re.source_block == src && re.target_block == dst {
+            transition re.comparison == |canon|::RANK_CMP_STRICT && re.edge_id == edge_id && re.source_block == source && re.target_block == destination {
                 true -> true,
-                false -> is_strict_edge_in_comp(input, first, count, edge_id, src, dst, offset + 1u64)
+                false -> is_strict_edge_in_comp(input, first, count, edge_id, source, destination, offset + 1u64)
             }
         }
     }
@@ -291,8 +291,8 @@ machine is_strict_ranked_edge(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
     edge_id: u64,
-    src: u64,
-    dst: u64,
+    source: u64,
+    destination: u64,
     comp_offset: u64
 ) -> bool8
     requires comp_offset <= spec.ranked_component_count
@@ -309,13 +309,13 @@ machine is_strict_ranked_edge(
                 comp.first_edge,
                 comp.edge_count,
                 edge_id,
-                src,
-                dst,
+                source,
+                destination,
                 0u64
             );
             transition hit {
                 true -> true,
-                false -> is_strict_ranked_edge(input, spec, edge_id, src, dst, comp_offset + 1u64)
+                false -> is_strict_ranked_edge(input, spec, edge_id, source, destination, comp_offset + 1u64)
             }
         }
     }
@@ -378,11 +378,11 @@ machine validate_strict_edges_cut_all_cycles(
         match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
             true -> true,
             false -> {
-                let t: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
-                match t < spec.block_count && t < indegree.length && indegree[t] < 65535u16 {
+                let target: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
+                match target < spec.block_count && target < indegree.length && indegree[target] < 65535u16 {
                     false -> false,
                     true -> {
-                        indegree[t] = indegree[t] + 1u16;
+                        indegree[target] = indegree[target] + 1u16;
                         true
                     }
                 }
@@ -426,9 +426,9 @@ machine validate_strict_edges_cut_all_cycles(
         input: @|canon|::CanonicalPublishInput,
         spec: |canon|::PublishedMachineSpec,
         indegree: @mutable [u16],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= spec.block_count, spec.first_block <= input.
+        requires index <= spec.block_count, spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
@@ -437,11 +437,11 @@ machine validate_strict_edges_cut_all_cycles(
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-        terminates by spec.block_count - idx {
-        transition idx == spec.block_count {
+        terminates by spec.block_count - index {
+        transition index == spec.block_count {
             true -> true,
             false -> {
-                let bslot: u64 = spec.first_block + idx;
+                let bslot: u64 = spec.first_block + index;
                 let row: |scalar|::ScalarBlock = input.blocks.rows[bslot];
                 let ext_idx: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, bslot);
                 let ok: bool8 = match ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8 {
@@ -481,7 +481,7 @@ machine validate_strict_edges_cut_all_cycles(
                         }
                 };
                 transition ok {
-                    true -> build_indegrees(input, spec, indegree, idx + 1u64),
+                    true -> build_indegrees(input, spec, indegree, index + 1u64),
                     false -> false
                 }
             }
@@ -507,10 +507,10 @@ machine validate_strict_edges_cut_all_cycles(
         match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
             true -> {},
             false -> {
-                let t: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
-                match t < spec.block_count && t < indegree.length && indegree[t] > 0u16 {
+                let target: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
+                match target < spec.block_count && target < indegree.length && indegree[target] > 0u16 {
                     true -> {
-                        indegree[t] = indegree[t] - 1u16;
+                        indegree[target] = indegree[target] - 1u16;
                     },
                     false -> {}
                 }
@@ -552,15 +552,15 @@ machine validate_strict_edges_cut_all_cycles(
         indegree: @[u16],
         peeled: @[bool8],
         count: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= count, count <= indegree.length, count <= peeled.length
+        requires index <= count, count <= indegree.length, count <= peeled.length
         ensures result <= count
-        terminates by count - idx {
+        terminates by count - index {
         transition {
-            idx == count -> count,
-            !peeled[idx] && indegree[idx] == 0u16 -> idx,
-            _ -> find_zero_indegree(indegree, peeled, count, idx + 1u64)
+            index == count -> count,
+            !peeled[index] && indegree[index] == 0u16 -> index,
+            _ -> find_zero_indegree(indegree, peeled, count, index + 1u64)
         }
     }
 
@@ -584,12 +584,12 @@ machine validate_strict_edges_cut_all_cycles(
         transition remaining == 0u64 {
             true -> true,
             false -> {
-                let u: u64 = find_zero_indegree(@indegree[..], @peeled[..], spec.block_count, 0u64);
-                transition u == spec.block_count || u >= peeled.length {
+                let unit_value: u64 = find_zero_indegree(@indegree[..], @peeled[..], spec.block_count, 0u64);
+                transition unit_value == spec.block_count || unit_value >= peeled.length {
                     true -> false,
                     false -> {
-                        peeled[u] = true;
-                        let bslot: u64 = spec.first_block + u;
+                        peeled[unit_value] = true;
+                        let bslot: u64 = spec.first_block + unit_value;
                         let row: |scalar|::ScalarBlock = input.blocks.rows[bslot];
                         let ext_idx: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, bslot);
                         match ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8 {

@@ -183,32 +183,32 @@ public data DestPathSpan [copy] {
 }
 
 machine dest_path_cmp_slices_loop(
-    a: @[u64],
-    b: @[u64],
-    i: u64,
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64,
     min_len: u64
 ) -> i8
-    requires min_len <= a.length && min_len <= b.length && i <= min_len
+    requires min_len <= left_slice.length && min_len <= bytes.length && index <= min_len
     reaches none
-    terminates by min_len - i {
-    match i < min_len {
+    terminates by min_len - index {
+    match index < min_len {
         true -> {
-            let sa: u64 = a[i];
-            let sb: u64 = b[i];
+            let sa: u64 = left_slice[index];
+            let sb: u64 = bytes[index];
             match sa < sb {
                 true -> -1i8,
                 false ->
                     match sa > sb {
                         true -> 1i8,
-                        false -> dest_path_cmp_slices_loop(a, b, i + 1u64, min_len)
+                        false -> dest_path_cmp_slices_loop(left_slice, bytes, index + 1u64, min_len)
                     }
             }
         },
         false ->
-            match a.length < b.length {
+            match left_slice.length < bytes.length {
                 true -> -1i8,
                 false ->
-                    match a.length > b.length {
+                    match left_slice.length > bytes.length {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -217,46 +217,46 @@ machine dest_path_cmp_slices_loop(
 }
 
 public machine dest_path_cmp_slices(
-    a: @[u64],
-    b: @[u64]
+    left_slice: @[u64],
+    bytes: @[u64]
 ) -> i8
     reaches none {
-    let min_len: u64 = match a.length < b.length {
-        true -> a.length,
-        false -> b.length
+    let min_len: u64 = match left_slice.length < bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
     };
-    dest_path_cmp_slices_loop(a, b, 0u64, min_len)
+    dest_path_cmp_slices_loop(left_slice, bytes, 0u64, min_len)
 }
 
 public machine dest_path_cmp(
-    a: DestPath,
-    b: DestPath
+    left: DestPath,
+    right: DestPath
 ) -> i8
     reaches none {
-    let a_len: u64 = match a.len > RD_MAX_SEGMENTS {
+    let a_len: u64 = match left.len > RD_MAX_SEGMENTS {
         true -> RD_MAX_SEGMENTS,
-        false -> a.len
+        false -> left.len
     };
-    let b_len: u64 = match b.len > RD_MAX_SEGMENTS {
+    let b_len: u64 = match right.len > RD_MAX_SEGMENTS {
         true -> RD_MAX_SEGMENTS,
-        false -> b.len
+        false -> right.len
     };
-    dest_path_cmp_slices(@a.segs[0u64..a_len], @b.segs[0u64..b_len])
+    dest_path_cmp_slices(@left.segs[0u64..a_len], @right.segs[0u64..b_len])
 }
 
 machine dest_path_starts_with_slices_loop(
     full: @[u64],
     prefix: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires prefix.length <= full.length && i <= prefix.length
+    requires prefix.length <= full.length && index <= prefix.length
     reaches none
-    terminates by prefix.length - i {
-    match i < prefix.length {
+    terminates by prefix.length - index {
+    match index < prefix.length {
         true ->
-            match full[i] != prefix[i] {
+            match full[index] != prefix[index] {
                 true -> false,
-                false -> dest_path_starts_with_slices_loop(full, prefix, i + 1u64)
+                false -> dest_path_starts_with_slices_loop(full, prefix, index + 1u64)
             },
         false -> true
     }
@@ -487,16 +487,16 @@ public data DestinationSpan [copy] {
 
 machine span_cmp(
     segs: @[u64],
-    a: DestPathSpan,
-    b: DestPathSpan
+    left: DestPathSpan,
+    right: DestPathSpan
 ) -> i8
     reaches none {
-    match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
+    match left.seg_start <= segs.length && left.seg_len <= segs.length - left.seg_start && right.seg_start <= segs.length && right.seg_len <= segs.length - right.seg_start {
         false -> 0i8,
         true -> {
-            let a_end: u64 = a.seg_start + a.seg_len;
-            let b_end: u64 = b.seg_start + b.seg_len;
-            dest_path_cmp_slices(@segs[a.seg_start..a_end], @segs[b.seg_start..b_end])
+            let a_end: u64 = left.seg_start + left.seg_len;
+            let b_end: u64 = right.seg_start + right.seg_len;
+            dest_path_cmp_slices(@segs[left.seg_start..a_end], @segs[right.seg_start..b_end])
         }
     }
 }
@@ -520,25 +520,25 @@ machine span_starts_with(
 machine span_rows_valid_and_sorted(
     rows: @[DestinationSpan],
     segs: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
+    requires index <= rows.length
     reaches none
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true -> {
-            let cur: DestPathSpan = rows[idx].path;
-            match cur.seg_start <= segs.length && cur.seg_len <= segs.length - cur.seg_start {
+            let current: DestPathSpan = rows[index].path;
+            match current.seg_start <= segs.length && current.seg_len <= segs.length - current.seg_start {
                 false -> false,
                 true -> {
-                    let ordered: bool8 = match idx == 0u64 {
+                    let ordered: bool8 = match index == 0u64 {
                         true -> true,
-                        false -> span_cmp(segs, rows[idx - 1u64].path, cur) < 0i8
+                        false -> span_cmp(segs, rows[index - 1u64].path, current) < 0i8
                     };
                     match ordered {
                         false -> false,
-                        true -> span_rows_valid_and_sorted(rows, segs, idx + 1u64)
+                        true -> span_rows_valid_and_sorted(rows, segs, index + 1u64)
                     }
                 }
             }

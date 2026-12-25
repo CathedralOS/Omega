@@ -637,7 +637,7 @@ machine encode_canon_opt_list(
     }
 
     machine step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cursor: u64,
         opt_slice: @[ComponentCanonOpt],
         opt_index: u64,
@@ -653,10 +653,10 @@ machine encode_canon_opt_list(
                             next_cursor: cursor
                         },
                     _ -> {
-                        let write_res: |leb|::EncodeResult = encode_canon_opt(buf, cursor, opt_slice[opt_index]);
+                        let write_res: |leb|::EncodeResult = encode_canon_opt(buffer, cursor, opt_slice[opt_index]);
                         match write_res.status != |leb|::CODEC_OK {
                             true -> write_res,
-                            _ -> step(buf, write_res.next_cursor, opt_slice, opt_index + 1u64, remaining - 1u64)
+                            _ -> step(buffer, write_res.next_cursor, opt_slice, opt_index + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -791,12 +791,12 @@ public machine encode_component_export(
     has_type_ascription: bool8,
     type_ascription: ComponentExternDesc
 ) -> |leb|::EncodeResult {
-    let idx: |leb|::EncodeResult = encode_instance_export(out_bytes, start_cursor, name_kind, export_name, sort, item_index);
+    let index: |leb|::EncodeResult = encode_instance_export(out_bytes, start_cursor, name_kind, export_name, sort, item_index);
     transition {
-        idx.status != |leb|::CODEC_OK -> idx,
-        !has_type_ascription -> push_byte(out_bytes, idx.next_cursor, 0),
+        index.status != |leb|::CODEC_OK -> index,
+        !has_type_ascription -> push_byte(out_bytes, index.next_cursor, 0),
         _ -> {
-            let flag: |leb|::EncodeResult = push_byte(out_bytes, idx.next_cursor, 1);
+            let flag: |leb|::EncodeResult = push_byte(out_bytes, index.next_cursor, 1);
             transition flag.status == |leb|::CODEC_OK {
                 true -> encode_extern_desc(out_bytes, flag.next_cursor, type_ascription),
                 false -> flag

@@ -59,18 +59,18 @@ public data PlacedBindingSlot [copy] {
 machine span_no_nul_loop(
     pool: @[u8],
     offset: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires offset <= pool.length && len <= pool.length - offset && idx <= len
+    requires offset <= pool.length && byte_length <= pool.length - offset && index <= byte_length
     reaches none
-    terminates by len - idx {
-    transition idx < len {
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true ->
-            match pool[offset + idx] == 0u8 {
+            match pool[offset + index] == 0u8 {
                 true -> false,
-                false -> span_no_nul_loop(pool, offset, len, idx + 1u64)
+                false -> span_no_nul_loop(pool, offset, byte_length, index + 1u64)
             }
     }
 }
@@ -88,14 +88,14 @@ machine span_valid_name(
 
 machine span_eq(
     pool_a: @[u8],
-    a: TextSpan,
+    left: TextSpan,
     pool_b: @[u8],
-    b: TextSpan
+    right: TextSpan
 ) -> bool8
     reaches none {
-    match a.len == b.len && a.len <= pool_a.length && a.start <= pool_a.length - a.len && b.len <= pool_b.length && b.start <= pool_b.length - b.len {
+    match left.len == right.len && left.len <= pool_a.length && left.start <= pool_a.length - left.len && right.len <= pool_b.length && right.start <= pool_b.length - right.len {
         false -> false,
-        true -> cmp(pool_a, a.start, pool_b, b.start, a.len, 0u64)
+        true -> cmp(pool_a, left.start, pool_b, right.start, left.len, 0u64)
     }
 
     machine cmp(
@@ -103,17 +103,17 @@ machine span_eq(
         sa: u64,
         pb: @[u8],
         sb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && sa <= pa.length && sb <= pb.length
+        requires index <= byte_length && sa <= pa.length && sb <= pb.length
         reaches none
-        terminates by len - i {
-        transition i < len && sa < pa.length && sb < pb.length {
-            false -> (i >= len),
+        terminates by byte_length - index {
+        transition index < byte_length && sa < pa.length && sb < pb.length {
+            false -> (index >= byte_length),
             true ->
                 match pa[sa] == pb[sb] {
-                    true -> cmp(pa, sa + 1u64, pb, sb + 1u64, len, i + 1u64),
+                    true -> cmp(pa, sa + 1u64, pb, sb + 1u64, byte_length, index + 1u64),
                     false -> false
                 }
         }
@@ -144,17 +144,17 @@ public machine plan_macho_dylib_roster(
         roster: @[TextSpan],
         count: u64,
         target: TextSpan,
-        i: u64
+        index: u64
     ) -> bool8
-        requires count <= roster.length && i <= count
+        requires count <= roster.length && index <= count
         reaches none
-        terminates by count - i {
-        transition i < count {
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true ->
-                match span_eq(pool, roster[i], pool, target) {
+                match span_eq(pool, roster[index], pool, target) {
                     true -> true,
-                    false -> contains (pool, roster, count, target, i + 1u64)
+                    false -> contains (pool, roster, count, target, index + 1u64)
                 }
         }
     }
@@ -163,17 +163,17 @@ public machine plan_macho_dylib_roster(
         pool: @[u8],
         libs: @[TextSpan],
         roster: @mutable [TextSpan],
-        idx: u64,
+        index: u64,
         count: u64
     ) -> DylibPlanResult
-        requires roster.length >= 15u64 && idx <= libs.length && count >= 1u64 && count <= 15u64
+        requires roster.length >= 15u64 && index <= libs.length && count >= 1u64 && count <= 15u64
         ensures result.dylib_count <= 15u64
         reaches none
-        terminates by libs.length - idx {
-        transition idx < libs.length {
+        terminates by libs.length - index {
+        transition index < libs.length {
             false -> DylibPlanResult { status: IMPORT_OK, dylib_count: count },
             true -> {
-                let lib: TextSpan = libs[idx];
+                let lib: TextSpan = libs[index];
                 match !span_valid_name(pool, lib) {
                     true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
                     false -> {
@@ -182,13 +182,13 @@ public machine plan_macho_dylib_roster(
                             false -> contains (pool, @roster[0..count], count, lib, 0u64)
                         };
                         match already_present {
-                            true -> loop (pool, libs, roster, idx + 1u64, count),
+                            true -> loop (pool, libs, roster, index + 1u64, count),
                             false ->
                                 match count >= 15u64 {
                                     true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: count },
                                     false -> {
                                         roster[count] = lib;
-                                        loop (pool, libs, roster, idx + 1u64, count + 1u64)
+                                        loop (pool, libs, roster, index + 1u64, count + 1u64)
                                     }
                                 }
                         }
@@ -215,14 +215,17 @@ public machine encode_macho_bind_info(
             match thunks.length == 0u64 {
                 true -> BindEncodeResult { status: IMPORT_OK, bytes_written: 0u64 },
                 false -> {
-                    let res: BindEncodeResult = emit_all(pool, thunks, data_segment, 0u64, out, 0u64);
-                    match res.status != IMPORT_OK {
-                        true -> res,
+                    let outcome: BindEncodeResult = emit_all(pool, thunks, data_segment, 0u64, out, 0u64);
+                    match outcome.status != IMPORT_OK {
+                        true -> outcome,
                         false ->
-                            match res.bytes_written < out.length {
+                            match outcome.bytes_written < out.length {
                                 true -> {
-                                    out[res.bytes_written] = 0u8;
-                                    BindEncodeResult { status: IMPORT_OK, bytes_written: res.bytes_written + 1u64 }
+                                    out[outcome.bytes_written] = 0u8;
+                                    BindEncodeResult {
+                                        status: IMPORT_OK,
+                                        bytes_written: outcome.bytes_written + 1u64
+                                    }
                                 },
                                 false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 }
                             }
@@ -234,19 +237,19 @@ public machine encode_macho_bind_info(
     machine copy_span(
         pool: @[u8],
         src_pos: u64,
-        rem: u64,
+        remaining: u64,
         out: @mutable [u8],
         dst_pos: u64
     ) -> u64
         requires src_pos <= pool.length && dst_pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates by rem {
-        transition rem > 0u64 && src_pos < pool.length && dst_pos < out.length {
+        terminates by remaining {
+        transition remaining > 0u64 && src_pos < pool.length && dst_pos < out.length {
             false -> dst_pos,
             true -> {
                 out[dst_pos] = pool[src_pos];
-                copy_span(pool, src_pos + 1u64, rem - 1u64, out, dst_pos + 1u64)
+                copy_span(pool, src_pos + 1u64, remaining - 1u64, out, dst_pos + 1u64)
             }
         }
     }
@@ -254,17 +257,17 @@ public machine encode_macho_bind_info(
     machine span_has_nul(
         pool: @[u8],
         src_pos: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
         requires src_pos <= pool.length
         reaches none
-        terminates by rem {
-        transition rem > 0u64 && src_pos < pool.length {
+        terminates by remaining {
+        transition remaining > 0u64 && src_pos < pool.length {
             false -> false,
             true ->
                 match pool[src_pos] == 0u8 {
                     true -> true,
-                    false -> span_has_nul(pool, src_pos + 1u64, rem - 1u64)
+                    false -> span_has_nul(pool, src_pos + 1u64, remaining - 1u64)
                 }
         }
     }
@@ -275,40 +278,41 @@ public machine encode_macho_bind_info(
         seg: u8,
         thunk_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> BindEncodeResult
-        requires seg <= 0xfu8 && thunk_index <= thunks.length && pos <= out.length
+        requires seg <= 0xfu8 && thunk_index <= thunks.length && position <= out.length
         ensures result.bytes_written <= out.length
         reaches none
         terminates by thunks.length - thunk_index {
         transition thunk_index < thunks.length {
-            false -> BindEncodeResult { status: IMPORT_OK, bytes_written: pos },
+            false -> BindEncodeResult { status: IMPORT_OK, bytes_written: position },
             true -> {
-                let t: MachoImportThunkSpec = thunks[thunk_index];
-                match t.dylib_ordinal == 0u8 || t.dylib_ordinal > 0xfu8 {
+                let target: MachoImportThunkSpec = thunks[thunk_index];
+                match target.dylib_ordinal == 0u8 || target.dylib_ordinal > 0xfu8 {
                     true -> BindEncodeResult { status: IMPORT_ERR_BAD_ORDINAL, bytes_written: 0u64 },
                     false ->
-                        match (t.data_offset & 7u64) != 0u64 || t.data_offset > 18446744073709551607u64 || (thunk_index > 0u64 && t.data_offset <= thunks[thunk_index - 1u64].data_offset)
-                                || t.bind_symbol.len == 0u64 || t.bind_symbol.len > 1024u64 || t.bind_symbol.len > pool.length || t.bind_symbol.start > pool.length - t.bind_symbol.len {
+                        match (target.data_offset & 7u64) != 0u64 || target.data_offset > 18446744073709551607u64 || (thunk_index > 0u64 && target.data_offset <= thunks[thunk_index - 1u64].data_offset)
+                                || target.bind_symbol.len == 0u64 || target.bind_symbol.len > 1024u64 || target.bind_symbol.len > pool.length
+                                || target.bind_symbol.start > pool.length - target.bind_symbol.len {
                             true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
                             false ->
-                                match span_has_nul(pool, t.bind_symbol.start, t.bind_symbol.len) {
+                                match span_has_nul(pool, target.bind_symbol.start, target.bind_symbol.len) {
                                     true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
                                     false ->
-                                        match out.length >= 6u64 + t.bind_symbol.len && pos <= out.length - (6u64 + t.bind_symbol.len) && out.length >= 2u64
-                                                && pos <= out.length - 2u64 {
+                                        match out.length >= 6u64 + target.bind_symbol.len && position <= out.length - (6u64 + target.bind_symbol.len)
+                                                && out.length >= 2u64 && position <= out.length - 2u64 {
                                             false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
                                             true -> {
-                                                out[pos] = 0x10u8 | t.dylib_ordinal;
-                                                out[pos + 1u64] = 0x40u8;
-                                                let after_sym: u64 = copy_span(pool, t.bind_symbol.start, t.bind_symbol.len, out, pos + 2u64);
+                                                out[position] = 0x10u8 | target.dylib_ordinal;
+                                                out[position + 1u64] = 0x40u8;
+                                                let after_sym: u64 = copy_span(pool, target.bind_symbol.start, target.bind_symbol.len, out, position + 2u64);
                                                 match out.length >= 4u64 && after_sym <= out.length - 4u64 {
                                                     false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
                                                     true -> {
                                                         out[after_sym] = 0u8;
                                                         out[after_sym + 1u64] = 0x51u8;
                                                         out[after_sym + 2u64] = 0x70u8 | seg;
-                                                        let after_off: u64 = |mreb|::write_uleb128(out, after_sym + 3u64, t.data_offset);
+                                                        let after_off: u64 = |mreb|::write_uleb128(out, after_sym + 3u64, target.data_offset);
                                                         match after_off < out.length {
                                                             false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
                                                             true -> {
@@ -388,12 +392,12 @@ public machine decode_aarch64_import_thunk_address(
     }
 
     machine checked_add_u64(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> ThunkAddressResult
         reaches none {
-        match a <= 18446744073709551615u64 - b {
-            true -> ThunkAddressResult { ok: true, address: a + b },
+        match left <= 18446744073709551615u64 - right {
+            true -> ThunkAddressResult { ok: true, address: left + right },
             false -> ThunkAddressResult { ok: false, address: 0u64 }
         }
     }
@@ -492,20 +496,20 @@ public machine validate_macho_import_binding_pairing(
         thunks: @[PlacedImportThunk],
         isa: u8,
         out_addrs: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires thunks.length <= out_addrs.length && idx <= thunks.length
+        requires thunks.length <= out_addrs.length && index <= thunks.length
         reaches none
-        terminates by thunks.length - idx {
-        transition idx < thunks.length {
+        terminates by thunks.length - index {
+        transition index < thunks.length {
             false -> IMPORT_OK,
             true -> {
-                let r: ThunkAddressResult = decode_import_thunk_address(text, thunks[idx].section_offset, thunks[idx].address, isa);
-                match !r.ok {
+                let range_value: ThunkAddressResult = decode_import_thunk_address(text, thunks[index].section_offset, thunks[index].address, isa);
+                match !range_value.ok {
                     true -> IMPORT_ERR_BAD_THUNK,
                     false -> {
-                        out_addrs[idx] = r.address;
-                        decode_all(text, thunks, isa, out_addrs, idx + 1u64)
+                        out_addrs[index] = range_value.address;
+                        decode_all(text, thunks, isa, out_addrs, index + 1u64)
                     }
                 }
             }
@@ -518,23 +522,23 @@ public machine validate_macho_import_binding_pairing(
         bound_addr: u64,
         slots: @[PlacedBindingSlot],
         data_addr: u64,
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= slots.length && acc <= idx
+        requires index <= slots.length && accumulator <= index
         reaches none
-        terminates by slots.length - idx {
-        transition idx < slots.length {
-            false -> acc,
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> accumulator,
             true -> {
-                let s: PlacedBindingSlot = slots[idx];
-                let hit: bool8 = sym.len > 0u64 && span_eq(pool, s.symbol, pool, sym) && s.address == bound_addr && s.byte_count == 8u64 && s.address >= data_addr
-                    && s.address - data_addr == s.section_offset;
+                let slot: PlacedBindingSlot = slots[index];
+                let hit: bool8 = sym.len > 0u64 && span_eq(pool, slot.symbol, pool, sym) && slot.address == bound_addr && slot.byte_count == 8u64
+                    && slot.address >= data_addr && slot.address - data_addr == slot.section_offset;
                 let next_acc: u64 = match hit {
-                    true -> acc + 1u64,
-                    false -> acc
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
-                count_matching_slots(pool, sym, bound_addr, slots, data_addr, idx + 1u64, next_acc)
+                count_matching_slots(pool, sym, bound_addr, slots, data_addr, index + 1u64, next_acc)
             }
         }
     }
@@ -545,16 +549,16 @@ public machine validate_macho_import_binding_pairing(
         addrs: @[u64],
         slots: @[PlacedBindingSlot],
         data_addr: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires thunks.length == addrs.length && idx <= thunks.length
+        requires thunks.length == addrs.length && index <= thunks.length
         reaches none
-        terminates by thunks.length - idx {
-        transition idx < thunks.length {
+        terminates by thunks.length - index {
+        transition index < thunks.length {
             false -> true,
             true ->
-                match count_matching_slots(pool, thunks[idx].symbol, addrs[idx], slots, data_addr, 0u64, 0u64) == 1u64 {
-                    true -> check_thunks(pool, thunks, addrs, slots, data_addr, idx + 1u64),
+                match count_matching_slots(pool, thunks[index].symbol, addrs[index], slots, data_addr, 0u64, 0u64) == 1u64 {
+                    true -> check_thunks(pool, thunks, addrs, slots, data_addr, index + 1u64),
                     false -> false
                 }
         }
@@ -565,21 +569,21 @@ public machine validate_macho_import_binding_pairing(
         slot: PlacedBindingSlot,
         thunks: @[PlacedImportThunk],
         addrs: @[u64],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires thunks.length == addrs.length && idx <= thunks.length && acc <= idx
+        requires thunks.length == addrs.length && index <= thunks.length && accumulator <= index
         reaches none
-        terminates by thunks.length - idx {
-        transition idx < thunks.length {
-            false -> acc,
+        terminates by thunks.length - index {
+        transition index < thunks.length {
+            false -> accumulator,
             true -> {
-                let hit: bool8 = span_eq(pool, thunks[idx].symbol, pool, slot.symbol) && addrs[idx] == slot.address;
+                let hit: bool8 = span_eq(pool, thunks[index].symbol, pool, slot.symbol) && addrs[index] == slot.address;
                 let next_acc: u64 = match hit {
-                    true -> acc + 1u64,
-                    false -> acc
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
-                count_matching_thunks(pool, slot, thunks, addrs, idx + 1u64, next_acc)
+                count_matching_thunks(pool, slot, thunks, addrs, index + 1u64, next_acc)
             }
         }
     }
@@ -589,16 +593,16 @@ public machine validate_macho_import_binding_pairing(
         thunks: @[PlacedImportThunk],
         addrs: @[u64],
         slots: @[PlacedBindingSlot],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires thunks.length == addrs.length && idx <= slots.length
+        requires thunks.length == addrs.length && index <= slots.length
         reaches none
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> true,
             true ->
-                match count_matching_thunks(pool, slots[idx], thunks, addrs, 0u64, 0u64) == 1u64 {
-                    true -> check_slots(pool, thunks, addrs, slots, idx + 1u64),
+                match count_matching_thunks(pool, slots[index], thunks, addrs, 0u64, 0u64) == 1u64 {
+                    true -> check_slots(pool, thunks, addrs, slots, index + 1u64),
                     false -> false
                 }
         }

@@ -22,30 +22,30 @@ public data IeeeOrderVal [copy] {
 
 // Project IeeeMeaning onto its comparison order key (mapping NegZero -> OFinite(0)).
 public machine ieee_to_ord(
-    x: IeeeMeaning
+    first_value: IeeeMeaning
 ) -> IeeeOrderVal {
-    match x.tag {
+    match first_value.tag {
         0u8 -> IeeeOrderVal { tag: 0u8, payload: 0i64 },
         1u8 -> IeeeOrderVal { tag: 1u8, payload: 0i64 },
         2u8 -> IeeeOrderVal { tag: 2u8, payload: 0i64 },
         3u8 -> IeeeOrderVal { tag: 3u8, payload: 0i64 },
-        4u8 -> IeeeOrderVal { tag: 3u8, payload: x.payload },
+        4u8 -> IeeeOrderVal { tag: 3u8, payload: first_value.payload },
         _ -> IeeeOrderVal { tag: 0u8, payload: 0i64 }
     }
 }
 
 public machine ord_eq(
-    a: IeeeOrderVal,
-    b: IeeeOrderVal
+    left: IeeeOrderVal,
+    right: IeeeOrderVal
 ) -> bool8 {
-    match a.tag == 0u8 || b.tag == 0u8 || a.tag > 3u8 || b.tag > 3u8 {
+    match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
         true -> false,
         false ->
-            match a.tag == b.tag {
+            match left.tag == right.tag {
                 false -> false,
                 true ->
-                    match a.tag == 3u8 {
-                        true -> a.payload == b.payload,
+                    match left.tag == 3u8 {
+                        true -> left.payload == right.payload,
                         false -> true
                     }
             }
@@ -53,18 +53,18 @@ public machine ord_eq(
 }
 
 public machine ord_lt(
-    a: IeeeOrderVal,
-    b: IeeeOrderVal
+    left: IeeeOrderVal,
+    right: IeeeOrderVal
 ) -> bool8 {
-    match a.tag == 0u8 || b.tag == 0u8 || a.tag > 3u8 || b.tag > 3u8 {
+    match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
         true -> false,
         false ->
-            match a.tag {
-                1u8 -> b.tag == 3u8 || b.tag == 2u8,
+            match left.tag {
+                1u8 -> right.tag == 3u8 || right.tag == 2u8,
                 3u8 ->
-                    match b.tag {
+                    match right.tag {
                         2u8 -> true,
-                        3u8 -> a.payload < b.payload,
+                        3u8 -> left.payload < right.payload,
                         _ -> false
                     },
                 _ -> false
@@ -73,19 +73,19 @@ public machine ord_lt(
 }
 
 public machine ord_le(
-    a: IeeeOrderVal,
-    b: IeeeOrderVal
+    left: IeeeOrderVal,
+    right: IeeeOrderVal
 ) -> bool8 {
-    match a.tag == 0u8 || b.tag == 0u8 || a.tag > 3u8 || b.tag > 3u8 {
+    match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
         true -> false,
         false ->
-            match a.tag {
+            match left.tag {
                 1u8 -> true,
-                2u8 -> b.tag == 2u8,
+                2u8 -> right.tag == 2u8,
                 _ ->
-                    match b.tag {
+                    match right.tag {
                         2u8 -> true,
-                        3u8 -> a.payload <= b.payload,
+                        3u8 -> left.payload <= right.payload,
                         _ -> false
                     }
             }
@@ -93,22 +93,22 @@ public machine ord_le(
 }
 
 public machine ieee_eq(
-    x: IeeeMeaning,
-    y: IeeeMeaning
+    first_value: IeeeMeaning,
+    second_value: IeeeMeaning
 ) -> bool8 {
-    ord_eq(ieee_to_ord(x), ieee_to_ord(y))
+    ord_eq(ieee_to_ord(first_value), ieee_to_ord(second_value))
 }
 
 public machine ieee_lt(
-    x: IeeeMeaning,
-    y: IeeeMeaning
+    first_value: IeeeMeaning,
+    second_value: IeeeMeaning
 ) -> bool8 {
-    ord_lt(ieee_to_ord(x), ieee_to_ord(y))
+    ord_lt(ieee_to_ord(first_value), ieee_to_ord(second_value))
 }
 
 public machine ieee_le(
-    x: IeeeMeaning,
-    y: IeeeMeaning
+    first_value: IeeeMeaning,
+    second_value: IeeeMeaning
 ) -> bool8 {
-    ord_le(ieee_to_ord(x), ieee_to_ord(y))
+    ord_le(ieee_to_ord(first_value), ieee_to_ord(second_value))
 }

@@ -64,21 +64,21 @@ public machine containing(
                 match anchor.kind {
                     |tw|::DeclarationKind::Inductive { block } -> {
                         let offset: u64 = block.mutual_index as u64;
-                        let n: u64 = block.num_mutual as u64;
-                        let k: u64 = block.num_constructors as u64;
+                        let count: u64 = block.num_mutual as u64;
+                        let key: u64 = block.num_constructors as u64;
                         transition {
-                            offset > owner || offset >= n || owner >= (|lv|::U32_MAX as u64) -> invalid,
+                            offset > owner || offset >= count || owner >= (|lv|::U32_MAX as u64) -> invalid,
                             _ -> {
                                 let first: u64 = owner - offset;
-                                let end: u64 = first + n + k + n;
+                                let end: u64 = first + count + key + count;
                                 transition {
                                     end > decls.length || end >(|lv|::U32_MAX as u64) || index >= end || first >= decls.length -> invalid,
                                     _ -> {
                                         let group: Group = Group {
                                             valid: true,
                                             first: first,
-                                            constructors: first + n,
-                                            recursors: first + n + k,
+                                            constructors: first + count,
+                                            recursors: first + count + key,
                                             end: end,
                                             ..
                                         };
@@ -99,19 +99,19 @@ public machine containing(
         group: Group,
         shape: |tw|::Inductive,
         arity: u32,
-        i: u64
+        index: u64
     ) -> Group
-        requires i <= group.end
-        terminates by group.end - i {
-        let bad: Group = Group { failed_decl: i, .. };
+        requires index <= group.end
+        terminates by group.end - index {
+        let bad: Group = Group { failed_decl: index, .. };
         transition {
-            i == group.end -> group,
-            i >= decls.length || i >= (|lv|::U32_MAX as u64) || i < group.first || arity == |lv|::U32_MAX -> bad,
+            index == group.end -> group,
+            index >= decls.length || index >= (|lv|::U32_MAX as u64) || index < group.first || arity == |lv|::U32_MAX -> bad,
             _ -> {
-                let row: |tw|::Declaration = decls[i];
+                let row: |tw|::Declaration = decls[index];
                 let valid: bool8 = match {
                     row.has_body -> false,
-                    i < group.constructors ->
+                    index < group.constructors ->
                         row.level_arity == arity && |tw|::same_kind(
                             row.kind,
                             |tw|::DeclarationKind::Inductive {
@@ -119,26 +119,26 @@ public machine containing(
                                     num_mutual: shape.num_mutual,
                                     num_params: shape.num_params,
                                     num_constructors: shape.num_constructors,
-                                    mutual_index: (i - group.first) as u32
+                                    mutual_index: (index - group.first) as u32
                                 }
                             }
                         ),
-                    i < group.recursors ->
+                    index < group.recursors ->
                         match row.kind {
                             |tw|::DeclarationKind::Constructor { slot } ->
                                 row.level_arity == arity && (slot.inductive as u64) >= group.first && (slot.inductive as u64) < group.constructors
-                                    && (slot.constructor_index as u64) == i - group.constructors,
+                                    && (slot.constructor_index as u64) == index - group.constructors,
                             _ -> false
                         },
                     _ ->
                         match row.kind {
                             |tw|::DeclarationKind::Recursor { inductive } ->
-                                row.level_arity == arity + 1 && (inductive as u64) >= group.first && (inductive as u64) - group.first == i - group.recursors,
+                                row.level_arity == arity + 1 && (inductive as u64) >= group.first && (inductive as u64) - group.first == index - group.recursors,
                             _ -> false
                         }
                 };
                 transition valid {
-                    true -> validate(decls, group, shape, arity, i + 1),
+                    true -> validate(decls, group, shape, arity, index + 1),
                     false -> bad
                 }
             }

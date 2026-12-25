@@ -208,19 +208,19 @@ machine aligned_strict_loop(
     selected: @[u64],
     layout: @[u64],
     protocol: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires selected.length == layout.length && selected.length == protocol.length && idx <= selected.length
-    terminates by selected.length - idx {
-    transition idx < selected.length {
+    requires selected.length == layout.length && selected.length == protocol.length && index <= selected.length
+    terminates by selected.length - index {
+    transition index < selected.length {
         true -> {
-            let m: u64 = selected[idx];
-            match m == layout[idx] && m == protocol[idx] {
+            let mask: u64 = selected[index];
+            match mask == layout[index] && mask == protocol[index] {
                 true -> {
-                    let next: u64 = idx + 1u64;
+                    let next: u64 = index + 1u64;
                     transition next < selected.length {
                         true ->
-                            match m < selected[next] {
+                            match mask < selected[next] {
                                 true -> aligned_strict_loop(selected, layout, protocol, next),
                                 false -> false
                             },
@@ -295,34 +295,34 @@ public machine translate_internal_fixup(
     origin: InstructionOriginRow,
     offset: u64
 ) -> InternalFixupResult {
-    let f: InternalFixupRow = row.internal_fixup;
-    match !f.present {
+    let field_value: InternalFixupRow = row.internal_fixup;
+    match !field_value.present {
         true ->
             match origin.has_callee {
                 true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
                 false -> InternalFixupResult { error: FE_OK, placed: empty_internal_placed() }
             },
         false ->
-            match !origin.has_callee || f.state != FIXUP_STATE_UNRESOLVED_ZERO_V1 || f.callee != origin.callee || row.has_branch {
+            match !origin.has_callee || field_value.state != FIXUP_STATE_UNRESOLVED_ZERO_V1 || field_value.callee != origin.callee || row.has_branch {
                 true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
                 false -> {
-                    let op_off: u64 = f.opcode_row_offset as u64;
-                    let patch_off: u64 = f.patch_row_offset as u64;
-                    let ref_off: u64 = f.reference_row_offset as u64;
+                    let op_off: u64 = field_value.opcode_row_offset as u64;
+                    let patch_off: u64 = field_value.patch_row_offset as u64;
+                    let ref_off: u64 = field_value.reference_row_offset as u64;
                     match offset <= MAX_U64 - op_off && offset <= MAX_U64 - patch_off && offset <= MAX_U64 - ref_off {
                         true ->
                             InternalFixupResult {
                                 error: FE_OK,
                                 placed: InternalFixupPlaced {
                                     present: true,
-                                    kind: f.kind,
+                                    kind: field_value.kind,
                                     state: FIXUP_STATE_UNRESOLVED_ZERO_V1,
                                     callee: origin.callee,
                                     opcode_function_offset: offset + op_off,
                                     patch_function_offset: offset + patch_off,
                                     reference_function_offset: offset + ref_off,
-                                    patch_byte_width: f.patch_byte_width,
-                                    addend: f.addend
+                                    patch_byte_width: field_value.patch_byte_width,
+                                    addend: field_value.addend
                                 }
                             },
                         false -> InternalFixupResult {
@@ -341,44 +341,44 @@ public machine translate_foreign_fixup(
     origin: InstructionOriginRow,
     offset: u64
 ) -> ForeignFixupResult {
-    let f: ForeignFixupRow = row.foreign_fixup;
+    let field_value: ForeignFixupRow = row.foreign_fixup;
     match origin.import_free {
         true ->
-            match f.present || row.internal_fixup.present || row.has_branch {
+            match field_value.present || row.internal_fixup.present || row.has_branch {
                 true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
                 false -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
             },
         false ->
-            match !f.present {
+            match !field_value.present {
                 true ->
                     match origin.has_foreign {
                         true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
                         false -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
                     },
                 false ->
-                    match !origin.has_foreign || !is_valid_call_state(f.state) || f.boundary_id != origin.foreign_boundary || f.ordinal != origin.foreign_ordinal
-                            || row.has_branch || row.internal_fixup.present {
+                    match !origin.has_foreign || !is_valid_call_state(field_value.state) || field_value.boundary_id != origin.foreign_boundary
+                            || field_value.ordinal != origin.foreign_ordinal || row.has_branch || row.internal_fixup.present {
                         true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
                         _ -> {
-                            let op_off: u64 = f.opcode_row_offset as u64;
-                            let patch_off: u64 = f.patch_row_offset as u64;
-                            let ref_off: u64 = f.reference_row_offset as u64;
+                            let op_off: u64 = field_value.opcode_row_offset as u64;
+                            let patch_off: u64 = field_value.patch_row_offset as u64;
+                            let ref_off: u64 = field_value.reference_row_offset as u64;
                             match offset <= MAX_U64 - op_off && offset <= MAX_U64 - patch_off && offset <= MAX_U64 - ref_off {
                                 true ->
                                     ForeignFixupResult {
                                         error: FE_OK,
                                         placed: ForeignFixupPlaced {
                                             present: true,
-                                            kind: f.kind,
-                                            state: fragment_call_state(f.state),
+                                            kind: field_value.kind,
+                                            state: fragment_call_state(field_value.state),
                                             boundary_id: origin.foreign_boundary,
                                             ordinal: origin.foreign_ordinal,
                                             opcode_function_offset: offset + op_off,
                                             patch_function_offset: offset + patch_off,
                                             reference_function_offset: offset + ref_off,
-                                            patch_byte_width: f.patch_byte_width,
-                                            addend: f.addend,
-                                            callback_count: f.callback_count
+                                            patch_byte_width: field_value.patch_byte_width,
+                                            addend: field_value.addend,
+                                            callback_count: field_value.callback_count
                                         }
                                     },
                                 false -> ForeignFixupResult {
@@ -458,15 +458,15 @@ public machine translate_image_address_fixup(
     origin: InstructionOriginRow,
     offset: u64
 ) -> ImageFixupResult {
-    let f: ImageFixupRow = row.image_fixup;
-    match f.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
+    let field_value: ImageFixupRow = row.image_fixup;
+    match field_value.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
         true -> ImageFixupResult { error: FE_OK, placed: empty_image_placed() },
         false ->
-            match f.fields_kind != IMG_FIELDS_NONE && origin.has_image_ref && f.reference_id == origin.image_ref_id && !row.has_branch {
+            match field_value.fields_kind != IMG_FIELDS_NONE && origin.has_image_ref && field_value.reference_id == origin.image_ref_id && !row.has_branch {
                 true -> {
-                    let p_off: u64 = f.patch_row_offset as u64;
-                    let pageoff: u64 = f.page_offset_patch_row_offset as u64;
-                    match f.fields_kind == IMG_FIELDS_X86_REL32 {
+                    let p_off: u64 = field_value.patch_row_offset as u64;
+                    let pageoff: u64 = field_value.page_offset_patch_row_offset as u64;
+                    match field_value.fields_kind == IMG_FIELDS_X86_REL32 {
                         true ->
                             match offset <= MAX_U64 - p_off {
                                 true ->
@@ -482,7 +482,7 @@ public machine translate_image_address_fixup(
                                 false -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
                             },
                         false ->
-                            match f.fields_kind == IMG_FIELDS_AARCH64_PAGE_ADDR {
+                            match field_value.fields_kind == IMG_FIELDS_AARCH64_PAGE_ADDR {
                                 true ->
                                     match offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
                                         true ->
@@ -507,26 +507,30 @@ public machine translate_image_address_fixup(
 }
 
 machine copy_bytes_loop(
-    src: @[u8],
+    source: @[u8],
     src_start: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-    terminates by len - idx {
-    transition len >= 8u64 && idx <= len - 8u64 && src.length >= 8u64 && src_start <= src.length - 8u64 && idx <= src.length - src_start - 8u64
-            && dst.length >= 8u64 && dst_start <= dst.length - 8u64 && idx <= dst.length - dst_start - 8u64 {
+    requires src_start <= source.length
+        && byte_length <= source.length - src_start
+        && dst_start <= destination.length
+        && byte_length <= destination.length - dst_start
+        && index <= byte_length
+    terminates by byte_length - index {
+    transition byte_length >= 8u64 && index <= byte_length - 8u64 && source.length >= 8u64 && src_start <= source.length - 8u64 && index <= source.length - src_start - 8u64
+            && destination.length >= 8u64 && dst_start <= destination.length - 8u64 && index <= destination.length - dst_start - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, dst_start + idx, |byte_obs|::load_u64_le(src, src_start + idx));
-            copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 8u64)
+            |byte_obs|::store_u64_le(destination, dst_start + index, |byte_obs|::load_u64_le(source, src_start + index));
+            copy_bytes_loop(source, src_start, destination, dst_start, byte_length, index + 8u64)
         },
         false ->
-            match idx < len {
+            match index < byte_length {
                 true -> {
-                    dst[dst_start + idx] = src[src_start + idx];
-                    copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+                    destination[dst_start + index] = source[src_start + index];
+                    copy_bytes_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
                 },
                 false -> true
             }
@@ -537,7 +541,7 @@ machine emit_instructions_loop(
     origins: @[InstructionOriginRow],
     rows: @[ResolvedFormRow],
     row_bytes: @[u8],
-    idx: u64,
+    index: u64,
     remaining: u64,
     source_off: u64,
     out_bytes: @mutable [u8],
@@ -545,12 +549,12 @@ machine emit_instructions_loop(
     out_spans: @mutable [EmittedSpanRow],
     out_span_pos: u64
 ) -> EmitSummary
-    requires idx <= rows.length && idx <= origins.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
+    requires index <= rows.length && index <= origins.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
     terminates by remaining {
-    transition remaining > 0u64 && idx < rows.length && idx < origins.length {
+    transition remaining > 0u64 && index < rows.length && index < origins.length {
         true -> {
-            let row: ResolvedFormRow = rows[idx];
-            let orig: InstructionOriginRow = origins[idx];
+            let row: ResolvedFormRow = rows[index];
+            let orig: InstructionOriginRow = origins[index];
             match orig.instruction_id != row.instruction_id {
                 true -> EmitSummary {
                         error: FE_ERR_MISSING_INSTRUCTION,
@@ -613,7 +617,7 @@ machine emit_instructions_loop(
                                                                 origins,
                                                                 rows,
                                                                 row_bytes,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 remaining - 1u64,
                                                                 source_off + b_len,
                                                                 out_bytes,
@@ -670,19 +674,19 @@ machine emit_blocks_loop(
     blocks.length - b_idx {
     transition b_idx < blocks.length {
         true -> {
-            let blk: BlockLayoutRow = blocks[b_idx];
-            match source_off != blk.offset {
+            let block: BlockLayoutRow = blocks[b_idx];
+            match source_off != block.offset {
                 true -> EmitSummary {
                         error: FE_ERR_ROOT_MISMATCH,
                         total_bytes: out_byte_pos,
                         emitted_spans: out_span_pos
                     },
                 false -> {
-                    let start: u64 = blk.inst_start;
-                    let count: u64 = blk.inst_count;
+                    let start: u64 = block.inst_start;
+                    let count: u64 = block.inst_count;
                     transition start == out_span_pos && start <= rows.length && start <= origins.length {
                         true -> {
-                            let res: EmitSummary = emit_instructions_loop(
+                            let outcome: EmitSummary = emit_instructions_loop(
                                 origins,
                                 rows,
                                 row_bytes,
@@ -694,10 +698,11 @@ machine emit_blocks_loop(
                                 out_spans,
                                 out_span_pos
                             );
-                            transition res.error == FE_OK && res.total_bytes >= out_byte_pos && res.total_bytes <= out_bytes.length && res.emitted_spans <= out_spans.length {
+                            transition outcome.error == FE_OK && outcome.total_bytes >= out_byte_pos && outcome.total_bytes <= out_bytes.length
+                                    && outcome.emitted_spans <= out_spans.length {
                                 true -> {
-                                    let wrote: u64 = res.total_bytes - out_byte_pos;
-                                    match wrote == blk.byte_count && source_off <= MAX_U64 - wrote {
+                                    let wrote: u64 = outcome.total_bytes - out_byte_pos;
+                                    match wrote == block.byte_count && source_off <= MAX_U64 - wrote {
                                         true ->
                                             emit_blocks_loop(
                                                 blocks,
@@ -707,18 +712,19 @@ machine emit_blocks_loop(
                                                 b_idx + 1u64,
                                                 source_off + wrote,
                                                 out_bytes,
-                                                res.total_bytes,
+                                                outcome.total_bytes,
                                                 out_spans,
-                                                res.emitted_spans
+                                                outcome.emitted_spans
                                             ),
-                                        false -> EmitSummary {
+                                        false ->
+                                            EmitSummary {
                                                 error: FE_ERR_ROOT_MISMATCH,
-                                                total_bytes: res.total_bytes,
-                                                emitted_spans: res.emitted_spans
+                                                total_bytes: outcome.total_bytes,
+                                                emitted_spans: outcome.emitted_spans
                                             }
                                     }
                                 },
-                                false -> res
+                                false -> outcome
                             }
                         },
                         false -> EmitSummary {
@@ -755,14 +761,14 @@ public machine emit_function_fragment(
                 emitted_spans: 0u64
             },
         false -> {
-            let res: EmitSummary = emit_blocks_loop(blocks, origins, rows, row_bytes, 0u64, 0u64, out_bytes, 0u64, out_spans, 0u64);
-            match res.error == FE_OK && (res.total_bytes != expected_byte_count || res.emitted_spans != rows.length) {
+            let outcome: EmitSummary = emit_blocks_loop(blocks, origins, rows, row_bytes, 0u64, 0u64, out_bytes, 0u64, out_spans, 0u64);
+            match outcome.error == FE_OK && (outcome.total_bytes != expected_byte_count || outcome.emitted_spans != rows.length) {
                 true -> EmitSummary {
                         error: FE_ERR_ROOT_MISMATCH,
-                        total_bytes: res.total_bytes,
-                        emitted_spans: res.emitted_spans
+                        total_bytes: outcome.total_bytes,
+                        emitted_spans: outcome.emitted_spans
                     },
-                false -> res
+                false -> outcome
             }
         }
     }
@@ -782,19 +788,23 @@ machine matches_relative_offset(
 }
 
 machine bytes_equal_loop(
-    a: @[u8],
+    left_slice: @[u8],
     a_off: u64,
-    b: @[u8],
+    bytes: @[u8],
     b_off: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires a_off <= left_slice.length
+        && byte_length <= left_slice.length - a_off
+        && b_off <= bytes.length
+        && byte_length <= bytes.length - b_off
+        && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true ->
-            match a[a_off + idx] == b[b_off + idx] {
-                true -> bytes_equal_loop(a, a_off, b, b_off, len, idx + 1u64),
+            match left_slice[a_off + index] == bytes[b_off + index] {
+                true -> bytes_equal_loop(left_slice, a_off, bytes, b_off, byte_length, index + 1u64),
                 false -> false
             },
         false -> true
@@ -807,9 +817,9 @@ public machine validate_foreign_call_fixup(
     row: ResolvedFormRow,
     span: EmittedSpanRow
 ) -> u8 {
-    let s: ForeignFixupRow = row.foreign_fixup;
-    let p: ForeignFixupPlaced = span.foreign_fixup;
-    match !s.present && !p.present {
+    let slice: ForeignFixupRow = row.foreign_fixup;
+    let place: ForeignFixupPlaced = span.foreign_fixup;
+    match !slice.present && !place.present {
         true ->
             match origin.import_free {
                 true ->
@@ -824,17 +834,17 @@ public machine validate_foreign_call_fixup(
                     }
             },
         false ->
-            match s.present && p.present && !origin.import_free && origin.has_foreign && is_valid_call_state(s.state) && origin.foreign_boundary == s.boundary_id
-                    && origin.foreign_ordinal == s.ordinal && !row.has_branch && !row.internal_fixup.present && p.boundary_id == s.boundary_id
-                    && p.ordinal == s.ordinal && p.kind == s.kind && p.state == fragment_call_state(s.state) && matches_relative_offset(
+            match slice.present && place.present && !origin.import_free && origin.has_foreign && is_valid_call_state(slice.state) && origin.foreign_boundary == slice.boundary_id
+                    && origin.foreign_ordinal == slice.ordinal && !row.has_branch && !row.internal_fixup.present && place.boundary_id == slice.boundary_id
+                    && place.ordinal == slice.ordinal && place.kind == slice.kind && place.state == fragment_call_state(slice.state) && matches_relative_offset(
                     row.offset,
-                    s.opcode_row_offset,
-                    p.opcode_function_offset
-                ) && matches_relative_offset(row.offset, s.patch_row_offset, p.patch_function_offset) && matches_relative_offset(
+                    slice.opcode_row_offset,
+                    place.opcode_function_offset
+                ) && matches_relative_offset(row.offset, slice.patch_row_offset, place.patch_function_offset) && matches_relative_offset(
                     row.offset,
-                    s.reference_row_offset,
-                    p.reference_function_offset
-                ) && p.patch_byte_width == s.patch_byte_width && p.addend == s.addend && p.callback_count == s.callback_count {
+                    slice.reference_row_offset,
+                    place.reference_function_offset
+                ) && place.patch_byte_width == slice.patch_byte_width && place.addend == slice.addend && place.callback_count == slice.callback_count {
                 true -> FE_OK,
                 _ -> FE_ERR_ARTIFACT_MISMATCH
             }
@@ -926,16 +936,16 @@ machine validate_spans_loop(
     row_bytes: @[u8],
     spans: @[EmittedSpanRow],
     claimed_bytes: @[u8],
-    idx: u64,
+    index: u64,
     offset: u64
 ) -> u8
-    requires idx <= rows.length && rows.length == origins.length && rows.length == spans.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length && rows.length == origins.length && rows.length == spans.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            let row: ResolvedFormRow = rows[idx];
-            let orig: InstructionOriginRow = origins[idx];
-            let span: EmittedSpanRow = spans[idx];
+            let row: ResolvedFormRow = rows[index];
+            let orig: InstructionOriginRow = origins[index];
+            let span: EmittedSpanRow = spans[index];
             match row.offset != offset || row.instruction_id != orig.instruction_id {
                 true -> FE_ERR_ARTIFACT_MISMATCH,
                 false -> {
@@ -944,7 +954,7 @@ machine validate_spans_loop(
                         true -> st,
                         false ->
                             match offset <= MAX_U64 - span.bytes_len {
-                                true -> validate_spans_loop(origins, rows, row_bytes, spans, claimed_bytes, idx + 1u64, offset + span.bytes_len),
+                                true -> validate_spans_loop(origins, rows, row_bytes, spans, claimed_bytes, index + 1u64, offset + span.bytes_len),
                                 false -> FE_ERR_OFFSET_OVERFLOW
                             }
                     }
@@ -975,16 +985,16 @@ public machine validate_resolved_function_fragment(
 
 machine block_origin_ids_sorted_loop(
     block_ids: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= block_ids.length
-    terminates by block_ids.length - idx {
-    match idx < block_ids.length {
+    requires index >= 1u64 && index <= block_ids.length
+    terminates by block_ids.length - index {
+    match index < block_ids.length {
         false -> true,
         true ->
-            match block_ids[idx - 1u64] <= block_ids[idx] {
+            match block_ids[index - 1u64] <= block_ids[index] {
                 false -> false,
-                true -> block_origin_ids_sorted_loop(block_ids, idx + 1u64)
+                true -> block_origin_ids_sorted_loop(block_ids, index + 1u64)
             }
     }
 }
@@ -1002,22 +1012,22 @@ machine lower_bound_block_origin_id(
     block_ids: @[u32],
     target_id: u32,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
     requires lo <= block_ids.length
-    requires len <= block_ids.length - lo
+    requires byte_length <= block_ids.length - lo
     ensures result <= block_ids.length
-    terminates by len {
-    match len == 0u64 {
+    terminates by byte_length {
+    match byte_length == 0u64 {
         true -> lo,
         false -> {
-            let half: u64 = len / 2u64;
-            match half < len && half < block_ids.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half < block_ids.length - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
                     match block_ids[mid] < target_id {
-                        true -> lower_bound_block_origin_id(block_ids, target_id, mid + 1u64, len - half - 1u64),
+                        true -> lower_bound_block_origin_id(block_ids, target_id, mid + 1u64, byte_length - half - 1u64),
                         false -> lower_bound_block_origin_id(block_ids, target_id, lo, half)
                     }
                 }
@@ -1029,17 +1039,17 @@ machine lower_bound_block_origin_id(
 machine find_block_origin_linear(
     block_ids: @[u32],
     target_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= block_ids.length
+    requires index <= block_ids.length
     ensures result <= block_ids.length
-    terminates by block_ids.length - idx {
-    match idx < block_ids.length {
+    terminates by block_ids.length - index {
+    match index < block_ids.length {
         false -> block_ids.length,
         true ->
-            match block_ids[idx] == target_id {
-                true -> idx,
-                false -> find_block_origin_linear(block_ids, target_id, idx + 1u64)
+            match block_ids[index] == target_id {
+                true -> index,
+                false -> find_block_origin_linear(block_ids, target_id, index + 1u64)
             }
     }
 }
@@ -1063,9 +1073,9 @@ public machine lookup_block_origin_index(
                     match direct < block_ids.length && block_ids[direct] == target_id && (direct == 0u64 || block_ids[direct - 1u64] != target_id) {
                         true -> direct,
                         false -> {
-                            let pos: u64 = lower_bound_block_origin_id(block_ids, target_id, 0u64, block_ids.length);
-                            match pos < block_ids.length && block_ids[pos] == target_id {
-                                true -> pos,
+                            let position: u64 = lower_bound_block_origin_id(block_ids, target_id, 0u64, block_ids.length);
+                            match position < block_ids.length && block_ids[position] == target_id {
+                                true -> position,
                                 false -> block_ids.length
                             }
                         }

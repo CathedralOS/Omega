@@ -206,10 +206,10 @@ public data ResumeLeaseInput [copy] {
 // =========================================================================
 
 public machine transfers_owner(
-    op: u64
+    operation: u64
 ) -> bool8 {
-    op == OP_PREPARE || op == OP_STEP_FIXED || op == OP_STEP_FIXED_PROGRESS || op == OP_STEP_SPLIT || op == OP_STEP_SPLIT_PROGRESS || op == OP_RESUME
-        || op == OP_OPEN_LEASE || op == OP_RESUME_LEASE
+    operation == OP_PREPARE || operation == OP_STEP_FIXED || operation == OP_STEP_FIXED_PROGRESS || operation == OP_STEP_SPLIT || operation == OP_STEP_SPLIT_PROGRESS
+        || operation == OP_RESUME || operation == OP_OPEN_LEASE || operation == OP_RESUME_LEASE
 }
 
 public machine same_preparation(
@@ -251,20 +251,20 @@ public machine same_preparation(
 machine root_quals_contains_loop(
     root_quals: @[u64],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     domain: u64
 ) -> bool8
     requires start <= root_quals.length
-    requires len <= root_quals.length - start
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires byte_length <= root_quals.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> false,
         false ->
-            match root_quals[start + off] == domain {
+            match root_quals[start + offset] == domain {
                 true -> true,
-                false -> root_quals_contains_loop(root_quals, start, len, off + 1u64, domain)
+                false -> root_quals_contains_loop(root_quals, start, byte_length, offset + 1u64, domain)
             }
     }
 }
@@ -272,11 +272,11 @@ machine root_quals_contains_loop(
 machine root_quals_contains(
     root_quals: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     domain: u64
 ) -> bool8 {
-    match start <= root_quals.length && len <= root_quals.length - start {
-        true -> root_quals_contains_loop(root_quals, start, len, 0u64, domain),
+    match start <= root_quals.length && byte_length <= root_quals.length - start {
+        true -> root_quals_contains_loop(root_quals, start, byte_length, 0u64, domain),
         false -> false
     }
 }
@@ -284,23 +284,23 @@ machine root_quals_contains(
 machine proj_quals_contains_loop(
     proj_quals: @[ProjectedQualRow],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     tail_len: u64,
     tail_hash: u64,
     domain: u64
 ) -> bool8
     requires start <= proj_quals.length
-    requires len <= proj_quals.length - start
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires byte_length <= proj_quals.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> false,
         false -> {
-            let q: ProjectedQualRow = proj_quals[start + off];
-            match q.tail_len == tail_len && q.tail_hash == tail_hash && q.domain == domain {
+            let quotient: ProjectedQualRow = proj_quals[start + offset];
+            match quotient.tail_len == tail_len && quotient.tail_hash == tail_hash && quotient.domain == domain {
                 true -> true,
-                false -> proj_quals_contains_loop(proj_quals, start, len, off + 1u64, tail_len, tail_hash, domain)
+                false -> proj_quals_contains_loop(proj_quals, start, byte_length, offset + 1u64, tail_len, tail_hash, domain)
             }
         }
     }
@@ -309,13 +309,13 @@ machine proj_quals_contains_loop(
 machine proj_quals_contains(
     proj_quals: @[ProjectedQualRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     tail_len: u64,
     tail_hash: u64,
     domain: u64
 ) -> bool8 {
-    match start <= proj_quals.length && len <= proj_quals.length - start {
-        true -> proj_quals_contains_loop(proj_quals, start, len, 0u64, tail_len, tail_hash, domain),
+    match start <= proj_quals.length && byte_length <= proj_quals.length - start {
+        true -> proj_quals_contains_loop(proj_quals, start, byte_length, 0u64, tail_len, tail_hash, domain),
         false -> false
     }
 }
@@ -325,23 +325,23 @@ machine matches_any_allowed_field_loop(
     root_quals: @[u64],
     proj_quals: @[ProjectedQualRow],
     proof: OutputQualRow,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx == fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index == fields.length {
         true -> false,
         false -> {
-            let f: AllowedFieldSource = fields[idx];
-            let matched: bool8 = f.field_identity == proof.field_identity && f.has_source && ((proof.tail_len == 0u64 && root_quals_contains(
+            let field: AllowedFieldSource = fields[index];
+            let matched: bool8 = field.field_identity == proof.field_identity && field.has_source && ((proof.tail_len == 0u64 && root_quals_contains(
                 root_quals,
-                f.root_qual_start,
-                f.root_qual_len,
+                field.root_qual_start,
+                field.root_qual_len,
                 proof.domain
-            )) || proj_quals_contains(proj_quals, f.proj_qual_start, f.proj_qual_len, proof.tail_len, proof.tail_hash, proof.domain));
+            )) || proj_quals_contains(proj_quals, field.proj_qual_start, field.proj_qual_len, proof.tail_len, proof.tail_hash, proof.domain));
             match matched {
                 true -> true,
-                false -> matches_any_allowed_field_loop(fields, root_quals, proj_quals, proof, idx + 1u64)
+                false -> matches_any_allowed_field_loop(fields, root_quals, proj_quals, proof, index + 1u64)
             }
         }
     }
@@ -353,17 +353,17 @@ machine forwarded_quals_loop(
     fields: @[AllowedFieldSource],
     root_quals: @[u64],
     proj_quals: @[ProjectedQualRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= output.length
-    terminates by output.length - idx {
-    match idx == output.length {
+    requires index <= output.length
+    terminates by output.length - index {
+    match index == output.length {
         true -> true,
         false -> {
-            let proof: OutputQualRow = output[idx];
+            let proof: OutputQualRow = output[index];
             match proof.has_case_and_field && proof.case_id == selected_case && matches_any_allowed_field_loop(fields, root_quals, proj_quals, proof, 0u64) {
                 false -> false,
-                true -> forwarded_quals_loop(output, selected_case, fields, root_quals, proj_quals, idx + 1u64)
+                true -> forwarded_quals_loop(output, selected_case, fields, root_quals, proj_quals, index + 1u64)
             }
         }
     }
@@ -384,24 +384,24 @@ public machine forwarded_qualifications(
 // =========================================================================
 
 machine is_valid_issuer_route(
-    r: u64
+    range_value: u64
 ) -> bool8 {
-    r == ROUTE_REPLY_ISSUER || r == ROUTE_LEASE_ISSUER
+    range_value == ROUTE_REPLY_ISSUER || range_value == ROUTE_LEASE_ISSUER
 }
 
 machine valid_issuer_routes(
     routes: @[u64],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    match len == 1u64 {
+    match byte_length == 1u64 {
         true ->
             match start < routes.length {
                 true -> is_valid_issuer_route(routes[start]),
                 false -> false
             },
         false ->
-            match len == 2u64 {
+            match byte_length == 2u64 {
                 false -> false,
                 true ->
                     match routes.length >= 2u64 {
@@ -410,9 +410,9 @@ machine valid_issuer_routes(
                             match start <= routes.length - 2u64 {
                                 false -> false,
                                 true -> {
-                                    let r0: u64 = routes[start];
-                                    let r1: u64 = routes[start + 1u64];
-                                    is_valid_issuer_route(r0) && is_valid_issuer_route(r1) && r0 != r1
+                                    let first_value: u64 = routes[start];
+                                    let second_value: u64 = routes[start + 1u64];
+                                    is_valid_issuer_route(first_value) && is_valid_issuer_route(second_value) && first_value != second_value
                                 }
                             }
                     }
@@ -488,15 +488,15 @@ data OpenCaseScan [copy] {
 
 machine scan_open_lease_cases_loop(
     cases: @[OpenLeaseCaseRow],
-    idx: u64,
+    index: u64,
     has_leased: bool8,
     leased_idx: u64,
     has_mismatch: bool8,
     mismatch_idx: u64
 ) -> OpenCaseScan
-    requires idx <= cases.length
-    terminates by cases.length - idx {
-    match idx == cases.length {
+    requires index <= cases.length
+    terminates by cases.length - index {
+    match index == cases.length {
         true -> OpenCaseScan {
                 has_leased: has_leased,
                 leased_idx: leased_idx,
@@ -504,13 +504,13 @@ machine scan_open_lease_cases_loop(
                 mismatch_idx: mismatch_idx
             },
         false -> {
-            let c: OpenLeaseCaseRow = cases[idx];
-            match c.tag == CASE_LEASED && !has_leased {
-                true -> scan_open_lease_cases_loop(cases, idx + 1u64, true, idx, has_mismatch, mismatch_idx),
+            let count: OpenLeaseCaseRow = cases[index];
+            match count.tag == CASE_LEASED && !has_leased {
+                true -> scan_open_lease_cases_loop(cases, index + 1u64, true, index, has_mismatch, mismatch_idx),
                 false ->
-                    match c.tag == CASE_MISMATCH && !has_mismatch {
-                        true -> scan_open_lease_cases_loop(cases, idx + 1u64, has_leased, leased_idx, true, idx),
-                        false -> scan_open_lease_cases_loop(cases, idx + 1u64, has_leased, leased_idx, has_mismatch, mismatch_idx)
+                    match count.tag == CASE_MISMATCH && !has_mismatch {
+                        true -> scan_open_lease_cases_loop(cases, index + 1u64, has_leased, leased_idx, true, index),
+                        false -> scan_open_lease_cases_loop(cases, index + 1u64, has_leased, leased_idx, has_mismatch, mismatch_idx)
                     }
             }
         }
@@ -527,18 +527,18 @@ data MismatchFieldScan [copy] {
 machine scan_mismatch_fields_loop(
     fields: @[OpenLeaseFieldRow],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     has_owner: bool8,
     owner_idx: u64,
     has_permit: bool8,
     permit_idx: u64
 ) -> MismatchFieldScan
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> MismatchFieldScan {
                 has_owner: has_owner,
                 owner_idx: owner_idx,
@@ -546,17 +546,17 @@ machine scan_mismatch_fields_loop(
                 permit_idx: permit_idx
             },
         false -> {
-            let idx: u64 = start + off;
-            let f: OpenLeaseFieldRow = fields[idx];
-            match f.has_storage {
-                true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, has_permit, permit_idx),
+            let index: u64 = start + offset;
+            let field: OpenLeaseFieldRow = fields[index];
+            match field.has_storage {
+                true -> scan_mismatch_fields_loop(fields, start, byte_length, offset + 1u64, has_owner, owner_idx, has_permit, permit_idx),
                 false ->
-                    match f.tag == FIELD_OWNER && !has_owner {
-                        true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, true, idx, has_permit, permit_idx),
+                    match field.tag == FIELD_OWNER && !has_owner {
+                        true -> scan_mismatch_fields_loop(fields, start, byte_length, offset + 1u64, true, index, has_permit, permit_idx),
                         false ->
-                            match f.tag == FIELD_PERMIT && !has_permit {
-                                true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, true, idx),
-                                false -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, has_permit, permit_idx)
+                            match field.tag == FIELD_PERMIT && !has_permit {
+                                true -> scan_mismatch_fields_loop(fields, start, byte_length, offset + 1u64, has_owner, owner_idx, true, index),
+                                false -> scan_mismatch_fields_loop(fields, start, byte_length, offset + 1u64, has_owner, owner_idx, has_permit, permit_idx)
                             }
                     }
             }

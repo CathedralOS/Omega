@@ -178,16 +178,16 @@ public machine regions_sorted_by_offset(
 
     machine scan_sorted(
         section_offsets: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= section_offsets.length
-        terminates by section_offsets.length - idx {
-        transition idx < section_offsets.length {
+        requires index >= 1u64 && index <= section_offsets.length
+        terminates by section_offsets.length - index {
+        transition index < section_offsets.length {
             false -> true,
             true ->
-                match section_offsets[idx - 1u64] <= section_offsets[idx] {
+                match section_offsets[index - 1u64] <= section_offsets[index] {
                     false -> false,
-                    true -> scan_sorted(section_offsets, idx + 1u64)
+                    true -> scan_sorted(section_offsets, index + 1u64)
                 }
         }
     }
@@ -216,22 +216,22 @@ public machine find_matching_region_soa(
     machine lower_bound(
         section_offsets: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= section_offsets.length && len <= section_offsets.length - lo
+        requires lo <= section_offsets.length && byte_length <= section_offsets.length - lo
         ensures result <= section_offsets.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < section_offsets.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < section_offsets.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match section_offsets[mid] < target {
-                            true -> lower_bound(section_offsets, mid + 1u64, len - half - 1u64, target),
+                            true -> lower_bound(section_offsets, mid + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(section_offsets, lo, half, target)
                         }
                     }
@@ -243,22 +243,22 @@ public machine find_matching_region_soa(
     machine scan_same_offset(
         section_offsets: @[u64],
         byte_counts: @[u64],
-        idx: u64,
+        index: u64,
         target_offset: u64,
         target_size: u64
     ) -> u64
-        requires section_offsets.length == byte_counts.length && idx <= section_offsets.length
+        requires section_offsets.length == byte_counts.length && index <= section_offsets.length
         ensures result <= section_offsets.length
-        terminates by section_offsets.length - idx {
-        transition idx < section_offsets.length {
+        terminates by section_offsets.length - index {
+        transition index < section_offsets.length {
             false -> section_offsets.length,
             true ->
-                match section_offsets[idx] != target_offset {
+                match section_offsets[index] != target_offset {
                     true -> section_offsets.length,
                     false ->
-                        match byte_counts[idx] == target_size {
-                            true -> idx,
-                            false -> scan_same_offset(section_offsets, byte_counts, idx + 1u64, target_offset, target_size)
+                        match byte_counts[index] == target_size {
+                            true -> index,
+                            false -> scan_same_offset(section_offsets, byte_counts, index + 1u64, target_offset, target_size)
                         }
                 }
         }
@@ -267,19 +267,19 @@ public machine find_matching_region_soa(
     machine scan_linear(
         section_offsets: @[u64],
         byte_counts: @[u64],
-        idx: u64,
+        index: u64,
         target_offset: u64,
         target_size: u64
     ) -> u64
-        requires section_offsets.length == byte_counts.length && idx <= section_offsets.length
+        requires section_offsets.length == byte_counts.length && index <= section_offsets.length
         ensures result <= section_offsets.length
-        terminates by section_offsets.length - idx {
-        transition idx < section_offsets.length {
+        terminates by section_offsets.length - index {
+        transition index < section_offsets.length {
             false -> section_offsets.length,
             true ->
-                match section_offsets[idx] == target_offset && byte_counts[idx] == target_size {
-                    true -> idx,
-                    false -> scan_linear(section_offsets, byte_counts, idx + 1u64, target_offset, target_size)
+                match section_offsets[index] == target_offset && byte_counts[index] == target_size {
+                    true -> index,
+                    false -> scan_linear(section_offsets, byte_counts, index + 1u64, target_offset, target_size)
                 }
         }
     }
@@ -499,10 +499,10 @@ public machine component_shared_stack_demand(
                                                 stack_alignment: final_alignment
                                             },
                                         true -> {
-                                            let rem: u64 = raw_total % align_u64;
-                                            let pad: u64 = match rem == 0u64 {
+                                            let remaining: u64 = raw_total % align_u64;
+                                            let pad: u64 = match remaining == 0u64 {
                                                 true -> 0u64,
-                                                false -> align_u64 - rem
+                                                false -> align_u64 - remaining
                                             };
                                             match raw_total <= 18446744073709551615u64 - pad {
                                                 false ->

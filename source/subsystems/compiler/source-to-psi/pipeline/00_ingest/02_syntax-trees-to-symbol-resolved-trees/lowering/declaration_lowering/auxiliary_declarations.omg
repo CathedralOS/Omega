@@ -184,11 +184,11 @@ machine resolve_assembly_jump_loop(
     remaining: u64
 ) -> AsmJumpResolution
     terminates by remaining {
-    let idx: u64 = index as u64;
-    match remaining == 0u64 || idx >= blocks.length {
+    let entry_index: u64 = index as u64;
+    match remaining == 0u64 || entry_index >= blocks.length {
         true -> AsmJumpResolution { found: false, target_block: 0u32 },
         false -> {
-            let entry: AsmBlockEntry = blocks[idx];
+            let entry: AsmBlockEntry = blocks[entry_index];
             match entry.label_id == label_id {
                 true -> AsmJumpResolution { found: true, target_block: index },
                 false ->

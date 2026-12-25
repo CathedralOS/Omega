@@ -588,14 +588,14 @@ machine audit_machine_cfg(
 
     machine ordered(
         rows: @[|scalar_body|::ScalarBlock],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            i == rows.length -> true,
-            i > 0 && rows[i - 1].id >= rows[i].id -> false,
-            _ -> ordered(rows, i + 1)
+            index == rows.length -> true,
+            index > 0 && rows[index - 1].id >= rows[index].id -> false,
+            _ -> ordered(rows, index + 1)
         }
     }
 
@@ -605,14 +605,14 @@ machine audit_machine_cfg(
         blocks: @|scalar_body|::ScalarBlocks,
         body: @|scalar_body|::ScalarBodyResult,
         rows: @[|scalar_body|::ScalarBlock],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let row: |scalar_body|::ScalarBlock = rows[i];
+                let row: |scalar_body|::ScalarBlock = rows[index];
                 let valid: bool8 = match row.exit {
                     |scalar_body|::ScalarExit::Jump { successor } ->
                         |scalar_body|::block_index(blocks, body, successor.target, body.block_count) < |scalar_body|::MAX_BLOCKS,
@@ -631,7 +631,7 @@ machine audit_machine_cfg(
                     |scalar_body|::ScalarExit::ExternalCompletion { .. } -> true
                 };
                 transition valid {
-                    true -> known_targets(blocks, body, rows, i + 1),
+                    true -> known_targets(blocks, body, rows, index + 1),
                     false -> false
                 }
             }

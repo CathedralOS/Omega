@@ -9,75 +9,75 @@ public data MulDecomp [copy] {
 }
 
 machine count_trailing_zeros_u64(
-    x: u64
+    first_value: u64
 ) -> u8
-    requires x > 0u64
+    requires first_value > 0u64
     ensures result <= 63u8 {
-    walk(x, 0u8)
+    walk(first_value, 0u8)
 
     machine walk(
-        v: u64,
+        value: u64,
         tz: u8
     ) -> u8
         requires tz <= 63u8
         ensures result <= 63u8
         terminates by 63u8 - tz {
-        transition v > 0u64 && (v & 1u64) == 0u64 && tz < 63u8 {
-            true -> walk(v >> 1u64, tz + 1u8),
+        transition value > 0u64 && (value & 1u64) == 0u64 && tz < 63u8 {
+            true -> walk(value >> 1u64, tz + 1u8),
             _ -> tz
         }
     }
 }
 
 machine is_power_of_two_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    x > 0u64 && (x & (x - 1u64)) == 0u64
+    first_value > 0u64 && (first_value & (first_value - 1u64)) == 0u64
 }
 
 machine shift_right_u64_by_u8(
-    v: u64,
+    value: u64,
     shift: u8
 ) -> u64
     requires shift <= 63u8 {
-    walk(v, shift)
+    walk(value, shift)
 
     machine walk(
-        cur: u64,
-        rem: u8
+        current: u64,
+        remaining: u8
     ) -> u64
-        requires rem <= 63u8
-        terminates by rem {
-        transition rem > 0u8 {
-            true -> walk(cur >> 1u64, rem - 1u8),
-            _ -> cur
+        requires remaining <= 63u8
+        terminates by remaining {
+        transition remaining > 0u8 {
+            true -> walk(current >> 1u64, remaining - 1u8),
+            _ -> current
         }
     }
 }
 
 public machine decompose_mul_constant(
-    c: u64,
+    count: u64,
     max_add_shift: u8,
     max_final_shift: u8
 ) -> MulDecomp {
-    match c == 0u64 {
+    match count == 0u64 {
         true -> MulDecomp { kind: 1u8, a: 0u8, b: 0u8 },
         false ->
-            match c == 1u64 {
+            match count == 1u64 {
                 true -> MulDecomp { kind: 2u8, a: 0u8, b: 0u8 },
                 false -> {
-                    let b: u8 = count_trailing_zeros_u64(c);
-                    match is_power_of_two_u64(c) {
+                    let byte: u8 = count_trailing_zeros_u64(count);
+                    match is_power_of_two_u64(count) {
                         true ->
-                            match b <= max_final_shift {
-                                true -> MulDecomp { kind: 3u8, a: 0u8, b: b },
+                            match byte <= max_final_shift {
+                                true -> MulDecomp { kind: 3u8, a: 0u8, b: byte },
                                 false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 }
                             },
                         false ->
-                            match b > max_final_shift {
+                            match byte > max_final_shift {
                                 true -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 },
                                 false -> {
-                                    let odd: u64 = shift_right_u64_by_u8(c, b);
+                                    let odd: u64 = shift_right_u64_by_u8(count, byte);
                                     match odd > 1u64 {
                                         false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 },
                                         true -> {
@@ -85,9 +85,9 @@ public machine decompose_mul_constant(
                                             match is_power_of_two_u64(delta) {
                                                 false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 },
                                                 true -> {
-                                                    let a: u8 = count_trailing_zeros_u64(delta);
-                                                    match a >= 1u8 && a <= max_add_shift {
-                                                        true -> MulDecomp { kind: 4u8, a: a, b: b },
+                                                    let first_byte: u8 = count_trailing_zeros_u64(delta);
+                                                    match first_byte >= 1u8 && first_byte <= max_add_shift {
+                                                        true -> MulDecomp { kind: 4u8, a: first_byte, b: byte },
                                                         false -> MulDecomp { kind: 0u8, a: 0u8, b: 0u8 }
                                                     }
                                                 }
@@ -109,77 +109,77 @@ public data UnsignedDivMagic [copy] {
 }
 
 machine wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let rem: u64 = 18446744073709551615u64 - a;
-    match b <= rem {
-        true -> a + b,
-        false -> (b - rem) - 1u64
+    let remaining: u64 = 18446744073709551615u64 - left;
+    match right <= remaining {
+        true -> left + right,
+        false -> (right - remaining) - 1u64
     }
 }
 
 machine wrap_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a - b,
-        false -> (18446744073709551615u64 - (b - a)) + 1u64
+    match left >= right {
+        true -> left - right,
+        false -> (18446744073709551615u64 - (right - left)) + 1u64
     }
 }
 
 machine wrap_mul2_u64(
-    a: u64
+    left: u64
 ) -> u64 {
-    let lo: u64 = a & 9223372036854775807u64;
+    let lo: u64 = left & 9223372036854775807u64;
     lo + lo
 }
 
 // Granlund-Montgomery unsigned 64-bit reciprocal-multiply magic numbers for
 // any non-power-of-two divisor `d >= 3` (exact 1:1 port of `magic_unsigned_u64`).
 public machine magic_unsigned_u64(
-    d: u64
+    depth: u64
 ) -> UnsignedDivMagic
-    requires d >= 3u64
-    requires (d & (d - 1u64)) != 0u64 {
+    requires depth >= 3u64
+    requires (depth & (depth - 1u64)) != 0u64 {
     let two63: u64 = 9223372036854775808u64;
-    let rem_max: u64 = wrap_sub_u64(0u64, d) % d;
+    let rem_max: u64 = wrap_sub_u64(0u64, depth) % depth;
     let nc: u64 = 18446744073709551615u64 - rem_max;
     let q1_0: u64 = two63 / nc;
     let r1_0: u64 = two63 % nc;
-    let q2_0: u64 = (two63 - 1u64) / d;
-    let r2_0: u64 = (two63 - 1u64) % d;
-    step(d, nc, two63, 63u8, q1_0, r1_0, q2_0, r2_0, false)
+    let q2_0: u64 = (two63 - 1u64) / depth;
+    let r2_0: u64 = (two63 - 1u64) % depth;
+    step(depth, nc, two63, 63u8, q1_0, r1_0, q2_0, r2_0, false)
 
     machine step(
-        d: u64,
+        depth: u64,
         nc: u64,
         two63: u64,
-        p: u8,
+        position: u8,
         q1: u64,
-        r1: u64,
+        second_value: u64,
         q2: u64,
         r2: u64,
         add_ind: bool8
     ) -> UnsignedDivMagic
-        requires d >= 3u64
-        requires p >= 63u8
-        requires p <= 128u8
-        terminates by 128u8 - p {
-        transition p < 128u8 {
+        requires depth >= 3u64
+        requires position >= 63u8
+        requires position <= 128u8
+        terminates by 128u8 - position {
+        transition position < 128u8 {
             true -> {
-                let next_p: u8 = p + 1u8;
-                let r1_ge: bool8 = r1 >= wrap_sub_u64(nc, r1);
+                let next_p: u8 = position + 1u8;
+                let r1_ge: bool8 = second_value >= wrap_sub_u64(nc, second_value);
                 let next_q1: u64 = match r1_ge {
                     true -> wrap_add_u64(wrap_mul2_u64(q1), 1u64),
                     false -> wrap_mul2_u64(q1)
                 };
                 let next_r1: u64 = match r1_ge {
-                    true -> wrap_sub_u64(wrap_mul2_u64(r1), nc),
-                    false -> wrap_mul2_u64(r1)
+                    true -> wrap_sub_u64(wrap_mul2_u64(second_value), nc),
+                    false -> wrap_mul2_u64(second_value)
                 };
-                let r2_ge: bool8 = wrap_add_u64(r2, 1u64) >= wrap_sub_u64(d, r2);
+                let r2_ge: bool8 = wrap_add_u64(r2, 1u64) >= wrap_sub_u64(depth, r2);
                 let next_add: bool8 = match r2_ge {
                     true -> add_ind || q2 >= wrap_sub_u64(two63, 1u64),
                     false -> add_ind || q2 >= two63
@@ -189,13 +189,13 @@ public machine magic_unsigned_u64(
                     false -> wrap_mul2_u64(q2)
                 };
                 let next_r2: u64 = match r2_ge {
-                    true -> wrap_sub_u64(wrap_add_u64(wrap_mul2_u64(r2), 1u64), d),
+                    true -> wrap_sub_u64(wrap_add_u64(wrap_mul2_u64(r2), 1u64), depth),
                     false -> wrap_add_u64(wrap_mul2_u64(r2), 1u64)
                 };
-                let delta: u64 = wrap_sub_u64(d - 1u64, next_r2);
+                let delta: u64 = wrap_sub_u64(depth - 1u64, next_r2);
                 let keep_going: bool8 = next_p < 128u8 && (next_q1 < delta || (next_q1 == delta && next_r1 == 0u64));
                 match keep_going {
-                    true -> step(d, nc, two63, next_p, next_q1, next_r1, next_q2, next_r2, next_add),
+                    true -> step(depth, nc, two63, next_p, next_q1, next_r1, next_q2, next_r2, next_add),
                     false -> UnsignedDivMagic {
                             multiplier: wrap_add_u64(next_q2, 1u64),
                             shift: next_p - 64u8,
@@ -205,7 +205,7 @@ public machine magic_unsigned_u64(
             },
             _ -> UnsignedDivMagic {
                     multiplier: wrap_add_u64(q2, 1u64),
-                    shift: p - 64u8,
+                    shift: position - 64u8,
                     add_indicator: add_ind
                 }
         }
@@ -309,11 +309,20 @@ machine empty_div_rem_plan(
     next_vreg: u32
 ) -> DivRemPlan
     reaches none {
-    let z: DivRemStep = empty_div_rem_step();
+    let third_value: DivRemStep = empty_div_rem_step();
     DivRemPlan {
         ok: false,
         step_count: 0u64,
-        steps: [z, z, z, z, z, z, z, z],
+        steps: [
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value
+        ],
         next_inst: next_inst,
         next_vreg: next_vreg
     }
@@ -330,12 +339,12 @@ public machine mulhi_operand_count_supported(
 }
 
 machine bump_u32_bounded(
-    cur: u32
+    current: u32
 ) -> u32
     reaches none {
-    match cur < 4294967295u32 {
-        true -> cur + 1u32,
-        false -> cur
+    match current < 4294967295u32 {
+        true -> current + 1u32,
+        false -> current
     }
 }
 
@@ -396,9 +405,9 @@ public machine plan_unsigned_div_rem_by_const(
                     let hi_vreg: u32 = match hi_is_final {
                         true -> dst_vreg,
                         false -> {
-                            let v: u32 = nv;
+                            let value: u32 = nv;
                             nv = bump_u32_bounded(nv);
-                            v
+                            value
                         }
                     };
                     match mulhi_operand_count == 4u8 {
@@ -447,26 +456,26 @@ public machine plan_unsigned_div_rem_by_const(
                                             id
                                         }
                                     };
-                                    let q: u32 = match q_is_final {
+                                    let quotient: u32 = match q_is_final {
                                         true -> dst_vreg,
                                         false -> {
-                                            let v: u32 = nv;
+                                            let entry_value: u32 = nv;
                                             nv = bump_u32_bounded(nv);
-                                            v
+                                            entry_value
                                         }
                                     };
                                     plan.steps[2u64] = DivRemStep {
                                         kind: STEP_SHIFT_RIGHT_U64_IMM,
                                         inst_id: sh_id,
                                         op0: hi_vreg,
-                                        op1: q,
+                                        op1: quotient,
                                         op2: 0u32,
                                         op3: 0u32,
                                         imm: magic.shift as u64,
                                         is_final: q_is_final
                                     };
                                     count = 3u64;
-                                    q_vreg = q;
+                                    q_vreg = quotient;
                                 }
                             },
                         false -> {
@@ -513,9 +522,9 @@ public machine plan_unsigned_div_rem_by_const(
                             let t3: u32 = match t3_is_final {
                                 true -> dst_vreg,
                                 false -> {
-                                    let v: u32 = nv;
+                                    let scalar_value: u32 = nv;
                                     nv = bump_u32_bounded(nv);
-                                    v
+                                    scalar_value
                                 }
                             };
                             plan.steps[4u64] = DivRemStep {
@@ -543,26 +552,26 @@ public machine plan_unsigned_div_rem_by_const(
                                             id
                                         }
                                     };
-                                    let q: u32 = match q_is_final {
+                                    let query: u32 = match q_is_final {
                                         true -> dst_vreg,
                                         false -> {
-                                            let v: u32 = nv;
+                                            let item_value: u32 = nv;
                                             nv = bump_u32_bounded(nv);
-                                            v
+                                            item_value
                                         }
                                     };
                                     plan.steps[5u64] = DivRemStep {
                                         kind: STEP_SHIFT_RIGHT_U64_IMM,
                                         inst_id: sh2_id,
                                         op0: t3,
-                                        op1: q,
+                                        op1: query,
                                         op2: 0u32,
                                         op3: 0u32,
                                         imm: (magic.shift - 1u8) as u64,
                                         is_final: q_is_final
                                     };
                                     count = 6u64;
-                                    q_vreg = q;
+                                    q_vreg = query;
                                 }
                             };
                         }

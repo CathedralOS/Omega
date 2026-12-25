@@ -71,7 +71,7 @@ public machine view_subslice_guarded(
     extent: |integer|::OperandFact,
     guarded: bool8
 ) -> u64 {
-    let op: u64 = input.op_count;
+    let operation: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
     let expected_measure: u8 = match byte_view {
         true -> |operations|::OP_BYTE_SEQUENCE_LENGTH,
@@ -96,11 +96,11 @@ public machine view_subslice_guarded(
         false -> compatible(input, storage, descriptor, mutable_view)
     };
     transition {
-        op == 0 || op >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
+        operation == 0 || operation >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
         source == 0 || source > input.structural_place_count || source > input.structural_places.length -> 0,
         !shape_ok || !source_type(input, source, storage, descriptor, mutable_view) -> 0,
         _ -> {
-            let previous: |scalar|::ScalarOperation = input.ops[op - 1];
+            let previous: |scalar|::ScalarOperation = input.ops[operation - 1];
             let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1];
             let first: u64 = measure.first_a as u64;
             transition {

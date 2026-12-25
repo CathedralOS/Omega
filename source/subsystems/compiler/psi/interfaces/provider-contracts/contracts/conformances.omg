@@ -5,10 +5,10 @@ public const FNV1A_PRIME: u64 = 1099511628211u64;
 
 public machine fnv1a_byte(
     hash: u64,
-    b: u8
+    byte: u8
 ) -> u64 {
-    let x: u64 = hash ^ (b as u64);
-    x *% FNV1A_PRIME
+    let first_value: u64 = hash ^ (byte as u64);
+    first_value *% FNV1A_PRIME
 }
 
 public machine fnv1a_u64_le(

@@ -26,50 +26,50 @@ public data PlacedScoreResult [copy] {
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a >= b {
-        true -> a,
-        false -> b
+    transition left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a >= b {
-        true -> a,
-        false -> b
+    transition left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine sat_sub_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a <= b {
+    transition left <= right {
         true -> 0u32,
-        false -> a - b
+        false -> left - right
     }
 }
 
 machine sat_sub_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a <= b {
+    transition left <= right {
         true -> 0u16,
-        false -> a - b
+        false -> left - right
     }
 }
 
 machine sat_mul_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let prod: u64 = (a as u64) * (b as u64);
+    let prod: u64 = (left as u64) * (right as u64);
     transition prod > 4294967295u64 {
         true -> 4294967295u32,
         false -> prod as u32
@@ -77,11 +77,11 @@ machine sat_mul_u32(
 }
 
 machine sat_u64_to_u16(
-    v: u64
+    value: u64
 ) -> u16 {
-    transition v > 65535u64 {
+    transition value > 65535u64 {
         true -> 65535u16,
-        false -> v as u16
+        false -> value as u16
     }
 }
 
@@ -136,9 +136,9 @@ public machine simd_schedule_require(
     latency: u32
 )
     requires slot < tails.length {
-    let cur: u32 = tails[slot];
-    let is_dead: bool8 = cur == 0u32;
-    let next_tail: u32 = max_u32(cur, |cm|::sat_add_u32(latency, 1u32));
+    let current: u32 = tails[slot];
+    let is_dead: bool8 = current == 0u32;
+    let next_tail: u32 = max_u32(current, |cm|::sat_add_u32(latency, 1u32));
     tails[slot] = next_tail;
     transition is_dead {
         true -> schedule_bump_live(work),
@@ -190,14 +190,14 @@ machine vector_roots_loop(
     canonical: @[u32],
     costs: @[|dp|::ClassCost],
     roots: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= roots.length
-    terminates by roots.length - idx {
-    transition idx >= roots.length {
+    requires index <= roots.length
+    terminates by roots.length - index {
+    transition index >= roots.length {
         true -> true,
         false -> {
-            let raw_root: u64 = roots[idx] as u64;
+            let raw_root: u64 = roots[index] as u64;
             transition raw_root < canonical.length {
                 true -> {
                     let canon: u64 = canonical[raw_root] as u64;
@@ -205,7 +205,7 @@ machine vector_roots_loop(
                         true -> {
                             let cost: |dp|::ClassCost = costs[canon];
                             transition cost.ready && cost.vec_regs_needed != 0u16 {
-                                true -> vector_roots_loop(canonical, costs, roots, idx + 1u64),
+                                true -> vector_roots_loop(canonical, costs, roots, index + 1u64),
                                 false -> false
                             }
                         },
@@ -233,15 +233,15 @@ public machine simd_vector_roots(
 machine zero_tails_loop(
     tails: @mutable [u32],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= tails.length && idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires limit <= tails.length && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> {},
         false -> {
-            tails[idx] = 0u32;
-            zero_tails_loop(tails, limit, idx + 1u64)
+            tails[index] = 0u32;
+            zero_tails_loop(tails, limit, index + 1u64)
         }
     }
 }
@@ -249,28 +249,28 @@ machine zero_tails_loop(
 machine require_graph_roots_loop(
     canonical: @[u32],
     roots: @[u32],
-    idx: u64,
+    index: u64,
     work: @mutable SimdSchedule,
     tails: @mutable [u32]
 )
-    requires idx <= roots.length
-    terminates by roots.length - idx {
-    transition idx >= roots.length {
+    requires index <= roots.length
+    terminates by roots.length - index {
+    transition index >= roots.length {
         true -> {},
         false -> {
-            let raw_root: u64 = roots[idx] as u64;
+            let raw_root: u64 = roots[index] as u64;
             transition raw_root < canonical.length {
                 true -> {
                     let canon: u64 = canonical[raw_root] as u64;
                     transition canon < tails.length {
                         true -> {
                             simd_schedule_require(work, tails, canon, 0u32);
-                            require_graph_roots_loop(canonical, roots, idx + 1u64, work, tails)
+                            require_graph_roots_loop(canonical, roots, index + 1u64, work, tails)
                         },
-                        false -> require_graph_roots_loop(canonical, roots, idx + 1u64, work, tails)
+                        false -> require_graph_roots_loop(canonical, roots, index + 1u64, work, tails)
                     }
                 },
-                false -> require_graph_roots_loop(canonical, roots, idx + 1u64, work, tails)
+                false -> require_graph_roots_loop(canonical, roots, index + 1u64, work, tails)
             }
         }
     }
@@ -324,16 +324,16 @@ machine graph_score_rev_loop(
     costs: @[|dp|::ClassCost],
     model: |cm|::TargetCostModel,
     schedule: @[u32],
-    rem: u64,
+    remaining: u64,
     work: @mutable SimdSchedule,
     tails: @mutable [u32]
 ) -> bool8
-    requires rem <= schedule.length
-    terminates by rem {
-    transition rem == 0u64 {
+    requires remaining <= schedule.length
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> true,
         false -> {
-            let next_rem: u64 = rem - 1u64;
+            let next_rem: u64 = remaining - 1u64;
             let class_id: u64 = schedule[next_rem] as u64;
             transition class_id < canonical.length {
                 true -> {
@@ -348,8 +348,8 @@ machine graph_score_rev_loop(
                                     transition node.op_tag == |cm|::OP_EXTERNAL_VEC {
                                         true -> graph_score_rev_loop(canonical, nodes, costs, model, schedule, next_rem, work, tails),
                                         false -> {
-                                            let op: |cm|::OpCost = |cm|::node_cost(model, node.op_tag, node.const_val);
-                                            let latency: u32 = simd_schedule_producer(work, tails, class_id, op);
+                                            let operation: |cm|::OpCost = |cm|::node_cost(model, node.op_tag, node.const_val);
+                                            let latency: u32 = simd_schedule_producer(work, tails, class_id, operation);
                                             require_node_children(canonical, node, latency, work, tails);
                                             graph_score_rev_loop(canonical, nodes, costs, model, schedule, next_rem, work, tails)
                                         }
@@ -399,20 +399,20 @@ machine placed_fail(
 
 machine require_placed_outputs_loop(
     outputs: @[u32],
-    idx: u64,
+    index: u64,
     work: @mutable SimdSchedule,
     tails: @mutable [u32]
 ) -> bool8
-    requires idx <= outputs.length
-    terminates by outputs.length - idx {
-    transition idx >= outputs.length {
+    requires index <= outputs.length
+    terminates by outputs.length - index {
+    transition index >= outputs.length {
         true -> true,
         false -> {
-            let reg: u64 = outputs[idx] as u64;
-            transition reg < tails.length {
+            let register: u64 = outputs[index] as u64;
+            transition register < tails.length {
                 true -> {
-                    simd_schedule_require(work, tails, reg, 0u32);
-                    require_placed_outputs_loop(outputs, idx + 1u64, work, tails)
+                    simd_schedule_require(work, tails, register, 0u32);
+                    require_placed_outputs_loop(outputs, index + 1u64, work, tails)
                 },
                 false -> false
             }
@@ -478,14 +478,14 @@ machine require_placed_sources(
 
 machine placed_apply_instruction(
     inst: PlacedInstructionSpec,
-    op: |cm|::OpCost,
+    operation: |cm|::OpCost,
     work: @mutable SimdSchedule,
     tails: @mutable [u32]
 ) -> bool8 {
     let dest: u64 = inst.dest_vreg as u64;
     transition dest < tails.length {
         true -> {
-            let latency: u32 = simd_schedule_producer(work, tails, dest, op);
+            let latency: u32 = simd_schedule_producer(work, tails, dest, operation);
             require_placed_sources(inst, latency, work, tails)
         },
         false -> false
@@ -521,8 +521,8 @@ machine placed_rev_loop(
                         true -> false,
                         false -> {
                             let next_cost: u64 = rem_cost - 1u64;
-                            let op: |cm|::OpCost = arithmetic[next_cost];
-                            let ok: bool8 = placed_apply_instruction(inst, op, work, tails);
+                            let operation: |cm|::OpCost = arithmetic[next_cost];
+                            let ok: bool8 = placed_apply_instruction(inst, operation, work, tails);
                             transition ok {
                                 true -> placed_rev_loop(copy_cost, instructions, arithmetic, next_inst, next_cost, work, tails),
                                 false -> false
@@ -561,36 +561,36 @@ machine clear_vreg_if_active(
 
 machine clear_placed_instructions_loop(
     instructions: @[PlacedInstructionSpec],
-    idx: u64,
+    index: u64,
     tails: @mutable [u32]
 )
-    requires idx <= instructions.length
-    terminates by instructions.length - idx {
-    transition idx >= instructions.length {
+    requires index <= instructions.length
+    terminates by instructions.length - index {
+    transition index >= instructions.length {
         true -> {},
         false -> {
-            let inst: PlacedInstructionSpec = instructions[idx];
+            let inst: PlacedInstructionSpec = instructions[index];
             clear_vreg_if_in_bounds(tails, inst.dest_vreg);
             clear_vreg_if_active(tails, inst.src_count >= 1u8, inst.src0);
             clear_vreg_if_active(tails, inst.src_count >= 2u8, inst.src1);
             clear_vreg_if_active(tails, inst.src_count >= 3u8, inst.src2);
-            clear_placed_instructions_loop(instructions, idx + 1u64, tails)
+            clear_placed_instructions_loop(instructions, index + 1u64, tails)
         }
     }
 }
 
 machine clear_placed_outputs_loop(
     outputs: @[u32],
-    idx: u64,
+    index: u64,
     tails: @mutable [u32]
 )
-    requires idx <= outputs.length
-    terminates by outputs.length - idx {
-    transition idx >= outputs.length {
+    requires index <= outputs.length
+    terminates by outputs.length - index {
+    transition index >= outputs.length {
         true -> {},
         false -> {
-            clear_vreg_if_in_bounds(tails, outputs[idx]);
-            clear_placed_outputs_loop(outputs, idx + 1u64, tails)
+            clear_vreg_if_in_bounds(tails, outputs[index]);
+            clear_placed_outputs_loop(outputs, index + 1u64, tails)
         }
     }
 }

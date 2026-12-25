@@ -1134,17 +1134,17 @@ const CONSUMER_VECTOR_TABLE: [[u16; 4]; MAPPED_OPERATION_COUNT] = [
 ];
 
 machine lanes_eq_8(
-    a: [u8; 8],
-    b: [u8; 8]
+    left_slice: [u8; 8],
+    bytes: [u8; 8]
 ) -> bool8 {
-    a[0u64] == b[0u64] && a[1u64] == b[1u64] && a[2u64] == b[2u64] && a[3u64] == b[3u64] && a[4u64] == b[4u64] && a[5u64] == b[5u64] && a[6u64] == b[6u64]
-        && a[7u64] == b[7u64]
+    left_slice[0u64] == bytes[0u64] && left_slice[1u64] == bytes[1u64] && left_slice[2u64] == bytes[2u64] && left_slice[3u64] == bytes[3u64] && left_slice[4u64] == bytes[4u64]
+        && left_slice[5u64] == bytes[5u64] && left_slice[6u64] == bytes[6u64] && left_slice[7u64] == bytes[7u64]
 }
 
 machine fast_pattern_for_index(
-    idx: u64
+    index: u64
 ) -> PackedShuffleFastPattern {
-    match idx {
+    match index {
         0u64 -> PackedShuffleFastPattern::InterleaveLowWords,
         1u64 -> PackedShuffleFastPattern::InterleaveHighWords,
         2u64 -> PackedShuffleFastPattern::InterleaveLowDoublewords,
@@ -1161,16 +1161,16 @@ machine fast_pattern_for_index(
 
 machine find_shuffle_fast_pattern_loop(
     lanes: [u8; 8],
-    idx: u64
+    index: u64
 ) -> PackedShuffleFastPattern
-    requires idx <= 10u64
-    terminates by 10u64 - idx {
-    transition idx == 10u64 {
+    requires index <= 10u64
+    terminates by 10u64 - index {
+    transition index == 10u64 {
         true -> PackedShuffleFastPattern::None,
         false -> {
-            transition lanes_eq_8(lanes, SHUFFLE_FAST_PATTERNS[idx]) {
-                true -> fast_pattern_for_index(idx),
-                false -> find_shuffle_fast_pattern_loop(lanes, idx + 1u64)
+            transition lanes_eq_8(lanes, SHUFFLE_FAST_PATTERNS[index]) {
+                true -> fast_pattern_for_index(index),
+                false -> find_shuffle_fast_pattern_loop(lanes, index + 1u64)
             }
         }
     }
@@ -1228,11 +1228,11 @@ public machine packed_reg_equivalent(
     sel_kind: u16,
     reg_keys: @[u32]
 ) -> RegEquivResult {
-    let idx: u64 = sel_kind as u64;
-    transition idx >= SEL_KIND_COUNT {
+    let index: u64 = sel_kind as u64;
+    transition index >= SEL_KIND_COUNT {
         true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
         false -> {
-            let entry: [u16; 2] = REG_EQUIV_TABLE[idx];
+            let entry: [u16; 2] = REG_EQUIV_TABLE[index];
             let reg_kind: u16 = entry[0u64];
             let key_slot: u64 = entry[1u64] as u64;
             transition reg_kind == SK_NONE || key_slot >= reg_keys.length {

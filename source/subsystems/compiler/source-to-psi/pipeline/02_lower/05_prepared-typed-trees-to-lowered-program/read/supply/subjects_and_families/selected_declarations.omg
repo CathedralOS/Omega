@@ -66,12 +66,25 @@ public machine empty_closed_app(
 
 public machine empty_selection_state(
 ) -> SelectionState {
-    let e: SelectionEntry = empty_selection_entry();
-    let a: ClosedRequirementApp = empty_closed_app();
+    let entry: SelectionEntry = empty_selection_entry();
+    let left: ClosedRequirementApp = empty_closed_app();
     SelectionState {
-        entries: [e, e, e, e, e, e, e, e, e, e, e, e],
+        entries: [
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry
+        ],
         entry_count: 0u64,
-        closed_apps: [a, a, a, a, a, a, a, a],
+        closed_apps: [left, left, left, left, left, left, left, left],
         closed_app_count: 0u64,
         boundary_traits_claimed: 0u64,
         admitted_count: 0u64,
@@ -86,19 +99,19 @@ public machine empty_selection_state(
 machine find_entry_loop(
     state: @mutable SelectionState,
     symbol: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= 12u64
-    terminates by 12u64 - idx {
+    requires index <= 12u64
+    terminates by 12u64 - index {
     let count: u64 = state.entry_count;
-    match (idx < count) && (idx < 12u64) {
+    match (index < count) && (index < 12u64) {
         false -> 12u64,
         true ->
-            match state.entries[idx].symbol == symbol {
-                true -> idx,
+            match state.entries[index].symbol == symbol {
+                true -> index,
                 false ->
-                    match idx < 11u64 {
-                        true -> find_entry_loop(state, symbol, idx + 1u64),
+                    match index < 11u64 {
+                        true -> find_entry_loop(state, symbol, index + 1u64),
                         false -> 12u64
                     }
             }
@@ -108,15 +121,15 @@ machine find_entry_loop(
 machine applied_boundaries_loop(
     state: @mutable SelectionState,
     requirement: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
+    requires index <= 8u64
+    terminates by 8u64 - index {
     let count: u64 = state.closed_app_count;
-    match (idx < count) && (idx < 8u64) {
+    match (index < count) && (index < 8u64) {
         false -> true,
         true -> {
-            let app: ClosedRequirementApp = state.closed_apps[idx];
+            let app: ClosedRequirementApp = state.closed_apps[index];
             match (app.template_symbol == requirement) && app.demanded_toolchain {
                 true -> {
                     match state.boundaries_read < 1000u64 {
@@ -129,8 +142,8 @@ machine applied_boundaries_loop(
                 },
                 false -> {}
             };
-            match idx < 7u64 {
-                true -> applied_boundaries_loop(state, requirement, idx + 1u64),
+            match index < 7u64 {
+                true -> applied_boundaries_loop(state, requirement, index + 1u64),
                 false -> true
             }
         }
@@ -138,11 +151,11 @@ machine applied_boundaries_loop(
 }
 
 machine inc_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    match x < 1000u64 {
-        true -> x + 1u64,
-        false -> x
+    match first_value < 1000u64 {
+        true -> first_value + 1u64,
+        false -> first_value
     }
 }
 
@@ -153,42 +166,42 @@ machine process_one_selection(
     match symbol == 0u64 {
         true -> 1u64,
         false -> {
-            let idx: u64 = find_entry_loop(state, symbol, 0u64);
-            match idx < 12u64 {
+            let index: u64 = find_entry_loop(state, symbol, 0u64);
+            match index < 12u64 {
                 false -> 2u64,
                 true -> {
-                    let e: SelectionEntry = state.entries[idx];
-                    match e.demanded_toolchain {
+                    let entry: SelectionEntry = state.entries[index];
+                    match entry.demanded_toolchain {
                         false -> 0u64,
                         true ->
-                            match e.is_boundary_trait {
+                            match entry.is_boundary_trait {
                                 true -> {
                                     state.boundary_traits_claimed = inc_u64(state.boundary_traits_claimed);
                                     0u64
                                 },
                                 false ->
-                                    match e.is_trait_or_conformance {
+                                    match entry.is_trait_or_conformance {
                                         true -> {
                                             state.admitted_count = inc_u64(state.admitted_count);
                                             0u64
                                         },
                                         false ->
-                                            match e.is_native_provider {
+                                            match entry.is_native_provider {
                                                 true -> {
                                                     state.native_providers_selected = inc_u64(state.native_providers_selected);
                                                     0u64
                                                 },
                                                 false ->
-                                                    match e.is_machine {
+                                                    match entry.is_machine {
                                                         true -> {
                                                             state.fixed_contracts_pushed = inc_u64(state.fixed_contracts_pushed);
                                                             0u64
                                                         },
                                                         false ->
-                                                            match e.is_data {
+                                                            match entry.is_data {
                                                                 true -> {
                                                                     state.admitted_count = inc_u64(state.admitted_count);
-                                                                    match e.data_names_only {
+                                                                    match entry.data_names_only {
                                                                         true -> 0u64,
                                                                         false -> {
                                                                             state.records_read = inc_u64(state.records_read);
@@ -197,9 +210,9 @@ machine process_one_selection(
                                                                     }
                                                                 },
                                                                 false ->
-                                                                    match e.is_boundary_requirement {
+                                                                    match entry.is_boundary_requirement {
                                                                         true ->
-                                                                            match e.req_has_type_params {
+                                                                            match entry.req_has_type_params {
                                                                                 false -> {
                                                                                     state.boundaries_read = inc_u64(state.boundaries_read);
                                                                                     state.last_boundary_symbol = symbol;
@@ -228,17 +241,17 @@ machine selected_loop(
     state: @mutable SelectionState,
     selected: @[u64],
     selected_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= selected.length
-    terminates by selected.length - idx {
-    match (idx < selected_len) && (idx < selected.length) {
+    requires index <= selected.length
+    terminates by selected.length - index {
+    match (index < selected_len) && (index < selected.length) {
         false -> 0u64,
         true -> {
-            let st: u64 = process_one_selection(state, selected[idx]);
+            let st: u64 = process_one_selection(state, selected[index]);
             match st != 0u64 {
                 true -> st,
-                false -> selected_loop(state, selected, selected_len, idx + 1u64)
+                false -> selected_loop(state, selected, selected_len, index + 1u64)
             }
         }
     }

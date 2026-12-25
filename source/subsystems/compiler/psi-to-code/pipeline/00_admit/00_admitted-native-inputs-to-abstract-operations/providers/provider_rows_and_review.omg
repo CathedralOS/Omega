@@ -189,17 +189,17 @@ machine find_duplicate_identifier(
 
     machine strictly_increasing(
         items: @[u64],
-        cur: u64,
+        current: u64,
         prev: u64
     ) -> bool8
-        requires cur <= items.length
-        terminates by (items.length - cur) -> |nat|::Nat::Descending {
-        transition cur < items.length {
+        requires current <= items.length
+        terminates by (items.length - current) -> |nat|::Nat::Descending {
+        transition current < items.length {
             false -> true,
             true -> {
-                let id: u64 = items[cur];
-                match cur == 0u64 || id > prev {
-                    true -> strictly_increasing(items, cur + 1u64, id),
+                let id: u64 = items[current];
+                match current == 0u64 || id > prev {
+                    true -> strictly_increasing(items, current + 1u64, id),
                     false -> false
                 }
             }
@@ -208,18 +208,18 @@ machine find_duplicate_identifier(
 
     machine scan_outer(
         items: @[u64],
-        cur: u64
+        current: u64
     ) -> DuplicateCheck
-        requires cur <= items.length
-        terminates by (items.length - cur) -> |nat|::Nat::Descending {
-        transition cur >= items.length {
+        requires current <= items.length
+        terminates by (items.length - current) -> |nat|::Nat::Descending {
+        transition current >= items.length {
             true -> DuplicateCheck { found: false, identifier: 0u64 },
             false -> {
-                let next_index: u64 = cur + 1u64;
+                let next_index: u64 = current + 1u64;
                 transition next_index >= items.length {
                     true -> DuplicateCheck { found: false, identifier: 0u64 },
                     false -> {
-                        let duplicate_found: DuplicateCheck = find_duplicate_identifier_from(items, cur, next_index);
+                        let duplicate_found: DuplicateCheck = find_duplicate_identifier_from(items, current, next_index);
                         transition duplicate_found.found {
                             true -> duplicate_found,
                             false -> scan_outer(items, next_index)
@@ -245,16 +245,16 @@ machine lookup_boundary_index(
     machine scan(
         boundaries: @[DirectBoundaryRecord],
         boundary_identifier: u64,
-        cur: u64
+        current: u64
     ) -> u64
-        requires cur <= boundaries.length
-        terminates by (boundaries.length - cur) -> |nat|::Nat::Descending {
-        transition cur >= boundaries.length {
+        requires current <= boundaries.length
+        terminates by (boundaries.length - current) -> |nat|::Nat::Descending {
+        transition current >= boundaries.length {
             true -> boundaries.length,
             false -> {
-                transition boundaries[cur].boundary_identifier == boundary_identifier {
-                    true -> cur,
-                    false -> scan(boundaries, boundary_identifier, cur + 1u64)
+                transition boundaries[current].boundary_identifier == boundary_identifier {
+                    true -> current,
+                    false -> scan(boundaries, boundary_identifier, current + 1u64)
                 }
             }
         }
@@ -564,17 +564,17 @@ machine find_retained_numeric_leaf(
     machine scan(
         retained_leaves: @[NumericLeafRecord],
         callable_identifier: u64,
-        cur: u64
+        current: u64
     ) -> u64
-        requires cur <= retained_leaves.length
-        terminates by (retained_leaves.length - cur) -> |nat|::Nat::Descending {
-        transition cur >= retained_leaves.length {
+        requires current <= retained_leaves.length
+        terminates by (retained_leaves.length - current) -> |nat|::Nat::Descending {
+        transition current >= retained_leaves.length {
             true -> retained_leaves.length,
             false -> {
-                let leaf: NumericLeafRecord = retained_leaves[cur];
+                let leaf: NumericLeafRecord = retained_leaves[current];
                 transition leaf.has_target_realization && leaf.callable_identifier == callable_identifier {
-                    true -> cur,
-                    false -> scan(retained_leaves, callable_identifier, cur + 1u64)
+                    true -> current,
+                    false -> scan(retained_leaves, callable_identifier, current + 1u64)
                 }
             }
         }
@@ -1103,20 +1103,20 @@ public machine validate_review_native_bindings(
     machine scan_applications(
         apps: @[ReviewBindingApplicationRow],
         unused: @[ReviewUnusedGenericImportRow],
-        idx: u64
+        index: u64
     ) -> ReviewBindingsValidationSummary
-        requires idx <= apps.length
-        terminates by apps.length - idx {
-        transition idx < apps.length {
+        requires index <= apps.length
+        terminates by apps.length - index {
+        transition index < apps.length {
             false -> scan_unused_imports(unused, 0u64, apps.length),
             true -> {
-                let row: ReviewBindingApplicationRow = apps[idx];
+                let row: ReviewBindingApplicationRow = apps[index];
                 match row.has_checked_declaration {
                     false ->
                         ReviewBindingsValidationSummary {
                             status_code: REVIEW_BINDING_ERR_NO_DECLARATION,
                             detail_identifier: row.boundary_identifier,
-                            normalized_application_count: idx,
+                            normalized_application_count: index,
                             unused_import_count: 0u64
                         },
                     true -> {
@@ -1125,7 +1125,7 @@ public machine validate_review_native_bindings(
                                 ReviewBindingsValidationSummary {
                                     status_code: REVIEW_BINDING_ERR_NO_CALLABLE_IDENTITY,
                                     detail_identifier: row.boundary_identifier,
-                                    normalized_application_count: idx,
+                                    normalized_application_count: index,
                                     unused_import_count: 0u64
                                 },
                             true -> {
@@ -1134,10 +1134,10 @@ public machine validate_review_native_bindings(
                                         ReviewBindingsValidationSummary {
                                             status_code: REVIEW_BINDING_ERR_NORMALIZATION,
                                             detail_identifier: row.boundary_identifier,
-                                            normalized_application_count: idx,
+                                            normalized_application_count: index,
                                             unused_import_count: 0u64
                                         },
-                                    true -> scan_applications(apps, unused, idx + 1u64)
+                                    true -> scan_applications(apps, unused, index + 1u64)
                                 }
                             }
                         }
@@ -1149,12 +1149,12 @@ public machine validate_review_native_bindings(
 
     machine scan_unused_imports(
         unused: @[ReviewUnusedGenericImportRow],
-        idx: u64,
+        index: u64,
         app_count: u64
     ) -> ReviewBindingsValidationSummary
-        requires idx <= unused.length
-        terminates by unused.length - idx {
-        transition idx < unused.length {
+        requires index <= unused.length
+        terminates by unused.length - index {
+        transition index < unused.length {
             false ->
                 ReviewBindingsValidationSummary {
                     status_code: REVIEW_BINDING_OK,
@@ -1163,14 +1163,14 @@ public machine validate_review_native_bindings(
                     unused_import_count: unused.length
                 },
             true -> {
-                let row: ReviewUnusedGenericImportRow = unused[idx];
+                let row: ReviewUnusedGenericImportRow = unused[index];
                 match row.normalization_ok {
                     false ->
                         ReviewBindingsValidationSummary {
                             status_code: REVIEW_BINDING_ERR_NORMALIZATION,
                             detail_identifier: row.requirement_identifier,
                             normalized_application_count: app_count,
-                            unused_import_count: idx
+                            unused_import_count: index
                         },
                     true -> {
                         match row.normalized_locator_kind == LOCATOR_FOREIGN_IMPORT {
@@ -1179,9 +1179,9 @@ public machine validate_review_native_bindings(
                                     status_code: REVIEW_BINDING_ERR_UNUSED_NON_IMPORT,
                                     detail_identifier: row.requirement_identifier,
                                     normalized_application_count: app_count,
-                                    unused_import_count: idx
+                                    unused_import_count: index
                                 },
-                            true -> scan_unused_imports(unused, idx + 1u64, app_count)
+                            true -> scan_unused_imports(unused, index + 1u64, app_count)
                         }
                     }
                 }

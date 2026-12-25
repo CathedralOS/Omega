@@ -200,27 +200,27 @@ public data SealedIntrinsicResult [copy] {
 // --- Helpers ----------------------------------------------------------------
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length, byte_index <= a.length
+        requires left_slice.length == bytes.length, byte_index <= left_slice.length
         reaches none
-        terminates by a.length - byte_index {
+        terminates by left_slice.length - byte_index {
         transition {
-            byte_index >= a.length -> true,
-            a[byte_index] != b[byte_index] -> false,
-            _ -> cmp(a, b, byte_index + 1u64)
+            byte_index >= left_slice.length -> true,
+            left_slice[byte_index] != bytes[byte_index] -> false,
+            _ -> cmp(left_slice, bytes, byte_index + 1u64)
         }
     }
 }
@@ -249,46 +249,46 @@ public machine sealed_intrinsic_new(
 }
 
 public machine sealed_intrinsic_eq(
-    a: SealedIntrinsic,
-    b: SealedIntrinsic
+    left: SealedIntrinsic,
+    right: SealedIntrinsic
 ) -> bool8
     reaches none {
-    a.tag == b.tag && a.sub == b.sub && a.aux == b.aux
+    left.tag == right.tag && left.sub == right.sub && left.aux == right.aux
 }
 
 public machine core_each_is_borrow(
-    op: u8
+    operation: u8
 ) -> bool8
     reaches none {
-    op == CORE_EACH_BORROW_ONE || op == CORE_EACH_BORROW_ONE_MUT || op == CORE_EACH_SPARSE_BORROW_ONE || op == CORE_EACH_SPARSE_BORROW_ONE_MUT
+    operation == CORE_EACH_BORROW_ONE || operation == CORE_EACH_BORROW_ONE_MUT || operation == CORE_EACH_SPARSE_BORROW_ONE || operation == CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine core_each_is_mutable_borrow(
-    op: u8
+    operation: u8
 ) -> bool8
     reaches none {
-    op == CORE_EACH_BORROW_ONE_MUT || op == CORE_EACH_SPARSE_BORROW_ONE_MUT
+    operation == CORE_EACH_BORROW_ONE_MUT || operation == CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine core_each_is_merge(
-    op: u8
+    operation: u8
 ) -> bool8
     reaches none {
-    op == CORE_EACH_MERGE_QUANTITY || op == CORE_EACH_MERGE || op == CORE_EACH_SPARSE_MERGE
+    operation == CORE_EACH_MERGE_QUANTITY || operation == CORE_EACH_MERGE || operation == CORE_EACH_SPARSE_MERGE
 }
 
 public machine core_each_is_unit_result(
-    op: u8
+    operation: u8
 ) -> bool8
     reaches none {
-    op == CORE_EACH_RETIRE_EMPTY_QUANTITY || op == CORE_EACH_RETIRE_EMPTY || op == CORE_EACH_SPARSE_RETIRE_EMPTY
+    operation == CORE_EACH_RETIRE_EMPTY_QUANTITY || operation == CORE_EACH_RETIRE_EMPTY || operation == CORE_EACH_SPARSE_RETIRE_EMPTY
 }
 
 public machine core_each_is_sparse(
-    op: u8
+    operation: u8
 ) -> bool8
     reaches none {
-    op >= CORE_EACH_SPARSE_EMPTY && op <= CORE_EACH_SPARSE_BORROW_ONE_MUT
+    operation >= CORE_EACH_SPARSE_EMPTY && operation <= CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine sealed_intrinsic_specializes_bodyless_header(
@@ -335,16 +335,16 @@ public machine sealed_declaration_member_of(
     }
 
     machine no_double_colon(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= s.length
+        requires byte_index <= slice.length
         reaches none
-        terminates by s.length - byte_index {
+        terminates by slice.length - byte_index {
         transition {
-            byte_index >= s.length -> true,
-            byte_index + 1u64 < s.length && s[byte_index] == 0x3au8 && s[byte_index + 1u64] == 0x3au8 -> false,
-            _ -> no_double_colon(s, byte_index + 1u64)
+            byte_index >= slice.length -> true,
+            byte_index + 1u64 < slice.length && slice[byte_index] == 0x3au8 && slice[byte_index + 1u64] == 0x3au8 -> false,
+            _ -> no_double_colon(slice, byte_index + 1u64)
         }
     }
 }

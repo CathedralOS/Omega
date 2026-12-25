@@ -79,9 +79,9 @@ machine skip_booleans(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = |wire|::read_bool(reader, bytes).status;
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = |wire|::read_bool(reader, bytes).status;
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_booleans(reader, bytes, remaining - 1u64)
             }
         }
@@ -109,9 +109,9 @@ machine skip_u32_entries(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = |wire|::read_u32(reader, bytes).status;
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = |wire|::read_u32(reader, bytes).status;
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_u32_entries(reader, bytes, remaining - 1u64)
             }
         }
@@ -138,9 +138,9 @@ machine skip_u32_pair_entries(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = skip_fixed_bytes(reader, bytes, 8u64);
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = skip_fixed_bytes(reader, bytes, 8u64);
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_u32_pair_entries(reader, bytes, remaining - 1u64)
             }
         }
@@ -420,15 +420,15 @@ machine skip_reach_argument_entries(
         true -> |codec|::CODEC_OK,
         false -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let s: u8 = match {
+            let state: u8 = match {
                 tag.status != |codec|::CODEC_OK -> tag.status,
                 tag.value <= 2u8 -> skip_fixed_bytes(reader, bytes, 4u64),
                 tag.value == 3u8 -> skip_fixed_bytes(reader, bytes, 36u64),
                 tag.value == 4u8 -> skip_fixed_bytes(reader, bytes, 8u64),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             };
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_reach_argument_entries(reader, bytes, remaining - 1u64)
             }
         }
@@ -455,10 +455,10 @@ machine skip_parameter_order_loop(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let k: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let key: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
-                k.status != |codec|::CODEC_OK -> k.status,
-                k.value > |callable_contract|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
+                key.status != |codec|::CODEC_OK -> key.status,
+                key.value > |callable_contract|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> skip_parameter_order_loop(reader, bytes, remaining - 1u64)
             }
         }
@@ -500,9 +500,9 @@ machine skip_value_declarations_loop(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = skip_value_declaration(reader, bytes);
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = skip_value_declaration(reader, bytes);
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_value_declarations_loop(reader, bytes, remaining - 1u64)
             }
         }
@@ -558,22 +558,22 @@ machine skip_path_qualifications_list(
 machine skip_structural_parameters_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> |codec|::CODEC_OK,
         false -> {
             let place_s: u8 = |wire|::read_id(reader, bytes).status;
-            let pos: |wire|::ReadU32Result = match place_s == |codec|::CODEC_OK {
+            let position: |wire|::ReadU32Result = match place_s == |codec|::CODEC_OK {
                 true -> |wire|::read_u32(reader, bytes),
                 false -> |wire|::ReadU32Result { status: place_s, value: 0u32 }
             };
             transition {
-                pos.status != |codec|::CODEC_OK -> pos.status,
-                (pos.value as u64) != idx -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                position.status != |codec|::CODEC_OK -> position.status,
+                (position.value as u64) != index -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> {
                     let type_s: u8 = |wire|::read_id(reader, bytes).status;
                     let mult_s: u8 = match type_s == |codec|::CODEC_OK {
@@ -598,7 +598,7 @@ machine skip_structural_parameters_loop(
                     };
                     match add_s != |codec|::CODEC_OK {
                         true -> add_s,
-                        false -> skip_structural_parameters_loop(reader, bytes, idx + 1u64, count)
+                        false -> skip_structural_parameters_loop(reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -677,9 +677,9 @@ machine skip_structural_path_list(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = skip_structural_path(reader, bytes, path_mode);
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = skip_structural_path(reader, bytes, path_mode);
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_structural_path_list(reader, bytes, remaining - 1u64, path_mode)
             }
         }
@@ -766,14 +766,14 @@ machine skip_content_place_segments(
         true -> |codec|::CODEC_OK,
         false -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let s: u8 = match {
+            let state: u8 = match {
                 tag.status != |codec|::CODEC_OK -> tag.status,
                 tag.value == 1u8 || tag.value == 3u8 -> |wire|::read_string_span(reader, bytes).status,
                 tag.value == 2u8 -> |wire|::read_u64(reader, bytes).status,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             };
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_content_place_segments(reader, bytes, remaining - 1u64)
             }
         }
@@ -1015,9 +1015,9 @@ machine skip_reach_dependency_term(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let s: u8 = |wire|::read_bool(reader, bytes).status;
-    match s != |codec|::CODEC_OK {
-        true -> s,
+    let state: u8 = |wire|::read_bool(reader, bytes).status;
+    match state != |codec|::CODEC_OK {
+        true -> state,
         false -> skip_u32_list(reader, bytes)
     }
 }
@@ -1064,9 +1064,9 @@ machine skip_write_frame_mappings_loop(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = skip_write_frame_mapping(reader, bytes);
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = skip_write_frame_mapping(reader, bytes);
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_write_frame_mappings_loop(reader, bytes, remaining - 1u64)
             }
         }
@@ -1137,10 +1137,10 @@ machine skip_reach_kinds_loop(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let k: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let key: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
-                k.status != |codec|::CODEC_OK -> k.status,
-                k.value > 5u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                key.status != |codec|::CODEC_OK -> key.status,
+                key.value > 5u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> skip_reach_kinds_loop(reader, bytes, remaining - 1u64)
             }
         }
@@ -1255,9 +1255,9 @@ machine skip_reach_telescope_loop(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let s: u8 = skip_reach_telescope_parameter(reader, bytes);
-            match s != |codec|::CODEC_OK {
-                true -> s,
+            let state: u8 = skip_reach_telescope_parameter(reader, bytes);
+            match state != |codec|::CODEC_OK {
+                true -> state,
                 false -> skip_reach_telescope_loop(reader, bytes, remaining - 1u64)
             }
         }

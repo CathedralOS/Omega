@@ -279,9 +279,9 @@ public machine closed_boundary_envelopes(
         saved: @mutable |wire|::WireReader,
         invoked: bool8
     ) -> bool8 {
-        let a: |wire|::ReadU32Result = |wire|::read_u32(declared, bytes);
-        let b: |wire|::ReadU32Result = |wire|::read_u32(saved, bytes);
-        a.status == |codec|::CODEC_OK && b.status == |codec|::CODEC_OK && a.value == b.value && ids(bytes, declared, saved, invoked, a.value)
+        let left: |wire|::ReadU32Result = |wire|::read_u32(declared, bytes);
+        let right: |wire|::ReadU32Result = |wire|::read_u32(saved, bytes);
+        left.status == |codec|::CODEC_OK && right.status == |codec|::CODEC_OK && left.value == right.value && ids(bytes, declared, saved, invoked, left.value)
     }
 
     machine ids(
@@ -302,11 +302,11 @@ public machine closed_boundary_envelopes(
                             value: |contracts|::CALLABLE_INVOCATION_SERVICE
                         }
                 };
-                let a: |wire|::ReadU64Result = |wire|::read_id(declared, bytes);
-                let b: |wire|::ReadU64Result = |wire|::read_id(saved, bytes);
+                let left: |wire|::ReadU64Result = |wire|::read_id(declared, bytes);
+                let right: |wire|::ReadU64Result = |wire|::read_id(saved, bytes);
                 transition {
                     tag.status != |codec|::CODEC_OK || tag.value != |contracts|::CALLABLE_INVOCATION_SERVICE -> false,
-                    a.status != |codec|::CODEC_OK || b.status != |codec|::CODEC_OK || a.value != b.value -> false,
+                    left.status != |codec|::CODEC_OK || right.status != |codec|::CODEC_OK || left.value != right.value -> false,
                     _ -> ids(bytes, declared, saved, invoked, remaining - 1)
                 }
             }

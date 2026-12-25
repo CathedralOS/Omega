@@ -71,11 +71,11 @@ public machine toolchain_recover_development_root(
     machine walk(
         has_recorded: bool8,
         ancestors_have_core_dir: @[bool8],
-        idx: u64
+        index: u64
     ) -> DevRootRecovery
-        requires idx <= ancestors_have_core_dir.length
-        terminates by ancestors_have_core_dir.length - idx {
-        transition idx == ancestors_have_core_dir.length {
+        requires index <= ancestors_have_core_dir.length
+        terminates by ancestors_have_core_dir.length - index {
+        transition index == ancestors_have_core_dir.length {
             true -> {
                 transition has_recorded {
                     true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
@@ -83,9 +83,9 @@ public machine toolchain_recover_development_root(
                 }
             },
             false -> {
-                transition ancestors_have_core_dir[idx] {
-                    true -> DevRootRecovery { kind: DEV_ROOT_ANCESTOR, ancestor_index: idx },
-                    false -> walk(has_recorded, ancestors_have_core_dir, idx + 1u64)
+                transition ancestors_have_core_dir[index] {
+                    true -> DevRootRecovery { kind: DEV_ROOT_ANCESTOR, ancestor_index: index },
+                    false -> walk(has_recorded, ancestors_have_core_dir, index + 1u64)
                 }
             }
         }

@@ -72,10 +72,10 @@ public machine prog_fn_ids_are_positions_slice(
 }
 
 public machine prog_fn_is_entry_register_header(
-    f: @|sp_sf|::SelectedFunctionHeader,
-    reg: |sp_sf|::VRegDescriptor
+    function: @|sp_sf|::SelectedFunctionHeader,
+    register: |sp_sf|::VRegDescriptor
 ) -> bool8 {
-    |sp_sf|::fn_is_entry_register_header(f, reg)
+    |sp_sf|::fn_is_entry_register_header(function, register)
 }
 
 public machine prog_functions_table_init_header(
@@ -116,9 +116,9 @@ public machine prog_functions_table_count_changed_since_slice(
 }
 
 public machine prog_popcount_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    |sp_sb|::popcount_u64(x)
+    |sp_sb|::popcount_u64(first_value)
 }
 
 public machine prog_sparse_bitset_set_slice(
@@ -131,33 +131,33 @@ public machine prog_sparse_bitset_set_slice(
 
 public machine prog_sparse_bitset_find_word_slice(
     words: @[|sp_sb|::SparseWord],
-    len: u64,
+    length: u64,
     word: u32
 ) -> |sp_sb|::OptionalU64 {
-    |sp_sb|::sparse_bitset_find_word_slice(words, len, word)
+    |sp_sb|::sparse_bitset_find_word_slice(words, length, word)
 }
 
 public machine prog_sparse_bitset_test_slice(
     words: @[|sp_sb|::SparseWord],
-    len: u64,
+    length: u64,
     id: u32
 ) -> bool8 {
-    |sp_sb|::sparse_bitset_test_slice(words, len, id)
+    |sp_sb|::sparse_bitset_test_slice(words, length, id)
 }
 
 public machine prog_sparse_bitset_word_and_rank_slice(
     words: @[|sp_sb|::SparseWord],
-    len: u64,
+    length: u64,
     id: u32
 ) -> |sp_sb|::WordAndRank {
-    |sp_sb|::sparse_bitset_word_and_rank_slice(words, len, id)
+    |sp_sb|::sparse_bitset_word_and_rank_slice(words, length, id)
 }
 
 public machine prog_sparse_bitset_max_word_count_slice(
     words: @[|sp_sb|::SparseWord],
-    len: u64
+    length: u64
 ) -> u64 {
-    |sp_sb|::sparse_bitset_max_word_count_slice(words, len)
+    |sp_sb|::sparse_bitset_max_word_count_slice(words, length)
 }
 
 public machine prog_bitset_builder_set_slice(

@@ -30,10 +30,10 @@ public machine integer_bounds_poly_constant(
 }
 
 public machine integer_bounds_monomial_cmp_slices(
-    a: @[|pnf|::Factor],
-    b: @[|pnf|::Factor]
+    left_slice: @[|pnf|::Factor],
+    bytes: @[|pnf|::Factor]
 ) -> i8 {
-    |pnf|::monomial_cmp_slices(a, b)
+    |pnf|::monomial_cmp_slices(left_slice, bytes)
 }
 
 public machine integer_bounds_multiply_monomials_slice(

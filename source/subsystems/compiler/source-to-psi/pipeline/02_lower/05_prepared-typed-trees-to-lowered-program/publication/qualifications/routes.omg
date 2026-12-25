@@ -160,17 +160,17 @@ machine sort_routes_heapsort(
 machine has_duplicate_route_loop(
     routes: @[EstablishmentRouteRow],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= routes.length
-    requires pos <= count
-    terminates by count - pos {
-    match count <= 1u64 || pos >= count - 1u64 {
+    requires position <= count
+    terminates by count - position {
+    match count <= 1u64 || position >= count - 1u64 {
         true -> false,
         false ->
-            match route_eq(routes[pos], routes[pos + 1u64]) {
+            match route_eq(routes[position], routes[position + 1u64]) {
                 true -> true,
-                false -> has_duplicate_route_loop(routes, count, pos + 1u64)
+                false -> has_duplicate_route_loop(routes, count, position + 1u64)
             }
     }
 }
@@ -195,19 +195,19 @@ machine build_inverse_remap_loop(
     routes: @[EstablishmentRouteRow],
     remap: @mutable [u64],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= routes.length
     requires count <= remap.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos == count {
+    requires position <= count
+    terminates by count - position {
+    match position == count {
         true -> true,
         false -> {
-            let orig: u64 = routes[pos].original_ordinal;
-            match write_remap_slot(remap, orig, pos, count) {
+            let orig: u64 = routes[position].original_ordinal;
+            match write_remap_slot(remap, orig, position, count) {
                 false -> false,
-                true -> build_inverse_remap_loop(routes, remap, count, pos + 1u64)
+                true -> build_inverse_remap_loop(routes, remap, count, position + 1u64)
             }
         }
     }
@@ -238,18 +238,18 @@ machine remap_issuers_loop(
     remap: @[u64],
     issuer_count: u64,
     route_count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires issuer_count <= issuers.length
     requires route_count <= remap.length
-    requires pos <= issuer_count
-    terminates by issuer_count - pos {
-    match pos == issuer_count {
+    requires position <= issuer_count
+    terminates by issuer_count - position {
+    match position == issuer_count {
         true -> true,
         false ->
-            match remap_one_issuer(issuers, remap, pos, route_count) {
+            match remap_one_issuer(issuers, remap, position, route_count) {
                 false -> false,
-                true -> remap_issuers_loop(issuers, remap, issuer_count, route_count, pos + 1u64)
+                true -> remap_issuers_loop(issuers, remap, issuer_count, route_count, position + 1u64)
             }
     }
 }
@@ -919,19 +919,19 @@ public data OuterFrameParamLookup [copy] {
 machine find_param_pos_in_pool(
     param_symbols: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target_symbol: u64,
     offset: u64
 ) -> u64
-    requires start <= param_symbols.length && len <= param_symbols.length - start && offset <= len
-    ensures result == OUTER_FRAME_ABSENT || result < len
-    terminates by len - offset {
-    match offset == len {
+    requires start <= param_symbols.length && byte_length <= param_symbols.length - start && offset <= byte_length
+    ensures result == OUTER_FRAME_ABSENT || result < byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> OUTER_FRAME_ABSENT,
         false ->
             match param_symbols[start + offset] == target_symbol {
                 true -> offset,
-                false -> find_param_pos_in_pool(param_symbols, start, len, target_symbol, offset + 1u64)
+                false -> find_param_pos_in_pool(param_symbols, start, byte_length, target_symbol, offset + 1u64)
             }
     }
 }

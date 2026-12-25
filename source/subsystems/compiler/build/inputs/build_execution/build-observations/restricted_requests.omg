@@ -120,7 +120,7 @@ public machine project_restricted_build_request(
                 true -> empty,
                 false -> {
                     let is_unscoped: bool8 = filesystem_access == FS_ACCESS_REAL_UNSCOPED;
-                    let op: u8 = match is_unscoped {
+                    let op_entry: u8 = match is_unscoped {
                         true -> RESTRICTED_OP_UNSCOPED_FILESYSTEM,
                         false -> RESTRICTED_OP_SCOPED_FILESYSTEM
                     };
@@ -150,7 +150,7 @@ public machine project_restricted_build_request(
                             RestrictedRequestSummary {
                                 has_request: false,
                                 overflow: true,
-                                operation: op,
+                                operation: op_entry,
                                 read_grant_count: 0u64,
                                 write_grant_count: 0u64,
                                 has_filesystem_sponsor: fs_sponsor_present,
@@ -174,7 +174,7 @@ public machine project_restricted_build_request(
                             RestrictedRequestSummary {
                                 has_request: true,
                                 overflow: false,
-                                operation: op,
+                                operation: op_entry,
                                 read_grant_count: eff_read_len + extra_captured,
                                 write_grant_count: eff_write_len,
                                 has_filesystem_sponsor: fs_sponsor_present,
@@ -189,18 +189,18 @@ public machine project_restricted_build_request(
     }
 
     machine copy_grants(
-        src: @[FilesystemGrantRootInput],
+        source: @[FilesystemGrantRootInput],
         count: u64,
         has_captured: bool8,
-        dst: @mutable [ProjectedGrant],
-        idx: u64
+        destination: @mutable [ProjectedGrant],
+        index: u64
     )
-        requires count <= src.length && count <= dst.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= source.length && count <= destination.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                dst[idx] = project_filesystem_grant(src[idx], has_captured);
-                copy_grants(src, count, has_captured, dst, idx + 1u64)
+                destination[index] = project_filesystem_grant(source[index], has_captured);
+                copy_grants(source, count, has_captured, destination, index + 1u64)
             },
             false -> {}
         }

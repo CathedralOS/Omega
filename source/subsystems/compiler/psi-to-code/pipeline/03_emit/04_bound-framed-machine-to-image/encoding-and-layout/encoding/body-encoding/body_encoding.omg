@@ -240,19 +240,23 @@ public machine classify_callback_destination(
 
 // 1:1 port of frame_protocol::append / append_steps arena packing.
 machine copy_u8_loop(
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires src_off <= source.length
+        && byte_length <= source.length - src_off
+        && dst_off <= destination.length
+        && byte_length <= destination.length - dst_off
+        && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            dst[dst_off + idx] = src[src_off + idx];
-            copy_u8_loop(src, src_off, dst, dst_off, len, idx + 1u64)
+            destination[dst_off + index] = source[src_off + index];
+            copy_u8_loop(source, src_off, destination, dst_off, byte_length, index + 1u64)
         },
         false -> true
     }
@@ -265,7 +269,7 @@ public data AppendArenaResult [copy] {
 }
 
 public machine append_protocol_bytes(
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
     src_len: u64,
     arena: @mutable [u8],
@@ -274,9 +278,9 @@ public machine append_protocol_bytes(
     let empty: ArenaSpan = ArenaSpan { offset: 0u32, length: 0u32 };
     transition arena_len <= MAX_U32 && src_len <= MAX_U32 && arena_len <= MAX_U64 - src_len {
         true -> {
-            transition src_off <= src.length && src_len <= src.length - src_off && arena_len <= arena.length && src_len <= arena.length - arena_len {
+            transition src_off <= source.length && src_len <= source.length - src_off && arena_len <= arena.length && src_len <= arena.length - arena_len {
                 true -> {
-                    _ = copy_u8_loop(src, src_off, arena, arena_len, src_len, 0u64);
+                    _ = copy_u8_loop(source, src_off, arena, arena_len, src_len, 0u64);
                     AppendArenaResult {
                         error: BE_OK,
                         span: ArenaSpan { offset: arena_len as u32, length: src_len as u32 },
@@ -299,17 +303,17 @@ machine validate_operand_list_loop(
     machine_views: @[u32],
     operand_indices: @[u16],
     expected_views: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires operand_indices.length == expected_views.length && idx <= operand_indices.length
-    terminates by operand_indices.length - idx {
-    transition idx < operand_indices.length {
+    requires operand_indices.length == expected_views.length && index <= operand_indices.length
+    terminates by operand_indices.length - index {
+    transition index < operand_indices.length {
         true -> {
-            let op_idx: u64 = operand_indices[idx] as u64;
+            let op_idx: u64 = operand_indices[index] as u64;
             transition op_idx < machine_views.length {
                 true ->
-                    match machine_views[op_idx] == expected_views[idx] {
-                        true -> validate_operand_list_loop(machine_views, operand_indices, expected_views, idx + 1u64),
+                    match machine_views[op_idx] == expected_views[index] {
+                        true -> validate_operand_list_loop(machine_views, operand_indices, expected_views, index + 1u64),
                         false -> false
                     },
                 false -> false
@@ -343,26 +347,27 @@ public machine validate_operand_footprint_slices(
 
 // 1:1 port of instructions::intern_validated_form + SharedFootprints::intern_parts.
 machine footprint_key_eq(
-    a: EncodedFootprintKey,
-    b: EncodedFootprintKey
+    left: EncodedFootprintKey,
+    right: EncodedFootprintKey
 ) -> bool8 {
-    a.read_count == b.read_count && a.read0 == b.read0 && a.read1 == b.read1 && a.read2 == b.read2 && a.write_count == b.write_count && a.write0 == b.write0
-        && a.write1 == b.write1 && a.implicit_defs_mask == b.implicit_defs_mask && a.implicit_clobbers_mask == b.implicit_clobbers_mask && a.declared_effects_hash == b.declared_effects_hash
+    left.read_count == right.read_count && left.read0 == right.read0 && left.read1 == right.read1 && left.read2 == right.read2 && left.write_count == right.write_count
+        && left.write0 == right.write0 && left.write1 == right.write1 && left.implicit_defs_mask == right.implicit_defs_mask && left.implicit_clobbers_mask == right.implicit_clobbers_mask
+        && left.declared_effects_hash == right.declared_effects_hash
 }
 
 machine find_interned_footprint(
     table: @[EncodedFootprintKey],
     count: u64,
     key: EncodedFootprintKey,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= table.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= table.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match footprint_key_eq(table[idx], key) {
-                true -> idx,
-                false -> find_interned_footprint(table, count, key, idx + 1u64)
+            match footprint_key_eq(table[index], key) {
+                true -> index,
+                false -> find_interned_footprint(table, count, key, index + 1u64)
             },
         false -> count
     }
@@ -480,8 +485,8 @@ public machine hash_footprint_key(
     let r_reads01: u64 = ((reads01 & 0x0007ffffffffffffu64) << 13u64) | (reads01 >> 51u64);
     let r_read2_w0: u64 = ((read2_w0 & 0x00000007ffffffffu64) << 29u64) | (read2_w0 >> 35u64);
     let r_w1_counts: u64 = ((w1_counts & 0x00000000001fffffu64) << 43u64) | (w1_counts >> 21u64);
-    let h: u64 = key.declared_effects_hash ^ key.implicit_defs_mask ^ r_clob ^ r_reads01 ^ r_read2_w0 ^ r_w1_counts;
-    h ^ (h >> 33u64) ^ ((h & 0x00007fffffffffffu64) << 17u64)
+    let handle: u64 = key.declared_effects_hash ^ key.implicit_defs_mask ^ r_clob ^ r_reads01 ^ r_read2_w0 ^ r_w1_counts;
+    handle ^ (handle >> 33u64) ^ ((handle & 0x00007fffffffffffu64) << 17u64)
 }
 
 // Dense SoA hash-filtered footprint lookup: scans the compact `@[u64]` `hashes`
@@ -499,25 +504,25 @@ public machine find_interned_footprint_by_hash(
     scan_hashes(hashes, table, count, key, key_hash, 0u64)
 
     machine scan_hashes(
-        h: @[u64],
-        t: @[EncodedFootprintKey],
+        handle: @[u64],
+        tag: @[EncodedFootprintKey],
         limit: u64,
         target: EncodedFootprintKey,
         target_hash: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires limit <= h.length && limit <= t.length && idx <= limit
+        requires limit <= handle.length && limit <= tag.length && index <= limit
         ensures result <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - index {
+        transition index < limit {
             false -> limit,
             true ->
-                match h[idx] == target_hash {
-                    false -> scan_hashes(h, t, limit, target, target_hash, idx + 1u64),
+                match handle[index] == target_hash {
+                    false -> scan_hashes(handle, tag, limit, target, target_hash, index + 1u64),
                     true ->
-                        match footprint_key_eq(t[idx], target) {
-                            true -> idx,
-                            false -> scan_hashes(h, t, limit, target, target_hash, idx + 1u64)
+                        match footprint_key_eq(tag[index], target) {
+                            true -> index,
+                            false -> scan_hashes(handle, tag, limit, target, target_hash, index + 1u64)
                         }
                 }
         }

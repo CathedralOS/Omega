@@ -147,13 +147,13 @@ data DecodedInt128 [copy] {
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    transition a >= b {
-        true -> a,
-        false -> b
+    transition left >= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -190,10 +190,10 @@ public machine private_entry_ram_identity_pair(
 }
 
 machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8
     reaches none {
-    v > 0u64 && (v & (v - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 public machine admit_extent(
@@ -253,19 +253,19 @@ public machine write_observation_header(
     machine write_magic(
         magic: @[u8],
         out: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires idx <= 8u64, out.length >= OBSERVATION_HEADER_LEN
+        requires index <= 8u64, out.length >= OBSERVATION_HEADER_LEN
         reaches none
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let b: u8 = match idx < magic.length {
-                    true -> magic[idx],
+                let byte: u8 = match index < magic.length {
+                    true -> magic[index],
                     false -> 0u8
                 };
-                out[idx] = b;
-                write_magic(magic, out, idx + 1u64)
+                out[index] = byte;
+                write_magic(magic, out, index + 1u64)
             },
             false -> {}
         }
@@ -274,16 +274,16 @@ public machine write_observation_header(
     machine write_commitments(
         spec: ObservationHeaderSpec,
         out: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires idx <= 32u64, out.length >= OBSERVATION_HEADER_LEN
+        requires index <= 32u64, out.length >= OBSERVATION_HEADER_LEN
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                out[8u64 + idx] = spec.program_fingerprint[idx];
-                out[40u64 + idx] = spec.placement_commitment[idx];
-                write_commitments(spec, out, idx + 1u64)
+                out[8u64 + index] = spec.program_fingerprint[index];
+                out[40u64 + index] = spec.placement_commitment[index];
+                write_commitments(spec, out, index + 1u64)
             },
             false -> {}
         }
@@ -299,11 +299,11 @@ machine write_le_u32(
     transition offset < out.length {
         true -> {
             out[offset] = (value & 255u32) as u8;
-            let p1: u64 = offset + 1u64;
-            transition p1 < out.length {
+            let second_param: u64 = offset + 1u64;
+            transition second_param < out.length {
                 true -> {
-                    out[p1] = ((value >> 8u32) & 255u32) as u8;
-                    let p2: u64 = p1 + 1u64;
+                    out[second_param] = ((value >> 8u32) & 255u32) as u8;
+                    let p2: u64 = second_param + 1u64;
                     transition p2 < out.length {
                         true -> {
                             out[p2] = ((value >> 16u32) & 255u32) as u8;
@@ -352,27 +352,27 @@ public machine observation_header_matches(
     machine compare_bytes(
         expected: @[u8],
         bytes: @[u8],
-        pos: u64,
-        idx: u64
+        position: u64,
+        index: u64
     ) -> bool8
-        requires idx <= OBSERVATION_HEADER_LEN, expected.length == OBSERVATION_HEADER_LEN, pos <= bytes.length
+        requires index <= OBSERVATION_HEADER_LEN, expected.length == OBSERVATION_HEADER_LEN, position <= bytes.length
         reaches none
-        terminates by OBSERVATION_HEADER_LEN - idx {
+        terminates by OBSERVATION_HEADER_LEN - index {
         transition {
-            idx == OBSERVATION_HEADER_LEN -> true,
-            OBSERVATION_HEADER_LEN - idx >= 8u64 && bytes.length - pos >= 8u64 ->
-                match |byte_obs|::load_u64_le(bytes, pos) == |byte_obs|::load_u64_le(expected, idx) {
-                    true -> compare_bytes(expected, bytes, pos + 8u64, idx + 8u64),
+            index == OBSERVATION_HEADER_LEN -> true,
+            OBSERVATION_HEADER_LEN - index >= 8u64 && bytes.length - position >= 8u64 ->
+                match |byte_obs|::load_u64_le(bytes, position) == |byte_obs|::load_u64_le(expected, index) {
+                    true -> compare_bytes(expected, bytes, position + 8u64, index + 8u64),
                     false -> false
                 },
-            OBSERVATION_HEADER_LEN - idx >= 4u64 && bytes.length - pos >= 4u64 ->
-                match |byte_obs|::load_u32_le(bytes, pos) == |byte_obs|::load_u32_le(expected, idx) {
-                    true -> compare_bytes(expected, bytes, pos + 4u64, idx + 4u64),
+            OBSERVATION_HEADER_LEN - index >= 4u64 && bytes.length - position >= 4u64 ->
+                match |byte_obs|::load_u32_le(bytes, position) == |byte_obs|::load_u32_le(expected, index) {
+                    true -> compare_bytes(expected, bytes, position + 4u64, index + 4u64),
                     false -> false
                 },
-            pos >= bytes.length -> false,
-            bytes[pos] != expected[idx] -> false,
-            _ -> compare_bytes(expected, bytes, pos + 1u64, idx + 1u64)
+            position >= bytes.length -> false,
+            bytes[position] != expected[index] -> false,
+            _ -> compare_bytes(expected, bytes, position + 1u64, index + 1u64)
         }
     }
 }
@@ -400,13 +400,13 @@ public machine decode_private_entry_observations(
     machine validate_loop(
         specs: @[ObservationHeaderSpec],
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         offset: u64
     ) -> u8
-        requires idx <= specs.length, offset <= bytes.length
+        requires index <= specs.length, offset <= bytes.length
         reaches none
-        terminates by specs.length - idx {
-        transition idx < specs.length {
+        terminates by specs.length - index {
+        transition index < specs.length {
             false -> {
                 transition offset != bytes.length {
                     true -> STATUS_EXTRA_OBSERVATION_ROW,
@@ -414,7 +414,7 @@ public machine decode_private_entry_observations(
                 }
             },
             true -> {
-                let spec: ObservationHeaderSpec = specs[idx];
+                let spec: ObservationHeaderSpec = specs[index];
                 transition observation_header_matches(spec, bytes, offset) {
                     false -> STATUS_HEADER_MISMATCH,
                     true -> {
@@ -426,7 +426,7 @@ public machine decode_private_entry_observations(
                                 let payload_len: u64 = spec.contents_len as u64;
                                 transition payload_len <= bytes.length - header_end && payload_len <= U64_MAX - header_end {
                                     false -> STATUS_BACKING_INCOMPLETE,
-                                    true -> validate_loop(specs, bytes, idx + 1u64, header_end + payload_len)
+                                    true -> validate_loop(specs, bytes, index + 1u64, header_end + payload_len)
                                 }
                             }
                         }
@@ -440,16 +440,16 @@ public machine decode_private_entry_observations(
         specs: @[ObservationHeaderSpec],
         bytes: @[u8],
         out: @mutable [ObservationSlice],
-        idx: u64,
+        index: u64,
         offset: u64
     )
-        requires idx <= specs.length, out.length >= specs.length, offset <= bytes.length
+        requires index <= specs.length, out.length >= specs.length, offset <= bytes.length
         reaches none
-        terminates by specs.length - idx {
-        transition idx < specs.length {
+        terminates by specs.length - index {
+        transition index < specs.length {
             false -> {},
             true -> {
-                let spec: ObservationHeaderSpec = specs[idx];
+                let spec: ObservationHeaderSpec = specs[index];
                 let rem_for_hdr: u64 = bytes.length - offset;
                 transition OBSERVATION_HEADER_LEN <= rem_for_hdr {
                     false -> {},
@@ -459,12 +459,12 @@ public machine decode_private_entry_observations(
                         transition payload_len <= bytes.length - header_end && payload_len <= U64_MAX - header_end {
                             false -> {},
                             true -> {
-                                out[idx] = ObservationSlice {
+                                out[index] = ObservationSlice {
                                     position: spec.position,
                                     contents_start: header_end,
                                     contents_len: payload_len
                                 };
-                                fill_loop(specs, bytes, out, idx + 1u64, header_end + payload_len)
+                                fill_loop(specs, bytes, out, index + 1u64, header_end + payload_len)
                             }
                         }
                     }
@@ -547,15 +547,15 @@ machine validate_record_fields_body(
     machine zero_words(
         words: @mutable [u64],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= limit, limit <= words.length
+        requires index <= limit, limit <= words.length
         reaches none
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                words[idx] = 0u64;
-                zero_words(words, limit, idx + 1u64)
+                words[index] = 0u64;
+                zero_words(words, limit, index + 1u64)
             },
             false -> {}
         }
@@ -567,18 +567,18 @@ machine validate_record_fields_body(
         changing_sorted: bool8,
         contents: @[u8],
         occupied_words: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= fields.length
+        requires index <= fields.length
         reaches none
-        terminates by fields.length - idx {
-        transition idx < fields.length {
+        terminates by fields.length - index {
+        transition index < fields.length {
             false -> STATUS_OK,
             true -> {
-                let res: SingleFieldResult = decode_single_field(fields[idx], changing_field_ids, changing_sorted, contents, occupied_words);
-                transition res.status == STATUS_OK {
-                    false -> res.status,
-                    true -> validate_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, idx + 1u64)
+                let outcome: SingleFieldResult = decode_single_field(fields[index], changing_field_ids, changing_sorted, contents, occupied_words);
+                transition outcome.status == STATUS_OK {
+                    false -> outcome.status,
+                    true -> validate_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, index + 1u64)
                 }
             }
         }
@@ -588,27 +588,27 @@ machine validate_record_fields_body(
         fields: @[EntryFieldSpec],
         contents: @[u8],
         decoded_out: @mutable [DecodedScalarField],
-        idx: u64
+        index: u64
     )
-        requires idx <= fields.length, decoded_out.length >= fields.length
+        requires index <= fields.length, decoded_out.length >= fields.length
         reaches none
-        terminates by fields.length - idx {
-        transition idx < fields.length {
+        terminates by fields.length - index {
+        transition index < fields.length {
             false -> {},
             true -> {
-                let f: EntryFieldSpec = fields[idx];
+                let field: EntryFieldSpec = fields[index];
                 let empty: DecodedScalarField = DecodedScalarField {
-                    field_id: f.field_id,
-                    byte_offset: f.byte_offset,
-                    byte_width: f.byte_width,
+                    field_id: field.field_id,
+                    byte_offset: field.byte_offset,
+                    byte_width: field.byte_width,
                     bool_value: false,
                     lo: 0u64,
                     hi: 0u64,
                     is_signed: false
                 };
-                let res: SingleFieldResult = decode_scalar_value(f, contents, empty);
-                decoded_out[idx] = res.decoded;
-                fill_decoded_fields(fields, contents, decoded_out, idx + 1u64)
+                let outcome: SingleFieldResult = decode_scalar_value(field, contents, empty);
+                decoded_out[index] = outcome.decoded;
+                fill_decoded_fields(fields, contents, decoded_out, index + 1u64)
             }
         }
     }
@@ -707,8 +707,8 @@ machine decode_bool_value(
             transition field.byte_width == 1u64 && field.byte_offset < contents.length {
                 false -> SingleFieldResult { status: STATUS_NON_CANONICAL_BOOLEAN, decoded: empty },
                 true -> {
-                    let b: u8 = contents[field.byte_offset];
-                    transition b == 0u8 || b == 1u8 {
+                    let byte: u8 = contents[field.byte_offset];
+                    transition byte == 0u8 || byte == 1u8 {
                         false -> SingleFieldResult { status: STATUS_NON_CANONICAL_BOOLEAN, decoded: empty },
                         true ->
                             SingleFieldResult {
@@ -717,8 +717,8 @@ machine decode_bool_value(
                                     field_id: field.field_id,
                                     byte_offset: field.byte_offset,
                                     byte_width: 1u64,
-                                    bool_value: b == 1u8,
-                                    lo: b as u64,
+                                    bool_value: byte == 1u8,
+                                    lo: byte as u64,
                                     hi: 0u64,
                                     is_signed: false
                                 }
@@ -789,28 +789,28 @@ machine decode_integer_value(
         contents: @[u8],
         base: u64,
         width: u64,
-        idx: u64,
+        index: u64,
         lo: u64,
         hi: u64,
         top: u8
     ) -> DecodedInt128
-        requires idx <= width, width <= MAX_INTEGER_BYTE_WIDTH, base <= contents.length, contents.length - base >= width
+        requires index <= width, width <= MAX_INTEGER_BYTE_WIDTH, base <= contents.length, contents.length - base >= width
         reaches none
-        terminates by width - idx {
-        transition idx < width {
+        terminates by width - index {
+        transition index < width {
             false -> DecodedInt128 { lo: lo, hi: hi, top_byte: top },
             true -> {
-                let byte_val: u8 = contents[base + idx];
-                transition idx < 8u64 {
+                let byte_val: u8 = contents[base + index];
+                transition index < 8u64 {
                     true -> {
-                        let shift: u64 = idx * 8u64;
+                        let shift: u64 = index * 8u64;
                         let next_lo: u64 = lo | ((byte_val as u64) << shift);
-                        read_le_bytes(contents, base, width, idx + 1u64, next_lo, hi, byte_val)
+                        read_le_bytes(contents, base, width, index + 1u64, next_lo, hi, byte_val)
                     },
                     false -> {
-                        let shift: u64 = (idx - 8u64) * 8u64;
+                        let shift: u64 = (index - 8u64) * 8u64;
                         let next_hi: u64 = hi | ((byte_val as u64) << shift);
-                        read_le_bytes(contents, base, width, idx + 1u64, lo, next_hi, byte_val)
+                        read_le_bytes(contents, base, width, index + 1u64, lo, next_hi, byte_val)
                     }
                 }
             }
@@ -818,26 +818,26 @@ machine decode_integer_value(
     }
 
     machine sign_extend_bytes(
-        idx: u64,
+        index: u64,
         lo: u64,
         hi: u64
     ) -> DecodedInt128
-        requires idx <= MAX_INTEGER_BYTE_WIDTH
+        requires index <= MAX_INTEGER_BYTE_WIDTH
         reaches none
-        terminates by MAX_INTEGER_BYTE_WIDTH - idx {
-        transition idx < MAX_INTEGER_BYTE_WIDTH {
+        terminates by MAX_INTEGER_BYTE_WIDTH - index {
+        transition index < MAX_INTEGER_BYTE_WIDTH {
             false -> DecodedInt128 { lo: lo, hi: hi, top_byte: 255u8 },
             true -> {
-                transition idx < 8u64 {
+                transition index < 8u64 {
                     true -> {
-                        let shift: u64 = idx * 8u64;
+                        let shift: u64 = index * 8u64;
                         let next_lo: u64 = lo | (255u64 << shift);
-                        sign_extend_bytes(idx + 1u64, next_lo, hi)
+                        sign_extend_bytes(index + 1u64, next_lo, hi)
                     },
                     false -> {
-                        let shift: u64 = (idx - 8u64) * 8u64;
+                        let shift: u64 = (index - 8u64) * 8u64;
                         let next_hi: u64 = hi | (255u64 << shift);
-                        sign_extend_bytes(idx + 1u64, lo, next_hi)
+                        sign_extend_bytes(index + 1u64, lo, next_hi)
                     }
                 }
             }
@@ -907,19 +907,19 @@ machine range_has_occupied_bit(
         words: @[u64],
         start: u64,
         width: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= width
+        requires index <= width
         reaches none
-        terminates by width - idx {
-        transition idx < width {
+        terminates by width - index {
+        transition index < width {
             false -> false,
             true -> {
                 let remaining_u64: u64 = U64_MAX - start;
-                transition idx <= remaining_u64 {
+                transition index <= remaining_u64 {
                     false -> true,
                     true -> {
-                        let byte_pos: u64 = start + idx;
+                        let byte_pos: u64 = start + index;
                         let word_idx: u64 = byte_pos / 64u64;
                         let bit_idx: u64 = byte_pos % 64u64;
                         transition word_idx < words.length {
@@ -928,7 +928,7 @@ machine range_has_occupied_bit(
                                 let mask: u64 = 1u64 << bit_idx;
                                 transition (words[word_idx] & mask) != 0u64 {
                                     true -> true,
-                                    false -> scan(words, start, width, idx + 1u64)
+                                    false -> scan(words, start, width, index + 1u64)
                                 }
                             }
                         }
@@ -951,15 +951,15 @@ machine mark_range_occupied(
         words: @mutable [u64],
         start: u64,
         width: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= width
+        requires index <= width
         reaches none
-        terminates by width - idx {
-        transition idx < width {
+        terminates by width - index {
+        transition index < width {
             true -> {
-                mark_one(words, start, idx);
-                mark(words, start, width, idx + 1u64)
+                mark_one(words, start, index);
+                mark(words, start, width, index + 1u64)
             },
             false -> {}
         }
@@ -968,13 +968,13 @@ machine mark_range_occupied(
     machine mark_one(
         words: @mutable [u64],
         start: u64,
-        idx: u64
+        index: u64
     )
         reaches none {
         let remaining_u64: u64 = U64_MAX - start;
-        transition idx <= remaining_u64 {
+        transition index <= remaining_u64 {
             true -> {
-                let byte_pos: u64 = start + idx;
+                let byte_pos: u64 = start + index;
                 let word_idx: u64 = byte_pos / 64u64;
                 let bit_idx: u64 = byte_pos % 64u64;
                 transition word_idx < words.length {
@@ -1003,23 +1003,23 @@ public machine padding_is_canonical_zero(
     machine scan_padding(
         contents: @[u8],
         words: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= contents.length
+        requires index <= contents.length
         reaches none
-        terminates by contents.length - idx {
-        transition idx < contents.length {
+        terminates by contents.length - index {
+        transition index < contents.length {
             false -> true,
             true -> {
-                let word_idx: u64 = idx / 64u64;
-                let bit_idx: u64 = idx % 64u64;
+                let word_idx: u64 = index / 64u64;
+                let bit_idx: u64 = index % 64u64;
                 let full_word: bool8 = bit_idx == 0u64 && word_idx < words.length && words[word_idx] == U64_MAX;
                 transition full_word {
                     true -> {
-                        let rem: u64 = contents.length - idx;
-                        transition rem <= 64u64 {
+                        let remaining: u64 = contents.length - index;
+                        transition remaining <= 64u64 {
                             true -> true,
-                            false -> scan_padding(contents, words, idx + 64u64)
+                            false -> scan_padding(contents, words, index + 64u64)
                         }
                     },
                     false -> {
@@ -1027,9 +1027,9 @@ public machine padding_is_canonical_zero(
                             true -> ((words[word_idx] & (1u64 << bit_idx)) != 0u64),
                             false -> false
                         };
-                        transition !is_live && contents[idx] != 0u8 {
+                        transition !is_live && contents[index] != 0u8 {
                             true -> false,
-                            false -> scan_padding(contents, words, idx + 1u64)
+                            false -> scan_padding(contents, words, index + 1u64)
                         }
                     }
                 }
@@ -1060,17 +1060,17 @@ machine any_requirement_field_changing(
         reqs: @[u64],
         changing: @[u64],
         changing_sorted: bool8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= reqs.length
+        requires index <= reqs.length
         reaches none
-        terminates by reqs.length - idx {
-        transition idx < reqs.length {
+        terminates by reqs.length - index {
+        transition index < reqs.length {
             false -> false,
             true -> {
-                transition contains_u64(changing, changing_sorted, reqs[idx]) {
+                transition contains_u64(changing, changing_sorted, reqs[index]) {
                     true -> true,
-                    false -> scan_reqs(reqs, changing, changing_sorted, idx + 1u64)
+                    false -> scan_reqs(reqs, changing, changing_sorted, index + 1u64)
                 }
             }
         }

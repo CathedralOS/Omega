@@ -75,85 +75,85 @@ public data SimdProfile {
 }
 
 machine sat_add_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a <= 65535u16 - b {
-        true -> a + b,
+    transition left <= 65535u16 - right {
+        true -> left + right,
         false -> 65535u16
     }
 }
 
 machine sat_sub_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a >= b {
-        true -> a - b,
+    transition left >= right {
+        true -> left - right,
         false -> 0u16
     }
 }
 
 machine sat_mul_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    let p: u64 = (a as u64) * (b as u64);
-    transition p <= 65535u64 {
-        true -> p as u16,
+    let position: u64 = (left as u64) * (right as u64);
+    transition position <= 65535u64 {
+        true -> position as u16,
         false -> 65535u16
     }
 }
 
 machine sat_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a <= 4294967295u32 - b {
-        true -> a + b,
+    transition left <= 4294967295u32 - right {
+        true -> left + right,
         false -> 4294967295u32
     }
 }
 
 machine sat_mul_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let p: u64 = (a as u64) * (b as u64);
-    transition p <= 4294967295u64 {
-        true -> p as u32,
+    let position: u64 = (left as u64) * (right as u64);
+    transition position <= 4294967295u64 {
+        true -> position as u32,
         false -> 4294967295u32
     }
 }
 
 machine u32_to_u16_sat(
-    v: u32
+    value: u32
 ) -> u16 {
-    transition v <= 65535u32 {
-        true -> v as u16,
+    transition value <= 65535u32 {
+        true -> value as u16,
         false -> 65535u16
     }
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine div_ceil_u32(
-    n: u32,
-    d: u32
+    count: u32,
+    depth: u32
 ) -> u32 {
-    transition d == 0u32 {
+    transition depth == 0u32 {
         true -> 4294967295u32,
         false -> {
-            let n64: u64 = n as u64;
-            let d64: u64 = d as u64;
+            let n64: u64 = count as u64;
+            let d64: u64 = depth as u64;
             let q64: u64 = (n64 + (d64 - 1u64)) / d64;
             transition q64 <= 4294967295u64 {
                 true -> q64 as u32,
@@ -171,10 +171,10 @@ public machine op_cost(
 }
 
 public machine op_cost_eq(
-    a: @OpCost,
-    b: @OpCost
+    left: @OpCost,
+    right: @OpCost
 ) -> bool8 {
-    a.latency == b.latency && a.recip_throughput_q4 == b.recip_throughput_q4
+    left.latency == right.latency && left.recip_throughput_q4 == right.recip_throughput_q4
 }
 
 public machine m4_vector_alu(
@@ -203,10 +203,10 @@ public machine register_budget_m4(
 }
 
 public machine register_budget_eq(
-    a: @RegisterBudget,
-    b: @RegisterBudget
+    left: @RegisterBudget,
+    right: @RegisterBudget
 ) -> bool8 {
-    a.gpr == b.gpr && a.vector == b.vector && a.gpr_spill_cycles == b.gpr_spill_cycles && a.vector_spill_cycles == b.vector_spill_cycles
+    left.gpr == right.gpr && left.vector == right.vector && left.gpr_spill_cycles == right.gpr_spill_cycles && left.vector_spill_cycles == right.vector_spill_cycles
 }
 
 public machine register_budget_spill_cycles(
@@ -275,10 +275,10 @@ public machine wasm_simd128_cost(
 }
 
 machine wasm_cost_lt(
-    a: @WasmSimd128Cost,
-    b: @WasmSimd128Cost
+    left: @WasmSimd128Cost,
+    right: @WasmSimd128Cost
 ) -> bool8 {
-    a.cycles < b.cycles || (a.cycles == b.cycles && a.instructions < b.instructions)
+    left.cycles < right.cycles || (left.cycles == right.cycles && left.instructions < right.instructions)
 }
 
 public machine wasm_simd128_group_width(
@@ -643,20 +643,20 @@ public machine simd_profile_loop_issue_q4(
 }
 
 public machine simd_profile_eq(
-    a: @SimdProfile,
-    b: @SimdProfile
+    left: @SimdProfile,
+    right: @SimdProfile
 ) -> bool8 {
-    register_budget_eq(@a.registers, @b.registers) && op_cost_eq(@a.zero, @b.zero) && op_cost_eq(@a.copy, @b.copy) && op_cost_eq(@a.int_alu, @b.int_alu)
-        && op_cost_eq(@a.saturating_alu, @b.saturating_alu) && op_cost_eq(@a.shift, @b.shift) && op_cost_eq(@a.mul_i16, @b.mul_i16) && op_cost_eq(
-        @a.mul_i32,
-        @b.mul_i32
-    ) && a.has_sse_mul_i32 == b.has_sse_mul_i32 && op_cost_eq(@a.sse_mul_i32, @b.sse_mul_i32) && op_cost_eq(@a.mla_i16, @b.mla_i16) && op_cost_eq(
-        @a.mla_i32,
-        @b.mla_i32
-    ) && a.mla_i32_accumulator_latency == b.mla_i32_accumulator_latency && a.has_recurrent_pairwise_add == b.has_recurrent_pairwise_add && op_cost_eq(
-        @a.recurrent_pairwise_add,
-        @b.recurrent_pairwise_add
-    ) && op_cost_eq(@a.f32_alu, @b.f32_alu) && op_cost_eq(@a.f64_alu, @b.f64_alu) && op_cost_eq(@a.f32_mul, @b.f32_mul) && op_cost_eq(@a.f64_mul, @b.f64_mul)
-        && op_cost_eq(@a.fp_fma, @b.fp_fma) && op_cost_eq(@a.narrow, @b.narrow) && op_cost_eq(@a.widen, @b.widen) && op_cost_eq(@a.widen_high, @b.widen_high)
-        && a.loads == b.loads && a.stores == b.stores && a.transfers == b.transfers && a.dispatch == b.dispatch
+    register_budget_eq(@left.registers, @right.registers) && op_cost_eq(@left.zero, @right.zero) && op_cost_eq(@left.copy, @right.copy) && op_cost_eq(
+        @left.int_alu,
+        @right.int_alu
+    ) && op_cost_eq(@left.saturating_alu, @right.saturating_alu) && op_cost_eq(@left.shift, @right.shift) && op_cost_eq(@left.mul_i16, @right.mul_i16)
+        && op_cost_eq(@left.mul_i32, @right.mul_i32) && left.has_sse_mul_i32 == right.has_sse_mul_i32 && op_cost_eq(@left.sse_mul_i32, @right.sse_mul_i32)
+        && op_cost_eq(@left.mla_i16, @right.mla_i16) && op_cost_eq(@left.mla_i32, @right.mla_i32) && left.mla_i32_accumulator_latency == right.mla_i32_accumulator_latency
+        && left.has_recurrent_pairwise_add == right.has_recurrent_pairwise_add && op_cost_eq(@left.recurrent_pairwise_add, @right.recurrent_pairwise_add)
+        && op_cost_eq(@left.f32_alu, @right.f32_alu) && op_cost_eq(@left.f64_alu, @right.f64_alu) && op_cost_eq(@left.f32_mul, @right.f32_mul)
+        && op_cost_eq(@left.f64_mul, @right.f64_mul) && op_cost_eq(@left.fp_fma, @right.fp_fma) && op_cost_eq(@left.narrow, @right.narrow) && op_cost_eq(
+        @left.widen,
+        @right.widen
+    ) && op_cost_eq(@left.widen_high, @right.widen_high) && left.loads == right.loads && left.stores == right.stores && left.transfers == right.transfers
+        && left.dispatch == right.dispatch
 }

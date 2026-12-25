@@ -364,15 +364,15 @@ machine decode_err_result(
 }
 
 machine copy_bytes_slice(
-    dst: @mutable [u8],
+    destination_value: @mutable [u8],
     dst_start: u64,
-    src: @[u8],
+    source_value: @[u8],
     byte_index: u64
 )
-    requires dst_start <= dst.length && byte_index <= src.length && src.length <= dst.length - dst_start
-    terminates by src.length - byte_index {
-    let remaining: u64 = src.length - byte_index;
-    copy_words_loop(@mutable dst[dst_start + byte_index..dst_start + src.length], @src[byte_index..src.length], 0u64);
+    requires dst_start <= destination_value.length && byte_index <= source_value.length && source_value.length <= destination_value.length - dst_start
+    terminates by source_value.length - byte_index {
+    let remaining: u64 = source_value.length - byte_index;
+    copy_words_loop(@mutable destination_value[dst_start + byte_index..dst_start + source_value.length], @source_value[byte_index..source_value.length], 0u64);
 
     machine copy_words_loop(
         destination: @mutable [u8],
@@ -404,11 +404,11 @@ machine copy_bytes_slice(
 }
 
 machine read_fixed32(
-    src: @[u8],
+    source: @[u8],
     start: u64
 ) -> [u8; 32]
-    requires start <= src.length && src.length - start >= 32u64 {
-    let window: @[u8] = @src[start..start + 32u64];
+    requires start <= source.length && source.length - start >= 32u64 {
+    let window: @[u8] = @source[start..start + 32u64];
     mutable out: [u8; 32];
     |byte_obs|::store_u64_le(@mutable out[..], 0u64, |byte_obs|::load_u64_le(window, 0u64));
     |byte_obs|::store_u64_le(@mutable out[..], 8u64, |byte_obs|::load_u64_le(window, 8u64));

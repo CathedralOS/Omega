@@ -43,19 +43,19 @@ public data ActionCohortCsrResult [copy] {
 machine action_rows_are_sorted_loop(
     rows: @[ActionCohortRow],
     row_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires row_count <= rows.length
-    requires idx > 0u64 && idx <= row_count
-    terminates by row_count - idx {
-    match idx < row_count {
+    requires index > 0u64 && index <= row_count
+    terminates by row_count - index {
+    match index < row_count {
         false -> true,
         true -> {
-            let cur: ActionCohortRow = rows[idx];
-            let prev: ActionCohortRow = rows[idx - 1u64];
-            match action_key_lt(cur.edge_id, cur.action_ordinal, prev.edge_id, prev.action_ordinal) {
+            let current: ActionCohortRow = rows[index];
+            let prev: ActionCohortRow = rows[index - 1u64];
+            match action_key_lt(current.edge_id, current.action_ordinal, prev.edge_id, prev.action_ordinal) {
                 true -> false,
-                false -> action_rows_are_sorted_loop(rows, row_count, idx + 1u64)
+                false -> action_rows_are_sorted_loop(rows, row_count, index + 1u64)
             }
         }
     }
@@ -88,19 +88,19 @@ machine init_action_scratch_loop(
     row_count: u64,
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [ActionCohortRow],
-    idx: u64
+    index: u64
 )
     requires row_count <= rows.length
     requires row_count <= order_scratch.length
     requires row_count <= copy_scratch.length
-    requires idx <= row_count
-    terminates by row_count - idx {
-    match idx < row_count {
+    requires index <= row_count
+    terminates by row_count - index {
+    match index < row_count {
         false -> {},
         true -> {
-            order_scratch[idx] = idx;
-            copy_scratch[idx] = rows[idx];
-            init_action_scratch_loop(rows, row_count, order_scratch, copy_scratch, idx + 1u64)
+            order_scratch[index] = index;
+            copy_scratch[index] = rows[index];
+            init_action_scratch_loop(rows, row_count, order_scratch, copy_scratch, index + 1u64)
         }
     }
 }
@@ -191,22 +191,22 @@ machine scatter_action_rows_loop(
     row_count: u64,
     order_scratch: @[u64],
     copy_scratch: @[ActionCohortRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires row_count <= rows.length
     requires row_count <= order_scratch.length
     requires row_count <= copy_scratch.length
-    requires idx <= row_count
-    terminates by row_count - idx {
-    match idx < row_count {
+    requires index <= row_count
+    terminates by row_count - index {
+    match index < row_count {
         false -> true,
         true -> {
-            let src: u64 = order_scratch[idx];
-            match src < row_count {
+            let source: u64 = order_scratch[index];
+            match source < row_count {
                 false -> false,
                 true -> {
-                    rows[idx] = copy_scratch[src];
-                    scatter_action_rows_loop(rows, row_count, order_scratch, copy_scratch, idx + 1u64)
+                    rows[index] = copy_scratch[source];
+                    scatter_action_rows_loop(rows, row_count, order_scratch, copy_scratch, index + 1u64)
                 }
             }
         }
@@ -232,12 +232,12 @@ machine compress_action_csr_checked(
             ActionCohortCsrResult { ok: true, key_count: key_count }
         },
         false -> {
-            let cur: ActionCohortRow = sorted_rows[row_index];
+            let current: ActionCohortRow = sorted_rows[row_index];
             let starts_new_key: bool8 = match key_count == 0u64 {
                 true -> true,
                 false -> {
                     let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
-                    prev_key.edge_id != cur.edge_id || prev_key.action_ordinal != cur.action_ordinal
+                    prev_key.edge_id != current.edge_id || prev_key.action_ordinal != current.action_ordinal
                 }
             };
             match starts_new_key {
@@ -246,7 +246,10 @@ machine compress_action_csr_checked(
                     match key_count < action_keys.length && key_count + 1u64 < action_offsets.length {
                         false -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
                         true -> {
-                            action_keys[key_count] = ActionCohortKey { edge_id: cur.edge_id, action_ordinal: cur.action_ordinal };
+                            action_keys[key_count] = ActionCohortKey {
+                                edge_id: current.edge_id,
+                                action_ordinal: current.action_ordinal
+                            };
                             action_offsets[key_count] = row_index;
                             compress_action_csr_checked(row_index + 1u64, row_count, key_count + 1u64, sorted_rows, action_keys, action_offsets)
                         }
@@ -348,9 +351,12 @@ public machine lookup_action_cohort_range(
 ) -> SliceRange
     requires key_count <= action_keys.length
     requires key_count < action_offsets.length {
-    let pos: u64 = bsearch_action_key(action_keys, target_edge, target_ord, 0u64, key_count, key_count);
-    match pos < key_count && action_keys[pos].edge_id == target_edge && action_keys[pos].action_ordinal == target_ord {
-        true -> SliceRange { start: action_offsets[pos], end: action_offsets[pos + 1u64] },
+    let position: u64 = bsearch_action_key(action_keys, target_edge, target_ord, 0u64, key_count, key_count);
+    match position < key_count && action_keys[position].edge_id == target_edge && action_keys[position].action_ordinal == target_ord {
+        true -> SliceRange {
+                start: action_offsets[position],
+                end: action_offsets[position + 1u64]
+            },
         false -> SliceRange { start: 0u64, end: 0u64 }
     }
 }
@@ -520,21 +526,21 @@ machine bsearch_call_arg_start(
 machine scan_call_arg_end(
     sorted_rows: @[CallArgLoanRow],
     row_count: u64,
-    pos: u64,
+    position: u64,
     target_block: u64,
     target_op: u32,
     target_arg: u64
 ) -> u64
-    requires pos <= row_count && row_count <= sorted_rows.length
-    ensures result >= pos && result <= row_count
-    terminates by row_count - pos {
-    match pos >= row_count {
-        true -> pos,
+    requires position <= row_count && row_count <= sorted_rows.length
+    ensures result >= position && result <= row_count
+    terminates by row_count - position {
+    match position >= row_count {
+        true -> position,
         false -> {
-            let cur: CallArgLoanRow = sorted_rows[pos];
-            match cur.block_id == target_block && cur.op_ordinal == target_op && cur.arg_position == target_arg {
-                true -> scan_call_arg_end(sorted_rows, row_count, pos + 1u64, target_block, target_op, target_arg),
-                false -> pos
+            let current: CallArgLoanRow = sorted_rows[position];
+            match current.block_id == target_block && current.op_ordinal == target_op && current.arg_position == target_arg {
+                true -> scan_call_arg_end(sorted_rows, row_count, position + 1u64, target_block, target_op, target_arg),
+                false -> position
             }
         }
     }
@@ -668,18 +674,18 @@ machine sort_exposed_seeds_heapsort(
 machine find_seed_group_end(
     sorted_seeds: @[ExposedRegionSeed],
     seed_count: u64,
-    pos: u64,
+    position: u64,
     region_id: u64
 ) -> u64
-    requires pos <= seed_count && seed_count <= sorted_seeds.length
-    ensures result >= pos && result <= seed_count
-    terminates by seed_count - pos {
-    match pos >= seed_count {
-        true -> pos,
+    requires position <= seed_count && seed_count <= sorted_seeds.length
+    ensures result >= position && result <= seed_count
+    terminates by seed_count - position {
+    match position >= seed_count {
+        true -> position,
         false ->
-            match sorted_seeds[pos].region_id == region_id {
-                true -> find_seed_group_end(sorted_seeds, seed_count, pos + 1u64, region_id),
-                false -> pos
+            match sorted_seeds[position].region_id == region_id {
+                true -> find_seed_group_end(sorted_seeds, seed_count, position + 1u64, region_id),
+                false -> position
             }
     }
 }
@@ -696,25 +702,25 @@ data SeedPushResult [copy] {
 
 machine push_group_seeds(
     sorted_seeds: @[ExposedRegionSeed],
-    pos: u64,
+    position: u64,
     end_pos: u64,
     flow_count: u64,
     stack_len: u64,
     stack: @mutable [u64]
 ) -> SeedPushResult
-    requires pos <= end_pos && end_pos <= sorted_seeds.length
+    requires position <= end_pos && end_pos <= sorted_seeds.length
     requires stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by end_pos - pos {
-    match pos >= end_pos {
+    terminates by end_pos - position {
+    match position >= end_pos {
         true -> SeedPushResult { stack_len: stack_len, overflow: false },
         false -> {
-            let seed_pos: u64 = sorted_seeds[pos].position_index;
+            let seed_pos: u64 = sorted_seeds[position].position_index;
             match seed_pos < flow_count && stack_len < stack.length {
                 false -> SeedPushResult { stack_len: stack_len, overflow: true },
                 true -> {
                     stack[stack_len] = seed_pos;
-                    push_group_seeds(sorted_seeds, pos + 1u64, end_pos, flow_count, stack_len + 1u64, stack)
+                    push_group_seeds(sorted_seeds, position + 1u64, end_pos, flow_count, stack_len + 1u64, stack)
                 }
             }
         }
@@ -973,15 +979,15 @@ machine propagate_region_groups_loop(
 machine zero_visited_stamp_loop(
     visited_stamp: @mutable [u32],
     flow_count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= flow_count && flow_count <= visited_stamp.length
-    terminates by flow_count - idx {
-    match idx >= flow_count {
+    requires index <= flow_count && flow_count <= visited_stamp.length
+    terminates by flow_count - index {
+    match index >= flow_count {
         true -> {},
         false -> {
-            visited_stamp[idx] = 0u32;
-            zero_visited_stamp_loop(visited_stamp, flow_count, idx + 1u64)
+            visited_stamp[index] = 0u32;
+            zero_visited_stamp_loop(visited_stamp, flow_count, index + 1u64)
         }
     }
 }
@@ -1172,8 +1178,8 @@ machine emit_block_root_writes(
                 overflow: false
             },
         false -> {
-            let cur: BlockWriteRow = sorted_rows[entry_cursor];
-            match cur.block_slot == block_slot && cur.root_place == root_place {
+            let current: BlockWriteRow = sorted_rows[entry_cursor];
+            match current.block_slot == block_slot && current.root_place == root_place {
                 false -> BlockWriteEmitResult {
                         cursor: entry_cursor,
                         write_count: write_count,
@@ -1184,7 +1190,7 @@ machine emit_block_root_writes(
                         true -> false,
                         false ->
                             entry_cursor > 0u64 && sorted_rows[entry_cursor - 1u64].block_slot == block_slot && sorted_rows[entry_cursor - 1u64].root_place == root_place
-                                && sorted_rows[entry_cursor - 1u64].log_index == cur.log_index
+                                && sorted_rows[entry_cursor - 1u64].log_index == current.log_index
                     };
                     match is_dup {
                         true -> emit_block_root_writes(entry_cursor + 1u64, row_count, block_slot, root_place, write_count, sorted_rows, writes),
@@ -1196,7 +1202,7 @@ machine emit_block_root_writes(
                                         overflow: true
                                     },
                                 true -> {
-                                    writes[write_count] = cur.log_index;
+                                    writes[write_count] = current.log_index;
                                     emit_block_root_writes(entry_cursor + 1u64, row_count, block_slot, root_place, write_count + 1u64, sorted_rows, writes)
                                 }
                             }
@@ -1250,8 +1256,8 @@ machine compress_one_block_roots(
                         overflow: true
                     },
                 false -> {
-                    let cur: BlockWriteRow = sorted_rows[entry_cursor];
-                    match cur.block_slot != block_slot {
+                    let current: BlockWriteRow = sorted_rows[entry_cursor];
+                    match current.block_slot != block_slot {
                         true -> BlockCompressStep {
                                 entry_cursor: entry_cursor,
                                 root_count: root_count,
@@ -1267,13 +1273,13 @@ machine compress_one_block_roots(
                                         overflow: true
                                     },
                                 true -> {
-                                    roots[root_count] = cur.root_place;
+                                    roots[root_count] = current.root_place;
                                     root_write_offsets[root_count] = write_count;
                                     let after_writes: BlockWriteEmitResult = emit_block_root_writes(
                                         entry_cursor,
                                         row_count,
                                         block_slot,
-                                        cur.root_place,
+                                        current.root_place,
                                         write_count,
                                         sorted_rows,
                                         writes
@@ -1461,11 +1467,11 @@ public machine lookup_block_write_range(
             match root_start <= root_end && root_end <= roots.length {
                 false -> SliceRange { start: 0u64, end: 0u64 },
                 true -> {
-                    let pos: u64 = bsearch_root_place(roots, target_root, root_start, root_end, root_end - root_start);
-                    match pos < root_end && pos < roots.length && pos + 1u64 < root_write_offsets.length && roots[pos] == target_root {
+                    let position: u64 = bsearch_root_place(roots, target_root, root_start, root_end, root_end - root_start);
+                    match position < root_end && position < roots.length && position + 1u64 < root_write_offsets.length && roots[position] == target_root {
                         true -> SliceRange {
-                                start: root_write_offsets[pos],
-                                end: root_write_offsets[pos + 1u64]
+                                start: root_write_offsets[position],
+                                end: root_write_offsets[position + 1u64]
                             },
                         false -> SliceRange { start: 0u64, end: 0u64 }
                     }
@@ -1519,17 +1525,17 @@ public data FinalizeEntryObservationsResult [copy] {
 machine entry_obs_are_sorted_loop(
     rows: @[BlockEntryObservation],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match rows[idx].place_key < rows[idx - 1u64].place_key {
+            match rows[index].place_key < rows[index - 1u64].place_key {
                 true -> false,
-                false -> entry_obs_are_sorted_loop(rows, count, idx + 1u64)
+                false -> entry_obs_are_sorted_loop(rows, count, index + 1u64)
             }
     }
 }
@@ -1561,19 +1567,19 @@ machine init_entry_obs_scratch_loop(
     count: u64,
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [BlockEntryObservation],
-    idx: u64
+    index: u64
 )
     requires count <= rows.length
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            order_scratch[idx] = idx;
-            copy_scratch[idx] = rows[idx];
-            init_entry_obs_scratch_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+            order_scratch[index] = index;
+            copy_scratch[index] = rows[index];
+            init_entry_obs_scratch_loop(rows, count, order_scratch, copy_scratch, index + 1u64)
         }
     }
 }
@@ -1664,22 +1670,22 @@ machine scatter_entry_obs_loop(
     count: u64,
     order_scratch: @[u64],
     copy_scratch: @[BlockEntryObservation],
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let src: u64 = order_scratch[idx];
-            match src < count {
+            let source: u64 = order_scratch[index];
+            match source < count {
                 false -> false,
                 true -> {
-                    rows[idx] = copy_scratch[src];
-                    scatter_entry_obs_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+                    rows[index] = copy_scratch[source];
+                    scatter_entry_obs_loop(rows, count, order_scratch, copy_scratch, index + 1u64)
                 }
             }
         }
@@ -1767,17 +1773,17 @@ public data BlockReadObservationCheckedMeta [copy] {
 machine read_obs_are_sorted_loop(
     rows: @[BlockReadObservationRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match rows[idx].cell_key < rows[idx - 1u64].cell_key {
+            match rows[index].cell_key < rows[index - 1u64].cell_key {
                 true -> false,
-                false -> read_obs_are_sorted_loop(rows, count, idx + 1u64)
+                false -> read_obs_are_sorted_loop(rows, count, index + 1u64)
             }
     }
 }
@@ -1809,19 +1815,19 @@ machine init_read_obs_scratch_loop(
     count: u64,
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [BlockReadObservationRow],
-    idx: u64
+    index: u64
 )
     requires count <= rows.length
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            order_scratch[idx] = idx;
-            copy_scratch[idx] = rows[idx];
-            init_read_obs_scratch_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+            order_scratch[index] = index;
+            copy_scratch[index] = rows[index];
+            init_read_obs_scratch_loop(rows, count, order_scratch, copy_scratch, index + 1u64)
         }
     }
 }
@@ -1912,22 +1918,22 @@ machine scatter_read_obs_loop(
     count: u64,
     order_scratch: @[u64],
     copy_scratch: @[BlockReadObservationRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let src: u64 = order_scratch[idx];
-            match src < count {
+            let source: u64 = order_scratch[index];
+            match source < count {
                 false -> false,
                 true -> {
-                    rows[idx] = copy_scratch[src];
-                    scatter_read_obs_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+                    rows[index] = copy_scratch[source];
+                    scatter_read_obs_loop(rows, count, order_scratch, copy_scratch, index + 1u64)
                 }
             }
         }
@@ -1992,9 +1998,9 @@ public machine lookup_block_read_observations_range(
     match cell_count == 0u64 {
         true -> SliceRange { start: 0u64, end: 0u64 },
         false -> {
-            let pos: u64 = bsearch_root_place(cells, target_cell, 0u64, cell_count, cell_count);
-            match pos < cell_count && cells[pos] == target_cell {
-                true -> SliceRange { start: offsets[pos], end: offsets[pos + 1u64] },
+            let position: u64 = bsearch_root_place(cells, target_cell, 0u64, cell_count, cell_count);
+            match position < cell_count && cells[position] == target_cell {
+                true -> SliceRange { start: offsets[position], end: offsets[position + 1u64] },
                 false -> SliceRange { start: 0u64, end: 0u64 }
             }
         }
@@ -2430,9 +2436,9 @@ public machine lookup_position_bucket_range(
     match position_count == 0u64 {
         true -> SliceRange { start: 0u64, end: 0u64 },
         false -> {
-            let pos: u64 = bsearch_position_bucket(positions, target_block, target_ord, 0u64, position_count, position_count);
-            match pos < position_count && positions[pos].block_id == target_block && positions[pos].position_ordinal == target_ord {
-                true -> SliceRange { start: offsets[pos], end: offsets[pos + 1u64] },
+            let position: u64 = bsearch_position_bucket(positions, target_block, target_ord, 0u64, position_count, position_count);
+            match position < position_count && positions[position].block_id == target_block && positions[position].position_ordinal == target_ord {
+                true -> SliceRange { start: offsets[position], end: offsets[position + 1u64] },
                 false -> SliceRange { start: 0u64, end: 0u64 }
             }
         }

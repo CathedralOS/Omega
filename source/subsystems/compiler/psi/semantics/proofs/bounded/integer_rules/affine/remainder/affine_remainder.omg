@@ -32,19 +32,19 @@ data CheckedI64 [copy] {
 }
 
 machine checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    transition b >= 0i64 {
+    transition right >= 0i64 {
         true -> {
-            transition a <= 9223372036854775807i64 - b {
-                true -> CheckedI64 { ok: true, value: a + b },
+            transition left <= 9223372036854775807i64 - right {
+                true -> CheckedI64 { ok: true, value: left + right },
                 false -> CheckedI64 { ok: false, value: 0i64 }
             }
         },
         false -> {
-            transition a >= (-9223372036854775807i64 - 1i64) - b {
-                true -> CheckedI64 { ok: true, value: a + b },
+            transition left >= (-9223372036854775807i64 - 1i64) - right {
+                true -> CheckedI64 { ok: true, value: left + right },
                 false -> CheckedI64 { ok: false, value: 0i64 }
             }
         }
@@ -120,7 +120,7 @@ public machine summarize_normalized_polynomial_slice(
         keys: @[u64],
         coeffs: @[i64],
         max_monomials: u64,
-        idx: u64,
+        index: u64,
         has_prev: bool8,
         prev_key: u64,
         prev_coeff: i64,
@@ -128,10 +128,10 @@ public machine summarize_normalized_polynomial_slice(
         cancelled: u64
     ) -> MonomialSummary
         requires keys.length == coeffs.length
-        requires idx <= keys.length
-        requires kept <= idx && cancelled <= idx
-        terminates by keys.length - idx {
-        transition idx >= keys.length {
+        requires index <= keys.length
+        requires kept <= index && cancelled <= index
+        terminates by keys.length - index {
+        transition index >= keys.length {
             true -> {
                 let final_add: u64 = match has_prev && prev_coeff != 0i64 {
                     true -> 1u64,
@@ -150,20 +150,20 @@ public machine summarize_normalized_polynomial_slice(
                 }
             },
             false -> {
-                let c: i64 = coeffs[idx];
-                match c == 0i64 {
-                    true -> scan_loop(keys, coeffs, max_monomials, idx + 1u64, has_prev, prev_key, prev_coeff, kept, cancelled),
+                let count: i64 = coeffs[index];
+                match count == 0i64 {
+                    true -> scan_loop(keys, coeffs, max_monomials, index + 1u64, has_prev, prev_key, prev_coeff, kept, cancelled),
                     false -> {
-                        let k: u64 = keys[idx];
-                        match has_prev && k == prev_key {
+                        let key: u64 = keys[index];
+                        match has_prev && key == prev_key {
                             true -> {
-                                let sum: CheckedI64 = checked_add_i64(prev_coeff, c);
+                                let sum: CheckedI64 = checked_add_i64(prev_coeff, count);
                                 match !sum.ok {
                                     true -> MonomialSummary { valid: false, kept_count: 0u64, cancelled_count: 0u64 },
                                     false ->
                                         match sum.value == 0i64 {
-                                            true -> scan_loop(keys, coeffs, max_monomials, idx + 1u64, false, 0u64, 0i64, kept, cancelled + 1u64),
-                                            false -> scan_loop(keys, coeffs, max_monomials, idx + 1u64, true, prev_key, sum.value, kept, cancelled)
+                                            true -> scan_loop(keys, coeffs, max_monomials, index + 1u64, false, 0u64, 0i64, kept, cancelled + 1u64),
+                                            false -> scan_loop(keys, coeffs, max_monomials, index + 1u64, true, prev_key, sum.value, kept, cancelled)
                                         }
                                 }
                             },
@@ -172,7 +172,7 @@ public machine summarize_normalized_polynomial_slice(
                                     true -> 1u64,
                                     false -> 0u64
                                 };
-                                scan_loop(keys, coeffs, max_monomials, idx + 1u64, true, k, c, kept + flush_add, cancelled)
+                                scan_loop(keys, coeffs, max_monomials, index + 1u64, true, key, count, kept + flush_add, cancelled)
                             }
                         }
                     }
@@ -202,7 +202,7 @@ public machine normalize_sorted_polynomial_into(
         out_keys: @mutable [u64],
         out_coeffs: @mutable [i64],
         max_monomials: u64,
-        idx: u64,
+        index: u64,
         has_prev: bool8,
         prev_key: u64,
         prev_coeff: i64,
@@ -211,10 +211,10 @@ public machine normalize_sorted_polynomial_into(
     ) -> MonomialSummary
         requires keys.length == coeffs.length
         requires out_keys.length == out_coeffs.length
-        requires idx <= keys.length
-        requires kept <= idx && kept <= out_keys.length && cancelled <= idx
-        terminates by keys.length - idx {
-        transition idx >= keys.length {
+        requires index <= keys.length
+        requires kept <= index && kept <= out_keys.length && cancelled <= index
+        terminates by keys.length - index {
+        transition index >= keys.length {
             true ->
                 match has_prev && prev_coeff != 0i64 {
                     true ->
@@ -237,14 +237,14 @@ public machine normalize_sorted_polynomial_into(
                         }
                 },
             false -> {
-                let c: i64 = coeffs[idx];
-                match c == 0i64 {
-                    true -> emit_loop(keys, coeffs, out_keys, out_coeffs, max_monomials, idx + 1u64, has_prev, prev_key, prev_coeff, kept, cancelled),
+                let count: i64 = coeffs[index];
+                match count == 0i64 {
+                    true -> emit_loop(keys, coeffs, out_keys, out_coeffs, max_monomials, index + 1u64, has_prev, prev_key, prev_coeff, kept, cancelled),
                     false -> {
-                        let k: u64 = keys[idx];
-                        match has_prev && k == prev_key {
+                        let key: u64 = keys[index];
+                        match has_prev && key == prev_key {
                             true -> {
-                                let sum: CheckedI64 = checked_add_i64(prev_coeff, c);
+                                let sum: CheckedI64 = checked_add_i64(prev_coeff, count);
                                 match !sum.ok {
                                     true -> MonomialSummary { valid: false, kept_count: 0u64, cancelled_count: 0u64 },
                                     false ->
@@ -256,7 +256,7 @@ public machine normalize_sorted_polynomial_into(
                                                     out_keys,
                                                     out_coeffs,
                                                     max_monomials,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     false,
                                                     0u64,
                                                     0i64,
@@ -270,7 +270,7 @@ public machine normalize_sorted_polynomial_into(
                                                     out_keys,
                                                     out_coeffs,
                                                     max_monomials,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     true,
                                                     prev_key,
                                                     sum.value,
@@ -288,10 +288,22 @@ public machine normalize_sorted_polynomial_into(
                                             false -> {
                                                 out_keys[kept] = prev_key;
                                                 out_coeffs[kept] = prev_coeff;
-                                                emit_loop(keys, coeffs, out_keys, out_coeffs, max_monomials, idx + 1u64, true, k, c, kept + 1u64, cancelled)
+                                                emit_loop(
+                                                    keys,
+                                                    coeffs,
+                                                    out_keys,
+                                                    out_coeffs,
+                                                    max_monomials,
+                                                    index + 1u64,
+                                                    true,
+                                                    key,
+                                                    count,
+                                                    kept + 1u64,
+                                                    cancelled
+                                                )
                                             }
                                         },
-                                    false -> emit_loop(keys, coeffs, out_keys, out_coeffs, max_monomials, idx + 1u64, true, k, c, kept, cancelled)
+                                    false -> emit_loop(keys, coeffs, out_keys, out_coeffs, max_monomials, index + 1u64, true, key, count, kept, cancelled)
                                 }
                         }
                     }

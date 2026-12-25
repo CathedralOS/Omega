@@ -114,19 +114,19 @@ public machine validate_declared_satisfies_edge(
 // Single-pass scan over authored contracts to decide whether to inherit requires/ensures.
 public machine scan_authored_contracts_loop(
     clauses: @[ContractClauseRow],
-    idx: u64,
+    index: u64,
     has_req: bool8,
     has_ens: bool8
 ) -> AuthoredContractFlags
-    requires idx <= clauses.length
-    terminates by clauses.length - idx {
-    match idx >= clauses.length || (has_req && has_ens) {
+    requires index <= clauses.length
+    terminates by clauses.length - index {
+    match index >= clauses.length || (has_req && has_ens) {
         true -> AuthoredContractFlags { inherit_requires: !has_req, inherit_ensures: !has_ens },
         false -> {
-            let c: ContractClauseRow = clauses[idx];
-            let next_req: bool8 = has_req || (c.kind == CLAUSE_REQUIRES && c.has_keyword_span);
-            let next_ens: bool8 = has_ens || (c.kind == CLAUSE_ENSURES && c.has_keyword_span);
-            scan_authored_contracts_loop(clauses, idx + 1u64, next_req, next_ens)
+            let count: ContractClauseRow = clauses[index];
+            let next_req: bool8 = has_req || (count.kind == CLAUSE_REQUIRES && count.has_keyword_span);
+            let next_ens: bool8 = has_ens || (count.kind == CLAUSE_ENSURES && count.has_keyword_span);
+            scan_authored_contracts_loop(clauses, index + 1u64, next_req, next_ens)
         }
     }
 }
@@ -144,40 +144,40 @@ public machine slice_contains_u64_loop(
     items: @[u64],
     count: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= items.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> slice_contains_u64_loop(items, count, needle, idx + 1u64)
+                false -> slice_contains_u64_loop(items, count, needle, index + 1u64)
             }
     }
 }
 
 public machine merge_inherited_ensures_loop(
     inherited: @[u64],
-    idx: u64,
+    index: u64,
     out: @mutable [u64],
     count: u64
 ) -> u64
-    requires idx <= inherited.length
+    requires index <= inherited.length
     requires count <= out.length
-    terminates by inherited.length - idx
+    terminates by inherited.length - index
     ensures result <= out.length {
-    match idx >= inherited.length {
+    match index >= inherited.length {
         true -> count,
         false -> {
-            let clause: u64 = inherited[idx];
+            let clause: u64 = inherited[index];
             match slice_contains_u64_loop(@out[..], count, clause, 0u64) || count >= out.length {
-                true -> merge_inherited_ensures_loop(inherited, idx + 1u64, out, count),
+                true -> merge_inherited_ensures_loop(inherited, index + 1u64, out, count),
                 false -> {
                     out[count] = clause;
-                    merge_inherited_ensures_loop(inherited, idx + 1u64, out, count + 1u64)
+                    merge_inherited_ensures_loop(inherited, index + 1u64, out, count + 1u64)
                 }
             }
         }
@@ -187,22 +187,22 @@ public machine merge_inherited_ensures_loop(
 public machine check_value_binder_correspondence_loop(
     required: @[RequiredBinderSpec],
     params: @[ReqParamRow],
-    idx: u64
+    index: u64
 ) -> BinderCheckResult
     requires required.length == params.length
-    requires idx <= required.length
-    terminates by required.length - idx {
-    match idx >= required.length {
+    requires index <= required.length
+    terminates by required.length - index {
+    match index >= required.length {
         true -> BinderCheckResult { status: MC_OK, count: required.length },
         false -> {
-            let req: RequiredBinderSpec = required[idx];
-            let p: ReqParamRow = params[idx];
-            match p.kind != PARAM_CONST && p.kind != PARAM_VALUE {
+            let req: RequiredBinderSpec = required[index];
+            let parameter: ReqParamRow = params[index];
+            match parameter.kind != PARAM_CONST && parameter.kind != PARAM_VALUE {
                 true -> BinderCheckResult { status: MC_REJECTED, count: 0u64 },
                 false ->
-                    match p.scalar_tag != req.expected_scalar_tag {
+                    match parameter.scalar_tag != req.expected_scalar_tag {
                         true -> BinderCheckResult { status: MC_REJECTED, count: 0u64 },
-                        false -> check_value_binder_correspondence_loop(required, params, idx + 1u64)
+                        false -> check_value_binder_correspondence_loop(required, params, index + 1u64)
                     }
             }
         }
@@ -223,36 +223,43 @@ public machine filter_requirement_value_sources_loop(
     params: @[ReqParamRow],
     rigid: bool8,
     reading_schema: bool8,
-    idx: u64,
+    index: u64,
     out_symbols: @mutable [u64],
     count: u64
 ) -> BinderCheckResult
-    requires idx <= params.length
+    requires index <= params.length
     requires count <= out_symbols.length
-    terminates by params.length - idx
+    terminates by params.length - index
     ensures result.count <= out_symbols.length {
-    match idx >= params.length {
+    match index >= params.length {
         true -> BinderCheckResult { status: MC_OK, count: count },
         false -> {
-            let p: ReqParamRow = params[idx];
-            match (p.kind == PARAM_TYPE && p.in_type_scope) || (p.kind == PARAM_MACHINE && p.callable_param_served) || (p.kind == PARAM_IMPL && (rigid
-                    || reading_schema) && p.impl_bounds_served) {
-                true -> filter_requirement_value_sources_loop(params, rigid, reading_schema, idx + 1u64, out_symbols, count),
+            let parameter: ReqParamRow = params[index];
+            match (parameter.kind == PARAM_TYPE && parameter.in_type_scope) || (parameter.kind == PARAM_MACHINE && parameter.callable_param_served)
+                    || (parameter.kind == PARAM_IMPL && (rigid || reading_schema) && parameter.impl_bounds_served) {
+                true -> filter_requirement_value_sources_loop(params, rigid, reading_schema, index + 1u64, out_symbols, count),
                 false ->
-                    match p.has_property_bounds {
+                    match parameter.has_property_bounds {
                         true -> BinderCheckResult { status: MC_REJECTED, count: 0u64 },
                         false ->
-                            match p.kind != PARAM_CONST && p.kind != PARAM_VALUE {
+                            match parameter.kind != PARAM_CONST && parameter.kind != PARAM_VALUE {
                                 true -> BinderCheckResult { status: MC_UNSERVED, count: 0u64 },
                                 false ->
-                                    match p.is_static_record_schema {
-                                        true -> filter_requirement_value_sources_loop(params, rigid, reading_schema, idx + 1u64, out_symbols, count),
+                                    match parameter.is_static_record_schema {
+                                        true -> filter_requirement_value_sources_loop(params, rigid, reading_schema, index + 1u64, out_symbols, count),
                                         false ->
-                                            match !p.symbol_valid || count >= out_symbols.length {
+                                            match !parameter.symbol_valid || count >= out_symbols.length {
                                                 true -> BinderCheckResult { status: MC_FOREIGN, count: 0u64 },
                                                 false -> {
-                                                    out_symbols[count] = p.symbol;
-                                                    filter_requirement_value_sources_loop(params, rigid, reading_schema, idx + 1u64, out_symbols, count + 1u64)
+                                                    out_symbols[count] = parameter.symbol;
+                                                    filter_requirement_value_sources_loop(
+                                                        params,
+                                                        rigid,
+                                                        reading_schema,
+                                                        index + 1u64,
+                                                        out_symbols,
+                                                        count + 1u64
+                                                    )
                                                 }
                                             }
                                     }

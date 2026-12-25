@@ -73,23 +73,23 @@ public machine callback_row_place(
 public machine callback_requirement_id(
     canonical_requirement: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     let dom: [u8; 29] = "omega.callback-requirement.v1";
-    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_requirement);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_requirement);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine nominal_callback_native_parameter_id(
     canonical_requirement: @[u8],
     canonical_parameter_name: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     let dom: [u8; 34] = "omega.callback-native-parameter.v2";
-    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_requirement);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_parameter_name);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_requirement);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_parameter_name);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_layout_plan_id(
@@ -97,16 +97,16 @@ public machine callback_layout_plan_id(
     pointer_size: u64,
     pointer_alignment: u64
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     let dom: [u8; 29] = "omega.callback-layout-plan.v1";
     let fp_b: [u8; 8] = |cb|::u64_to_le_bytes(native_layout_report_fingerprint);
     let sz_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_size);
     let al_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_alignment);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @fp_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @sz_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @al_b[..]);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @fp_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @sz_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @al_b[..]);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_plan_laid_layout_id(
@@ -116,67 +116,67 @@ public machine callback_plan_laid_layout_id(
     pointer_size: u64,
     pointer_alignment: u64
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     let dom: [u8; 34] = "omega.callback-plan-laid-layout.v1";
     let fp_b: [u8; 8] = |cb|::u64_to_le_bytes(native_layout_report_fingerprint);
     let sz_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_size);
     let al_b: [u8; 8] = |cb|::u64_to_le_bytes(pointer_alignment);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @fp_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_data_identity);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_layout_subject);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @sz_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @al_b[..]);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @fp_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_data_identity);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_layout_subject);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @sz_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @al_b[..]);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_layout_slot_id(
     layout: u64,
     canonical_slot: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     let dom: [u8; 29] = "omega.callback-layout-slot.v1";
     let lay_b: [u8; 8] = |cb|::u64_to_le_bytes(layout);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @lay_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_slot);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @lay_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_slot);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 public machine callback_layout_field_slot_id(
     layout: u64,
     canonical_field: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     let dom: [u8; 35] = "omega.callback-layout-field-slot.v1";
     let lay_b: [u8; 8] = |cb|::u64_to_le_bytes(layout);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @dom[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, @lay_b[..]);
-    |fnv|::fnv1a_bytes_framed(@mutable h, canonical_field);
-    |fnv|::fnv1a_finish_or(h, 1u64)
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @dom[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, @lay_b[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable handle, canonical_field);
+    |fnv|::fnv1a_finish_or(handle, 1u64)
 }
 
 machine u64_slices_eq(
-    a: @[u64],
-    b: @[u64]
+    left_slice: @[u64],
+    bytes: @[u64]
 ) -> bool8 {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> walk(a, b, 0u64)
+        false -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        a: @[u64],
-        b: @[u64],
+        left_slice: @[u64],
+        bytes: @[u64],
         element_index: u64
     ) -> bool8
-        requires a.length == b.length && element_index <= a.length
-        terminates by a.length - element_index {
-        transition element_index < a.length {
+        requires left_slice.length == bytes.length && element_index <= left_slice.length
+        terminates by left_slice.length - element_index {
+        transition element_index < left_slice.length {
             true -> {
-                transition a[element_index] != b[element_index] {
+                transition left_slice[element_index] != bytes[element_index] {
                     true -> false,
-                    false -> walk(a, b, element_index + 1u64)
+                    false -> walk(left_slice, bytes, element_index + 1u64)
                 }
             },
             false -> true
@@ -408,12 +408,12 @@ public machine validate_callback_materializations(
         terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
-                let d: NativeCallbackDemand = demands[demand_index];
-                let p_err: u8 = validate_native_place(d.destination, slot_pool.length);
+                let depth: NativeCallbackDemand = demands[demand_index];
+                let p_err: u8 = validate_native_place(depth.destination, slot_pool.length);
                 transition p_err != CB_OK {
                     true -> p_err,
                     false -> {
-                        transition has_prior_overlapping_demand(demands, slot_pool, demand_index, d.destination, 0u64) {
+                        transition has_prior_overlapping_demand(demands, slot_pool, demand_index, depth.destination, 0u64) {
                             true -> CB_ERR_CTX_OVERLAPPING_DEMANDS,
                             false -> check_ctx_demands(demands, slot_pool, demand_index + 1u64)
                         }

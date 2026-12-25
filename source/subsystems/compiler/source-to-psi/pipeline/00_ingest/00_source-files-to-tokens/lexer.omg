@@ -718,9 +718,9 @@ machine fill_tokens_fast(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
                 };
                 starts[index] = position as u32;
-                let a1: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match a1 != 0u64 {
-                    true -> a1 & (a1 -% 1u64),
+                let second_arg: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match second_arg != 0u64 {
+                    true -> second_arg & (second_arg -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_eq && a2 != 0u64 {
@@ -750,9 +750,9 @@ machine fill_tokens_fast(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS
                 };
                 starts[index] = position as u32;
-                let a1: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match a1 != 0u64 {
-                    true -> a1 & (a1 -% 1u64),
+                let right_arg: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match right_arg != 0u64 {
+                    true -> right_arg & (right_arg -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_tri && a2 != 0u64 {
@@ -1046,9 +1046,9 @@ machine fill_tokens_fast_avx2(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
                 };
                 starts[index] = position as u32;
-                let a1: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match a1 != 0u64 {
-                    true -> a1 & (a1 -% 1u64),
+                let second_arg: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match second_arg != 0u64 {
+                    true -> second_arg & (second_arg -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_eq && a2 != 0u64 {
@@ -1078,9 +1078,9 @@ machine fill_tokens_fast_avx2(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS
                 };
                 starts[index] = position as u32;
-                let a1: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match a1 != 0u64 {
-                    true -> a1 & (a1 -% 1u64),
+                let right_arg: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match right_arg != 0u64 {
+                    true -> right_arg & (right_arg -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_tri && a2 != 0u64 {
@@ -1328,20 +1328,20 @@ machine fast_decimal_kind_wide(
 
 machine secondary_kind(
     source: @[u8],
-    pos: u64,
+    position: u64,
     first: u8,
     second: u8,
     width: u64
 ) -> u8
-    requires pos < source.length, source.length <= 4294967295u64, width < 64u64 {
+    requires position < source.length, source.length <= 4294967295u64, width < 64u64 {
     transition {
-        first >= 48u8 && first <= 57u8 && width <= 3u64 && pos + width < source.length && source[pos + width] != 46u8 -> {
+        first >= 48u8 && first <= 57u8 && width <= 3u64 && position + width < source.length && source[position + width] != 46u8 -> {
             let number: u8 = |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8;
             transition {
                 width == 1u64 -> number,
                 second < 48u8 || second > 57u8 -> |tokens_ir|::TAG_INVALID,
                 width == 2u64 -> number,
-                width == 3u64 && pos + 2u64 < source.length && source[pos + 2u64] >= 48u8 && source[pos + 2u64] <= 57u8 -> number,
+                width == 3u64 && position + 2u64 < source.length && source[position + 2u64] >= 48u8 && source[position + 2u64] <= 57u8 -> number,
                 _ -> |tokens_ir|::TAG_INVALID
             }
         },
@@ -1655,10 +1655,10 @@ public machine error_message(
         error.status == |quoted|::QUOTED_ERR_UNTERMINATED_HEX_ESCAPE -> |src|::append_bytes(output, 0, "unterminated hex escape"),
         error.status == |quoted|::QUOTED_ERR_INVALID_HEX_DIGIT -> |src|::append_bytes(output, 0, "invalid hex escape digit"),
         error.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE -> {
-            let pos: u64 = |src|::append_bytes(output, 0, "unsupported escape sequence `");
+            let position: u64 = |src|::append_bytes(output, 0, "unsupported escape sequence `");
             transition error.span_start <= error.span_end && error.span_end <= source.length {
                 true -> {
-                    let end: u64 = |src|::append_bytes(output, pos, @source[error.span_start..error.span_end]);
+                    let end: u64 = |src|::append_bytes(output, position, @source[error.span_start..error.span_end]);
                     |src|::append_bytes(output, end, "`")
                 },
                 false -> 0

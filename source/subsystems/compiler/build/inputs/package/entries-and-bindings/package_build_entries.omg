@@ -397,8 +397,8 @@ public machine build_entries_from_selected(
             false -> true,
             true -> {
                 let prev: PackageBuildEntryRow = buffer[index - 1u64];
-                let cur: PackageBuildEntryRow = buffer[index];
-                let ordering: u8 = compare_name_ranges(bytes, prev.name_start, prev.name_length, cur.name_start, cur.name_length);
+                let current: PackageBuildEntryRow = buffer[index];
+                let ordering: u8 = compare_name_ranges(bytes, prev.name_start, prev.name_length, current.name_start, current.name_length);
                 transition ordering == NAME_CMP_LESS {
                     true -> entries_strictly_ascending(bytes, buffer, limit, index + 1u64),
                     false -> false
@@ -814,11 +814,11 @@ public machine same_entries(
             left.length != right.length -> false,
             index == left.length -> true,
             _ -> {
-                let a: PackageBuildEntryRow = left[index];
-                let b: PackageBuildEntryRow = right[index];
+                let first: PackageBuildEntryRow = left[index];
+                let second: PackageBuildEntryRow = right[index];
                 transition {
-                    !entry_commitment_equals(a, b) -> false,
-                    compare_name_ranges(pool, a.name_start, a.name_length, b.name_start, b.name_length) != NAME_CMP_EQUAL -> false,
+                    !entry_commitment_equals(first, second) -> false,
+                    compare_name_ranges(pool, first.name_start, first.name_length, second.name_start, second.name_length) != NAME_CMP_EQUAL -> false,
                     _ -> compare(pool, left, right, index + 1)
                 }
             }

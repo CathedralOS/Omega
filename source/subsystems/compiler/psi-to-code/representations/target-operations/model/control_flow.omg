@@ -97,31 +97,31 @@ public data TargetFunctionDesc [copy] {
 
 // Mirrors `TargetStructuralCaseSource::place`.
 public machine case_source_place(
-    src: TargetStructuralCaseSource
+    source: TargetStructuralCaseSource
 ) -> u64 {
-    match src.kind == CASE_SRC_HOME {
-        true -> src.home.place_id,
-        _ -> src.param_place
+    match source.kind == CASE_SRC_HOME {
+        true -> source.home.place_id,
+        _ -> source.param_place
     }
 }
 
 // Mirrors `TargetStructuralCaseSource::structural_type`.
 public machine case_source_structural_type(
-    src: TargetStructuralCaseSource
+    source: TargetStructuralCaseSource
 ) -> u64 {
-    match src.kind == CASE_SRC_HOME {
-        true -> src.home.structural_type_id,
-        _ -> src.param_structural_type
+    match source.kind == CASE_SRC_HOME {
+        true -> source.home.structural_type_id,
+        _ -> source.param_structural_type
     }
 }
 
 // Mirrors `TargetStructuralCaseSource::layout`.
 public machine case_source_layout(
-    src: TargetStructuralCaseSource
+    source: TargetStructuralCaseSource
 ) -> |tvops|::TargetStructuralHomeLayout {
-    match src.kind == CASE_SRC_HOME {
-        true -> src.home.layout,
-        _ -> src.param_layout
+    match source.kind == CASE_SRC_HOME {
+        true -> source.home.layout,
+        _ -> source.param_layout
     }
 }
 
@@ -211,22 +211,22 @@ public machine graph_operation_count(
 
     machine sum_ops(
         blocks: @[TargetControlBlock],
-        i: u64,
+        index: u64,
         end: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires i <= end && end <=
+        requires index <= end && end <=
         blocks.length
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let n: u64 = blocks[i].op_len;
-                transition n > 18446744073709551615u64 - acc {
+                let count: u64 = blocks[index].op_len;
+                transition count > 18446744073709551615u64 - accumulator {
                     true -> 18446744073709551615u64,
-                    _ -> sum_ops(blocks, i + 1u64, end, acc + n)
+                    _ -> sum_ops(blocks, index + 1u64, end, accumulator + count)
                 }
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }

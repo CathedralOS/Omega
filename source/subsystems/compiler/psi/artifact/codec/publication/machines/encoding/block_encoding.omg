@@ -46,11 +46,11 @@ machine write_summary_calls(
     transition op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-            let direct: u64 = |canon|::direct_call_callee(input, op);
+            let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
+            let direct: u64 = |canon|::direct_call_callee(input, operation);
             let ordinal: u64 = match direct != 0 {
                 true -> direct,
-                false -> boundary_declaration(input, graph, |machine_graph|::boundary_call_target(input, op))
+                false -> boundary_declaration(input, graph, |machine_graph|::boundary_call_target(input, operation))
             };
             transition {
                 ordinal == 0 -> write_summary_calls(input, graph, out, offset, first_op, count, op_offset + 1),
@@ -100,9 +100,9 @@ machine write_behavior_rows(
     transition op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-            let callee: u64 = |canon|::direct_call_callee(input, op);
-            let btarget: u64 = |machine_graph|::boundary_call_target(input, op);
+            let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
+            let callee: u64 = |canon|::direct_call_callee(input, operation);
+            let btarget: u64 = |machine_graph|::boundary_call_target(input, operation);
             transition {
                 callee != 0u64 -> {
                     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 0u8);
@@ -115,7 +115,7 @@ machine write_behavior_rows(
                         _ -> w1
                     };
                     let w3: |codec_bytes|::WriteResult = match w2.ok {
-                        true -> |codec_bytes|::write_u64(out, w2.next_pos, op.id),
+                        true -> |codec_bytes|::write_u64(out, w2.next_pos, operation.id),
                         _ -> w2
                     };
                     let w4: |codec_bytes|::WriteResult = match w3.ok {
@@ -131,33 +131,33 @@ machine write_behavior_rows(
                     transition offset <= out.length && out.length - offset >= 26u64 {
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
-                            let dst: @mutable [u8] = @mutable out[offset..offset + 26u64];
-                            dst[0] = 1u8;
-                            dst[1] = (entry_block & 255u64) as u8;
-                            dst[2] = ((entry_block >> 8u64) & 255u64) as u8;
-                            dst[3] = ((entry_block >> 16u64) & 255u64) as u8;
-                            dst[4] = ((entry_block >> 24u64) & 255u64) as u8;
-                            dst[5] = ((entry_block >> 32u64) & 255u64) as u8;
-                            dst[6] = ((entry_block >> 40u64) & 255u64) as u8;
-                            dst[7] = ((entry_block >> 48u64) & 255u64) as u8;
-                            dst[8] = ((entry_block >> 56u64) & 255u64) as u8;
-                            dst[9] = 0u8;
-                            dst[10] = (op.id & 255u64) as u8;
-                            dst[11] = ((op.id >> 8u64) & 255u64) as u8;
-                            dst[12] = ((op.id >> 16u64) & 255u64) as u8;
-                            dst[13] = ((op.id >> 24u64) & 255u64) as u8;
-                            dst[14] = ((op.id >> 32u64) & 255u64) as u8;
-                            dst[15] = ((op.id >> 40u64) & 255u64) as u8;
-                            dst[16] = ((op.id >> 48u64) & 255u64) as u8;
-                            dst[17] = ((op.id >> 56u64) & 255u64) as u8;
-                            dst[18] = (btarget & 255u64) as u8;
-                            dst[19] = ((btarget >> 8u64) & 255u64) as u8;
-                            dst[20] = ((btarget >> 16u64) & 255u64) as u8;
-                            dst[21] = ((btarget >> 24u64) & 255u64) as u8;
-                            dst[22] = ((btarget >> 32u64) & 255u64) as u8;
-                            dst[23] = ((btarget >> 40u64) & 255u64) as u8;
-                            dst[24] = ((btarget >> 48u64) & 255u64) as u8;
-                            dst[25] = ((btarget >> 56u64) & 255u64) as u8;
+                            let destination: @mutable [u8] = @mutable out[offset..offset + 26u64];
+                            destination[0] = 1u8;
+                            destination[1] = (entry_block & 255u64) as u8;
+                            destination[2] = ((entry_block >> 8u64) & 255u64) as u8;
+                            destination[3] = ((entry_block >> 16u64) & 255u64) as u8;
+                            destination[4] = ((entry_block >> 24u64) & 255u64) as u8;
+                            destination[5] = ((entry_block >> 32u64) & 255u64) as u8;
+                            destination[6] = ((entry_block >> 40u64) & 255u64) as u8;
+                            destination[7] = ((entry_block >> 48u64) & 255u64) as u8;
+                            destination[8] = ((entry_block >> 56u64) & 255u64) as u8;
+                            destination[9] = 0u8;
+                            destination[10] = (operation.id & 255u64) as u8;
+                            destination[11] = ((operation.id >> 8u64) & 255u64) as u8;
+                            destination[12] = ((operation.id >> 16u64) & 255u64) as u8;
+                            destination[13] = ((operation.id >> 24u64) & 255u64) as u8;
+                            destination[14] = ((operation.id >> 32u64) & 255u64) as u8;
+                            destination[15] = ((operation.id >> 40u64) & 255u64) as u8;
+                            destination[16] = ((operation.id >> 48u64) & 255u64) as u8;
+                            destination[17] = ((operation.id >> 56u64) & 255u64) as u8;
+                            destination[18] = (btarget & 255u64) as u8;
+                            destination[19] = ((btarget >> 8u64) & 255u64) as u8;
+                            destination[20] = ((btarget >> 16u64) & 255u64) as u8;
+                            destination[21] = ((btarget >> 24u64) & 255u64) as u8;
+                            destination[22] = ((btarget >> 32u64) & 255u64) as u8;
+                            destination[23] = ((btarget >> 40u64) & 255u64) as u8;
+                            destination[24] = ((btarget >> 48u64) & 255u64) as u8;
+                            destination[25] = ((btarget >> 56u64) & 255u64) as u8;
                             write_behavior_rows(input, graph, out, offset + 26u64, entry_block, first_op, count, op_offset + 1u64)
                         }
                     }
@@ -209,9 +209,9 @@ machine write_call_formations(
     transition op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-            let callee_id: u64 = |canon|::direct_call_callee(input, op);
-            let boundary_id: u64 = |machine_graph|::boundary_call_target(input, op);
+            let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
+            let callee_id: u64 = |canon|::direct_call_callee(input, operation);
+            let boundary_id: u64 = |machine_graph|::boundary_call_target(input, operation);
             let has_call: bool8 = callee_id != 0u64 || boundary_id != 0u64;
             transition !has_call {
                 true -> write_call_formations(input, out, offset, first_op, count, op_offset + 1u64),
@@ -219,8 +219,8 @@ machine write_call_formations(
                     let may_block: bool8 = (callee_id != 0u64 && callee_id <= input.machine_count && callee_id <= input.machines.length && input.machines[callee_id - 1u64].may_block)
                         || (boundary_id != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length
                         && input.boundary_machines[boundary_id - 1u64].source.may_block);
-                    let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_OPERATION, id: op.id };
-                    let written: |codec_bytes|::WriteResult = write_authored_call(out, offset, site, op.suspension_position, may_block);
+                    let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_OPERATION, id: operation.id };
+                    let written: |codec_bytes|::WriteResult = write_authored_call(out, offset, site, operation.suspension_position, may_block);
                     transition written.ok {
                         true -> write_call_formations(input, out, written.next_pos, first_op, count, op_offset + 1u64),
                         false -> written
@@ -364,17 +364,17 @@ machine write_extended_block(
         offset: u64,
         first: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= count, first <= |scalar|::MAX_BLOCK_PARAMS, count <= |scalar|::MAX_BLOCK_PARAMS - first
-        terminates by count - idx {
-        transition idx == count {
+        requires index <= count, first <= |scalar|::MAX_BLOCK_PARAMS, count <= |scalar|::MAX_BLOCK_PARAMS - first
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let w: |codec_bytes|::WriteResult = |canon|::write_publication_value(out, offset, input.blocks.params[first + idx]);
-                transition w.ok {
-                    true -> write_block_scalar_params(input, out, w.next_pos, first, count, idx + 1u64),
-                    false -> w
+                let writer: |codec_bytes|::WriteResult = |canon|::write_publication_value(out, offset, input.blocks.params[first + index]);
+                transition writer.ok {
+                    true -> write_block_scalar_params(input, out, writer.next_pos, first, count, index + 1u64),
+                    false -> writer
                 }
             }
         }
@@ -394,14 +394,14 @@ machine write_extended_block(
         transition op_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-                let w: |codec_bytes|::WriteResult = match op.kind == |canon|::OP_STRUCTURAL_DISPATCH {
-                    true -> |operation_encoding|::write_one_struct_op(input, out, offset, op, sargs),
-                    false -> |operation_encoding|::write_one_scalar_op(input, out, offset, op)
+                let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
+                let writer: |codec_bytes|::WriteResult = match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH {
+                    true -> |operation_encoding|::write_one_struct_op(input, out, offset, operation, sargs),
+                    false -> |operation_encoding|::write_one_scalar_op(input, out, offset, operation)
                 };
-                transition w.ok {
-                    true -> write_mixed_ops(input, out, w.next_pos, first_op, count, op_offset + 1u64, sargs),
-                    false -> w
+                transition writer.ok {
+                    true -> write_mixed_ops(input, out, writer.next_pos, first_op, count, op_offset + 1u64, sargs),
+                    false -> writer
                 }
             }
         }
@@ -412,16 +412,16 @@ machine write_extended_block(
         out: @mutable [u8],
         offset: u64,
         first: u64,
-        cnt: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= cnt, first <= input.case_succ_count, cnt <= input.case_succ_count - first
+        requires index <= count, first <= input.case_succ_count, count <= input.case_succ_count - first
         requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS, input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-        terminates by cnt - idx {
-        transition idx == cnt {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let cs: |canon|::PublishedCaseSucc = input.case_succs[first + idx];
+                let cs: |canon|::PublishedCaseSucc = input.case_succs[first + index];
                 let pff: u64 = cs.first_payload_field as u64;
                 let pfc: u64 = cs.payload_field_count as u64;
                 transition pff <= input.struct_id_count && pfc <= input.struct_id_count - pff && pff <= |canon|::CANONICAL_MAX_STRUCT_IDS && pfc <= |canon|::CANONICAL_MAX_STRUCT_IDS - pff {
@@ -446,7 +446,7 @@ machine write_extended_block(
                             false -> w1
                         };
                         transition w2.ok {
-                            true -> write_case_succs_out(input, out, w2.next_pos, first, cnt, idx + 1u64),
+                            true -> write_case_succs_out(input, out, w2.next_pos, first, count, index + 1u64),
                             false -> w2
                         }
                     }
@@ -531,20 +531,26 @@ machine write_extended_block(
                 let pc: u64 = bext.path_seg_count as u64;
                 let csf: u64 = bext.first_case_succ as u64;
                 let csc: u64 = bext.case_succ_count as u64;
-                mutable p: |places|::StructuralPathList;
+                mutable place: |places|::StructuralPathList;
                 transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
                         && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && |operand_paths|::materialize_operand_path(
                         input,
                         pf,
                         pc,
                         false,
-                        @mutable p
+                        @mutable place
                     ) && csf <= input.case_succ_count && csc <= input.case_succ_count - csf {
                     false -> fail,
                     true -> {
-                        let h: |twire|::WireCursor = |twire|::encode_structural_case_head(out, offset, bext.term_source_place, @p, bext.case_succ_count);
-                        match h.code == |twire|::OK {
-                            true -> write_case_succs_out(input, out, h.offset, csf, csc, 0u64),
+                        let handle: |twire|::WireCursor = |twire|::encode_structural_case_head(
+                            out,
+                            offset,
+                            bext.term_source_place,
+                            @place,
+                            bext.case_succ_count
+                        );
+                        match handle.code == |twire|::OK {
+                            true -> write_case_succs_out(input, out, handle.offset, csf, csc, 0u64),
                             false -> fail
                         }
                     }
@@ -559,7 +565,7 @@ machine write_extended_block(
                         && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
                     false -> fail,
                     true -> {
-                        let h: |twire|::WireCursor = |twire|::encode_return_structural(
+                        let header: |twire|::WireCursor = |twire|::encode_return_structural(
                             out,
                             offset,
                             bext.term_edge_id,
@@ -567,8 +573,8 @@ machine write_extended_block(
                             @empty_claims[..],
                             bext.cleanup_count
                         );
-                        match h.code == |twire|::OK {
-                            true -> |structural_arguments|::write_cleanup_action_items(input, out, h.offset, cf, cc, 0u64),
+                        match header.code == |twire|::OK {
+                            true -> |structural_arguments|::write_cleanup_action_items(input, out, header.offset, cf, cc, 0u64),
                             false -> fail
                         }
                     }
@@ -750,8 +756,8 @@ machine write_blocks(
             let block_slot: u64 = spec.first_block + index;
             let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
             let first: u64 = row.first_op;
-            let n: u64 = row.op_count;
-            transition first <= input.op_count && n <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && n <= |canon|::CANONICAL_MAX_OPS - first {
+            let count: u64 = row.op_count;
+            transition first <= input.op_count && count <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && count <= |canon|::CANONICAL_MAX_OPS - first {
                 false -> fail,
                 _ -> {
                     let ext_idx: u64 = |machine_graph|::find_external_exit_for_slot(input, block_slot, 0u64);
@@ -774,11 +780,11 @@ machine write_blocks(
                             )
                     };
                     let next: |codec_bytes|::WriteResult = match {
-                        section == |canon|::BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || |canon|::floating_parameters(input, row.first_param, row.param_count) || |machine_graph|::block_requirements(input, first, n, 0, false).extended) ->
+                        section == |canon|::BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || |canon|::floating_parameters(input, row.first_param, row.param_count) || |machine_graph|::block_requirements(input, first, count, 0, false).extended) ->
                             fail,
-                        section == |canon|::BLOCK_SECTION_SUMMARY -> write_summary_calls(input, graph, out, offset, first, n, 0),
+                        section == |canon|::BLOCK_SECTION_SUMMARY -> write_summary_calls(input, graph, out, offset, first, count, 0),
                         section == |canon|::BLOCK_SECTION_BEHAVIOR -> {
-                            let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, graph, out, offset, row.id, first, n, 0);
+                            let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, graph, out, offset, row.id, first, count, 0);
                             let after_term: |codec_bytes|::WriteResult = match !after_calls.ok {
                                 true -> after_calls,
                                 _ ->
@@ -895,7 +901,7 @@ machine write_blocks(
                             match bext_idx < input.block_ext_count || |canon|::floating_parameters(input, row.first_param, row.param_count) || |machine_graph|::block_requirements(
                                     input,
                                     first,
-                                    n,
+                                    count,
                                     0,
                                     false
                                 ).extended {

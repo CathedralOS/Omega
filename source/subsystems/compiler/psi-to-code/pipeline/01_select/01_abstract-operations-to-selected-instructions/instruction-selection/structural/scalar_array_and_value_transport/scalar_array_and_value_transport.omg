@@ -62,18 +62,18 @@ machine valid_offsets(
 
     machine scan_offsets(
         offsets: @[u32],
-        idx: u64,
+        index: u64,
         last_idx: u64
     ) -> bool8
         requires last_idx < offsets.length
-        requires idx <= last_idx
-        terminates by last_idx - idx {
-        transition idx < last_idx {
+        requires index <= last_idx
+        terminates by last_idx - index {
+        transition index < last_idx {
             false -> true,
             true ->
-                match offsets[idx] <= offsets[idx + 1u64] {
+                match offsets[index] <= offsets[index + 1u64] {
                     false -> false,
-                    true -> scan_offsets(offsets, idx + 1u64, last_idx)
+                    true -> scan_offsets(offsets, index + 1u64, last_idx)
                 }
         }
     }
@@ -106,16 +106,16 @@ public machine propagate_immutable_byte_sequences_csr(
     machine all_u32_in_bounds(
         items: @[u32],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             false -> true,
             true ->
-                match (items[idx] as u64) < limit {
+                match (items[index] as u64) < limit {
                     false -> false,
-                    true -> all_u32_in_bounds(items, limit, idx + 1u64)
+                    true -> all_u32_in_bounds(items, limit, index + 1u64)
                 }
         }
     }
@@ -309,16 +309,16 @@ public machine match_consecutive_byte_reads(
 
         machine check_sorted(
             reads: @[BlockByteRead],
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx >= 1u64 && idx <= reads.length
-            terminates by reads.length - idx {
-            transition idx < reads.length {
+            requires index >= 1u64 && index <= reads.length
+            terminates by reads.length - index {
+            transition index < reads.length {
                 false -> true,
                 true ->
-                    match reads[idx - 1u64].value_id < reads[idx].value_id {
+                    match reads[index - 1u64].value_id < reads[index].value_id {
                         false -> false,
-                        true -> check_sorted(reads, idx + 1u64)
+                        true -> check_sorted(reads, index + 1u64)
                     }
             }
         }
@@ -535,15 +535,15 @@ public machine compute_required_values(
 
     machine clear_words(
         words: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= words.length
-        terminates by words.length - idx {
-        transition idx < words.length {
+        requires index <= words.length
+        terminates by words.length - index {
+        transition index < words.length {
             false -> {},
             true -> {
-                words[idx] = 0;
-                clear_words(words, idx + 1)
+                words[index] = 0;
+                clear_words(words, index + 1)
             }
         }
     }
@@ -552,25 +552,25 @@ public machine compute_required_values(
         values: @[u32],
         words: @mutable [u64],
         queue: @mutable [u32],
-        idx: u64,
+        index: u64,
         tail: u64
     ) -> QueueTail
-        requires idx <= values.length && tail <= queue.length
-        terminates by values.length - idx {
-        transition idx < values.length {
+        requires index <= values.length && tail <= queue.length
+        terminates by values.length - index {
+        transition index < values.length {
             false -> QueueTail { ok: true, length: tail },
             true -> {
-                let value: u32 = values[idx];
+                let value: u32 = values[index];
                 let word: u64 = (value as u64) / 64;
                 let mask: u64 = bit_mask_u64((value as u64) % 64);
                 transition {
                     word >= words.length -> QueueTail { ok: false, length: 0 },
-                    (words[word] & mask) != 0 -> enqueue(values, words, queue, idx + 1, tail),
+                    (words[word] & mask) != 0 -> enqueue(values, words, queue, index + 1, tail),
                     tail >= queue.length -> QueueTail { ok: false, length: 0 },
                     _ -> {
                         words[word] = words[word] | mask;
                         queue[tail] = value;
-                        enqueue(values, words, queue, idx + 1, tail + 1)
+                        enqueue(values, words, queue, index + 1, tail + 1)
                     }
                 }
             }

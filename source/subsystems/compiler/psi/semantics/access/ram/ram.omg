@@ -22,10 +22,10 @@ public machine access_ram_select_descriptor_prefix(
 
 public machine access_ram_lookup_callee_caller_range(
     edges: @[|foi|::CalleeCallerEdge],
-    len: u64,
+    byte_length: u64,
     target_callee: u64
 ) -> |foi|::CallerRange
-    requires len <= edges.length
-    ensures result.start <= len, result.count <= len - result.start {
-    |foi|::lookup_callee_caller_range(edges, len, target_callee)
+    requires byte_length <= edges.length
+    ensures result.start <= byte_length, result.count <= byte_length - result.start {
+    |foi|::lookup_callee_caller_range(edges, byte_length, target_callee)
 }

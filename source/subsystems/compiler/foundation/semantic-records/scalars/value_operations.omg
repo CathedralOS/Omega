@@ -150,13 +150,13 @@ public machine hash_structural_path_slice(
 // ---------------------------------------------------------------------------
 
 machine clamp_u64(
-    v: u64,
-    cap: u64
+    value: u64,
+    capacity: u64
 ) -> u64
-    ensures result <= cap {
-    match v <= cap {
-        true -> v,
-        false -> cap
+    ensures result <= capacity {
+    match value <= capacity {
+        true -> value,
+        false -> capacity
     }
 }
 
@@ -1731,11 +1731,11 @@ public machine full_prop_hash_into_slice(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < prop_children.length {
+                let position: u64 = start + offset;
+                match position < prop_children.length {
                     false -> stack_len,
                     true -> {
-                        let next_len: u64 = push_prop_hash_slice(hash_stack, overflowed, stack_len, prop_children[pos]);
+                        let next_len: u64 = push_prop_hash_slice(hash_stack, overflowed, stack_len, prop_children[position]);
                         push_children_rev(prop_children, start, offset, hash_stack, overflowed, next_len)
                     }
                 }
@@ -2158,18 +2158,18 @@ public machine full_prop_clone_into(
     }
 
     machine copy_nodes(
-        src: @[|value_ids|::FullPropNode],
-        dst: @mutable [|value_ids|::FullPropNode],
+        source: @[|value_ids|::FullPropNode],
+        destination: @mutable [|value_ids|::FullPropNode],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_nodes(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_nodes(source, destination, index + 1u64, count)
             }
         }
 
@@ -2178,18 +2178,18 @@ public machine full_prop_clone_into(
     }
 
     machine copy_children(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_children(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_children(source, destination, index + 1u64, count)
             }
         }
 
@@ -2198,18 +2198,18 @@ public machine full_prop_clone_into(
     }
 
     machine copy_refs(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_refs(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_refs(source, destination, index + 1u64, count)
             }
         }
 

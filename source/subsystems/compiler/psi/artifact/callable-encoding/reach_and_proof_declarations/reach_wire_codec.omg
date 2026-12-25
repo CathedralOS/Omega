@@ -90,18 +90,18 @@ machine validate_kinds_step(
     bytes: @[u8],
     src_start: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires src_start <= bytes.length
     requires count <= bytes.length - src_start
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> true,
         false ->
-            match bytes[src_start + idx] > 5u8 {
+            match bytes[src_start + index] > 5u8 {
                 true -> false,
-                false -> validate_kinds_step(bytes, src_start, count, idx + 1u64)
+                false -> validate_kinds_step(bytes, src_start, count, index + 1u64)
             }
     }
 }
@@ -110,23 +110,23 @@ machine copy_kinds_step(
     bytes: @[u8],
     src_start: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [u8]
 ) -> bool8
     requires src_start <= bytes.length
     requires count <= bytes.length - src_start
     requires count <= out.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> true,
         false -> {
-            let kind: u8 = bytes[src_start + idx];
+            let kind: u8 = bytes[src_start + index];
             match kind > 5u8 {
                 true -> false,
                 false -> {
-                    out[idx] = kind;
-                    copy_kinds_step(bytes, src_start, count, idx + 1u64, out)
+                    out[index] = kind;
+                    copy_kinds_step(bytes, src_start, count, index + 1u64, out)
                 }
             }
         }
@@ -138,12 +138,12 @@ public machine decode_reach_parameter_kinds(
     offset: u64,
     out: @mutable [u8]
 ) -> KindsDecodeResult {
-    let cnt: ReadU32Result = read_u32_le(bytes, offset);
-    match cnt.ok {
+    let item_count: ReadU32Result = read_u32_le(bytes, offset);
+    match item_count.ok {
         false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
         true -> {
-            let base: u64 = cnt.next_offset;
-            let count: u64 = cnt.value as u64;
+            let base: u64 = item_count.next_offset;
+            let count: u64 = item_count.value as u64;
             match count == 0u64 {
                 true -> KindsDecodeResult { ok: true, count: 0u64, next_offset: base },
                 false ->
@@ -298,23 +298,23 @@ public machine decode_closed_reach_argument(
 
 machine decode_u32_list_step(
     bytes: @[u8],
-    pos: u64,
+    position: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [u32]
 ) -> ReadU64Result
     requires count <= out.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
-        true -> ReadU64Result { ok: true, value: count, next_offset: pos },
+    requires index <= count
+    terminates by count - index {
+    match index == count {
+        true -> ReadU64Result { ok: true, value: count, next_offset: position },
         false -> {
-            let item: ReadU32Result = read_u32_le(bytes, pos);
+            let item: ReadU32Result = read_u32_le(bytes, position);
             match item.ok {
-                false -> ReadU64Result { ok: false, value: 0u64, next_offset: pos },
+                false -> ReadU64Result { ok: false, value: 0u64, next_offset: position },
                 true -> {
-                    out[idx] = item.value;
-                    decode_u32_list_step(bytes, item.next_offset, count, idx + 1u64, out)
+                    out[index] = item.value;
+                    decode_u32_list_step(bytes, item.next_offset, count, index + 1u64, out)
                 }
             }
         }
@@ -344,8 +344,8 @@ public machine decode_contract_dependency(
                     },
                 false -> {
                     let concrete: bool8 = flag_byte == 1u8;
-                    let cnt: ReadU32Result = read_u32_le(bytes, offset + 1u64);
-                    match cnt.ok {
+                    let item_count: ReadU32Result = read_u32_le(bytes, offset + 1u64);
+                    match item_count.ok {
                         false -> DependencyDecodeResult {
                                 ok: false,
                                 concrete: false,
@@ -353,16 +353,16 @@ public machine decode_contract_dependency(
                                 next_offset: offset
                             },
                         true -> {
-                            let count: u64 = cnt.value as u64;
+                            let count: u64 = item_count.value as u64;
                             match count == 0u64 {
                                 true -> DependencyDecodeResult {
                                         ok: true,
                                         concrete: concrete,
                                         param_count: 0u64,
-                                        next_offset: cnt.next_offset
+                                        next_offset: item_count.next_offset
                                     },
                                 false ->
-                                    match count <= out_params.length && cnt.next_offset <= bytes.length && count <= (bytes.length - cnt.next_offset) / 4u64 {
+                                    match count <= out_params.length && item_count.next_offset <= bytes.length && count <= (bytes.length - item_count.next_offset) / 4u64 {
                                         false -> DependencyDecodeResult {
                                                 ok: false,
                                                 concrete: false,
@@ -370,7 +370,7 @@ public machine decode_contract_dependency(
                                                 next_offset: offset
                                             },
                                         true -> {
-                                            let list_res: ReadU64Result = decode_u32_list_step(bytes, cnt.next_offset, count, 0u64, out_params);
+                                            let list_res: ReadU64Result = decode_u32_list_step(bytes, item_count.next_offset, count, 0u64, out_params);
                                             match list_res.ok {
                                                 true ->
                                                     DependencyDecodeResult {
@@ -399,17 +399,17 @@ public machine decode_contract_dependency(
 
 machine skip_nonzero_ids_step(
     bytes: @[u8],
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> ReadU64Result
     terminates by remaining {
     match remaining == 0u64 {
-        true -> ReadU64Result { ok: true, value: 0u64, next_offset: pos },
+        true -> ReadU64Result { ok: true, value: 0u64, next_offset: position },
         false -> {
-            let id_res: ReadU64Result = read_u64_le(bytes, pos);
+            let id_res: ReadU64Result = read_u64_le(bytes, position);
             match id_res.ok && id_res.value != 0u64 {
                 true -> skip_nonzero_ids_step(bytes, id_res.next_offset, remaining - 1u64),
-                false -> ReadU64Result { ok: false, value: 0u64, next_offset: pos }
+                false -> ReadU64Result { ok: false, value: 0u64, next_offset: position }
             }
         }
     }

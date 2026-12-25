@@ -103,17 +103,17 @@ public machine zero_traffic_totals(
 machine traffic_entry_better(
     cand_stores: u64,
     cand_reloads: u64,
-    cur: TrafficEntry
+    current: TrafficEntry
 ) -> bool8
     reaches none {
-    match !cur.valid {
+    match !current.valid {
         true -> true,
         false -> {
             let cand_total: u64 = sat_add_u64(cand_stores, cand_reloads);
-            let cur_total: u64 = sat_add_u64(cur.stores, cur.reloads);
+            let cur_total: u64 = sat_add_u64(current.stores, current.reloads);
             match cand_total != cur_total {
                 true -> cand_total < cur_total,
-                false -> cand_stores < cur.stores
+                false -> cand_stores < current.stores
             }
         }
     }
@@ -153,11 +153,11 @@ machine copy_request_slots_loop(
 
 // In-place O(n log n) heapsort over `slots[0..len]`.
 machine sift_down_u32(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     root_index: u64,
     heap_len: u64
 )
-    requires heap_len <= buf.length && root_index < heap_len
+    requires heap_len <= buffer.length && root_index < heap_len
     reaches none
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
@@ -168,19 +168,19 @@ machine sift_down_u32(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match buf[right_child] > buf[left_child] {
+                    match buffer[right_child] > buffer[left_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+            transition heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index] {
                 true -> {
-                    let tmp: u32 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = tmp;
-                    sift_down_u32(buf, largest_child, heap_len)
+                    let temporary: u32 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = temporary;
+                    sift_down_u32(buffer, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -190,79 +190,79 @@ machine sift_down_u32(
 }
 
 machine heapify_u32_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     heap_len: u64,
     remaining: u64
 )
-    requires heap_len <= buf.length && remaining <= heap_len
+    requires heap_len <= buffer.length && remaining <= heap_len
     reaches none
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u32(buf, root, heap_len);
-            heapify_u32_loop(buf, heap_len, root)
+            sift_down_u32(buffer, root, heap_len);
+            heapify_u32_loop(buffer, heap_len, root)
         },
         false -> {}
     }
 }
 
 machine extract_heap_u32_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     heap_len: u64
 )
-    requires heap_len <= buf.length
+    requires heap_len <= buffer.length
     reaches none
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last: u64 = heap_len - 1u64;
-            let top: u32 = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = top;
-            sift_down_u32(buf, 0u64, last);
-            extract_heap_u32_loop(buf, last)
+            let top: u32 = buffer[0u64];
+            buffer[0u64] = buffer[last];
+            buffer[last] = top;
+            sift_down_u32(buffer, 0u64, last);
+            extract_heap_u32_loop(buffer, last)
         },
         false -> {}
     }
 }
 
 machine heapsort_u32_slice(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64
 )
-    requires count <= buf.length
+    requires count <= buffer.length
     reaches none {
     match count > 1u64 {
         true -> {
             let half: u64 = count / 2u64;
-            heapify_u32_loop(buf, count, half);
-            extract_heap_u32_loop(buf, count);
+            heapify_u32_loop(buffer, count, half);
+            extract_heap_u32_loop(buffer, count);
         },
         false -> {}
     }
 }
 
 machine dedup_sorted_u32_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
     read_index: u64,
     write_len: u64
 ) -> u64
-    requires count <= buf.length && read_index <= count && write_len <= read_index
+    requires count <= buffer.length && read_index <= count && write_len <= read_index
     ensures result <= count
     reaches none
     terminates by count - read_index {
     transition read_index < count {
         true -> {
-            let val: u32 = buf[read_index];
-            let keep: bool8 = write_len == 0u64 || buf[write_len - 1u64] != val;
+            let value: u32 = buffer[read_index];
+            let keep: bool8 = write_len == 0u64 || buffer[write_len - 1u64] != value;
             match keep {
                 true -> {
-                    buf[write_len] = val;
-                    dedup_sorted_u32_loop(buf, count, read_index + 1u64, write_len + 1u64)
+                    buffer[write_len] = value;
+                    dedup_sorted_u32_loop(buffer, count, read_index + 1u64, write_len + 1u64)
                 },
-                false -> dedup_sorted_u32_loop(buf, count, read_index + 1u64, write_len)
+                false -> dedup_sorted_u32_loop(buffer, count, read_index + 1u64, write_len)
             }
         },
         false -> write_len
@@ -270,30 +270,30 @@ machine dedup_sorted_u32_loop(
 }
 
 machine binary_search_u32_loop(
-    buf: @[u32],
+    buffer: @[u32],
     low_index: u64,
     remaining_span: u64,
     target_val: u32
 ) -> u64
-    requires low_index <= buf.length && remaining_span <= buf.length - low_index
-    ensures result <= buf.length
+    requires low_index <= buffer.length && remaining_span <= buffer.length - low_index
+    ensures result <= buffer.length
     reaches none
     terminates by remaining_span {
     transition remaining_span == 0u64 {
-        true -> buf.length,
+        true -> buffer.length,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= buf.length - low_index {
-                false -> buf.length,
+            transition half_span < remaining_span && half_span <= buffer.length - low_index {
+                false -> buffer.length,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let mid_val: u32 = buf[mid_index];
+                    let mid_val: u32 = buffer[mid_index];
                     match mid_val == target_val {
                         true -> mid_index,
                         false ->
                             match mid_val < target_val {
-                                true -> binary_search_u32_loop(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_val),
-                                false -> binary_search_u32_loop(buf, low_index, half_span, target_val)
+                                true -> binary_search_u32_loop(buffer, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_val),
+                                false -> binary_search_u32_loop(buffer, low_index, half_span, target_val)
                             }
                     }
                 }
@@ -320,18 +320,18 @@ machine clear_traffic_entries_loop(
 }
 
 machine copy_traffic_entries_loop(
-    src: @[TrafficEntry],
-    dst: @mutable [TrafficEntry],
+    source: @[TrafficEntry],
+    destination: @mutable [TrafficEntry],
     count: u64,
     state_index: u64
 )
-    requires count <= src.length && count <= dst.length && state_index <= count
+    requires count <= source.length && count <= destination.length && state_index <= count
     reaches none
     terminates by count - state_index {
     transition state_index < count {
         true -> {
-            dst[state_index] = src[state_index];
-            copy_traffic_entries_loop(src, dst, count, state_index + 1u64)
+            destination[state_index] = source[state_index];
+            copy_traffic_entries_loop(source, destination, count, state_index + 1u64)
         },
         false -> {}
     }
@@ -516,21 +516,21 @@ machine count_window_stores_loop(
     requests: @[SpillRequest],
     request_count: u64,
     req_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires request_count <= requests.length && req_index <= request_count && acc <= req_index
+    requires request_count <= requests.length && req_index <= request_count && accumulator <= req_index
     ensures result <= request_count
     reaches none
     terminates by request_count - req_index {
     transition req_index < request_count {
         true -> {
             let next_acc: u64 = match requests[req_index].writes {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_window_stores_loop(requests, request_count, req_index + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 

@@ -29,9 +29,9 @@ data DeclMatchAcc [copy] {
 }
 
 machine bump_count(
-    c: u64
+    count: u64
 ) -> u64 {
-    transition c == 0u64 {
+    transition count == 0u64 {
         true -> 1u64,
         false -> 2u64
     }
@@ -39,21 +39,31 @@ machine bump_count(
 
 machine scan_unique_decl_step(
     types: @[|sd|::StructuralTypeNode],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     target_id: u64,
-    acc: DeclMatchAcc
+    accumulator: DeclMatchAcc
 ) -> DeclMatchAcc
-    requires idx <= len
-    requires len <= types.length
-    terminates by len - idx {
-    transition idx == len || acc.count > 1u64 {
-        true -> acc,
+    requires index <= byte_length
+    requires byte_length <= types.length
+    terminates by byte_length - index {
+    transition index == byte_length || accumulator.count > 1u64 {
+        true -> accumulator,
         false -> {
-            let row: |sd|::StructuralTypeNode = types[idx];
+            let row: |sd|::StructuralTypeNode = types[index];
             transition row.id == target_id {
-                false -> scan_unique_decl_step(types, idx + 1u64, len, target_id, acc),
-                true -> scan_unique_decl_step(types, idx + 1u64, len, target_id, DeclMatchAcc { count: bump_count(acc.count), shape_kind: row.shape_kind })
+                false -> scan_unique_decl_step(types, index + 1u64, byte_length, target_id, accumulator),
+                true ->
+                    scan_unique_decl_step(
+                        types,
+                        index + 1u64,
+                        byte_length,
+                        target_id,
+                        DeclMatchAcc {
+                            count: bump_count(accumulator.count),
+                            shape_kind: row.shape_kind
+                        }
+                    )
             }
         }
     }
@@ -61,18 +71,18 @@ machine scan_unique_decl_step(
 
 machine all_projected_start_with_referent_step(
     projected: @[ProjectedQualSummary],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= projected.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false -> {
-            transition projected[idx].starts_with_referent {
+            transition projected[index].starts_with_referent {
                 false -> false,
-                true -> all_projected_start_with_referent_step(projected, idx + 1u64, end)
+                true -> all_projected_start_with_referent_step(projected, index + 1u64, end)
             }
         }
     }
@@ -80,18 +90,18 @@ machine all_projected_start_with_referent_step(
 
 machine all_projected_are_element_step(
     projected: @[ProjectedQualSummary],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= projected.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false -> {
-            transition projected[idx].is_element_membership {
+            transition projected[index].is_element_membership {
                 false -> false,
-                true -> all_projected_are_element_step(projected, idx + 1u64, end)
+                true -> all_projected_are_element_step(projected, index + 1u64, end)
             }
         }
     }
@@ -101,21 +111,21 @@ machine check_projected_contents(
     shape_kind: u8,
     projected: @[ProjectedQualSummary],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     requires start <= projected.length
-    requires len <= projected.length - start {
+    requires byte_length <= projected.length - start {
     let is_record_like: bool8 = shape_kind == |sd|::SHAPE_RECORD || shape_kind == |sd|::SHAPE_SUM || shape_kind == |sd|::SHAPE_MIXED || shape_kind == |sd|::SHAPE_TARGET_SUM;
     transition is_record_like {
         true -> true,
         false -> {
             transition shape_kind == |sd|::SHAPE_REFERENCE {
-                true -> all_projected_start_with_referent_step(projected, start, start + len),
+                true -> all_projected_start_with_referent_step(projected, start, start + byte_length),
                 false -> {
                     transition shape_kind == |sd|::SHAPE_FIXED_ARRAY || shape_kind == |sd|::SHAPE_ELEMENT_VIEW {
-                        true -> all_projected_are_element_step(projected, start, start + len),
+                        true -> all_projected_are_element_step(projected, start, start + byte_length),
                         false -> {
-                            len == 0u64
+                            byte_length == 0u64
                         }
                     }
                 }
@@ -128,30 +138,35 @@ machine check_projected_contents(
 public machine validate_vacant_structural_local(
     types: @[|sd|::StructuralTypeNode],
     types_len: u64,
-    res: VacantLocalResult,
+    outcome: VacantLocalResult,
     projected: @[ProjectedQualSummary]
 ) -> u8
     requires types_len <= types.length
-    requires res.projected_start <= projected.length
-    requires res.projected_len <= projected.length - res.projected_start {
-    let m: DeclMatchAcc = scan_unique_decl_step(types, 0u64, types_len, res.structural_type, DeclMatchAcc { count: 0u64, shape_kind: 0u8 });
-    transition m.count == 0u64 {
+    requires outcome.projected_start <= projected.length
+    requires outcome.projected_len <= projected.length - outcome.projected_start {
+    let mask: DeclMatchAcc = scan_unique_decl_step(types, 0u64, types_len, outcome.structural_type, DeclMatchAcc { count: 0u64, shape_kind: 0u8 });
+    transition mask.count == 0u64 {
         true -> LOCAL_ERR_MISSING_DECL,
         false -> {
-            transition m.count > 1u64 {
+            transition mask.count > 1u64 {
                 true -> LOCAL_ERR_DUPLICATE_DECL,
                 false -> {
-                    transition res.claims_len != 0u64 || res.establishments_len != 0u64 {
+                    transition outcome.claims_len != 0u64 || outcome.establishments_len != 0u64 {
                         true -> LOCAL_ERR_INTRODUCES_CUSTODY,
                         false -> {
-                            transition m.shape_kind > |sd|::SHAPE_TARGET_SUM {
+                            transition mask.shape_kind > |sd|::SHAPE_TARGET_SUM {
                                 true -> LOCAL_ERR_INVALID_QUALS,
                                 false -> {
-                                    let is_byte_view: bool8 = m.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
-                                    let is_record: bool8 = m.shape_kind == |sd|::SHAPE_RECORD || m.shape_kind == |sd|::SHAPE_SUM || m.shape_kind == |sd|::SHAPE_MIXED
-                                        || m.shape_kind == |sd|::SHAPE_TARGET_SUM;
-                                    let declares_contents: bool8 = check_projected_contents(m.shape_kind, projected, res.projected_start, res.projected_len);
-                                    transition !declares_contents || (res.qualifications_len != 0u64 && !is_byte_view && !is_record) {
+                                    let is_byte_view: bool8 = mask.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
+                                    let is_record: bool8 = mask.shape_kind == |sd|::SHAPE_RECORD || mask.shape_kind == |sd|::SHAPE_SUM || mask.shape_kind == |sd|::SHAPE_MIXED
+                                        || mask.shape_kind == |sd|::SHAPE_TARGET_SUM;
+                                    let declares_contents: bool8 = check_projected_contents(
+                                        mask.shape_kind,
+                                        projected,
+                                        outcome.projected_start,
+                                        outcome.projected_len
+                                    );
+                                    transition !declares_contents || (outcome.qualifications_len != 0u64 && !is_byte_view && !is_record) {
                                         true -> LOCAL_ERR_INVALID_QUALS,
                                         false -> LOCAL_OK
                                     }

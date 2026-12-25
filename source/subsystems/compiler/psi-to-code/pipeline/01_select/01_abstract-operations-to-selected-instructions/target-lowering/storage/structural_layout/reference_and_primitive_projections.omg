@@ -2632,19 +2632,19 @@ machine type_row_contains_reference(
 }
 
 machine copy_path_segments_loop(
-    src: @[|layout_base|::PathSegment],
-    dst: @mutable [|layout_base|::PathSegment],
+    source: @[|layout_base|::PathSegment],
+    destination: @mutable [|layout_base|::PathSegment],
     dst_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= source.length && dst_start <= destination.length && byte_length <= destination.length - dst_start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            dst[dst_start + idx] = src[idx];
-            copy_path_segments_loop(src, dst, dst_start, len, idx + 1u64)
+            destination[dst_start + index] = source[index];
+            copy_path_segments_loop(source, destination, dst_start, byte_length, index + 1u64)
         }
     }
 }

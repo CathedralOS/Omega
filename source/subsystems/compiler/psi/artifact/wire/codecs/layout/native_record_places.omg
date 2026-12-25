@@ -22,14 +22,14 @@ machine plain_storage(
     tag: u8,
     anonymous: bool8
 ) -> bool8 {
-    let h: |types|::DeclarationHeader = row.header;
+    let handle: |types|::DeclarationHeader = row.header;
     // Naming affects the declaration reference only. Both forms carry
     // the same cleanup guarantees from the scalar and its array.
     let declaration: bool8 = match anonymous {
-        true -> h.declaration_identity == 0,
-        false -> h.identity != 0 && h.identity == h.declaration_identity
+        true -> handle.declaration_identity == 0,
+        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
     };
-    declaration && h.shape.shape_tag == tag && h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(row)
+    declaration && handle.shape.shape_tag == tag && handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(row)
 }
 
 // Fixed arrays of plain affine records inherit affine multiplicity while
@@ -38,12 +38,12 @@ machine plain_fixed_array(
     row: @|catalog|::StructuralRow,
     anonymous: bool8
 ) -> bool8 {
-    let h: |types|::DeclarationHeader = row.header;
+    let handle: |types|::DeclarationHeader = row.header;
     let declaration: bool8 = match anonymous {
-        true -> h.declaration_identity == 0,
-        false -> h.identity != 0 && h.identity == h.declaration_identity
+        true -> handle.declaration_identity == 0,
+        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
     };
-    declaration && h.shape.shape_tag == |types|::TAG_FIXED_ARRAY && (h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || h.multiplicity == |tags|::MULTIPLICITY_AFFINE)
+    declaration && handle.shape.shape_tag == |types|::TAG_FIXED_ARRAY && (handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || handle.multiplicity == |tags|::MULTIPLICITY_AFFINE)
         && plain_local(row)
 }
 
@@ -72,21 +72,21 @@ machine shared_scalar_view(
     limit: u64
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
-    let h: |types|::DeclarationHeader = row.header;
-    let anonymous: bool8 = h.declaration_identity == 0;
+    let handle: |types|::DeclarationHeader = row.header;
+    let anonymous: bool8 = handle.declaration_identity == 0;
     let declaration: bool8 = match anonymous {
-        true -> h.declaration_identity == 0,
-        false -> h.identity != 0 && h.identity == h.declaration_identity
+        true -> handle.declaration_identity == 0,
+        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
     };
     let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
     let multiplicity_ok: bool8 = match mutable_view {
-        true -> h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
-        false -> h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        true -> handle.multiplicity == |tags|::MULTIPLICITY_AFFINE || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
+        false -> handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
     };
     let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
     let element: u64 = storage_index(records, row.target_type, 0);
     transition {
-        !declaration || h.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> absent,
+        !declaration || handle.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> absent,
         !access_ok || element >= limit || element >= records.length -> absent,
         _ -> scalar_type(bytes, @records[element], records[element].header.declaration_identity == 0)
     }
@@ -97,23 +97,23 @@ machine shared_record_view(
     row: @|catalog|::StructuralRow,
     limit: u64
 ) -> u64 {
-    let h: |types|::DeclarationHeader = row.header;
-    let anonymous: bool8 = h.declaration_identity == 0;
+    let handle: |types|::DeclarationHeader = row.header;
+    let anonymous: bool8 = handle.declaration_identity == 0;
     let declaration: bool8 = match anonymous {
-        true -> h.declaration_identity == 0,
-        false -> h.identity != 0 && h.identity == h.declaration_identity
+        true -> handle.declaration_identity == 0,
+        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
     };
     let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
     // Unwrapped `slice(Record)` parameter types (`target_access == 0`) inherit the element's affine
     // multiplicity; explicit shared view references (`TAG_ACCESS_SHARED_BORROW`) remain unrestricted.
     let multiplicity_ok: bool8 = match mutable_view || row.target_access == 0 {
-        true -> h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
-        false -> h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        true -> handle.multiplicity == |tags|::MULTIPLICITY_AFFINE || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
+        false -> handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
     };
     let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
     let element: u64 = record_index(records, row.target_type, true);
     transition {
-        !declaration || h.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> records.length,
+        !declaration || handle.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> records.length,
         !access_ok || element >= limit || element >= records.length -> records.length,
         _ -> element
     }
@@ -255,17 +255,17 @@ machine inventory_rows(
         layout_index >= layouts.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
-            let h: |types|::DeclarationHeader = row.header;
+            let handle: |types|::DeclarationHeader = row.header;
             let native: |layout|::NativeLayoutRecordRow = layouts[layout_index];
             let anonymous: bool8 = selected && native.data_identity == 0;
             transition {
-                h.shape.shape_tag != |types|::TAG_RECORD_PACKED || h.type_id != native.record_id -> false,
-                !anonymous && (h.identity != native.data_identity || h.identity != h.declaration_identity) -> false,
+                handle.shape.shape_tag != |types|::TAG_RECORD_PACKED || handle.type_id != native.record_id -> false,
+                !anonymous && (handle.identity != native.data_identity || handle.identity != handle.declaration_identity) -> false,
                 native.policy_identity != 0 || native.semantic_identity != 0 || native.realization_count != 0 || native.private_callback_demand_count != 0 ->
                     false,
                 native.field_count != row.field_count || row.payload_end > bytes.length || native.realizations_start > bytes.length -> false,
                 _ -> {
-                    mutable fields_reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
+                    mutable fields_reader: |wire|::WireReader = |wire|::WireReader { offset: handle.shape.offset };
                     mutable names: |wire|::WireReader = |wire|::WireReader { offset: native.fields_start };
                     let fields_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable fields_reader, bytes);
                     let names_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable names, bytes);
@@ -526,16 +526,16 @@ public machine read_argument(
 
 public machine declarations(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
     parameters: @mutable [|inputs|::Input]
 ) -> bool8 {
-    let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let total_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     // Peek the first declaration even when there are no parameters.
     // The regular readers validate every row including the first.
-    mutable head: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    let first: u64 = match n.ok && n.value != 0 {
+    mutable head: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let first: u64 = match total_count.ok && total_count.value != 0 {
         false -> 0,
         true -> |wire|::read_id(@mutable head, bytes).value -| 1
     };
@@ -553,7 +553,7 @@ public machine declarations(
     locals.forwards_result = false;
     locals.returned_access = 0;
     locals.arrival_count = 0;
-    locals.count = n.value as u64;
+    locals.count = total_count.value as u64;
     locals.retire = |sets|::PlaceSet { .. };
     locals.total = 0;
     locals.view_field_count = 0;
@@ -568,9 +568,9 @@ public machine declarations(
     locals.plain = |sets|::PlaceSet { .. };
     locals.copies = |sets|::PlaceSet { .. };
     transition {
-        !n.ok || locals.count > locals.slots.length -> false,
+        !total_count.ok || locals.count > locals.slots.length -> false,
         parameters.length > locals.count -> false,
-        _ -> read_parameters(bytes, pos, records, locals, parameters, 0)
+        _ -> read_parameters(bytes, cursor_position, records, locals, parameters, 0)
     }
 }
 
@@ -681,15 +681,15 @@ machine describe_record_view(
     locals: @mutable Locals,
     home: @mutable Place
 ) -> bool8 {
-    let h: |types|::DeclarationHeader = row.header;
+    let handle: |types|::DeclarationHeader = row.header;
     let first: u64 = locals.view_field_count;
     transition {
-        !packed_record(row) || h.shape.declares_requires || row.clause_count != 0 -> false,
-        row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 -> false,
+        !packed_record(row) || handle.shape.declares_requires || row.clause_count != 0 -> false,
+        row.payload_end > bytes.length || handle.shape.offset > row.payload_end || row.field_count == 0 -> false,
         first >= locals.view_fields.length -> false,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: handle.shape.offset };
             let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
             transition count.status != |codec|::CODEC_OK || (count.value as u64) != row.field_count {
                 true -> false,
@@ -734,15 +734,15 @@ machine describe_record_view(
             prefix: @[u64],
             out: @mutable [u64],
             limit: u64,
-            pos: u64
+            position: u64
         )
-            requires pos <= limit && limit < 8u64 && prefix.length == 8u64 && out.length == 8u64
-            terminates by limit - pos {
-            transition pos < limit {
+            requires position <= limit && limit < 8u64 && prefix.length == 8u64 && out.length == 8u64
+            terminates by limit - position {
+            transition position < limit {
                 false -> {},
                 true -> {
-                    out[pos] = prefix[pos];
-                    fill(prefix, out, limit, pos + 1u64)
+                    out[position] = prefix[position];
+                    fill(prefix, out, limit, position + 1u64)
                 }
             }
         }
@@ -1107,7 +1107,7 @@ machine read_parameter_layout(
 
 machine read_parameters(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
     parameters: @mutable [|inputs|::Input],
@@ -1119,13 +1119,13 @@ machine read_parameters(
         index >= parameters.length -> {
             locals.parameter_fields = locals.total;
             let remaining: u64 = locals.count -| index;
-            read_places(bytes, pos, records, locals, index, remaining)
+            read_places(bytes, cursor_position, records, locals, index, remaining)
         },
         index >= locals.slots.length -> false,
         _ -> {
             let parameter: |inputs|::Input = parameters[index];
             let start: u64 = locals.total;
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let row: u64 = storage_index(records, parameter.storage, 0);
@@ -1136,7 +1136,7 @@ machine read_parameters(
                 live: true,
                 ..
             };
-            pos.offset = reader.offset;
+            cursor_position.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || id.value != parameter.place || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK ->
                     false,
@@ -1193,7 +1193,7 @@ machine read_parameters(
                         }
                     };
                     locals.established = index + 1;
-                    read_parameters(bytes, pos, records, locals, parameters, index + 1)
+                    read_parameters(bytes, cursor_position, records, locals, parameters, index + 1)
                 }
             }
         }
@@ -1300,7 +1300,7 @@ machine record_layout(
 
 machine read_places(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
     index: u64,
@@ -1311,13 +1311,13 @@ machine read_places(
         remaining == 0 -> true,
         index >= locals.slots.length -> false,
         _ -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let kind: |places|::StructuralPlaceWire = decoded.value;
             mutable place: Place = record_layout(locals, kind.id_b, false, index);
             place.producer = kind.id_a;
-            pos.offset = reader.offset;
+            cursor_position.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK -> false,
                 // The signature declares the storage. The result place
@@ -1325,11 +1325,11 @@ machine read_places(
                 kind.tag == |places|::PLACE_RESULT && locals.result_place == 0 -> {
                     locals.result_place = index + 1;
                     locals.slots[index] = Place { .. };
-                    read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                    read_places(bytes, cursor_position, records, locals, index + 1, remaining - 1)
                 },
                 kind.tag == |places|::PLACE_BLOCK_PARAMETER && kind.id_a != 0 -> {
                     locals.slots[index] = Place { block: kind.id_a, position: kind.ordinal_or_pos, .. };
-                    read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                    read_places(bytes, cursor_position, records, locals, index + 1, remaining - 1)
                 },
                 kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && kind.id_a != 0 -> {
                     mutable literal: Place = Place { .. };
@@ -1339,7 +1339,7 @@ machine read_places(
                         true -> {
                             literal.byte_literal = true;
                             locals.slots[index] = literal;
-                            read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                            read_places(bytes, cursor_position, records, locals, index + 1, remaining - 1)
                         }
                     }
                 },
@@ -1347,7 +1347,7 @@ machine read_places(
                 place.count == 0 && !describe(bytes, records, locals, kind.id_b, @mutable place) -> false,
                 _ -> {
                     locals.slots[index] = place;
-                    read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                    read_places(bytes, cursor_position, records, locals, index + 1, remaining - 1)
                 }
             }
         }
@@ -1662,10 +1662,10 @@ machine read_slots(
     allow_records: bool8,
     allow_arrays: bool8
 ) -> bool8 {
-    let h: |types|::DeclarationHeader = row.header;
+    let handle: |types|::DeclarationHeader = row.header;
     transition {
-        h.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
-            let scalar: |places|::ScalarTypeWire = scalar_type(bytes, row, h.declaration_identity == 0);
+        handle.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
+            let scalar: |places|::ScalarTypeWire = scalar_type(bytes, row, handle.declaration_identity == 0);
             let first: u64 = locals.total;
             transition {
                 scalar.tag == 0 || first >= locals.scalars.length || first >= locals.first_member.length -> false,
@@ -1680,15 +1680,15 @@ machine read_slots(
         },
         !packed_record(row) -> false,
         // A clause-bearing layout requires a whole-record constructor proof.
-        h.shape.declares_requires && (!allow_records || row.payload_end >= row.end || row.end > bytes.length) -> false,
-        row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count > locals.scalars.length -> false,
-        row.field_count == 0 && (h.shape.declares_requires || row.clause_count != 0) -> false,
+        handle.shape.declares_requires && (!allow_records || row.payload_end >= row.end || row.end > bytes.length) -> false,
+        row.payload_end > bytes.length || handle.shape.offset > row.payload_end || row.field_count > locals.scalars.length -> false,
+        row.field_count == 0 && (handle.shape.declares_requires || row.clause_count != 0) -> false,
         _ -> {
             let start_scalars: u64 = locals.total;
             let input: @[u8] = @bytes[..row.payload_end];
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
-            let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
-            let ok: bool8 = n.status == |codec|::CODEC_OK && (n.value as u64) == row.field_count && read_fields(
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: handle.shape.offset };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            let ok: bool8 = count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count && read_fields(
                 bytes,
                 records,
                 input,
@@ -1752,12 +1752,12 @@ machine plain_local(
 machine passive_cleanup(
     row: @|catalog|::StructuralRow
 ) -> bool8 {
-    let h: |types|::DeclarationHeader = row.header;
-    let non_linear: bool8 = (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim
-        && h.no_code_affine_cleanup && h.descriptor_cleanup;
-    let linear_claim: bool8 = h.multiplicity == |tags|::MULTIPLICITY_LINEAR && !h.no_code_affine_cleanup && !h.descriptor_cleanup;
-    (non_linear || linear_claim) && !h.has_erased_lifetimes && !h.has_nominal_cleanup && h.cleanup_declaration == 0 && h.cleanup_machine == 0
-        && h.quotient_carrier == 0
+    let handle: |types|::DeclarationHeader = row.header;
+    let non_linear: bool8 = (handle.multiplicity == |tags|::MULTIPLICITY_AFFINE || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !handle.owns_linear_claim
+        && handle.no_code_affine_cleanup && handle.descriptor_cleanup;
+    let linear_claim: bool8 = handle.multiplicity == |tags|::MULTIPLICITY_LINEAR && !handle.no_code_affine_cleanup && !handle.descriptor_cleanup;
+    (non_linear || linear_claim) && !handle.has_erased_lifetimes && !handle.has_nominal_cleanup && handle.cleanup_declaration == 0 && handle.cleanup_machine == 0
+        && handle.quotient_carrier == 0
 }
 
 // A scalarized owned sum travels in the ordinary record argument span.
@@ -2002,11 +2002,11 @@ machine case_header(
     let declaration: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
     let id: |wire|::ReadU64Result = |wire|::read_id(reader, input);
     let name: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
-    let n: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
+    let total_count: |wire|::ReadU32Result = |wire|::read_u32(reader, input);
     transition {
-        declaration.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK || n.status != |codec|::CODEC_OK ->
+        declaration.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK || total_count.status != |codec|::CODEC_OK ->
             CaseFields { .. },
-        _ -> CaseFields { case_id: id.value, count: n.value as u64, .. }
+        _ -> CaseFields { case_id: id.value, count: total_count.value as u64, .. }
     }
 }
 
@@ -4034,17 +4034,17 @@ public data RemainingRoots [copy] {
 // Check each branch against the original incoming set independently.
 public machine cleanup(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @mutable Locals,
     count: u64,
     allow_retire: bool8
 ) -> RemainingRoots {
     let roots: |sets|::PlaceSet = locals.roots;
-    walk(bytes, pos, locals, count, allow_retire, |sets|::CAPACITY + 1, roots)
+    walk(bytes, cursor_position, locals, count, allow_retire, |sets|::CAPACITY + 1, roots)
 
     machine walk(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         locals: @mutable Locals,
         remaining: u64,
         allow_retire: bool8,
@@ -4057,7 +4057,7 @@ public machine cleanup(
             remaining == 0 -> RemainingRoots { ok: true, roots: roots },
             remaining > locals.slots.length -> invalid,
             _ -> {
-                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
                 mutable action: |operands|::AffineCleanupAction;
                 mutable transfers: [|operands|::ClaimTransfer; 0];
                 mutable obligations: [u64; 0];
@@ -4068,7 +4068,7 @@ public machine cleanup(
                     @mutable transfers[..],
                     @mutable obligations[..]
                 );
-                pos.offset = reader.offset;
+                cursor_position.offset = reader.offset;
                 let dest: u64 = local_id(locals, action.subject.place);
                 transition {
                     status != |codec|::CODEC_OK || dest == 0 || dest > locals.slots.length -> invalid,
@@ -4077,14 +4077,14 @@ public machine cleanup(
                         let order: u64 = locals.slots[dest - 1].order;
                         transition {
                             action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) && locals.slots[dest - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR ->
-                                walk(bytes, pos, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false)),
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false)),
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && |sets|::contains (locals.retire, dest) && copyable_argument(locals, dest) -> {
                                 consume(locals, dest);
-                                walk(bytes, pos, locals, remaining - 1, allow_retire, order, roots)
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, roots)
                             },
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (roots, dest) && plain_linear_home(locals, dest) -> {
                                 consume(locals, dest);
-                                walk(bytes, pos, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false))
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false))
                             },
                             _ -> invalid
                         }
@@ -4099,13 +4099,13 @@ public machine cleanup(
 // value. Both use the same operand and destination path encoding.
 public machine read_store(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @mutable Locals,
     store: @mutable |stores|::StructuralStore
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset -| 1 };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset -| 1 };
     transition {
-        pos.offset == 0 || locals.discard != 0 -> false,
+        cursor_position.offset == 0 || locals.discard != 0 -> false,
         |stores|::decode_store_structural_field(@mutable reader, bytes, store) != |codec|::CODEC_OK -> false,
         store.streaming || store.field != 0 -> false,
         store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || store.path.len != 1 || (store.path.segments[0].tag != |places|::SEG_FIXED_INDEX && store.path.segments[0].tag != |places|::SEG_RUNTIME_INDEX && store.path.segments[0].tag != |places|::SEG_FIELD)) ->
@@ -4113,7 +4113,7 @@ public machine read_store(
         _ -> {
             store.destination = local_id(locals, store.destination);
             store.value.place = local_id(locals, store.value.place);
-            pos.offset = reader.offset;
+            cursor_position.offset = reader.offset;
             let dest: u64 = store.destination;
             transition {
                 dest == 0 || dest > locals.slots.length -> false,

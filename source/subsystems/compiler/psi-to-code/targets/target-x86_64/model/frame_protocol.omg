@@ -26,12 +26,12 @@ public machine expected_stack_probe_touches(
 ) -> u64 {
     transition frame_size_bytes > X86_64_STACK_PROBE_INTERVAL_BYTES {
         true -> {
-            let q: u64 = frame_size_bytes / X86_64_STACK_PROBE_INTERVAL_BYTES;
-            let r: u64 = frame_size_bytes % X86_64_STACK_PROBE_INTERVAL_BYTES;
-            transition r == 0u64 {
-                true -> q,
+            let quotient: u64 = frame_size_bytes / X86_64_STACK_PROBE_INTERVAL_BYTES;
+            let range_value: u64 = frame_size_bytes % X86_64_STACK_PROBE_INTERVAL_BYTES;
+            transition range_value == 0u64 {
+                true -> quotient,
                 false -> {
-                    q + 1u64
+                    quotient + 1u64
                 }
             }
         },
@@ -71,13 +71,13 @@ public machine validate_x86_64_frame_protocol(
         terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
-                let s: X86_64FrameSlot = slots[slot_index];
-                transition s.size_bytes > 18446744073709551615u64 - s.offset_bytes {
+                let slot: X86_64FrameSlot = slots[slot_index];
+                transition slot.size_bytes > 18446744073709551615u64 - slot.offset_bytes {
                     true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
                     false -> {
-                        let end: u64 = s.offset_bytes + s.size_bytes;
-                        let valid_sa: bool8 = (s.size_bytes == 8u64 && (s.offset_bytes % 8u64) == 0u64) || (s.size_bytes == 16u64 && (s.offset_bytes % 16u64) == 0u64);
-                        transition !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && s.offset_bytes < prev_end) {
+                        let end: u64 = slot.offset_bytes + slot.size_bytes;
+                        let valid_sa: bool8 = (slot.size_bytes == 8u64 && (slot.offset_bytes % 8u64) == 0u64) || (slot.size_bytes == 16u64 && (slot.offset_bytes % 16u64) == 0u64);
+                        transition !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < prev_end) {
                             true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                             false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                         }

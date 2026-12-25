@@ -336,22 +336,22 @@ public machine insert_template_commitment(
     ) -> TemplateInsertOutcome
         requires count <= entries.length
         ensures result.new_count <= entries.length {
-        let pos: u64 = lower_bound(@entries[..], 0u64, count, arena_index, generation);
-        match pos < count {
+        let position: u64 = lower_bound(@entries[..], 0u64, count, arena_index, generation);
+        match position < count {
             false -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
             true -> {
-                let existing: TemplateCommitmentEntry = entries[pos];
+                let existing: TemplateCommitmentEntry = entries[position];
                 match template_key_equal(existing.arena_index, existing.generation, arena_index, generation) {
                     true -> {
-                        entries[pos] = entry;
+                        entries[position] = entry;
                         TemplateInsertOutcome { kind: TEMPLATE_INSERT_BINARY_UPDATED, new_count: count }
                     },
                     false ->
                         match count >= entries.length {
                             true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
                             false -> {
-                                shift_right(entries, count, pos);
-                                entries[pos] = entry;
+                                shift_right(entries, count, position);
+                                entries[position] = entry;
                                 TemplateInsertOutcome {
                                     kind: TEMPLATE_INSERT_BINARY_INSERTED,
                                     new_count: count + 1u64

@@ -109,60 +109,60 @@ machine path_contains_referent_step(
 }
 
 machine copy_segments_step(
-    src: @[|re|::PathSegment],
+    source: @[|re|::PathSegment],
     src_start: u64,
     count: u64,
     offset: u64,
-    dst: @mutable [|re|::PathSegment]
+    destination: @mutable [|re|::PathSegment]
 ) -> u64
     requires offset <= count
     terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
-            match src_start <= src.length && offset < src.length - src_start && offset < dst.length {
+            match src_start <= source.length && offset < source.length - src_start && offset < destination.length {
                 true -> {
-                    dst[offset] = src[src_start + offset];
+                    destination[offset] = source[src_start + offset];
                 },
                 false -> {}
             };
-            copy_segments_step(src, src_start, count, offset + 1u64, dst)
+            copy_segments_step(source, src_start, count, offset + 1u64, destination)
         }
     }
 }
 
 public machine referent_read_path(
-    op: DefaultOpSpec,
+    operation: DefaultOpSpec,
     segments: @[|re|::PathSegment],
     out_segments: @mutable [|re|::PathSegment]
 ) -> ReferentReadOut {
-    let is_direct_read: bool8 = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
-    let is_field_read: bool8 = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
-    match (is_direct_read || is_field_read) && path_contains_referent_step(segments, op.path_start, op.path_count, 0u64) {
+    let is_direct_read: bool8 = operation.kind == READ_OP_PRIMITIVE_SCALAR_READ || operation.kind == READ_OP_STRUCTURAL_LEAF_COPY || operation.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
+    let is_field_read: bool8 = operation.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || operation.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
+    match (is_direct_read || is_field_read) && path_contains_referent_step(segments, operation.path_start, operation.path_count, 0u64) {
         false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 },
         true ->
             match is_field_read {
                 true ->
-                    match op.path_count < out_segments.length {
+                    match operation.path_count < out_segments.length {
                         true -> {
-                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
-                            out_segments[op.path_count] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: op.field_id };
+                            _ = copy_segments_step(segments, operation.path_start, operation.path_count, 0u64, out_segments);
+                            out_segments[operation.path_count] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: operation.field_id };
                             ReferentReadOut {
                                 matched: true,
-                                source_place: op.source_place,
-                                path_count: op.path_count + 1u64
+                                source_place: operation.source_place,
+                                path_count: operation.path_count + 1u64
                             }
                         },
                         false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 }
                     },
                 false ->
-                    match op.path_count <= out_segments.length {
+                    match operation.path_count <= out_segments.length {
                         true -> {
-                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
+                            _ = copy_segments_step(segments, operation.path_start, operation.path_count, 0u64, out_segments);
                             ReferentReadOut {
                                 matched: true,
-                                source_place: op.source_place,
-                                path_count: op.path_count
+                                source_place: operation.source_place,
+                                path_count: operation.path_count
                             }
                         },
                         false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 }
@@ -176,16 +176,16 @@ machine find_child_place_step(
     parent: u64,
     seg_kind: u8,
     seg_value: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= places.length
-    terminates by places.length - idx {
-    match idx == places.length {
+    requires index <= places.length
+    terminates by places.length - index {
+    match index == places.length {
         true -> places.length,
         false ->
-            match places[idx].parent_place == parent && places[idx].seg_kind == seg_kind && places[idx].seg_value == seg_value {
-                true -> idx,
-                false -> find_child_place_step(places, parent, seg_kind, seg_value, idx + 1u64)
+            match places[index].parent_place == parent && places[index].seg_kind == seg_kind && places[index].seg_value == seg_value {
+                true -> index,
+                false -> find_child_place_step(places, parent, seg_kind, seg_value, index + 1u64)
             }
     }
 }
@@ -220,42 +220,42 @@ machine resolve_interned_place_step(
 }
 
 machine clear_bool_slice_step(
-    dst: @mutable [bool8],
+    destination: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= dst.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx == limit {
+    requires limit <= destination.length
+    requires index <= limit
+    terminates by limit - index {
+    match index == limit {
         true -> {},
         false -> {
-            dst[idx] = false;
-            clear_bool_slice_step(dst, limit, idx + 1u64)
+            destination[index] = false;
+            clear_bool_slice_step(destination, limit, index + 1u64)
         }
     }
 }
 
 machine mark_existing_contents_step(
     values: @[ValueOriginEntry],
-    idx: u64,
+    index: u64,
     place_limit: u64,
     contents_present: @mutable [bool8]
 )
-    requires idx <= values.length
+    requires index <= values.length
     requires place_limit <= contents_present.length
-    terminates by values.length - idx {
-    match idx == values.length {
+    terminates by values.length - index {
+    match index == values.length {
         true -> {},
         false -> {
-            let entry: ValueOriginEntry = values[idx];
+            let entry: ValueOriginEntry = values[index];
             match entry.is_storage_content && entry.place_idx < place_limit {
                 true -> {
                     contents_present[entry.place_idx] = true;
                 },
                 false -> {}
             };
-            mark_existing_contents_step(values, idx + 1u64, place_limit, contents_present)
+            mark_existing_contents_step(values, index + 1u64, place_limit, contents_present)
         }
     }
 }
@@ -268,13 +268,13 @@ data CheckedReferentReadOut [copy] {
 }
 
 machine referent_read_path_checked(
-    op: DefaultOpSpec,
+    operation: DefaultOpSpec,
     segments: @[|re|::PathSegment],
     out_segments: @mutable [|re|::PathSegment]
 ) -> CheckedReferentReadOut {
-    let is_direct_read: bool8 = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
-    let is_field_read: bool8 = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
-    match (is_direct_read || is_field_read) && path_contains_referent_step(segments, op.path_start, op.path_count, 0u64) {
+    let is_direct_read: bool8 = operation.kind == READ_OP_PRIMITIVE_SCALAR_READ || operation.kind == READ_OP_STRUCTURAL_LEAF_COPY || operation.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
+    let is_field_read: bool8 = operation.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || operation.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
+    match (is_direct_read || is_field_read) && path_contains_referent_step(segments, operation.path_start, operation.path_count, 0u64) {
         false -> CheckedReferentReadOut {
                 ok: true,
                 matched: false,
@@ -284,15 +284,15 @@ machine referent_read_path_checked(
         true ->
             match is_field_read {
                 true ->
-                    match op.path_count < out_segments.length {
+                    match operation.path_count < out_segments.length {
                         true -> {
-                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
-                            out_segments[op.path_count] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: op.field_id };
+                            _ = copy_segments_step(segments, operation.path_start, operation.path_count, 0u64, out_segments);
+                            out_segments[operation.path_count] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: operation.field_id };
                             CheckedReferentReadOut {
                                 ok: true,
                                 matched: true,
-                                source_place: op.source_place,
-                                path_count: op.path_count + 1u64
+                                source_place: operation.source_place,
+                                path_count: operation.path_count + 1u64
                             }
                         },
                         false -> CheckedReferentReadOut {
@@ -303,14 +303,14 @@ machine referent_read_path_checked(
                             }
                     },
                 false ->
-                    match op.path_count <= out_segments.length {
+                    match operation.path_count <= out_segments.length {
                         true -> {
-                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
+                            _ = copy_segments_step(segments, operation.path_start, operation.path_count, 0u64, out_segments);
                             CheckedReferentReadOut {
                                 ok: true,
                                 matched: true,
-                                source_place: op.source_place,
-                                path_count: op.path_count
+                                source_place: operation.source_place,
+                                path_count: operation.path_count
                             }
                         },
                         false -> CheckedReferentReadOut {
@@ -523,7 +523,7 @@ machine install_block_ops_defaults_step(
     ops: @[DefaultOpSpec],
     op_start: u64,
     op_count: u64,
-    pos: u64,
+    position: u64,
     at: |re|::ProgramPoint,
     resolve_reads: bool8,
     clauses: @[RequiredClauseSpec],
@@ -542,9 +542,9 @@ machine install_block_ops_defaults_step(
     read_path_buf: @mutable [|re|::PathSegment],
     contents_present: @mutable [bool8]
 ) -> DefaultsLoopOut
-    requires pos <= op_count
-    terminates by op_count - pos {
-    match pos == op_count {
+    requires position <= op_count
+    terminates by op_count - position {
+    match position == op_count {
         true ->
             DefaultsLoopOut {
                 ok: true,
@@ -554,16 +554,25 @@ machine install_block_ops_defaults_step(
                 contents_mask_built: contents_mask_built
             },
         false ->
-            match op_start <= ops.length && pos < ops.length - op_start {
+            match op_start <= ops.length && position < ops.length - op_start {
                 true -> {
-                    let op: DefaultOpSpec = ops[op_start + pos];
-                    let next_ec: u64 = match op.kind != READ_OP_ESTABLISH_ZEROED {
+                    let operation: DefaultOpSpec = ops[op_start + position];
+                    let next_ec: u64 = match operation.kind != READ_OP_ESTABLISH_ZEROED {
                         true ->
-                            collect_extra_clauses_step(clauses, op.clause_start, op.clause_count, 0u64, places, segments, out_extra_clauses, extra_clause_count),
+                            collect_extra_clauses_step(
+                                clauses,
+                                operation.clause_start,
+                                operation.clause_count,
+                                0u64,
+                                places,
+                                segments,
+                                out_extra_clauses,
+                                extra_clause_count
+                            ),
                         false -> extra_clause_count
                     };
-                    let read_out: CheckedReferentReadOut = match resolve_reads && op.has_scalar_result {
-                        true -> referent_read_path_checked(op, segments, read_path_buf),
+                    let read_out: CheckedReferentReadOut = match resolve_reads && operation.has_scalar_result {
+                        true -> referent_read_path_checked(operation, segments, read_path_buf),
                         false -> CheckedReferentReadOut {
                                 ok: true,
                                 matched: false,
@@ -585,10 +594,10 @@ machine install_block_ops_defaults_step(
                                 true ->
                                     collect_extra_reads_step(
                                         backings,
-                                        op.backing_start,
-                                        op.backing_count,
+                                        operation.backing_start,
+                                        operation.backing_count,
                                         0u64,
-                                        op.scalar_type_id,
+                                        operation.scalar_type_id,
                                         places,
                                         segments,
                                         values,
@@ -614,10 +623,10 @@ machine install_block_ops_defaults_step(
                                     },
                                 true -> {
                                     let ob_res: PushObsOut = push_data_domain_obligations_step(
-                                        op.op_id,
-                                        op.origin_id,
+                                        operation.op_id,
+                                        operation.origin_id,
                                         at,
-                                        op.clause_count,
+                                        operation.clause_count,
                                         0u64,
                                         out_obligations,
                                         out_ob_origins,
@@ -629,8 +638,8 @@ machine install_block_ops_defaults_step(
                                                 ops,
                                                 op_start,
                                                 op_count,
-                                                pos + 1u64,
-                                                |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: op.op_id },
+                                                position + 1u64,
+                                                |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: operation.op_id },
                                                 resolve_reads,
                                                 clauses,
                                                 backings,
@@ -778,7 +787,7 @@ public machine install_machine_default_obligations_into(
     read_path_buf: @mutable [|re|::PathSegment],
     contents_present: @mutable [bool8]
 ) -> InstallDefaultsResult {
-    let res: DefaultsLoopOut = install_blocks_defaults_step(
+    let outcome: DefaultsLoopOut = install_blocks_defaults_step(
         blocks,
         0u64,
         ops,
@@ -800,10 +809,10 @@ public machine install_machine_default_obligations_into(
         contents_present
     );
     InstallDefaultsResult {
-        ok: res.ok,
-        obligation_count: res.ob_count,
-        extra_clause_count: res.extra_clause_count,
-        extra_read_count: res.extra_read_count,
-        built_contents_mask: res.contents_mask_built
+        ok: outcome.ok,
+        obligation_count: outcome.ob_count,
+        extra_clause_count: outcome.extra_clause_count,
+        extra_read_count: outcome.extra_read_count,
+        built_contents_mask: outcome.contents_mask_built
     }
 }

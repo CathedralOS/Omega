@@ -55,25 +55,25 @@ public machine lookup_method(
         surfaces: @[Surface],
         methods: @[|custody|::TextSpan],
         catalog_text: @[u8],
-        i: u64,
+        index: u64,
         prior: Lookup
     ) -> Lookup
-        requires i <= schemas.length
-        terminates by schemas.length - i {
+        requires index <= schemas.length
+        terminates by schemas.length - index {
         transition {
-            i == schemas.length -> prior,
-            schemas[i].surface >= surfaces.length -> Lookup::Invalid,
+            index == schemas.length -> prior,
+            schemas[index].surface >= surfaces.length -> Lookup::Invalid,
             _ -> {
-                let surface: Surface = surfaces[schemas[i].surface];
+                let surface: Surface = surfaces[schemas[index].surface];
                 transition {
                     !|receipts|::digest_eq(@surface.declaration[..], @binding.service_declaration[..]) ->
-                        scan(binding, binding_text, schemas, surfaces, methods, catalog_text, i + 1, prior),
+                        scan(binding, binding_text, schemas, surfaces, methods, catalog_text, index + 1, prior),
                     surface.first_method > surface.method_end || surface.method_end > methods.length -> Lookup::Invalid,
                     _ -> {
-                        let next: Lookup = find(binding, binding_text, schemas, i, methods, catalog_text, surface.first_method, surface.method_end, prior);
+                        let next: Lookup = find(binding, binding_text, schemas, index, methods, catalog_text, surface.first_method, surface.method_end, prior);
                         transition {
                             next in Lookup::Invalid || next in Lookup::Ambiguous -> next,
-                            _ -> scan(binding, binding_text, schemas, surfaces, methods, catalog_text, i + 1, next)
+                            _ -> scan(binding, binding_text, schemas, surfaces, methods, catalog_text, index + 1, next)
                         }
                     }
                 }
@@ -89,24 +89,35 @@ machine find(
     schema: u64,
     methods: @[|custody|::TextSpan],
     catalog_text: @[u8],
-    i: u64,
+    entry_index: u64,
     end: u64,
     prior: Lookup
 ) -> Lookup
-    requires schema < schemas.length, i <= end, end <= methods.length
-    terminates by end - i {
+    requires schema < schemas.length, entry_index <= end, end <= methods.length
+    terminates by end - entry_index {
     transition {
-        i == end -> prior,
-        !valid_text(methods[i], catalog_text) -> Lookup::Invalid,
-        !|custody|::text_span_eq(methods[i], catalog_text, binding.requirement_identity, binding_text) ->
-            find(binding, binding_text, schemas, schema, methods, catalog_text, i + 1, end, prior),
+        entry_index == end -> prior,
+        !valid_text(methods[entry_index], catalog_text) -> Lookup::Invalid,
+        !|custody|::text_span_eq(methods[entry_index], catalog_text, binding.requirement_identity, binding_text) ->
+            find(binding, binding_text, schemas, schema, methods, catalog_text, entry_index + 1, end, prior),
         _ -> {
             transition prior {
-                Lookup::Missing -> find(binding, binding_text, schemas, schema, methods, catalog_text, i + 1, end, Lookup::Found { schema: schema, method: i }),
+                Lookup::Missing ->
+                    find(
+                        binding,
+                        binding_text,
+                        schemas,
+                        schema,
+                        methods,
+                        catalog_text,
+                        entry_index + 1,
+                        end,
+                        Lookup::Found { schema: schema, method: entry_index }
+                    ),
                 Lookup::Found { schema as index, method as method_index } -> {
                     // A repeated reference must identify the very same method row.
-                    transition index < schema && method_index == i && schemas[index].application == schemas[schema].application && schemas[index].surface == schemas[schema].surface {
-                        true -> find(binding, binding_text, schemas, schema, methods, catalog_text, i + 1, end, prior),
+                    transition index < schema && method_index == entry_index && schemas[index].application == schemas[schema].application && schemas[index].surface == schemas[schema].surface {
+                        true -> find(binding, binding_text, schemas, schema, methods, catalog_text, entry_index + 1, end, prior),
                         false -> Lookup::Ambiguous
                     }
                 },

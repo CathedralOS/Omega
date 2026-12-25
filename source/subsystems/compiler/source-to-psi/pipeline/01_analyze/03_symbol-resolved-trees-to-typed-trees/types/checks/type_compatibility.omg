@@ -118,27 +118,27 @@ machine compatible_application(
             _ -> {
                 let top: u64 = count - 1;
                 let pair: ArgumentPair = pending[top];
-                let a: u8 = |tside|::type_kind(pool, pair.left);
-                let b: u8 = |tside|::type_kind(pool, pair.right);
-                let x: u32 = |tside|::type_data_a(pool, pair.left);
-                let y: u32 = |tside|::type_data_a(pool, pair.right);
+                let first_byte: u8 = |tside|::type_kind(pool, pair.left);
+                let byte: u8 = |tside|::type_kind(pool, pair.right);
+                let first_value: u32 = |tside|::type_data_a(pool, pair.left);
+                let second_value: u32 = |tside|::type_data_a(pool, pair.right);
                 transition {
-                    a == 0 || b == 0 -> ApplicationMatch::Different,
-                    pair.left == pair.right || (infer && (a == |tside|::TY_KIND_GENERIC_PARAM || b == |tside|::TY_KIND_GENERIC_PARAM)) ->
+                    first_byte == 0 || byte == 0 -> ApplicationMatch::Different,
+                    pair.left == pair.right || (infer && (first_byte == |tside|::TY_KIND_GENERIC_PARAM || byte == |tside|::TY_KIND_GENERIC_PARAM)) ->
                         walk(pool, infer, pending, top, fuel - 1),
-                    a != b -> ApplicationMatch::Different,
-                    a == |tside|::TY_KIND_GENERIC_INSTANCE && x == y -> {
-                        let n: u64 = |tside|::type_data_c(pool, pair.left) as u64;
+                    first_byte != byte -> ApplicationMatch::Different,
+                    first_byte == |tside|::TY_KIND_GENERIC_INSTANCE && first_value == second_value -> {
+                        let total_count: u64 = |tside|::type_data_c(pool, pair.left) as u64;
                         transition {
-                            n == 0 || n != |tside|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
-                            n > pending.length - top -> ApplicationMatch::TableFull,
-                            append(pool, pair, pending, top, 0, n) -> walk(pool, infer, pending, top + n, fuel - 1),
+                            total_count == 0 || total_count != |tside|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
+                            total_count > pending.length - top -> ApplicationMatch::TableFull,
+                            append(pool, pair, pending, top, 0, total_count) -> walk(pool, infer, pending, top + total_count, fuel - 1),
                             _ -> ApplicationMatch::Different
                         }
                     },
                     // Access and fixed length are invariant inside an application.
-                    (a == |tside|::TY_KIND_REFERENCE || a == |tside|::TY_KIND_ARRAY || a == |tside|::TY_KIND_SLICE) && |tside|::type_data_b(pool, pair.left) == |tside|::type_data_b(pool, pair.right) -> {
-                        pending[top] = ArgumentPair { left: x, right: y };
+                    (first_byte == |tside|::TY_KIND_REFERENCE || first_byte == |tside|::TY_KIND_ARRAY || first_byte == |tside|::TY_KIND_SLICE) && |tside|::type_data_b(pool, pair.left) == |tside|::type_data_b(pool, pair.right) -> {
+                        pending[top] = ArgumentPair { left: first_value, right: second_value };
                         walk(pool, infer, pending, count, fuel - 1)
                     },
                     _ -> ApplicationMatch::Different
@@ -157,13 +157,13 @@ machine compatible_application(
     ) -> bool8
         requires offset <= size && size <= |tside|::MAX_TYPE_ARGS && start <= pending.length && size <= pending.length - start
         terminates by size - offset {
-        let a: u64 = (|tside|::type_data_b(pool, pair.left) as u64) + offset;
-        let b: u64 = (|tside|::type_data_b(pool, pair.right) as u64) + offset;
+        let first: u64 = (|tside|::type_data_b(pool, pair.left) as u64) + offset;
+        let second: u64 = (|tside|::type_data_b(pool, pair.right) as u64) + offset;
         transition {
             offset == size -> true,
-            a >= pool.args.length || b >= pool.args.length || a >= pool.args_count as u64 || b >= pool.args_count as u64 -> false,
+            first >= pool.args.length || second >= pool.args.length || first >= pool.args_count as u64 || second >= pool.args_count as u64 -> false,
             _ -> {
-                pending[start + offset] = ArgumentPair { left: pool.args[a], right: pool.args[b] };
+                pending[start + offset] = ArgumentPair { left: pool.args[first], right: pool.args[second] };
                 append(pool, pair, pending, start, offset + 1, size)
             }
         }

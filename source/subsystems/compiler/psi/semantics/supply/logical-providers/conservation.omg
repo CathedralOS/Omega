@@ -32,26 +32,26 @@ machine validate_param_mappings_step(
     boundary_params: @[ParamSlot],
     body_params: @[ParamSlot],
     refinements: @[|contracts|::ProviderParameterRefinement],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> u8
-    requires idx <= len
-    requires len <= boundary_params.length
-    requires len <= body_params.length
-    requires len <= refinements.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= boundary_params.length
+    requires byte_length <= body_params.length
+    requires byte_length <= refinements.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> CONS_OK,
         false -> {
-            let r: |contracts|::ProviderParameterRefinement = refinements[idx];
-            transition (r.boundary_index as u64) != idx || (r.candidate_index as u64) != idx {
+            let range_value: |contracts|::ProviderParameterRefinement = refinements[index];
+            transition (range_value.boundary_index as u64) != index || (range_value.candidate_index as u64) != index {
                 true -> CONS_PARAM_PERMUTED,
                 false -> {
-                    let bp: ParamSlot = boundary_params[idx];
-                    let ap: ParamSlot = body_params[idx];
+                    let bp: ParamSlot = boundary_params[index];
+                    let ap: ParamSlot = body_params[index];
                     transition ap.type_id != bp.type_id || ap.position != bp.position {
                         true -> CONS_PARAM_TYPE_OR_POS_MISMATCH,
-                        false -> validate_param_mappings_step(boundary_params, body_params, refinements, idx + 1u64, len)
+                        false -> validate_param_mappings_step(boundary_params, body_params, refinements, index + 1u64, byte_length)
                     }
                 }
             }
@@ -63,17 +63,17 @@ machine param_place_seen_before(
     boundary_params: @[ParamSlot],
     limit: u64,
     target_place: u32,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= boundary_params.length
-    requires idx <= limit
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit
+    terminates by limit - index {
+    transition index == limit {
         true -> false,
         false -> {
-            transition boundary_params[idx].place_id == target_place {
+            transition boundary_params[index].place_id == target_place {
                 true -> true,
-                false -> param_place_seen_before(boundary_params, limit, target_place, idx + 1u64)
+                false -> param_place_seen_before(boundary_params, limit, target_place, index + 1u64)
             }
         }
     }
@@ -82,19 +82,19 @@ machine param_place_seen_before(
 machine params_strictly_increasing_step(
     boundary_params: @[ParamSlot],
     param_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires param_count <= boundary_params.length
-    requires idx <= param_count
-    terminates by param_count - idx {
-    match idx < param_count {
+    requires index <= param_count
+    terminates by param_count - index {
+    match index < param_count {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             match next < param_count {
                 false -> true,
                 true ->
-                    match boundary_params[idx].place_id < boundary_params[next].place_id {
+                    match boundary_params[index].place_id < boundary_params[next].place_id {
                         false -> false,
                         true -> params_strictly_increasing_step(boundary_params, param_count, next)
                     }
@@ -142,17 +142,17 @@ machine has_dup_boundary_formal_places_scan(
     boundary_params: @[ParamSlot],
     param_count: u64,
     boundary_result_place: u32,
-    idx: u64
+    index: u64
 ) -> bool8
     requires param_count <= boundary_params.length
-    requires idx <= param_count
-    terminates by param_count - idx {
-    transition idx == param_count {
+    requires index <= param_count
+    terminates by param_count - index {
+    transition index == param_count {
         true -> param_place_seen_before(boundary_params, param_count, boundary_result_place, 0u64),
         false -> {
-            transition param_place_seen_before(boundary_params, idx, boundary_params[idx].place_id, 0u64) {
+            transition param_place_seen_before(boundary_params, index, boundary_params[index].place_id, 0u64) {
                 true -> true,
-                false -> has_dup_boundary_formal_places_scan(boundary_params, param_count, boundary_result_place, idx + 1u64)
+                false -> has_dup_boundary_formal_places_scan(boundary_params, param_count, boundary_result_place, index + 1u64)
             }
         }
     }
@@ -173,44 +173,44 @@ machine has_dup_boundary_formal_places(
 machine write_param_mappings_step(
     boundary_params: @[ParamSlot],
     body_params: @[ParamSlot],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     out: @mutable [FormalMapping]
 )
-    requires idx <= len
-    requires len <= boundary_params.length
-    requires len <= body_params.length
-    requires len < out.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= boundary_params.length
+    requires byte_length <= body_params.length
+    requires byte_length < out.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> {},
         false -> {
-            out[idx] = FormalMapping {
-                formal_place: boundary_params[idx].place_id,
-                actual_place: body_params[idx].place_id
+            out[index] = FormalMapping {
+                formal_place: boundary_params[index].place_id,
+                actual_place: body_params[index].place_id
             };
-            write_param_mappings_step(boundary_params, body_params, idx + 1u64, len, out)
+            write_param_mappings_step(boundary_params, body_params, index + 1u64, byte_length, out)
         }
     }
 }
 
 machine mappings_is_sorted_step(
-    arr: @[FormalMapping],
-    idx: u64,
-    len: u64
+    array: @[FormalMapping],
+    index: u64,
+    byte_length: u64
 ) -> bool8
-    requires idx <= len && len <= arr.length
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length && byte_length <= array.length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
-            match next < len {
+            let next: u64 = index + 1u64;
+            match next < byte_length {
                 false -> true,
                 true ->
-                    match arr[next].formal_place < arr[idx].formal_place {
+                    match array[next].formal_place < array[index].formal_place {
                         true -> false,
-                        false -> mappings_is_sorted_step(arr, next, len)
+                        false -> mappings_is_sorted_step(array, next, byte_length)
                     }
             }
         }
@@ -219,11 +219,11 @@ machine mappings_is_sorted_step(
 
 // O(N log N) in-place max-heapsort on `FormalMapping` by unique `formal_place`.
 machine sift_down_mapping_heap(
-    arr: @mutable [FormalMapping],
+    array: @mutable [FormalMapping],
     heap_len: u64,
     root: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_len <= array.length && root < heap_len
     terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
@@ -234,20 +234,20 @@ machine sift_down_mapping_heap(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match arr[left].formal_place < arr[right].formal_place {
+                    match array[left].formal_place < array[right].formal_place {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            match best > root && heap_len - best < heap_len - root && arr[root].formal_place < arr[best].formal_place {
+            match best > root && heap_len - best < heap_len - root && array[root].formal_place < array[best].formal_place {
                 false -> {},
                 true -> {
-                    let tmp: FormalMapping = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = tmp;
-                    sift_down_mapping_heap(arr, heap_len, best)
+                    let temporary: FormalMapping = array[root];
+                    array[root] = array[best];
+                    array[best] = temporary;
+                    sift_down_mapping_heap(array, heap_len, best)
                 }
             }
         }
@@ -255,54 +255,54 @@ machine sift_down_mapping_heap(
 }
 
 machine build_mapping_heap_loop(
-    arr: @mutable [FormalMapping],
+    array: @mutable [FormalMapping],
     heap_len: u64,
     next_root: u64
 )
-    requires heap_len <= arr.length && next_root <= heap_len
+    requires heap_len <= array.length && next_root <= heap_len
     terminates by next_root {
     transition next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_mapping_heap(arr, heap_len, root);
-            build_mapping_heap_loop(arr, heap_len, root)
+            sift_down_mapping_heap(array, heap_len, root);
+            build_mapping_heap_loop(array, heap_len, root)
         }
     }
 }
 
 machine extract_mapping_heap_loop(
-    arr: @mutable [FormalMapping],
+    array: @mutable [FormalMapping],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let top: FormalMapping = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_mapping_heap(arr, last, 0u64);
-            extract_mapping_heap_loop(arr, last)
+            let top: FormalMapping = array[0u64];
+            array[0u64] = array[last];
+            array[last] = top;
+            sift_down_mapping_heap(array, last, 0u64);
+            extract_mapping_heap_loop(array, last)
         }
     }
 }
 
 machine sort_mappings_nlogn(
-    arr: @mutable [FormalMapping],
-    len: u64
+    array: @mutable [FormalMapping],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    transition len <= 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length <= 1u64 {
         true -> {},
         false ->
-            match mappings_is_sorted_step(@arr[..], 0u64, len) {
+            match mappings_is_sorted_step(@array[..], 0u64, byte_length) {
                 true -> {},
                 false -> {
-                    build_mapping_heap_loop(arr, len, len / 2u64);
-                    extract_mapping_heap_loop(arr, len)
+                    build_mapping_heap_loop(array, byte_length, byte_length / 2u64);
+                    extract_mapping_heap_loop(array, byte_length)
                 }
             }
     }
@@ -361,27 +361,27 @@ public data PlaceLookup [copy] {
 }
 
 machine mappings_strictly_sorted(
-    arr: @[FormalMapping],
-    len: u64
+    array: @[FormalMapping],
+    byte_length: u64
 ) -> bool8
-    requires len <= arr.length {
-    transition len <= 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length <= 1u64 {
         true -> true,
-        false -> scan(arr, len, 1u64)
+        false -> scan(array, byte_length, 1u64)
     }
 
     machine scan(
         xs: @[FormalMapping],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index >= 1u64 && index <= limit && limit <= xs.length
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true -> {
-                transition xs[idx - 1u64].formal_place < xs[idx].formal_place {
-                    true -> scan(xs, limit, idx + 1u64),
+                transition xs[index - 1u64].formal_place < xs[index].formal_place {
+                    true -> scan(xs, limit, index + 1u64),
                     false -> false
                 }
             }
@@ -390,7 +390,7 @@ machine mappings_strictly_sorted(
 }
 
 machine bsearch_mapping_step(
-    arr: @[FormalMapping],
+    array: @[FormalMapping],
     lo: u64,
     span: u64,
     formal_place: u32
@@ -404,22 +404,22 @@ machine bsearch_mapping_step(
                 false -> PlaceLookup { found: false, actual_place: 0u32 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    transition mid < arr.length {
+                    let remaining: u64 = span - half;
+                    transition mid < array.length {
                         false -> PlaceLookup { found: false, actual_place: 0u32 },
                         true -> {
-                            let m: FormalMapping = arr[mid];
-                            transition m.formal_place == formal_place {
-                                true -> PlaceLookup { found: true, actual_place: m.actual_place },
+                            let map_table: FormalMapping = array[mid];
+                            transition map_table.formal_place == formal_place {
+                                true -> PlaceLookup { found: true, actual_place: map_table.actual_place },
                                 false -> {
-                                    transition m.formal_place < formal_place {
+                                    transition map_table.formal_place < formal_place {
                                         true -> {
-                                            transition rem >= 1u64 {
-                                                true -> bsearch_mapping_step(arr, mid + 1u64, rem - 1u64, formal_place),
+                                            transition remaining >= 1u64 {
+                                                true -> bsearch_mapping_step(array, mid + 1u64, remaining - 1u64, formal_place),
                                                 false -> PlaceLookup { found: false, actual_place: 0u32 }
                                             }
                                         },
-                                        false -> bsearch_mapping_step(arr, lo, half, formal_place)
+                                        false -> bsearch_mapping_step(array, lo, half, formal_place)
                                     }
                                 }
                             }

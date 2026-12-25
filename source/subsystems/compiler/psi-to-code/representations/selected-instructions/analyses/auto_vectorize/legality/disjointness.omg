@@ -95,15 +95,15 @@ public machine parameter_is_exclusive(
 
 machine has_exclusive_param_loop(
     params: @[StructuralParamContract],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    transition index < params.length {
         true ->
-            match parameter_is_exclusive(@params[idx]) {
+            match parameter_is_exclusive(@params[index]) {
                 true -> true,
-                false -> has_exclusive_param_loop(params, idx + 1u64)
+                false -> has_exclusive_param_loop(params, index + 1u64)
             },
         false -> false
     }
@@ -118,15 +118,15 @@ public machine has_exclusive_structural_parameter(
 machine slice_contains_u32_loop(
     items: @[u32],
     target: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    transition idx < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index < items.length {
         true ->
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> slice_contains_u32_loop(items, target, idx + 1u64)
+                false -> slice_contains_u32_loop(items, target, index + 1u64)
             },
         false -> false
     }
@@ -135,15 +135,15 @@ machine slice_contains_u32_loop(
 machine params_have_exclusive_place_loop(
     params: @[StructuralParamContract],
     place_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    transition index < params.length {
         true ->
-            match params[idx].place_id == place_id {
-                true -> parameter_is_exclusive(@params[idx]),
-                false -> params_have_exclusive_place_loop(params, place_id, idx + 1u64)
+            match params[index].place_id == place_id {
+                true -> parameter_is_exclusive(@params[index]),
+                false -> params_have_exclusive_place_loop(params, place_id, index + 1u64)
             },
         false -> false
     }
@@ -152,15 +152,15 @@ machine params_have_exclusive_place_loop(
 machine params_contain_place_loop(
     params: @[StructuralParamContract],
     place_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    transition index < params.length {
         true ->
-            match params[idx].place_id == place_id {
+            match params[index].place_id == place_id {
                 true -> true,
-                false -> params_contain_place_loop(params, place_id, idx + 1u64)
+                false -> params_contain_place_loop(params, place_id, index + 1u64)
             },
         false -> false
     }
@@ -170,16 +170,16 @@ machine all_src_places_declared_loop(
     params: @[StructuralParamContract],
     local_places: @[u32],
     src_places: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= src_places.length
-    terminates by src_places.length - idx {
-    transition idx < src_places.length {
+    requires index <= src_places.length
+    terminates by src_places.length - index {
+    transition index < src_places.length {
         true -> {
-            let p: u32 = src_places[idx];
-            let known: bool8 = params_contain_place_loop(params, p, 0u64) || slice_contains_u32_loop(local_places, p, 0u64);
+            let position: u32 = src_places[index];
+            let known: bool8 = params_contain_place_loop(params, position, 0u64) || slice_contains_u32_loop(local_places, position, 0u64);
             match known {
-                true -> all_src_places_declared_loop(params, local_places, src_places, idx + 1u64),
+                true -> all_src_places_declared_loop(params, local_places, src_places, index + 1u64),
                 false -> false
             }
         },
@@ -296,19 +296,19 @@ public machine signed_lane_width(
 machine find_last_def_loop(
     insts: @[EntryBlockInstSpec],
     ptr_vreg: u32,
-    idx: u64,
+    index: u64,
     found: bool8,
     best_idx: u64
 ) -> u64
-    requires idx <= insts.length
+    requires index <= insts.length
     requires !found || best_idx < insts.length
-    terminates by insts.length - idx {
-    transition idx < insts.length {
+    terminates by insts.length - index {
+    transition index < insts.length {
         true -> {
-            let matches_def: bool8 = insts[idx].has_def && insts[idx].def_vreg == ptr_vreg;
+            let matches_def: bool8 = insts[index].has_def && insts[index].def_vreg == ptr_vreg;
             match matches_def {
-                true -> find_last_def_loop(insts, ptr_vreg, idx + 1u64, true, idx),
-                false -> find_last_def_loop(insts, ptr_vreg, idx + 1u64, found, best_idx)
+                true -> find_last_def_loop(insts, ptr_vreg, index + 1u64, true, index),
+                false -> find_last_def_loop(insts, ptr_vreg, index + 1u64, found, best_idx)
             }
         },
         false ->
@@ -321,18 +321,18 @@ machine find_last_def_loop(
 
 machine any_def_after_loop(
     insts: @[EntryBlockInstSpec],
-    idx: u64,
+    index: u64,
     root_vreg: u32,
     ptr_vreg: u32
 ) -> bool8
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    transition index < insts.length {
         true -> {
-            let clobbers: bool8 = insts[idx].has_def && (insts[idx].def_vreg == root_vreg || insts[idx].def_vreg == ptr_vreg);
+            let clobbers: bool8 = insts[index].has_def && (insts[index].def_vreg == root_vreg || insts[index].def_vreg == ptr_vreg);
             match clobbers {
                 true -> true,
-                false -> any_def_after_loop(insts, idx + 1u64, root_vreg, ptr_vreg)
+                false -> any_def_after_loop(insts, index + 1u64, root_vreg, ptr_vreg)
             }
         },
         false -> false
@@ -378,12 +378,12 @@ public machine find_field_root(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= b {
-        true -> a,
-        false -> b
+    match left <= right {
+        true -> left,
+        false -> right
     }
 }
 

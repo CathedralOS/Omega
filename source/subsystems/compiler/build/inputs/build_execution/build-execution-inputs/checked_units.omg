@@ -85,17 +85,17 @@ machine project(
                 candidate.status != |sc|::CONSUMPTION_OK -> Projected { status: candidate.status, .. },
                 !|sp|::validate_consumed_source_unit(unit, pool, @segments[..]) -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
                 _ -> {
-                    let pos: u64 = locate(unit, @units[..rows.count], pool, @segments[..], rows.count);
+                    let position: u64 = locate(unit, @units[..rows.count], pool, @segments[..], rows.count);
                     transition {
-                        pos > rows.count -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
-                        pos < rows.count && |sc|::same_source_coordinate(unit, units[pos], pool, @segments[..]) ->
-                            match |sc|::compare_consumed_units(unit, units[pos], pool, @segments[..]) == 0i8 {
+                        position > rows.count -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+                        position < rows.count && |sc|::same_source_coordinate(unit, units[position], pool, @segments[..]) ->
+                            match |sc|::compare_consumed_units(unit, units[position], pool, @segments[..]) == 0i8 {
                                 true -> project(enc, root, files, pool, units, segments, starts, lengths, index + 1, rows),
                                 false -> Projected { status: |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE, .. }
                             },
                         rows.count == units.length -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
                         _ -> {
-                            insert(units, unit, pos, rows.count);
+                            insert(units, unit, position, rows.count);
                             let next: Projected = Projected {
                                 count: rows.count + 1,
                                 used: rows.used +| unit.seg_len,
@@ -132,18 +132,18 @@ machine locate(
 machine insert(
     units: @mutable [|sp|::ConsumedSourceUnitRow],
     unit: |sp|::ConsumedSourceUnitRow,
-    pos: u64,
+    position: u64,
     end: u64
 )
-    requires pos <= end && end < units.length
+    requires position <= end && end < units.length
     terminates by end {
     transition {
-        end == pos -> {
-            units[pos] = unit;
+        end == position -> {
+            units[position] = unit;
         },
         _ -> {
             units[end] = units[end - 1];
-            insert(units, unit, pos, end - 1)
+            insert(units, unit, position, end - 1)
         }
     }
 }
@@ -159,9 +159,9 @@ machine from_file(
     lengths: @mutable [u64]
 ) -> Candidate
     requires used <= segments.length && starts.length == lengths.length {
-    let p: |custody|::TextSpan = file.path;
-    let r: |custody|::TextSpan = file.package_root;
-    let s: |custody|::TextSpan = file.source;
+    let position: |custody|::TextSpan = file.path;
+    let range_value: |custody|::TextSpan = file.package_root;
+    let span: |custody|::TextSpan = file.source;
     let user: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER;
     transition {
         file.resolution_stratum != |custody|::STRATUM_BASE || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
@@ -169,14 +169,14 @@ machine from_file(
         user && (!file.has_package_identity || !|provenance|::package_key_eq(file.package_identity, root)) ->
             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
         !user && !|custody|::source_origin_is_toolchain(file.origin) -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
-        p.start > pool.length || p.len > pool.length - p.start || p.len > |custody|::MAX_BYTES_LEN ->
+        position.start > pool.length || position.len > pool.length - position.start || position.len > |custody|::MAX_BYTES_LEN ->
             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
-        r.start > pool.length || r.len > pool.length - r.start || r.len > |custody|::MAX_BYTES_LEN ->
+        range_value.start > pool.length || range_value.len > pool.length - range_value.start || range_value.len > |custody|::MAX_BYTES_LEN ->
             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
-        s.start > pool.length || s.len > pool.length - s.start -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
+        span.start > pool.length || span.len > pool.length - span.start -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
         _ -> {
-            let path: @[u8] = @pool[p.start..p.start + p.len];
-            let base: @[u8] = @pool[r.start..r.start + r.len];
+            let path: @[u8] = @pool[position.start..position.start + position.len];
+            let base: @[u8] = @pool[range_value.start..range_value.start + range_value.len];
             let synthetic: bool8 = !user && |custody|::is_virtual_toolchain_path(path);
             let strip: |custody|::StripResult = match synthetic {
                 true -> |custody|::StripResult { ok: true, offset: 0 },
@@ -194,7 +194,7 @@ machine from_file(
                         comps.status != |custody|::CUSTODY_OK || comps.count > starts.length || comps.count > segments.length - used ->
                             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
                         _ -> {
-                            retain_segments(segments, used, p.start +| strip.offset, @starts[..comps.count], @lengths[..comps.count], 0);
+                            retain_segments(segments, used, position.start +| strip.offset, @starts[..comps.count], @lengths[..comps.count], 0);
                             mutable row: |sp|::ConsumedSourceUnitRow;
                             row.kind = match user {
                                 true -> |sp|::UNIT_KIND_PACKAGE_AUTHORED,
@@ -214,12 +214,12 @@ machine from_file(
                                 false -> |provenance|::package_key_zero().digest
                             };
                             row.has_namespace = !user && !synthetic;
-                            row.ns_start = r.start +| ns.start;
+                            row.ns_start = range_value.start +| ns.start;
                             row.ns_len = ns.len;
                             row.seg_start = used;
                             row.seg_len = comps.count;
-                            row.byte_count = s.len;
-                            row.content_digest = |sp|::source_content_digest(enc, @pool[s.start..s.start + s.len]);
+                            row.byte_count = span.len;
+                            row.content_digest = |sp|::source_content_digest(enc, @pool[span.start..span.start + span.len]);
                             Candidate { unit: row, .. }
                         }
                     }

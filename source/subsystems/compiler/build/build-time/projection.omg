@@ -152,34 +152,34 @@ machine match_prefixed_digits_tail(
     }
 
     machine find_after_last_colon_pair(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         last_after: u64
     ) -> u64
-        requires i <= s.length
-        terminates by s.length - i {
-        transition i < s.length {
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
             false -> last_after,
             true ->
-                match i + 1u64 < s.length && s[i] == 58u8 && s[i + 1u64] == 58u8 {
-                    true -> find_after_last_colon_pair(s, i + 2u64, i + 2u64),
-                    false -> find_after_last_colon_pair(s, i + 1u64, last_after)
+                match index + 1u64 < slice.length && slice[index] == 58u8 && slice[index + 1u64] == 58u8 {
+                    true -> find_after_last_colon_pair(slice, index + 2u64, index + 2u64),
+                    false -> find_after_last_colon_pair(slice, index + 1u64, last_after)
                 }
         }
     }
 
     machine trim_trailing_delims(
-        s: @[u8],
+        slice: @[u8],
         end: u64
     ) -> u64
-        requires end <= s.length
+        requires end <= slice.length
         terminates by end {
         transition end == 0u64 {
             true -> 0u64,
             false -> {
-                let b: u8 = s[end - 1u64];
-                match b == 41u8 || b == 92u8 {
-                    true -> trim_trailing_delims(s, end - 1u64),
+                let byte: u8 = slice[end - 1u64];
+                match byte == 41u8 || byte == 92u8 {
+                    true -> trim_trailing_delims(slice, end - 1u64),
                     false -> end
                 }
             }
@@ -187,37 +187,37 @@ machine match_prefixed_digits_tail(
     }
 
     machine prefix_eq(
-        s: @[u8],
-        off: u64,
-        p: @[u8],
-        i: u64
+        slice: @[u8],
+        offset: u64,
+        position: @[u8],
+        index: u64
     ) -> bool8
-        requires i <= p.length
-        terminates by p.length - i {
-        transition i < p.length {
+        requires index <= position.length
+        terminates by position.length - index {
+        transition index < position.length {
             false -> true,
             true ->
-                match i <= 18446744073709551615u64 - off && off + i < s.length && s[off + i] == p[i] {
+                match index <= 18446744073709551615u64 - offset && offset + index < slice.length && slice[offset + index] == position[index] {
                     false -> false,
-                    true -> prefix_eq(s, off, p, i + 1u64)
+                    true -> prefix_eq(slice, offset, position, index + 1u64)
                 }
         }
     }
 
     machine all_ascii_digits(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end && end <= s.length
-        terminates by end - i {
-        transition i < end {
+        requires index <= end && end <= slice.length
+        terminates by end - index {
+        transition index < end {
             false -> true,
             true -> {
-                let b: u8 = s[i];
-                match b >= 48u8 && b <= 57u8 {
+                let byte: u8 = slice[index];
+                match byte >= 48u8 && byte <= 57u8 {
                     false -> false,
-                    true -> all_ascii_digits(s, i + 1u64, end)
+                    true -> all_ascii_digits(slice, index + 1u64, end)
                 }
             }
         }
@@ -254,15 +254,15 @@ public machine project_finite_family_rows(
 
     machine scan(
         rs: @[FamilyRowSummary],
-        i: u64,
+        index: u64,
         has_sel: bool8,
         sel_owner: u64,
         sel_call: u64,
         sel_req: u64
     ) -> FamilyProjectionResult
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             false ->
                 match has_sel {
                     false -> FamilyProjectionResult {
@@ -279,11 +279,11 @@ public machine project_finite_family_rows(
                         }
                 },
             true -> {
-                let r: FamilyRowSummary = rs[i];
-                match r.is_erased {
-                    true -> scan(rs, i + 1u64, has_sel, sel_owner, sel_call, sel_req),
+                let row: FamilyRowSummary = rs[index];
+                match row.is_erased {
+                    true -> scan(rs, index + 1u64, has_sel, sel_owner, sel_call, sel_req),
                     false ->
-                        match !r.is_specialized {
+                        match !row.is_specialized {
                             true -> FamilyProjectionResult {
                                     status: PROJ_ERR_FAMILY_NOT_SPECIALIZED,
                                     owner_id: 0u64,
@@ -291,7 +291,7 @@ public machine project_finite_family_rows(
                                     requirement_id: 0u64
                                 },
                             false ->
-                                match r.has_capture {
+                                match row.has_capture {
                                     true -> FamilyProjectionResult {
                                             status: PROJ_ERR_FAMILY_CAPTURED,
                                             owner_id: 0u64,
@@ -300,9 +300,9 @@ public machine project_finite_family_rows(
                                         },
                                     false ->
                                         match has_sel {
-                                            false -> scan(rs, i + 1u64, true, r.template_owner_id, r.template_callable_id, r.requirement_id),
+                                            false -> scan(rs, index + 1u64, true, row.template_owner_id, row.template_callable_id, row.requirement_id),
                                             true ->
-                                                match sel_owner == r.template_owner_id && sel_call == r.template_callable_id && sel_req == r.requirement_id {
+                                                match sel_owner == row.template_owner_id && sel_call == row.template_callable_id && sel_req == row.requirement_id {
                                                     false ->
                                                         FamilyProjectionResult {
                                                             status: PROJ_ERR_FAMILY_MISMATCH,
@@ -310,7 +310,7 @@ public machine project_finite_family_rows(
                                                             callable_id: 0u64,
                                                             requirement_id: 0u64
                                                         },
-                                                    true -> scan(rs, i + 1u64, true, sel_owner, sel_call, sel_req)
+                                                    true -> scan(rs, index + 1u64, true, sel_owner, sel_call, sel_req)
                                                 }
                                         }
                                 }
@@ -328,18 +328,18 @@ machine has_duplicate_declared_field_before(
     decls: @[FieldDeclSummary],
     name: u64,
     limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= decls.length
-    requires idx <= limit
-    terminates by limit - idx
+    requires index <= limit
+    terminates by limit - index
     reaches none {
-    transition idx < limit {
+    transition index < limit {
         false -> false,
         true ->
-            match decls[idx].name_hash == name {
+            match decls[index].name_hash == name {
                 true -> true,
-                false -> has_duplicate_declared_field_before(decls, name, limit, idx + 1u64)
+                false -> has_duplicate_declared_field_before(decls, name, limit, index + 1u64)
             }
     }
 }
@@ -357,26 +357,26 @@ public machine validate_field_roster_projection(
     machine check_each(
         decls: @[FieldDeclSummary],
         supplied: @[u64],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= decls.length
-        terminates by decls.length - i {
-        transition i < decls.length {
+        requires index <= decls.length
+        terminates by decls.length - index {
+        transition index < decls.length {
             false -> PROJ_OK,
             true ->
-                match decls[i].is_erased {
+                match decls[index].is_erased {
                     true -> PROJ_ERR_ERASED_FIELD,
                     false ->
-                        match has_duplicate_declared_field_before(decls, decls[i].name_hash, i, 0u64) {
+                        match has_duplicate_declared_field_before(decls, decls[index].name_hash, index, 0u64) {
                             true -> PROJ_ERR_DUPLICATE_FIELD,
                             false -> {
-                                let matches: u64 = count_matches(supplied, decls[i].name_hash, 0u64, 0u64);
+                                let matches: u64 = count_matches(supplied, decls[index].name_hash, 0u64, 0u64);
                                 match matches == 0u64 {
                                     true -> PROJ_ERR_MISSING_FIELD,
                                     false ->
                                         match matches > 1u64 {
                                             true -> PROJ_ERR_DUPLICATE_FIELD,
-                                            false -> check_each(decls, supplied, i + 1u64)
+                                            false -> check_each(decls, supplied, index + 1u64)
                                         }
                                 }
                             }
@@ -388,21 +388,21 @@ public machine validate_field_roster_projection(
     machine count_matches(
         supplied: @[u64],
         name: u64,
-        j: u64,
-        acc: u64
+        inner_index: u64,
+        accumulator: u64
     ) -> u64
-        requires j <= supplied.length
-        terminates by supplied.length - j {
-        transition j < supplied.length {
-            false -> acc,
+        requires inner_index <= supplied.length
+        terminates by supplied.length - inner_index {
+        transition inner_index < supplied.length {
+            false -> accumulator,
             true ->
-                match supplied[j] == name {
+                match supplied[inner_index] == name {
                     true ->
-                        match acc >= 2u64 {
+                        match accumulator >= 2u64 {
                             true -> 2u64,
-                            false -> count_matches(supplied, name, j + 1u64, acc + 1u64)
+                            false -> count_matches(supplied, name, inner_index + 1u64, accumulator + 1u64)
                         },
-                    false -> count_matches(supplied, name, j + 1u64, acc)
+                    false -> count_matches(supplied, name, inner_index + 1u64, accumulator)
                 }
         }
     }

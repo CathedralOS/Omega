@@ -90,9 +90,9 @@ public data FactInputUse [copy] {
 }
 
 public machine unbounded_operation(
-    op: u64
+    operation: u64
 ) -> bool8 {
-    op >= OP_BIT_AND
+    operation >= OP_BIT_AND
 }
 
 // Whether `mask` is a contiguous nonnegative low-bit mask `2^k - 1` (`(mask + 1) & mask == 0`).
@@ -108,28 +108,28 @@ public machine is_contiguous_low_bit_mask(
 // Bottom-up topological pass computing `within_rules` for every term in `terms[0..term_count]`.
 machine compute_within_rules_pass(
     terms: @[TermDef],
-    pos: u64,
+    position: u64,
     term_count: u64,
     ok_table: @mutable [bool8]
 )
     requires term_count <= terms.length
     requires term_count <= ok_table.length
-    requires pos <= term_count
-    terminates by term_count - pos {
-    match pos < term_count {
+    requires position <= term_count
+    terminates by term_count - position {
+    match position < term_count {
         false -> {},
         true -> {
-            let t: TermDef = terms[pos];
-            let lhs_ok: bool8 = match t.lhs_term < pos {
-                true -> ok_table[t.lhs_term],
-                false -> t.lhs_term == INVALID_VAL
+            let term: TermDef = terms[position];
+            let lhs_ok: bool8 = match term.lhs_term < position {
+                true -> ok_table[term.lhs_term],
+                false -> term.lhs_term == INVALID_VAL
             };
-            let rhs_ok: bool8 = match t.rhs_term < pos {
-                true -> ok_table[t.rhs_term],
-                false -> t.rhs_term == INVALID_VAL
+            let rhs_ok: bool8 = match term.rhs_term < position {
+                true -> ok_table[term.rhs_term],
+                false -> term.rhs_term == INVALID_VAL
             };
-            ok_table[pos] = !unbounded_operation(t.op) && lhs_ok && rhs_ok;
-            compute_within_rules_pass(terms, pos + 1u64, term_count, ok_table)
+            ok_table[position] = !unbounded_operation(term.op) && lhs_ok && rhs_ok;
+            compute_within_rules_pass(terms, position + 1u64, term_count, ok_table)
         }
     }
 }
@@ -145,13 +145,13 @@ public machine compute_within_rules(
 }
 
 public machine term_reaches(
-    t: TermDef
+    term: TermDef
 ) -> bool8 {
-    match unbounded_operation(t.op) {
+    match unbounded_operation(term.op) {
         true -> false,
         false ->
-            match t.op == OP_EXACT_DIV || t.op == OP_EXACT_REM {
-                true -> t.rhs_is_fixed || t.rhs_lower_sign == SIGN_GREATER || t.rhs_upper_sign == SIGN_LESS,
+            match term.op == OP_EXACT_DIV || term.op == OP_EXACT_REM {
+                true -> term.rhs_is_fixed || term.rhs_lower_sign == SIGN_GREATER || term.rhs_upper_sign == SIGN_LESS,
                 false -> true
             }
     }
@@ -160,24 +160,24 @@ public machine term_reaches(
 machine all_facts_mask_only(
     uses: @[FactInputUse],
     use_count: u64,
-    pos: u64,
+    position: u64,
     input_value: u64,
     mask: u64
 ) -> bool8
     requires use_count <= uses.length
-    requires pos <= use_count
-    terminates by use_count - pos {
-    match pos < use_count {
+    requires position <= use_count
+    terminates by use_count - position {
+    match position < use_count {
         false -> true,
         true -> {
-            let u: FactInputUse = uses[pos];
-            let ok: bool8 = match u.input_value != input_value || u.total_uses == 0u64 {
+            let unit_value: FactInputUse = uses[position];
+            let ok: bool8 = match unit_value.input_value != input_value || unit_value.total_uses == 0u64 {
                 true -> true,
-                false -> u.mask_value == mask && u.masked_uses == u.total_uses
+                false -> unit_value.mask_value == mask && unit_value.masked_uses == unit_value.total_uses
             };
             match ok {
                 false -> false,
-                true -> all_facts_mask_only(uses, use_count, pos + 1u64, input_value, mask)
+                true -> all_facts_mask_only(uses, use_count, position + 1u64, input_value, mask)
             }
         }
     }
@@ -194,12 +194,12 @@ public machine exact_low_bit_mask(
     match term_id < terms.length {
         false -> false,
         true -> {
-            let t: TermDef = terms[term_id];
-            match t.op == OP_BIT_AND && t.is_fixed_non_address && t.lhs_term < terms.length && t.rhs_term < terms.length {
+            let term: TermDef = terms[term_id];
+            match term.op == OP_BIT_AND && term.is_fixed_non_address && term.lhs_term < terms.length && term.rhs_term < terms.length {
                 false -> false,
                 true -> {
-                    let lt: TermDef = terms[t.lhs_term];
-                    let rt: TermDef = terms[t.rhs_term];
+                    let lt: TermDef = terms[term.lhs_term];
+                    let rt: TermDef = terms[term.rhs_term];
                     let matched_lr: bool8 = lt.op == OP_VALUE && rt.op == OP_LITERAL;
                     let matched_rl: bool8 = rt.op == OP_VALUE && lt.op == OP_LITERAL;
                     match matched_lr || matched_rl {
@@ -234,24 +234,24 @@ public machine exact_low_bit_mask(
 machine all_facts_rem_or_lit_bound(
     uses: @[FactInputUse],
     use_count: u64,
-    pos: u64,
+    position: u64,
     input_value: u64,
     rhs_term: u64
 ) -> bool8
     requires use_count <= uses.length
-    requires pos <= use_count
-    terminates by use_count - pos {
-    match pos < use_count {
+    requires position <= use_count
+    terminates by use_count - position {
+    match position < use_count {
         false -> true,
         true -> {
-            let u: FactInputUse = uses[pos];
-            let ok: bool8 = match u.input_value != input_value || u.total_uses == 0u64 || u.is_literal_bound_on_input {
+            let unit_value: FactInputUse = uses[position];
+            let ok: bool8 = match unit_value.input_value != input_value || unit_value.total_uses == 0u64 || unit_value.is_literal_bound_on_input {
                 true -> true,
-                false -> u.rem_rhs_term == rhs_term && u.rem_uses == u.total_uses
+                false -> unit_value.rem_rhs_term == rhs_term && unit_value.rem_uses == unit_value.total_uses
             };
             match ok {
                 false -> false,
-                true -> all_facts_rem_or_lit_bound(uses, use_count, pos + 1u64, input_value, rhs_term)
+                true -> all_facts_rem_or_lit_bound(uses, use_count, position + 1u64, input_value, rhs_term)
             }
         }
     }
@@ -268,11 +268,11 @@ public machine exact_unconstrained_remainder(
     match term_id < terms.length {
         false -> false,
         true -> {
-            let t: TermDef = terms[term_id];
-            match t.op == OP_EXACT_REM && t.is_fixed_non_address && t.lhs_term < terms.length {
+            let term: TermDef = terms[term_id];
+            match term.op == OP_EXACT_REM && term.is_fixed_non_address && term.lhs_term < terms.length {
                 false -> false,
                 true -> {
-                    let lt: TermDef = terms[t.lhs_term];
+                    let lt: TermDef = terms[term.lhs_term];
                     match lt.op == OP_VALUE && lt.value_or_lit < values.length {
                         false -> false,
                         true -> {
@@ -280,13 +280,13 @@ public machine exact_unconstrained_remainder(
                             let info: ValueReachInfo = values[input_id];
                             let input_ok: bool8 = info.is_scalar_input && !info.is_unreached && !info.is_exposed && info.lower_sign == SIGN_EQUAL
                                 && info.has_upper_bound;
-                            let div_ok: bool8 = match t.is_signed {
-                                true -> t.rhs_lower_sign == SIGN_GREATER,
+                            let div_ok: bool8 = match term.is_signed {
+                                true -> term.rhs_lower_sign == SIGN_GREATER,
                                 false -> true
                             };
                             match input_ok && div_ok {
                                 false -> false,
-                                true -> all_facts_rem_or_lit_bound(fact_uses, use_count, 0u64, input_id, t.rhs_term)
+                                true -> all_facts_rem_or_lit_bound(fact_uses, use_count, 0u64, input_id, term.rhs_term)
                             }
                         }
                     }
@@ -337,42 +337,42 @@ machine collect_term_values(
                                 false -> {
                                     visited[tid] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let t: TermDef = terms[tid];
-                                    match t.op == OP_VALUE {
+                                    let term: TermDef = terms[tid];
+                                    match term.op == OP_VALUE {
                                         true ->
                                             match plen < pending.length {
                                                 false -> CollectTermResult { ok: false, plen: plen },
                                                 true -> {
-                                                    pending[plen] = t.value_or_lit;
+                                                    pending[plen] = term.value_or_lit;
                                                     collect_term_values(terms, term_count, tstack, sp1, pending, plen + 1u64, visited, next_rem)
                                                 }
                                             },
                                         false -> {
-                                            let lhs_ok: bool8 = match t.lhs_term == INVALID_VAL {
+                                            let lhs_ok: bool8 = match term.lhs_term == INVALID_VAL {
                                                 true -> true,
-                                                false -> t.lhs_term < term_count && sp1 < tstack.length
+                                                false -> term.lhs_term < term_count && sp1 < tstack.length
                                             };
                                             match lhs_ok {
                                                 false -> CollectTermResult { ok: false, plen: plen },
                                                 true -> {
-                                                    let sp2: u64 = match t.lhs_term == INVALID_VAL {
+                                                    let sp2: u64 = match term.lhs_term == INVALID_VAL {
                                                         true -> sp1,
                                                         false -> {
-                                                            tstack[sp1] = t.lhs_term;
+                                                            tstack[sp1] = term.lhs_term;
                                                             sp1 + 1u64
                                                         }
                                                     };
-                                                    let rhs_ok: bool8 = match t.rhs_term == INVALID_VAL {
+                                                    let rhs_ok: bool8 = match term.rhs_term == INVALID_VAL {
                                                         true -> true,
-                                                        false -> t.rhs_term < term_count && sp2 < tstack.length
+                                                        false -> term.rhs_term < term_count && sp2 < tstack.length
                                                     };
                                                     match rhs_ok {
                                                         false -> CollectTermResult { ok: false, plen: plen },
                                                         true -> {
-                                                            let sp3: u64 = match t.rhs_term == INVALID_VAL {
+                                                            let sp3: u64 = match term.rhs_term == INVALID_VAL {
                                                                 true -> sp2,
                                                                 false -> {
-                                                                    tstack[sp2] = t.rhs_term;
+                                                                    tstack[sp2] = term.rhs_term;
                                                                     sp2 + 1u64
                                                                 }
                                                             };
@@ -466,8 +466,8 @@ machine scan_value_defs(
     match def_pos < def_count {
         false -> DefScanResult { beyond: false, pending_len: plen },
         true -> {
-            let d: ValueDefinition = defs[def_pos];
-            match d.subject_value != value_id {
+            let depth: ValueDefinition = defs[def_pos];
+            match depth.subject_value != value_id {
                 true ->
                     scan_value_defs(
                         value_id,
@@ -486,10 +486,10 @@ machine scan_value_defs(
                         plen
                     ),
                 false ->
-                    match d.rhs_term < term_count {
+                    match depth.rhs_term < term_count {
                         false -> DefScanResult { beyond: true, pending_len: plen },
                         true ->
-                            match exact_low_bit_mask(terms, d.rhs_term, values, fact_uses, use_count) {
+                            match exact_low_bit_mask(terms, depth.rhs_term, values, fact_uses, use_count) {
                                 true ->
                                     scan_value_defs(
                                         value_id,
@@ -508,9 +508,9 @@ machine scan_value_defs(
                                         plen
                                     ),
                                 false ->
-                                    match exact_unconstrained_remainder(terms, d.rhs_term, values, fact_uses, use_count) {
+                                    match exact_unconstrained_remainder(terms, depth.rhs_term, values, fact_uses, use_count) {
                                         true -> {
-                                            let rhs_div: u64 = terms[d.rhs_term].rhs_term;
+                                            let rhs_div: u64 = terms[depth.rhs_term].rhs_term;
                                             let collected: CollectTermResult = collect_term_values_root(
                                                 terms,
                                                 term_count,
@@ -542,11 +542,11 @@ machine scan_value_defs(
                                             }
                                         },
                                         false -> {
-                                            let t: TermDef = terms[d.rhs_term];
-                                            let is_wrap_arith: bool8 = t.op == OP_WRAP_ADD || t.op == OP_WRAP_SUB || t.op == OP_WRAP_MUL;
-                                            let reached_op: bool8 = match is_wrap_arith && t.wrapping_within_carrier {
+                                            let term: TermDef = terms[depth.rhs_term];
+                                            let is_wrap_arith: bool8 = term.op == OP_WRAP_ADD || term.op == OP_WRAP_SUB || term.op == OP_WRAP_MUL;
+                                            let reached_op: bool8 = match is_wrap_arith && term.wrapping_within_carrier {
                                                 true -> true,
-                                                false -> within_ok[d.rhs_term] && (!d.from_axiom || term_reaches(t))
+                                                false -> within_ok[depth.rhs_term] && (!depth.from_axiom || term_reaches(term))
                                             };
                                             match !reached_op {
                                                 true -> {
@@ -579,7 +579,7 @@ machine scan_value_defs(
                                                     let collected: CollectTermResult = collect_term_values_root(
                                                         terms,
                                                         term_count,
-                                                        d.rhs_term,
+                                                        depth.rhs_term,
                                                         tstack,
                                                         term_visited,
                                                         pending,
@@ -618,17 +618,17 @@ machine scan_value_defs(
 
 machine zero_seen(
     seen: @mutable [bool8],
-    pos: u64,
-    len: u64
+    position: u64,
+    byte_length: u64
 )
-    requires len <= seen.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= seen.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            seen[pos] = false;
-            zero_seen(seen, pos + 1u64, len)
+            seen[position] = false;
+            zero_seen(seen, position + 1u64, byte_length)
         }
     }
 }
@@ -827,20 +827,20 @@ public machine beyond_rules_with_scratch(
 }
 
 machine copy_u64_slice(
-    src: @[u64],
-    dst: @mutable [u64],
-    pos: u64,
-    len: u64
+    source: @[u64],
+    destination: @mutable [u64],
+    position: u64,
+    byte_length: u64
 )
-    requires len <= src.length
-    requires len <= dst.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= source.length
+    requires byte_length <= destination.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            dst[pos] = src[pos];
-            copy_u64_slice(src, dst, pos + 1u64, len)
+            destination[position] = source[position];
+            copy_u64_slice(source, destination, position + 1u64, byte_length)
         }
     }
 }

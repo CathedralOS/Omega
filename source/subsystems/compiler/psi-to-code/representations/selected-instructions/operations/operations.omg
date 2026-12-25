@@ -19,9 +19,9 @@ use instructions/instruction_introspection.omg as op_ii;
 use values.omg as op_vals;
 
 public machine ops_aarch64_logical_immediate_encoding(
-    val: u64
+    value: u64
 ) -> |op_a64|::OptionalU32 {
-    |op_a64|::aarch64_logical_immediate_encoding(val)
+    |op_a64|::aarch64_logical_immediate_encoding(value)
 }
 
 public machine ops_atomic_width_bytes(

@@ -192,12 +192,12 @@ machine push_inst(
     insts: @mutable [BevEmittedInst],
     inst: BevEmittedInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> BEV_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             BEV_OK
         }
     }
@@ -208,22 +208,22 @@ machine push_fp(
     fps: @mutable [BevEmittedFootprint],
     fp: BevEmittedFootprint
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    transition idx >= fps.length {
+    let index: u64 = st.fp_len;
+    transition index >= fps.length {
         true -> BEV_ERR_CAPACITY,
         false -> {
-            fps[idx] = fp;
-            fps[idx].inst_index = st.inst_len;
-            st.fp_len = idx + 1u64;
+            fps[index] = fp;
+            fps[index].inst_index = st.inst_len;
+            st.fp_len = index + 1u64;
             BEV_OK
         }
     }
 }
 
 machine pow2_shift(
-    v: u64
+    value: u64
 ) -> u8 {
-    match v {
+    match value {
         1u64 -> 0u8,
         2u64 -> 1u8,
         4u64 -> 2u8,
@@ -280,9 +280,9 @@ machine emit_mat_i64(
     transition vr.status != BEV_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(st, insts, mk_inst2(BIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, vr.vreg, 0u32, 0u32));
-            transition p != BEV_OK {
-                true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+            let position: u8 = push_inst(st, insts, mk_inst2(BIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, vr.vreg, 0u32, 0u32));
+            transition position != BEV_OK {
+                true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                 false -> vr
             }
         }
@@ -292,16 +292,16 @@ machine emit_mat_i64(
 machine emit_copy_i64(
     st: @mutable BevEmitState,
     insts: @mutable [BevEmittedInst],
-    src: u32
+    source: u32
 ) -> BevVregResult {
     let vr: BevVregResult = alloc_vreg(st);
     let keys: BevConstraintKeys = st.keys;
     transition vr.status != BEV_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(st, insts, mk_inst2(BIK_COPY_I64, keys.copy_i64, 0u64, 0u32, 0u8, 2u8, src, vr.vreg, 0u32));
-            transition p != BEV_OK {
-                true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+            let position: u8 = push_inst(st, insts, mk_inst2(BIK_COPY_I64, keys.copy_i64, 0u64, 0u32, 0u8, 2u8, source, vr.vreg, 0u32));
+            transition position != BEV_OK {
+                true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                 false -> vr
             }
         }
@@ -319,9 +319,9 @@ machine emit_bva(
     transition vr.status != BEV_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(st, insts, mk_inst2(BIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, vr.vreg));
-            transition p != BEV_OK {
-                true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+            let position: u8 = push_inst(st, insts, mk_inst2(BIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, vr.vreg));
+            transition position != BEV_OK {
+                true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                 false -> vr
             }
         }
@@ -339,9 +339,9 @@ machine emit_addr_off(
     transition vr.status != BEV_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(st, insts, mk_inst2(BIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, vr.vreg, 0u32));
-            transition p != BEV_OK {
-                true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+            let position: u8 = push_inst(st, insts, mk_inst2(BIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, vr.vreg, 0u32));
+            transition position != BEV_OK {
+                true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                 false -> vr
             }
         }
@@ -386,9 +386,9 @@ machine emit_load_width(
                         4u32 -> keys.load32,
                         _ -> keys.load64
                     };
-                    let p: u8 = push_inst(st, insts, mk_inst2(kind, key, 0u64, byte_offset, byte_count as u8, 2u8, base, vr.vreg, 0u32));
-                    transition p != BEV_OK {
-                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                    let position: u8 = push_inst(st, insts, mk_inst2(kind, key, 0u64, byte_offset, byte_count as u8, 2u8, base, vr.vreg, 0u32));
+                    transition position != BEV_OK {
+                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                         false -> vr
                     }
                 }
@@ -433,13 +433,13 @@ machine emit_scale_by_stride(
                             transition vr.status != BEV_OK {
                                 true -> vr,
                                 false -> {
-                                    let p: u8 = push_inst(
+                                    let position: u8 = push_inst(
                                         st,
                                         insts,
                                         mk_inst2(BIK_SHIFT_LEFT_I64_IMM, keys.extend_integer_word, 0u64, 0u32, sh, 2u8, count_vreg, vr.vreg, 0u32)
                                     );
-                                    transition p != BEV_OK {
-                                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                                    transition position != BEV_OK {
+                                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                                         false -> vr
                                     }
                                 }
@@ -454,13 +454,13 @@ machine emit_scale_by_stride(
                                     transition vr.status != BEV_OK {
                                         true -> vr,
                                         false -> {
-                                            let p: u8 = push_inst(
+                                            let pointer: u8 = push_inst(
                                                 st,
                                                 insts,
                                                 mk_inst2(BIK_MUL_I64, keys.word_binary, 0u64, 0u32, 0u8, 3u8, count_vreg, sc.vreg, vr.vreg)
                                             );
-                                            transition p != BEV_OK {
-                                                true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                                            transition pointer != BEV_OK {
+                                                true -> BevVregResult { status: pointer, vreg: 0u32, zero_offset_folded: false },
                                                 false -> vr
                                             }
                                         }
@@ -507,8 +507,8 @@ machine scale_indices_bev_loop(
     transition start >= end {
         true -> BevVregResult { status: BEV_OK, vreg: root_vreg, zero_offset_folded: false },
         false -> {
-            let r: |vlw|::RuntimeIndexRow = indices[start];
-            let next: BevVregResult = emit_add_scaled_stride_bev(st, insts, root_vreg, r.index_vreg, r.stride);
+            let row: |vlw|::RuntimeIndexRow = indices[start];
+            let next: BevVregResult = emit_add_scaled_stride_bev(st, insts, root_vreg, row.index_vreg, row.stride);
             transition next.status != BEV_OK {
                 true -> next,
                 false -> scale_indices_bev_loop(st, insts, indices, start + 1u64, end, next.vreg)
@@ -585,37 +585,37 @@ machine emit_root_spans_loop(
     st: @mutable BevEmitState,
     fps: @mutable [BevEmittedFootprint],
     roots: @[BackingRootRow],
-    idx: u64,
+    index: u64,
     role: u8,
     byte_offset: u32,
     obligation: u64,
     accepted_fact: u64
 ) -> u8
-    requires idx <= roots.length
-    terminates by roots.length - idx {
-    transition idx >= roots.length {
+    requires index <= roots.length
+    terminates by roots.length - index {
+    transition index >= roots.length {
         true -> BEV_OK,
         false -> {
-            let r: BackingRootRow = roots[idx];
-            let p: u8 = push_fp(
+            let row: BackingRootRow = roots[index];
+            let position: u8 = push_fp(
                 st,
                 fps,
                 BevEmittedFootprint {
                     role: role,
-                    place: r.root_place,
+                    place: row.root_place,
                     byte_offset: byte_offset,
                     byte_count: 0u32,
                     dynamic_extent: true,
                     index_value: 0u64,
-                    length_value: r.extent_value,
+                    length_value: row.extent_value,
                     obligation: obligation,
                     accepted_fact: accepted_fact,
                     inst_index: 0u64
                 }
             );
-            transition p != BEV_OK {
-                true -> p,
-                false -> emit_root_spans_loop(st, fps, roots, idx + 1u64, role, byte_offset, obligation, accepted_fact)
+            transition position != BEV_OK {
+                true -> position,
+                false -> emit_root_spans_loop(st, fps, roots, index + 1u64, role, byte_offset, obligation, accepted_fact)
             }
         }
     }
@@ -695,13 +695,13 @@ public machine emit_backing_index_for_view(
                             transition vr.status != BEV_OK {
                                 true -> vr,
                                 false -> {
-                                    let p: u8 = push_inst(
+                                    let position: u8 = push_inst(
                                         st,
                                         insts,
                                         mk_inst2(BIK_EXACT_ADD_I64_IMM, keys.add_i64_immediate, folded_imm, 0u32, 0u8, 2u8, view.byte_offset, vr.vreg, 0u32)
                                     );
-                                    transition p != BEV_OK {
-                                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                                    transition position != BEV_OK {
+                                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                                         false -> vr
                                     }
                                 }
@@ -719,13 +719,13 @@ public machine emit_backing_index_for_view(
                                     transition vr.status != BEV_OK {
                                         true -> vr,
                                         false -> {
-                                            let p: u8 = push_inst(
+                                            let pointer: u8 = push_inst(
                                                 st,
                                                 insts,
                                                 mk_inst2(BIK_EXACT_ADD_I64, keys.add_i64, 0u64, 0u32, 0u8, 3u8, view.byte_offset, index_vreg, vr.vreg)
                                             );
-                                            transition p != BEV_OK {
-                                                true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                                            transition pointer != BEV_OK {
+                                                true -> BevVregResult { status: pointer, vreg: 0u32, zero_offset_folded: false },
                                                 false -> vr
                                             }
                                         }
@@ -951,13 +951,13 @@ public machine emit_byte_sequence_read(
                                             transition out.status != BEV_OK {
                                                 true -> out,
                                                 false -> {
-                                                    let p: u8 = push_inst(
+                                                    let position: u8 = push_inst(
                                                         st,
                                                         insts,
                                                         mk_inst2(BIK_LOAD8_INDEXED, keys.load8_indexed, 0u64, 0u32, 1u8, 3u8, pointer, phys.vreg, out.vreg)
                                                     );
-                                                    transition p != BEV_OK {
-                                                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                                                    transition position != BEV_OK {
+                                                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                                                         false -> BevVregResult {
                                                                 status: BEV_OK,
                                                                 vreg: out.vreg,
@@ -1133,17 +1133,17 @@ public machine emit_byte_sequence_predicate(
             },
         false -> {
             let fp_st: u8 = emit_root_spans_loop(st, fps, roots, 0u64, BFP_READ_MEASURED_SPAN, spec.span_offset, 0u64, 0u64);
-            let cur: BevVregResult = alloc_vreg(st);
+            let current: BevVregResult = alloc_vreg(st);
             let byt: BevVregResult = alloc_vreg(st);
             let out: BevVregResult = alloc_vreg(st);
-            transition fp_st != BEV_OK || cur.status != BEV_OK || byt.status != BEV_OK || out.status != BEV_OK {
+            transition fp_st != BEV_OK || current.status != BEV_OK || byt.status != BEV_OK || out.status != BEV_OK {
                 true -> BevVregResult {
                         status: BEV_ERR_CAPACITY,
                         vreg: 0u32,
                         zero_offset_folded: false
                     },
                 false -> {
-                    let p: u8 = push_inst(
+                    let position: u8 = push_inst(
                         st,
                         insts,
                         BevEmittedInst {
@@ -1155,7 +1155,7 @@ public machine emit_byte_sequence_predicate(
                             op_count: 5u8,
                             op0: spec.base_vreg,
                             op1: spec.count_vreg,
-                            op2: cur.vreg,
+                            op2: current.vreg,
                             op3: byt.vreg,
                             op4: out.vreg,
                             op5: 0u32,
@@ -1163,8 +1163,8 @@ public machine emit_byte_sequence_predicate(
                             op7: 0u32
                         }
                     );
-                    transition p != BEV_OK {
-                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                    transition position != BEV_OK {
+                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                         false -> out
                     }
                 }
@@ -1205,18 +1205,18 @@ public machine emit_byte_sequence_equal(
         false -> {
             let fp_l: u8 = emit_root_spans_loop(st, fps, left_roots, 0u64, BFP_READ_MEASURED_SPAN, spec.left_span_offset, 0u64, 0u64);
             let fp_r: u8 = emit_root_spans_loop(st, fps, right_roots, 0u64, BFP_READ_MEASURED_SPAN, spec.right_span_offset, 0u64, 0u64);
-            let cur: BevVregResult = alloc_vreg(st);
+            let current: BevVregResult = alloc_vreg(st);
             let lb: BevVregResult = alloc_vreg(st);
             let rb: BevVregResult = alloc_vreg(st);
             let out: BevVregResult = alloc_vreg(st);
-            transition fp_l != BEV_OK || fp_r != BEV_OK || cur.status != BEV_OK || lb.status != BEV_OK || rb.status != BEV_OK || out.status != BEV_OK {
+            transition fp_l != BEV_OK || fp_r != BEV_OK || current.status != BEV_OK || lb.status != BEV_OK || rb.status != BEV_OK || out.status != BEV_OK {
                 true -> BevVregResult {
                         status: BEV_ERR_CAPACITY,
                         vreg: 0u32,
                         zero_offset_folded: false
                     },
                 false -> {
-                    let p: u8 = push_inst(
+                    let position: u8 = push_inst(
                         st,
                         insts,
                         BevEmittedInst {
@@ -1230,14 +1230,14 @@ public machine emit_byte_sequence_equal(
                             op1: spec.left_count_vreg,
                             op2: spec.right_base_vreg,
                             op3: spec.right_count_vreg,
-                            op4: cur.vreg,
+                            op4: current.vreg,
                             op5: lb.vreg,
                             op6: rb.vreg,
                             op7: out.vreg
                         }
                     );
-                    transition p != BEV_OK {
-                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                    transition position != BEV_OK {
+                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                         false -> out
                     }
                 }
@@ -1291,9 +1291,9 @@ machine emit_normalize_load(
             transition out.status != BEV_OK {
                 true -> out,
                 false -> {
-                    let p: u8 = push_inst(st, insts, mk_inst2(kind, keys.extend_integer_word, 0u64, 0u32, 0u8, 2u8, input, out.vreg, 0u32));
-                    transition p != BEV_OK {
-                        true -> BevVregResult { status: p, vreg: 0u32, zero_offset_folded: false },
+                    let position: u8 = push_inst(st, insts, mk_inst2(kind, keys.extend_integer_word, 0u64, 0u32, 0u8, 2u8, input, out.vreg, 0u32));
+                    transition position != BEV_OK {
+                        true -> BevVregResult { status: position, vreg: 0u32, zero_offset_folded: false },
                         false -> out
                     }
                 }

@@ -120,7 +120,7 @@ machine collect_path_value_ids_step(
 machine collect_path_span(
     segments: @[SuspensionPathSegment],
     start: u64,
-    len: u64,
+    byte_length: u64,
     out: @mutable [u64],
     out_len: u64
 ) -> u64
@@ -128,9 +128,9 @@ machine collect_path_span(
     transition start <= segments.length {
         false -> out_len,
         true -> {
-            transition len <= segments.length - start {
+            transition byte_length <= segments.length - start {
                 false -> out_len,
-                true -> collect_path_value_ids_step(segments, start, start + len, out, out_len)
+                true -> collect_path_value_ids_step(segments, start, start + byte_length, out, out_len)
             }
         }
     }
@@ -178,14 +178,14 @@ machine collect_optional_path_span(
     enabled: bool8,
     segments: @[SuspensionPathSegment],
     start: u64,
-    len: u64,
+    byte_length: u64,
     out: @mutable [u64],
     out_len: u64
 ) -> u64
     requires out_len <= out.length {
     transition enabled {
         false -> out_len,
-        true -> collect_path_span(segments, start, len, out, out_len)
+        true -> collect_path_span(segments, start, byte_length, out, out_len)
     }
 }
 

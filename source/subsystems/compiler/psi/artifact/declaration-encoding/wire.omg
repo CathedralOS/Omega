@@ -81,172 +81,172 @@ public machine writer_checking_identity(
 }
 
 public machine writer_is_checking_identity(
-    w: @WireWriter
+    writer: @WireWriter
 ) -> bool8 {
-    w.role == ROLE_CHECKING_IDENTITY
+    writer.role == ROLE_CHECKING_IDENTITY
 }
 
 public machine write_u8(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     value: u8
 ) -> u8 {
-    match w.offset < buf.length {
+    match writer.offset < buffer.length {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            buf[w.offset] = value;
-            w.offset = w.offset + 1u64;
+            buffer[writer.offset] = value;
+            writer.offset = writer.offset + 1u64;
             |err|::CODEC_OK
         }
     }
 }
 
 public machine write_bool(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     value: bool8
 ) -> u8 {
-    let b: u8 = match value {
+    let byte: u8 = match value {
         true -> 1u8,
         false -> 0u8
     };
-    write_u8(w, buf, b)
+    write_u8(writer, buffer, byte)
 }
 
 public machine write_u16(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     value: u16
 ) -> u8 {
-    let res: |cb|::WriteResult = |cb|::write_u16(buf, w.offset, value);
-    match res.ok {
+    let outcome: |cb|::WriteResult = |cb|::write_u16(buffer, writer.offset, value);
+    match outcome.ok {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            w.offset = res.next_pos;
+            writer.offset = outcome.next_pos;
             |err|::CODEC_OK
         }
     }
 }
 
 public machine write_u32(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     value: u32
 ) -> u8 {
-    let off: u64 = w.offset;
-    match off <= buf.length && 4u64 <= buf.length - off {
+    let byte_offset: u64 = writer.offset;
+    match byte_offset <= buffer.length && 4u64 <= buffer.length - byte_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            |byte_obs|::store_u32_le(buf, off, value);
-            w.offset = off + 4u64;
+            |byte_obs|::store_u32_le(buffer, byte_offset, value);
+            writer.offset = byte_offset + 4u64;
             |err|::CODEC_OK
         }
     }
 }
 
 public machine reserve_u32(
-    w: @mutable WireWriter,
-    buf: @mutable [u8]
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8]
 ) -> ReserveU32Result {
-    let slot: u64 = w.offset;
-    let st: u8 = write_u32(w, buf, 0u32);
+    let slot: u64 = writer.offset;
+    let st: u8 = write_u32(writer, buffer, 0u32);
     ReserveU32Result { status: st, slot_offset: slot }
 }
 
 public machine patch_u32(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     slot_offset: u64,
     value: u32
 ) -> u8 {
-    match slot_offset <= buf.length && 4u64 <= buf.length - slot_offset {
+    match slot_offset <= buffer.length && 4u64 <= buffer.length - slot_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            |byte_obs|::store_u32_le(buf, slot_offset, value);
+            |byte_obs|::store_u32_le(buffer, slot_offset, value);
             |err|::CODEC_OK
         }
     }
 }
 
 public machine write_u64(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     value: u64
 ) -> u8 {
-    let off: u64 = w.offset;
-    match off <= buf.length && 8u64 <= buf.length - off {
+    let byte_offset: u64 = writer.offset;
+    match byte_offset <= buffer.length && 8u64 <= buffer.length - byte_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            |byte_obs|::store_u64_le(buf, off, value);
-            w.offset = off + 8u64;
+            |byte_obs|::store_u64_le(buffer, byte_offset, value);
+            writer.offset = byte_offset + 8u64;
             |err|::CODEC_OK
         }
     }
 }
 
 public machine write_id(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     id: u64
 ) -> u8 {
     match id == 0u64 {
         true -> |err|::CODEC_ERR_ZERO_IDENTITY,
-        false -> write_u64(w, buf, id)
+        false -> write_u64(writer, buffer, id)
     }
 }
 
 public machine write_optional_id(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     present: bool8,
     id: u64
 ) -> u8 {
     match present {
-        false -> write_u8(w, buf, 0u8),
+        false -> write_u8(writer, buffer, 0u8),
         true -> {
-            let s1: u8 = write_u8(w, buf, 1u8);
+            let s1: u8 = write_u8(writer, buffer, 1u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                false -> write_id(w, buf, id)
+                false -> write_id(writer, buffer, id)
             }
         }
     }
 }
 
 public machine write_len(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
-    len: u64
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
+    length: u64
 ) -> u8 {
-    match len > U32_MAX_U64 {
+    match length > U32_MAX_U64 {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-        false -> write_u32(w, buf, len as u32)
+        false -> write_u32(writer, buffer, length as u32)
     }
 }
 
 machine copy_bytes_loop(
-    dst: @mutable [u8],
-    src: @[u8],
+    destination: @mutable [u8],
+    source: @[u8],
     byte_index: u64
 )
-    requires dst.length == src.length
-    requires byte_index <= src.length
-    terminates by src.length - byte_index {
-    transition src.length - byte_index >= 8u64 {
+    requires destination.length == source.length
+    requires byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition source.length - byte_index >= 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, byte_index, |byte_obs|::load_u64_le(src, byte_index));
-            copy_bytes_loop(dst, src, byte_index + 8u64)
+            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+            copy_bytes_loop(destination, source, byte_index + 8u64)
         },
         false ->
-            match src.length - byte_index >= 4u64 {
+            match source.length - byte_index >= 4u64 {
                 true -> {
-                    |byte_obs|::store_u32_le(dst, byte_index, |byte_obs|::load_u32_le(src, byte_index));
-                    copy_bytes_loop(dst, src, byte_index + 4u64)
+                    |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+                    copy_bytes_loop(destination, source, byte_index + 4u64)
                 },
                 false ->
-                    match byte_index < src.length {
+                    match byte_index < source.length {
                         true -> {
-                            dst[byte_index] = src[byte_index];
-                            copy_bytes_loop(dst, src, byte_index + 1u64)
+                            destination[byte_index] = source[byte_index];
+                            copy_bytes_loop(destination, source, byte_index + 1u64)
                         },
                         false -> {}
                     }
@@ -255,24 +255,24 @@ machine copy_bytes_loop(
 }
 
 public machine write_bytes(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    match w.offset <= buf.length && bytes.length <= buf.length - w.offset {
+    match writer.offset <= buffer.length && bytes.length <= buffer.length - writer.offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            let off: u64 = w.offset;
-            copy_bytes_loop(@mutable buf[off..off + bytes.length], bytes, 0u64);
-            w.offset = off + bytes.length;
+            let byte_offset: u64 = writer.offset;
+            copy_bytes_loop(@mutable buffer[byte_offset..byte_offset + bytes.length], bytes, 0u64);
+            writer.offset = byte_offset + bytes.length;
             |err|::CODEC_OK
         }
     }
 }
 
 public machine write_string(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     text: @[u8]
 ) -> u8 {
     match text.length > MAX_CONTENT_IDENTITY_BYTES {
@@ -281,10 +281,10 @@ public machine write_string(
             match !is_valid_utf8_slice(text) {
                 true -> |err|::CODEC_ERR_INVALID_UTF8,
                 false -> {
-                    let s1: u8 = write_len(w, buf, text.length);
+                    let s1: u8 = write_len(writer, buffer, text.length);
                     match s1 != |err|::CODEC_OK {
                         true -> s1,
-                        false -> write_bytes(w, buf, text)
+                        false -> write_bytes(writer, buffer, text)
                     }
                 }
             }
@@ -292,19 +292,19 @@ public machine write_string(
 }
 
 public machine write_ids(
-    w: @mutable WireWriter,
-    buf: @mutable [u8],
+    writer: @mutable WireWriter,
+    buffer: @mutable [u8],
     ids: @[u64]
 ) -> u8 {
-    let s1: u8 = write_len(w, buf, ids.length);
+    let s1: u8 = write_len(writer, buffer, ids.length);
     match s1 != |err|::CODEC_OK {
         true -> s1,
-        false -> loop_ids(w, buf, ids, 0u64)
+        false -> loop_ids(writer, buffer, ids, 0u64)
     }
 
     machine loop_ids(
-        w: @mutable WireWriter,
-        buf: @mutable [u8],
+        writer: @mutable WireWriter,
+        buffer: @mutable [u8],
         ids: @[u64],
         id_index: u64
     ) -> u8
@@ -312,10 +312,10 @@ public machine write_ids(
         terminates by ids.length - id_index {
         transition id_index < ids.length {
             true -> {
-                let st: u8 = write_id(w, buf, ids[id_index]);
+                let st: u8 = write_id(writer, buffer, ids[id_index]);
                 match st != |err|::CODEC_OK {
                     true -> st,
-                    false -> loop_ids(w, buf, ids, id_index + 1u64)
+                    false -> loop_ids(writer, buffer, ids, id_index + 1u64)
                 }
             },
             false -> |err|::CODEC_OK
@@ -329,12 +329,12 @@ public machine reader_new(
 }
 
 public machine reader_remaining(
-    r: @WireReader,
+    reader: @WireReader,
     bytes: @[u8]
 ) -> u64 {
-    match r.offset <= bytes.length {
+    match reader.offset <= bytes.length {
         true -> {
-            bytes.length - r.offset
+            bytes.length - reader.offset
         },
         false -> 0u64
     }
@@ -361,43 +361,43 @@ public machine read_u32_list_count(
     reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU64Result {
-    let n: ReadU64Result = read_bounded_count(reader, bytes, 4);
+    let count: ReadU64Result = read_bounded_count(reader, bytes, 4);
     transition {
-        n.status != |err|::CODEC_OK -> n,
-        n.value > U32_MAX_U64 -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0 },
+        count.status != |err|::CODEC_OK -> count,
+        count.value > U32_MAX_U64 -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0 },
         _ -> {
-            let status: u8 = skip_fixed_bytes(reader, bytes, n.value * 4);
-            ReadU64Result { status: status, value: n.value }
+            let status: u8 = skip_fixed_bytes(reader, bytes, count.value * 4);
+            ReadU64Result { status: status, value: count.value }
         }
     }
 }
 
 public machine read_u8(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU8Result {
-    match r.offset < bytes.length {
+    match reader.offset < bytes.length {
         false -> ReadU8Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u8 },
         true -> {
-            let v: u8 = bytes[r.offset];
-            r.offset = r.offset + 1u64;
-            ReadU8Result { status: |err|::CODEC_OK, value: v }
+            let entry_value: u8 = bytes[reader.offset];
+            reader.offset = reader.offset + 1u64;
+            ReadU8Result { status: |err|::CODEC_OK, value: entry_value }
         }
     }
 }
 
 public machine read_bool(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadBoolResult {
-    let b: ReadU8Result = read_u8(r, bytes);
-    match b.status != |err|::CODEC_OK {
-        true -> ReadBoolResult { status: b.status, value: false },
+    let byte: ReadU8Result = read_u8(reader, bytes);
+    match byte.status != |err|::CODEC_OK {
+        true -> ReadBoolResult { status: byte.status, value: false },
         false ->
-            match b.value == 0u8 {
+            match byte.value == 0u8 {
                 true -> ReadBoolResult { status: |err|::CODEC_OK, value: false },
                 false ->
-                    match b.value == 1u8 {
+                    match byte.value == 1u8 {
                         true -> ReadBoolResult { status: |err|::CODEC_OK, value: true },
                         false -> ReadBoolResult { status: |err|::CODEC_ERR_INVALID_BOOLEAN, value: false }
                     }
@@ -406,77 +406,77 @@ public machine read_bool(
 }
 
 public machine read_u16(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU16Result {
-    let off: u64 = r.offset;
-    match off <= bytes.length && 2u64 <= bytes.length - off {
+    let byte_offset: u64 = reader.offset;
+    match byte_offset <= bytes.length && 2u64 <= bytes.length - byte_offset {
         false -> ReadU16Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u16 },
         true -> {
-            let s: @[u8] = @bytes[off..off + 2u64];
-            r.offset = off + 2u64;
+            let slice: @[u8] = @bytes[byte_offset..byte_offset + 2u64];
+            reader.offset = byte_offset + 2u64;
             ReadU16Result {
                 status: |err|::CODEC_OK,
-                value: |cb|::u16_from_le_bytes(s[0u64], s[1u64])
+                value: |cb|::u16_from_le_bytes(slice[0u64], slice[1u64])
             }
         }
     }
 }
 
 public machine read_u32(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU32Result {
-    let off: u64 = r.offset;
-    match off <= bytes.length && 4u64 <= bytes.length - off {
+    let byte_offset: u64 = reader.offset;
+    match byte_offset <= bytes.length && 4u64 <= bytes.length - byte_offset {
         false -> ReadU32Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u32 },
         true -> {
-            r.offset = off + 4u64;
+            reader.offset = byte_offset + 4u64;
             ReadU32Result {
                 status: |err|::CODEC_OK,
-                value: |byte_obs|::load_u32_le(bytes, off)
+                value: |byte_obs|::load_u32_le(bytes, byte_offset)
             }
         }
     }
 }
 
 public machine read_u64(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU64Result {
-    let off: u64 = r.offset;
-    match off <= bytes.length && 8u64 <= bytes.length - off {
+    let byte_offset: u64 = reader.offset;
+    match byte_offset <= bytes.length && 8u64 <= bytes.length - byte_offset {
         false -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
         true -> {
-            r.offset = off + 8u64;
+            reader.offset = byte_offset + 8u64;
             ReadU64Result {
                 status: |err|::CODEC_OK,
-                value: |byte_obs|::load_u64_le(bytes, off)
+                value: |byte_obs|::load_u64_le(bytes, byte_offset)
             }
         }
     }
 }
 
 public machine read_id(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU64Result {
-    let res: ReadU64Result = read_u64(r, bytes);
-    match res.status != |err|::CODEC_OK {
-        true -> res,
+    let outcome: ReadU64Result = read_u64(reader, bytes);
+    match outcome.status != |err|::CODEC_OK {
+        true -> outcome,
         false ->
-            match res.value == 0u64 {
+            match outcome.value == 0u64 {
                 true -> ReadU64Result { status: |err|::CODEC_ERR_ZERO_IDENTITY, value: 0u64 },
-                false -> res
+                false -> outcome
             }
     }
 }
 
 public machine read_optional_id(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadOptIdResult {
-    let tag: ReadU8Result = read_u8(r, bytes);
+    let tag: ReadU8Result = read_u8(reader, bytes);
     match tag.status != |err|::CODEC_OK {
         true -> ReadOptIdResult { status: tag.status, present: false, value: 0u64 },
         false ->
@@ -490,7 +490,7 @@ public machine read_optional_id(
                                 value: 0u64
                             },
                         true -> {
-                            let id: ReadU64Result = read_id(r, bytes);
+                            let id: ReadU64Result = read_id(reader, bytes);
                             ReadOptIdResult {
                                 status: id.status,
                                 present: id.status == |err|::CODEC_OK,
@@ -503,18 +503,18 @@ public machine read_optional_id(
 }
 
 public machine read_bounded_count(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8],
     min_element_bytes: u64
 ) -> ReadU64Result
     requires min_element_bytes >= 1u64 {
-    let raw: ReadU32Result = read_u32(r, bytes);
+    let raw: ReadU32Result = read_u32(reader, bytes);
     match raw.status != |err|::CODEC_OK {
         true -> ReadU64Result { status: raw.status, value: 0u64 },
         false -> {
             let count: u64 = raw.value as u64;
-            let rem: u64 = reader_remaining(r, bytes);
-            match count > rem / min_element_bytes {
+            let remaining: u64 = reader_remaining(reader, bytes);
+            match count > remaining / min_element_bytes {
                 true -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
                 false -> ReadU64Result { status: |err|::CODEC_OK, value: count }
             }
@@ -639,23 +639,23 @@ public machine is_valid_utf8_slice(
 }
 
 public machine read_bytes_span(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadSpanResult {
-    let cnt: ReadU64Result = read_bounded_count(r, bytes, 1u64);
-    match cnt.status != |err|::CODEC_OK {
-        true -> ReadSpanResult { status: cnt.status, start: 0u64, len: 0u64 },
+    let count: ReadU64Result = read_bounded_count(reader, bytes, 1u64);
+    match count.status != |err|::CODEC_OK {
+        true -> ReadSpanResult { status: count.status, start: 0u64, len: 0u64 },
         false -> {
-            let start: u64 = r.offset;
-            match start <= bytes.length && cnt.value <= bytes.length - start {
+            let start: u64 = reader.offset;
+            match start <= bytes.length && count.value <= bytes.length - start {
                 false -> ReadSpanResult {
                         status: |err|::CODEC_ERR_UNEXPECTED_END,
                         start: 0u64,
                         len: 0u64
                     },
                 true -> {
-                    r.offset = start + cnt.value;
-                    ReadSpanResult { status: |err|::CODEC_OK, start: start, len: cnt.value }
+                    reader.offset = start + count.value;
+                    ReadSpanResult { status: |err|::CODEC_OK, start: start, len: count.value }
                 }
             }
         }
@@ -663,30 +663,30 @@ public machine read_bytes_span(
 }
 
 public machine read_string_span(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadSpanResult {
-    let raw: ReadU32Result = read_u32(r, bytes);
+    let raw: ReadU32Result = read_u32(reader, bytes);
     match raw.status != |err|::CODEC_OK {
         true -> ReadSpanResult { status: raw.status, start: 0u64, len: 0u64 },
         false -> {
-            let len: u64 = raw.value as u64;
-            match len > MAX_CONTENT_IDENTITY_BYTES {
+            let byte_length: u64 = raw.value as u64;
+            match byte_length > MAX_CONTENT_IDENTITY_BYTES {
                 true -> ReadSpanResult {
                         status: |err|::CODEC_ERR_STRING_TOO_LONG,
                         start: 0u64,
                         len: 0u64
                     },
                 false -> {
-                    let start: u64 = r.offset;
-                    match start <= bytes.length && len <= bytes.length - start && start <= 18446744073709551615u64 - len {
+                    let start: u64 = reader.offset;
+                    match start <= bytes.length && byte_length <= bytes.length - start && start <= 18446744073709551615u64 - byte_length {
                         false -> ReadSpanResult {
                                 status: |err|::CODEC_ERR_UNEXPECTED_END,
                                 start: 0u64,
                                 len: 0u64
                             },
                         true -> {
-                            let end: u64 = start + len;
+                            let end: u64 = start + byte_length;
                             match is_valid_utf8_slice(@bytes[start..end]) {
                                 false -> ReadSpanResult {
                                         status: |err|::CODEC_ERR_INVALID_UTF8,
@@ -694,8 +694,8 @@ public machine read_string_span(
                                         len: 0u64
                                     },
                                 true -> {
-                                    r.offset = end;
-                                    ReadSpanResult { status: |err|::CODEC_OK, start: start, len: len }
+                                    reader.offset = end;
+                                    ReadSpanResult { status: |err|::CODEC_OK, start: start, len: byte_length }
                                 }
                             }
                         }
@@ -707,22 +707,22 @@ public machine read_string_span(
 }
 
 public machine read_ids(
-    r: @mutable WireReader,
+    reader: @mutable WireReader,
     bytes: @[u8],
     out_ids: @mutable [u64]
 ) -> ReadIdsResult {
-    let cnt: ReadU64Result = read_bounded_count(r, bytes, 8u64);
-    match cnt.status != |err|::CODEC_OK {
-        true -> ReadIdsResult { status: cnt.status, count: 0u64 },
+    let item_count: ReadU64Result = read_bounded_count(reader, bytes, 8u64);
+    match item_count.status != |err|::CODEC_OK {
+        true -> ReadIdsResult { status: item_count.status, count: 0u64 },
         false ->
-            match cnt.value > out_ids.length {
+            match item_count.value > out_ids.length {
                 true -> ReadIdsResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, count: 0u64 },
-                false -> loop_read(r, bytes, out_ids, cnt.value, 0u64)
+                false -> loop_read(reader, bytes, out_ids, item_count.value, 0u64)
             }
     }
 
     machine loop_read(
-        r: @mutable WireReader,
+        reader: @mutable WireReader,
         bytes: @[u8],
         out_ids: @mutable [u64],
         count: u64,
@@ -733,12 +733,12 @@ public machine read_ids(
         terminates by count - id_index {
         transition id_index < count {
             true -> {
-                let id: ReadU64Result = read_id(r, bytes);
+                let id: ReadU64Result = read_id(reader, bytes);
                 match id.status != |err|::CODEC_OK {
                     true -> ReadIdsResult { status: id.status, count: id_index },
                     false -> {
                         out_ids[id_index] = id.value;
-                        loop_read(r, bytes, out_ids, count, id_index + 1u64)
+                        loop_read(reader, bytes, out_ids, count, id_index + 1u64)
                     }
                 }
             },

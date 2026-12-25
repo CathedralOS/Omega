@@ -22,14 +22,14 @@ public data FloatMeaningSource [copy] {
 }
 
 public machine float_meaning_source_format(
-    src: FloatMeaningSource
+    source: FloatMeaningSource
 ) -> u8 {
-    match src.kind == FLOAT_SRC_EXACT_F32_LITERAL {
+    match source.kind == FLOAT_SRC_EXACT_F32_LITERAL {
         true -> FLOAT_FMT_BINARY32,
         false ->
-            match src.kind == FLOAT_SRC_EXACT_F64_LITERAL {
+            match source.kind == FLOAT_SRC_EXACT_F64_LITERAL {
                 true -> FLOAT_FMT_BINARY64,
-                false -> src.declared_format
+                false -> source.declared_format
             }
     }
 }
@@ -49,18 +49,18 @@ public data EvidenceCallableOwner [copy] {
 }
 
 public machine target_owner(
-    t: EvidenceCallableTarget
+    target: EvidenceCallableTarget
 ) -> EvidenceCallableOwner {
     EvidenceCallableOwner {
-        is_machine: t.kind == TARGET_MACHINE,
-        id: t.machine_or_contract
+        is_machine: target.kind == TARGET_MACHINE,
+        id: target.machine_or_contract
     }
 }
 
 public machine target_has_machine(
-    t: EvidenceCallableTarget
+    target: EvidenceCallableTarget
 ) -> bool8 {
-    t.kind == TARGET_MACHINE
+    target.kind == TARGET_MACHINE
 }
 
 public const RANK_STRUCTURAL_SUBTERM: u8 = 0u8;

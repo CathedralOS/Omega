@@ -179,16 +179,16 @@ public data AccessorAccessHeader [copy] {
 machine receipts_valid_loop(
     indices: @[u64],
     writes: bool8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= indices.length
-    terminates by indices.length - idx {
-    transition idx < indices.length {
+    requires index <= indices.length
+    terminates by indices.length - index {
+    transition index < indices.length {
         false -> true,
         true ->
-            match !writes || indices[idx] != 1u64 {
+            match !writes || indices[index] != 1u64 {
                 true -> false,
-                _ -> receipts_valid_loop(indices, writes, idx + 1u64)
+                _ -> receipts_valid_loop(indices, writes, index + 1u64)
             }
     }
 }
@@ -243,13 +243,13 @@ machine rewrite_last_field_loop(
     transition remaining == 0u64 {
         true -> ERR_ORIGIN_FIELD_NOT_FOUND,
         false -> {
-            let pos: u64 = remaining - 1u64;
-            match segments[pos] == view_field {
+            let position: u64 = remaining - 1u64;
+            match segments[position] == view_field {
                 true -> {
-                    segments[pos] = schema_field;
+                    segments[position] = schema_field;
                     ERR_OK
                 },
-                _ -> rewrite_last_field_loop(segments, view_field, schema_field, pos)
+                _ -> rewrite_last_field_loop(segments, view_field, schema_field, position)
             }
         }
     }
@@ -260,8 +260,8 @@ public machine rewrite_origin_view_to_schema_field(
     view_field: u64,
     schema_field: u64
 ) -> u8 {
-    let len: u64 = segments.length;
-    rewrite_last_field_loop(segments, view_field, schema_field, len)
+    let byte_length: u64 = segments.length;
+    rewrite_last_field_loop(segments, view_field, schema_field, byte_length)
 }
 
 // ---------------------------------------------------------------------------
@@ -274,53 +274,53 @@ public data FlatPathSpan [copy] {
 }
 
 machine paths_overlap_slices_loop(
-    a: @[u64],
-    b: @[u64],
+    left_slice: @[u64],
+    bytes: @[u64],
     remaining: u64
 ) -> bool8
-    requires remaining <= a.length && remaining <= b.length
+    requires remaining <= left_slice.length && remaining <= bytes.length
     terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
-            let pos: u64 = remaining - 1u64;
-            match a[pos] != b[pos] {
+            let position: u64 = remaining - 1u64;
+            match left_slice[position] != bytes[position] {
                 true -> false,
-                _ -> paths_overlap_slices_loop(a, b, pos)
+                _ -> paths_overlap_slices_loop(left_slice, bytes, position)
             }
         }
     }
 }
 
 public machine paths_may_overlap_slices(
-    a: @[u64],
-    b: @[u64]
+    left_slice: @[u64],
+    bytes: @[u64]
 ) -> bool8 {
-    let min_len: u64 = match a.length <= b.length {
-        true -> a.length,
-        _ -> b.length
+    let min_len: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        _ -> bytes.length
     };
-    paths_overlap_slices_loop(a, b, min_len)
+    paths_overlap_slices_loop(left_slice, bytes, min_len)
 }
 
 machine projected_disjoint_flat_loop(
     projected_spans: @[FlatPathSpan],
     path_pool: @[u64],
     written: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= projected_spans.length
-    terminates by projected_spans.length - idx {
-    transition idx < projected_spans.length {
+    requires index <= projected_spans.length
+    terminates by projected_spans.length - index {
+    transition index < projected_spans.length {
         false -> true,
         true -> {
-            let span: FlatPathSpan = projected_spans[idx];
+            let span: FlatPathSpan = projected_spans[index];
             transition span.offset <= path_pool.length && span.len <= path_pool.length - span.offset {
                 false -> false,
                 true ->
                     match paths_may_overlap_slices(@path_pool[span.offset..span.offset + span.len], written) {
                         true -> false,
-                        _ -> projected_disjoint_flat_loop(projected_spans, path_pool, written, idx + 1u64)
+                        _ -> projected_disjoint_flat_loop(projected_spans, path_pool, written, index + 1u64)
                     }
             }
         }

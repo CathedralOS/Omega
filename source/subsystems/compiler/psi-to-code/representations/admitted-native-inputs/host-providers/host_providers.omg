@@ -102,10 +102,10 @@ public machine zero_artifact_identity(
 
 public machine empty_artifact_header(
 ) -> CanonicalArtifactHeader {
-    let z: |auth|::TerminalArtifactIdentity = zero_artifact_identity();
+    let third_value: |auth|::TerminalArtifactIdentity = zero_artifact_identity();
     CanonicalArtifactHeader {
-        manifest_identity: z,
-        semantic_identity: z,
+        manifest_identity: third_value,
+        semantic_identity: third_value,
         has_publication_metadata: false,
         has_bound_applications: false
     }
@@ -164,21 +164,25 @@ public machine installed_package_providers_new(
 }
 
 machine copy_ok_bindings_iter(
-    src: @[NativeBindingMaterialization],
+    source: @[NativeBindingMaterialization],
     src_start: u64,
-    dst: @mutable [NativeBindingMaterializationResult],
+    destination: @mutable [NativeBindingMaterializationResult],
     dst_start: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst.length && count <= dst.length - dst_start && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires src_start <= source.length
+        && count <= source.length - src_start
+        && dst_start <= destination.length
+        && count <= destination.length - dst_start
+        && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let item: NativeBindingMaterialization = src[src_start + idx];
-            dst[dst_start + idx] = NativeBindingMaterializationResult { status: BINDING_RESULT_OK, binding: item, error_code: 0u32 };
-            copy_ok_bindings_iter(src, src_start, dst, dst_start, count, idx + 1u64)
+            let item: NativeBindingMaterialization = source[src_start + index];
+            destination[dst_start + index] = NativeBindingMaterializationResult { status: BINDING_RESULT_OK, binding: item, error_code: 0u32 };
+            copy_ok_bindings_iter(source, src_start, destination, dst_start, count, index + 1u64)
         }
     }
 }

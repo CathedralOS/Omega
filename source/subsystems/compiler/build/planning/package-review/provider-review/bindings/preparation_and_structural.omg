@@ -333,18 +333,18 @@ machine copy_slice_to_stack(
     stack: @mutable [u64],
     dst_start: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires src_start <= source.length
     requires count <= source.length - src_start
     requires dst_start <= stack.length
     requires count <= stack.length - dst_start
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            stack[dst_start + idx] = source[src_start + idx];
-            copy_slice_to_stack(source, src_start, stack, dst_start, count, idx + 1u64)
+            stack[dst_start + index] = source[src_start + index];
+            copy_slice_to_stack(source, src_start, stack, dst_start, count, index + 1u64)
         },
         false -> dst_start + count
     }
@@ -520,16 +520,16 @@ public machine expand_declared_domains(
 machine defs_strictly_sorted_loop(
     defs: @[DomainDefinitionEntry],
     def_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires def_count <= defs.length
-    requires idx >= 1u64
-    requires idx <= def_count
-    terminates by def_count - idx {
-    match idx < def_count {
+    requires index >= 1u64
+    requires index <= def_count
+    terminates by def_count - index {
+    match index < def_count {
         true ->
-            match defs[idx - 1u64].coordinate < defs[idx].coordinate {
-                true -> defs_strictly_sorted_loop(defs, def_count, idx + 1u64),
+            match defs[index - 1u64].coordinate < defs[index].coordinate {
+                true -> defs_strictly_sorted_loop(defs, def_count, index + 1u64),
                 false -> false
             },
         false -> true
@@ -562,9 +562,9 @@ machine find_domain_def_index_bsearch(
                         false ->
                             match mid_coord < coordinate {
                                 true -> {
-                                    let rem: u64 = span - half;
-                                    match rem >= 1u64 {
-                                        true -> find_domain_def_index_bsearch(defs, def_count, coordinate, mid + 1u64, rem - 1u64),
+                                    let remaining: u64 = span - half;
+                                    match remaining >= 1u64 {
+                                        true -> find_domain_def_index_bsearch(defs, def_count, coordinate, mid + 1u64, remaining - 1u64),
                                         false -> def_count
                                     }
                                 },
@@ -580,15 +580,15 @@ machine find_domain_def_index_bsearch(
 machine clear_bool_flags(
     flags: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= flags.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            flags[idx] = false;
-            clear_bool_flags(flags, count, idx + 1u64)
+            flags[index] = false;
+            clear_bool_flags(flags, count, index + 1u64)
         },
         false -> count
     }
@@ -597,16 +597,16 @@ machine clear_bool_flags(
 machine is_sorted_asc_u64_loop(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true ->
-            match values[idx - 1u64] <= values[idx] {
-                true -> is_sorted_asc_u64_loop(values, count, idx + 1u64),
+            match values[index - 1u64] <= values[index] {
+                true -> is_sorted_asc_u64_loop(values, count, index + 1u64),
                 false -> false
             },
         false -> true

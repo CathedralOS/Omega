@@ -188,16 +188,16 @@ public data SliceRange [copy] {
 
 machine routed_rows_sorted_loop(
     rows: @[RoutedBodyRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= rows.length) {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition (index >= rows.length) {
         true -> true,
         false -> {
-            transition (rows[idx - 1u64].boundary <= rows[idx].boundary) {
+            transition (rows[index - 1u64].boundary <= rows[index].boundary) {
                 false -> false,
-                true -> routed_rows_sorted_loop(rows, idx + 1u64)
+                true -> routed_rows_sorted_loop(rows, index + 1u64)
             }
         }
     }
@@ -303,19 +303,19 @@ machine scan_witness_ops_loop(
     ops: @[WitnessOpRow],
     forward_op_id: u64,
     root: u64,
-    idx: u64,
+    index: u64,
     from_formal: bool8
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition (idx >= ops.length) {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition (index >= ops.length) {
         true -> from_formal,
         false -> {
-            let op: WitnessOpRow = ops[idx];
-            let next_from: bool8 = from_formal || (op.is_move_from_formal && op.result_place == root && op.result_type_matches);
-            transition (op.op_id != forward_op_id && op.uses_root_outside_forward) {
+            let operation: WitnessOpRow = ops[index];
+            let next_from: bool8 = from_formal || (operation.is_move_from_formal && operation.result_place == root && operation.result_type_matches);
+            transition (operation.op_id != forward_op_id && operation.uses_root_outside_forward) {
                 true -> false,
-                false -> scan_witness_ops_loop(ops, forward_op_id, root, idx + 1u64, next_from)
+                false -> scan_witness_ops_loop(ops, forward_op_id, root, index + 1u64, next_from)
             }
         }
     }

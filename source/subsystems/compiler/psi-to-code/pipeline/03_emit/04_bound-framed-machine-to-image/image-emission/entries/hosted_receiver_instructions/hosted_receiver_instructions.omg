@@ -22,11 +22,11 @@ data U32Result [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Result {
-    match b <= MAX_U64 - a {
-        true -> U64Result { ok: true, value: a + b },
+    match right <= MAX_U64 - left {
+        true -> U64Result { ok: true, value: left + right },
         false -> U64Result { ok: false, value: 0u64 }
     }
 }

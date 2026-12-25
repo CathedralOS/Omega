@@ -208,27 +208,27 @@ public machine opt_name_copy(
 ) -> u64
     requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
-    let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
-    match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN && len <= out.length {
-        true -> copy_loop(start, len, 0u64, out),
+    let byte_length: u64 = OPT_NAME_LEN[tag as u64] as u64;
+    match start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN && start + byte_length <= OPT_NAME_POOL_LEN && byte_length <= out.length {
+        true -> copy_loop(start, byte_length, 0u64, out),
         false -> 0u64
     }
 
     machine copy_loop(
         start: u64,
-        len: u64,
+        byte_length: u64,
         byte_index: u64,
         out: @mutable [u8]
     ) -> u64
-        requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
-        requires byte_index <= len && start + len <= OPT_NAME_POOL_LEN && len <= out.length
-        terminates by len - byte_index {
-        transition byte_index < len {
+        requires start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN
+        requires byte_index <= byte_length && start + byte_length <= OPT_NAME_POOL_LEN && byte_length <= out.length
+        terminates by byte_length - byte_index {
+        transition byte_index < byte_length {
             true -> {
                 out[byte_index] = OPT_NAME_POOL[start + byte_index];
-                copy_loop(start, len, byte_index + 1u64, out)
+                copy_loop(start, byte_length, byte_index + 1u64, out)
             },
-            false -> len
+            false -> byte_length
         }
     }
 }
@@ -239,25 +239,25 @@ public machine opt_name_matches(
 ) -> bool8
     requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
-    let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
-    match name.length == len && start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {
-        true -> cmp_loop(start, len, 0u64, name),
+    let byte_length: u64 = OPT_NAME_LEN[tag as u64] as u64;
+    match name.length == byte_length && start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN && start + byte_length <= OPT_NAME_POOL_LEN {
+        true -> cmp_loop(start, byte_length, 0u64, name),
         false -> false
     }
 
     machine cmp_loop(
         start: u64,
-        len: u64,
+        byte_length: u64,
         byte_index: u64,
         name: @[u8]
     ) -> bool8
-        requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
-        requires byte_index <= len && len == name.length && start + len <= OPT_NAME_POOL_LEN
-        terminates by len - byte_index {
-        transition byte_index < len {
+        requires start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN
+        requires byte_index <= byte_length && byte_length == name.length && start + byte_length <= OPT_NAME_POOL_LEN
+        terminates by byte_length - byte_index {
+        transition byte_index < byte_length {
             true ->
                 match OPT_NAME_POOL[start + byte_index] == name[byte_index] {
-                    true -> cmp_loop(start, len, byte_index + 1u64, name),
+                    true -> cmp_loop(start, byte_length, byte_index + 1u64, name),
                     false -> false
                 },
             false -> true
@@ -293,9 +293,9 @@ public machine opt_feed_name_to_digest(
 )
     requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
-    let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
-    match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {
-        true -> |dde|::dde_bytes(enc, @OPT_NAME_POOL[start..(start + len)]),
+    let length: u64 = OPT_NAME_LEN[tag as u64] as u64;
+    match start <= OPT_NAME_POOL_LEN && length <= OPT_NAME_POOL_LEN && start + length <= OPT_NAME_POOL_LEN {
+        true -> |dde|::dde_bytes(enc, @OPT_NAME_POOL[start..(start + length)]),
         false -> {}
     }
 }

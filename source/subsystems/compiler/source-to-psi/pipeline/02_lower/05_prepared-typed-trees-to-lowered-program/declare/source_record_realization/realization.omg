@@ -69,17 +69,17 @@ public machine copy_coords_loop(
     symbols: @[u64],
     field_ids: @[u64],
     out: @mutable [FieldCoord],
-    idx: u64
+    index: u64
 ) -> bool8
     requires symbols.length == field_ids.length
     requires symbols.length <= out.length
-    requires idx <= symbols.length
-    terminates by symbols.length - idx {
-    match idx >= symbols.length {
+    requires index <= symbols.length
+    terminates by symbols.length - index {
+    match index >= symbols.length {
         true -> true,
         false -> {
-            out[idx] = FieldCoord { symbol: symbols[idx], field_id: field_ids[idx] };
-            copy_coords_loop(symbols, field_ids, out, idx + 1u64)
+            out[index] = FieldCoord { symbol: symbols[index], field_id: field_ids[index] };
+            copy_coords_loop(symbols, field_ids, out, index + 1u64)
         }
     }
 }
@@ -87,16 +87,16 @@ public machine copy_coords_loop(
 public machine is_strictly_sorted_coords_loop(
     coords: @[FieldCoord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= coords.length
-    requires idx <= count
-    terminates by count - idx {
-    match count <= 1u64 || idx >= count - 1u64 {
+    requires index <= count
+    terminates by count - index {
+    match count <= 1u64 || index >= count - 1u64 {
         true -> true,
         false ->
-            match coords[idx].symbol < coords[idx + 1u64].symbol {
-                true -> is_strictly_sorted_coords_loop(coords, count, idx + 1u64),
+            match coords[index].symbol < coords[index + 1u64].symbol {
+                true -> is_strictly_sorted_coords_loop(coords, count, index + 1u64),
                 false -> false
             }
     }
@@ -191,17 +191,17 @@ public machine sort_coords_heapsort(
 public machine has_duplicate_coords_loop(
     coords: @[FieldCoord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= coords.length
-    requires idx <= count
-    terminates by count - idx {
-    match count <= 1u64 || idx >= count - 1u64 {
+    requires index <= count
+    terminates by count - index {
+    match count <= 1u64 || index >= count - 1u64 {
         true -> false,
         false ->
-            match coords[idx].symbol == coords[idx + 1u64].symbol {
+            match coords[index].symbol == coords[index + 1u64].symbol {
                 true -> true,
-                false -> has_duplicate_coords_loop(coords, count, idx + 1u64)
+                false -> has_duplicate_coords_loop(coords, count, index + 1u64)
             }
     }
 }
@@ -306,7 +306,7 @@ public machine publish_record_fields_loop(
     out_args: @mutable [PublishedSchemaField],
     out_placements: @mutable [FieldPlacement],
     placement_base: u64,
-    idx: u64
+    index: u64
 ) -> PublishResult
     requires source.length == plan_field_symbols.length
     requires source.length == plan_schema_symbols.length
@@ -315,11 +315,11 @@ public machine publish_record_fields_loop(
     requires source.length <= out_args.length
     requires placement_base <= out_placements.length
     requires source.length <= out_placements.length - placement_base
-    requires idx <= source.length
-    terminates by source.length - idx
+    requires index <= source.length
+    terminates by source.length - index
     ensures result.arg_count <= out_args.length
     ensures result.placement_count <= out_placements.length {
-    match idx >= source.length {
+    match index >= source.length {
         true ->
             match source.length != field_coord_count || source.length != schema_coord_count {
                 true -> PublishResult {
@@ -334,16 +334,16 @@ public machine publish_record_fields_loop(
                     }
             },
         false -> {
-            let f: SchemaFieldInput = source[idx];
-            match f.schema_field != plan_schema_symbols[idx] || !f.storage_ok {
+            let field: SchemaFieldInput = source[index];
+            match field.schema_field != plan_schema_symbols[index] || !field.storage_ok {
                 true -> PublishResult {
                         status: RL_MALFORMED,
                         arg_count: 0u64,
                         placement_count: placement_base
                     },
                 false -> {
-                    let rec_lookup: CoordLookupResult = lookup_field_coordinate(field_coords, field_coord_count, plan_field_symbols[idx]);
-                    let sch_lookup: CoordLookupResult = lookup_field_coordinate(schema_coords, schema_coord_count, f.schema_field);
+                    let rec_lookup: CoordLookupResult = lookup_field_coordinate(field_coords, field_coord_count, plan_field_symbols[index]);
+                    let sch_lookup: CoordLookupResult = lookup_field_coordinate(schema_coords, schema_coord_count, field.schema_field);
                     match rec_lookup.status != RL_OK || sch_lookup.status != RL_OK {
                         true -> PublishResult {
                                 status: RL_MALFORMED,
@@ -351,15 +351,18 @@ public machine publish_record_fields_loop(
                                 placement_count: placement_base
                             },
                         false -> {
-                            out_args[idx] = PublishedSchemaField {
+                            out_args[index] = PublishedSchemaField {
                                 record_field: rec_lookup.field_id,
                                 schema_field: sch_lookup.field_id,
-                                key: f.key,
-                                identity: f.identity,
-                                byte_size: f.byte_size,
-                                byte_alignment: f.byte_alignment
+                                key: field.key,
+                                identity: field.identity,
+                                byte_size: field.byte_size,
+                                byte_alignment: field.byte_alignment
                             };
-                            out_placements[placement_base + idx] = FieldPlacement { field_id: rec_lookup.field_id, byte_offset: f.storage_offset };
+                            out_placements[placement_base + index] = FieldPlacement {
+                                field_id: rec_lookup.field_id,
+                                byte_offset: field.storage_offset
+                            };
                             publish_record_fields_loop(
                                 source,
                                 plan_field_symbols,
@@ -371,7 +374,7 @@ public machine publish_record_fields_loop(
                                 out_args,
                                 out_placements,
                                 placement_base,
-                                idx + 1u64
+                                index + 1u64
                             )
                         }
                     }
@@ -479,12 +482,12 @@ public machine find_arg_by_key_loop(
     args: @[PublishedSchemaField],
     count: u64,
     key: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= args.length
-    requires idx <= count
+    requires index <= count
     ensures result <= count {
-    match idx == 0u64 && count > 0u64 {
+    match index == 0u64 && count > 0u64 {
         true ->
             match key > 0u64 && key - 1u64 < count && args[key - 1u64].key == key {
                 true -> key - 1u64,
@@ -506,25 +509,25 @@ public machine find_arg_by_key_loop(
                         }
                     }
             },
-        false -> scan(args, count, key, idx)
+        false -> scan(args, count, key, index)
     }
 
     machine scan(
         rows: @[PublishedSchemaField],
         limit: u64,
         wanted: u64,
-        pos: u64
+        position: u64
     ) -> u64
         requires limit <= rows.length
-        requires pos <= limit
-        terminates by limit - pos
+        requires position <= limit
+        terminates by limit - position
         ensures result <= limit {
-        match pos >= limit {
+        match position >= limit {
             true -> limit,
             false ->
-                match rows[pos].key == wanted {
-                    true -> pos,
-                    false -> scan(rows, limit, wanted, pos + 1u64)
+                match rows[position].key == wanted {
+                    true -> position,
+                    false -> scan(rows, limit, wanted, position + 1u64)
                 }
         }
     }
@@ -535,22 +538,22 @@ public machine collect_overlay_members_loop(
     args: @[PublishedSchemaField],
     arg_count: u64,
     out: @mutable [OverlayMember],
-    idx: u64
+    index: u64
 ) -> CoordBuildResult
     requires arg_count <= args.length
     requires specs.length <= out.length
-    requires idx <= specs.length
-    terminates by specs.length - idx {
-    match idx >= specs.length {
+    requires index <= specs.length
+    terminates by specs.length - index {
+    match index >= specs.length {
         true -> CoordBuildResult { status: RL_OK, count: specs.length },
         false -> {
-            let spec: OverlaySpec = specs[idx];
-            let pos: u64 = find_arg_by_key_loop(args, arg_count, spec.key, 0u64);
-            match pos >= arg_count {
+            let spec: OverlaySpec = specs[index];
+            let position: u64 = find_arg_by_key_loop(args, arg_count, spec.key, 0u64);
+            match position >= arg_count {
                 true -> CoordBuildResult { status: RL_MALFORMED, count: 0u64 },
                 false -> {
-                    out[idx] = OverlayMember { field_id: args[pos].record_field, group: spec.group };
-                    collect_overlay_members_loop(specs, args, arg_count, out, idx + 1u64)
+                    out[index] = OverlayMember { field_id: args[position].record_field, group: spec.group };
+                    collect_overlay_members_loop(specs, args, arg_count, out, index + 1u64)
                 }
             }
         }

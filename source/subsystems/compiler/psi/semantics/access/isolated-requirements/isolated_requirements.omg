@@ -123,21 +123,21 @@ machine access_kind_is_valid(
 
 machine inline_prefix_len_loop(
     segs: @[PathSeg],
-    off: u64
+    offset: u64
 ) -> InlinePrefixResult
-    requires off <= segs.length
+    requires offset <= segs.length
     ensures result.len <= segs.length
-    terminates by segs.length - off {
-    match off == segs.length {
-        true -> InlinePrefixResult { ok: true, len: off },
+    terminates by segs.length - offset {
+    match offset == segs.length {
+        true -> InlinePrefixResult { ok: true, len: offset },
         false -> {
-            let k: u8 = segs[off].kind;
-            match segment_kind_is_valid(k) {
+            let key: u8 = segs[offset].kind;
+            match segment_kind_is_valid(key) {
                 false -> InlinePrefixResult { ok: false, len: 0u64 },
                 true ->
-                    match k == SEG_REFERENT {
-                        true -> InlinePrefixResult { ok: true, len: off },
-                        false -> inline_prefix_len_loop(segs, off + 1u64)
+                    match key == SEG_REFERENT {
+                        true -> InlinePrefixResult { ok: true, len: offset },
+                        false -> inline_prefix_len_loop(segs, offset + 1u64)
                     }
             }
         }
@@ -147,21 +147,21 @@ machine inline_prefix_len_loop(
 machine paths_overlap_loop(
     a_segs: @[PathSeg],
     b_segs: @[PathSeg],
-    off: u64
+    offset: u64
 ) -> bool8
-    requires off <= a_segs.length
-    terminates by a_segs.length - off {
-    match off < a_segs.length && off < b_segs.length {
+    requires offset <= a_segs.length
+    terminates by a_segs.length - offset {
+    match offset < a_segs.length && offset < b_segs.length {
         false -> true,
         true -> {
-            let sa: PathSeg = a_segs[off];
-            let sb: PathSeg = b_segs[off];
+            let sa: PathSeg = a_segs[offset];
+            let sb: PathSeg = b_segs[offset];
             match segment_kind_is_valid(sa.kind) && segment_kind_is_valid(sb.kind) {
                 false -> true,
                 true ->
                     match sa.kind == sb.kind && sa.id == sb.id {
                         false -> false,
-                        true -> paths_overlap_loop(a_segs, b_segs, off + 1u64)
+                        true -> paths_overlap_loop(a_segs, b_segs, offset + 1u64)
                     }
             }
         }
@@ -215,19 +215,19 @@ machine separate_from_place_loop(
     place: u64,
     use_start: u64,
     inline_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= governed.length
-    terminates by governed.length - idx {
-    match idx < governed.length {
+    requires index <= governed.length
+    terminates by governed.length - index {
+    match index < governed.length {
         false -> true,
         true ->
-            match governed[idx].place == place {
+            match governed[index].place == place {
                 false -> true,
                 true ->
-                    match storage_paths_may_overlap(segs, use_start, inline_len, governed[idx].seg_start, governed[idx].seg_len) {
+                    match storage_paths_may_overlap(segs, use_start, inline_len, governed[index].seg_start, governed[index].seg_len) {
                         true -> false,
-                        false -> separate_from_place_loop(governed, segs, place, use_start, inline_len, idx + 1u64)
+                        false -> separate_from_place_loop(governed, segs, place, use_start, inline_len, index + 1u64)
                     }
             }
     }
@@ -265,21 +265,21 @@ public machine is_separate_from_governed(
 }
 
 machine reach_lt(
-    a: StaticReachRow,
-    b: StaticReachRow
+    left: StaticReachRow,
+    right: StaticReachRow
 ) -> bool8 {
-    match a.owner < b.owner {
+    match left.owner < right.owner {
         true -> true,
         false ->
-            match a.owner > b.owner {
+            match left.owner > right.owner {
                 true -> false,
                 false ->
-                    match a.parameter < b.parameter {
+                    match left.parameter < right.parameter {
                         true -> true,
                         false ->
-                            match a.parameter > b.parameter {
+                            match left.parameter > right.parameter {
                                 true -> false,
-                                false -> a.requirement < b.requirement
+                                false -> left.requirement < right.requirement
                             }
                     }
             }
@@ -287,10 +287,10 @@ machine reach_lt(
 }
 
 machine reach_eq(
-    a: StaticReachRow,
-    b: StaticReachRow
+    left: StaticReachRow,
+    right: StaticReachRow
 ) -> bool8 {
-    a.owner == b.owner && a.parameter == b.parameter && a.requirement == b.requirement
+    left.owner == right.owner && left.parameter == right.parameter && left.requirement == right.requirement
 }
 
 machine bsearch_reach(
@@ -311,11 +311,11 @@ machine bsearch_reach(
                     match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                         false -> false,
                         true -> {
-                            let cur: StaticReachRow = bindings[mid];
-                            match reach_eq(cur, target) {
+                            let current: StaticReachRow = bindings[mid];
+                            match reach_eq(current, target) {
                                 true -> true,
                                 false ->
-                                    match reach_lt(cur, target) {
+                                    match reach_lt(current, target) {
                                         true -> bsearch_reach(bindings, target, mid + 1u64, hi),
                                         false -> bsearch_reach(bindings, target, lo, mid)
                                     }
@@ -332,25 +332,25 @@ machine check_args_separate_loop(
     args: @[CallArgInfo],
     governed: @[GovernedPath],
     segs: @[PathSeg],
-    off: u64
+    offset: u64
 ) -> bool8
     requires formals.length == args.length
-    requires off <= formals.length
-    terminates by formals.length - off {
-    match off == formals.length {
+    requires offset <= formals.length
+    terminates by formals.length - offset {
+    match offset == formals.length {
         true -> true,
         false -> {
-            let f: FormalParamInfo = formals[off];
-            let a: CallArgInfo = args[off];
-            match access_kind_is_valid(f.access) && f.access == a.access && !f.is_governed && is_separate_from_governed(
+            let field_value: FormalParamInfo = formals[offset];
+            let left: CallArgInfo = args[offset];
+            match access_kind_is_valid(field_value.access) && field_value.access == left.access && !field_value.is_governed && is_separate_from_governed(
                     governed,
                     segs,
-                    a.place,
-                    a.seg_start,
-                    a.seg_len
+                    left.place,
+                    left.seg_start,
+                    left.seg_len
                 ) {
                 false -> false,
-                true -> check_args_separate_loop(formals, args, governed, segs, off + 1u64)
+                true -> check_args_separate_loop(formals, args, governed, segs, offset + 1u64)
             }
         }
     }
@@ -592,16 +592,16 @@ machine filter_exposed_candidates(
 }
 
 machine clear_bools_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bools_loop(buf, idx + 1u64)
+            buffer[index] = false;
+            clear_bools_loop(buffer, index + 1u64)
         }
     }
 }

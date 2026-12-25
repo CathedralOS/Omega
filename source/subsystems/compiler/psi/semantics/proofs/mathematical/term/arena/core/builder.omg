@@ -12,15 +12,15 @@ public machine push_term(
     terms: @mutable [|tw|::TermNode],
     node: |tw|::TermNode
 ) -> u32 {
-    let len: u64 = state.term_count;
+    let length: u64 = state.term_count;
     transition {
         state.status != |tw|::KERNEL_OK -> |levels|::U32_MAX,
-        len >= (|levels|::U32_MAX as u64) -> {
+        length >= (|levels|::U32_MAX as u64) -> {
             state.status = |tw|::KERNEL_ERR_ARENA_FULL;
             |levels|::U32_MAX
         },
         _ -> {
-            let pushed: |tw|::TermOpResult = |tw|::term_push(terms, len as u32, node);
+            let pushed: |tw|::TermOpResult = |tw|::term_push(terms, length as u32, node);
             state.status = pushed.status;
             state.term_count = pushed.next_len as u64;
             match pushed.status == |tw|::KERNEL_OK {

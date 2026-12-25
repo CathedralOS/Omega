@@ -303,8 +303,8 @@ machine advance_version_chunk(
     terminates by count - cursor {
     match cursor < count {
         true -> {
-            let cur: AssemblyRegVersion = versions[cursor];
-            match versions_same_chunk(head, cur) {
+            let current: AssemblyRegVersion = versions[cursor];
+            match versions_same_chunk(head, current) {
                 true -> advance_version_chunk(versions, count, cursor + 1u64, head),
                 false -> cursor
             }

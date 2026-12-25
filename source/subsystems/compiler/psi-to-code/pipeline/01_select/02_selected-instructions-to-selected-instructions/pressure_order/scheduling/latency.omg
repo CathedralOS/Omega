@@ -160,18 +160,18 @@ public machine schedulable_prefix_len(
         transition remaining == 0u64 {
             true -> earliest_boundary,
             false -> {
-                let pos: u64 = remaining - 1u64;
-                let row_idx: u64 = row_start + pos;
+                let position: u64 = remaining - 1u64;
+                let row_idx: u64 = row_start + position;
                 let mask: u64 = match row_idx < rows.length {
                     true -> rows[row_idx].clobber_mask,
                     false -> 0u64
                 };
                 let uncovered: u64 = mask & ~later_clobbers;
                 let next_boundary: u64 = match uncovered != 0u64 {
-                    true -> pos,
+                    true -> position,
                     false -> earliest_boundary
                 };
-                scan_reverse(rows, row_start, row_count, pos, later_clobbers | mask, next_boundary)
+                scan_reverse(rows, row_start, row_count, position, later_clobbers | mask, next_boundary)
             }
         }
     }
@@ -212,140 +212,20 @@ public machine plan_latency_window(
                 false -> unchanged,
                 true -> {
                     mutable predecessors: [u64; 32] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     mutable successors: [u64; 32] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     mutable heights: [u64; 32] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     mutable ready: [u64; 32] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     build_dag(rows, row_start, row_count, row_count, @mutable predecessors[..], @mutable successors[..], @mutable heights[..]);
                     let initial_pending: u64 = (1u64 << row_count) - 1u64;
@@ -391,19 +271,19 @@ public machine plan_latency_window(
         transition remaining == 0u64 {
             true -> {},
             false -> {
-                let pos: u64 = remaining - 1u64;
-                let row_idx: u64 = row_start + pos;
+                let position: u64 = remaining - 1u64;
+                let row_idx: u64 = row_start + position;
                 let row: LatencyRow = match row_idx < rows.length {
                     true -> rows[row_idx],
                     false -> empty_latency_row()
                 };
-                let tail: u64 = scan_successors(rows, row_start, row_count, pos, row, pos + 1u64, 0u64, predecessors, successors, heights);
+                let tail: u64 = scan_successors(rows, row_start, row_count, position, row, position + 1u64, 0u64, predecessors, successors, heights);
                 let lat: u64 = row_latency(row);
-                heights[pos] = match tail <= 1048576u64 {
+                heights[position] = match tail <= 1048576u64 {
                     true -> lat + tail,
                     false -> 1048576u64
                 };
-                build_dag(rows, row_start, row_count, pos, predecessors, successors, heights)
+                build_dag(rows, row_start, row_count, position, predecessors, successors, heights)
             }
         }
     }
@@ -412,7 +292,7 @@ public machine plan_latency_window(
         rows: @[LatencyRow],
         row_start: u64,
         row_count: u64,
-        pos: u64,
+        position: u64,
         row: LatencyRow,
         succ: u64,
         tail: u64,
@@ -423,7 +303,7 @@ public machine plan_latency_window(
         requires row_start <= rows.length
             && row_count <= rows.length - row_start
             && row_count <= LATENCY_WIDTH
-            && pos < row_count
+            && position < row_count
             && succ <= row_count
             && predecessors.length >= LATENCY_WIDTH
             && successors.length >= LATENCY_WIDTH
@@ -435,16 +315,16 @@ public machine plan_latency_window(
                 let next_tail: u64 = match rows_conflict(row, rows[row_start + succ]) {
                     false -> tail,
                     true -> {
-                        predecessors[succ] = predecessors[succ] | (1u64 << pos);
-                        successors[pos] = successors[pos] | (1u64 << succ);
-                        let h: u64 = heights[succ];
-                        match h > tail {
-                            true -> h,
+                        predecessors[succ] = predecessors[succ] | (1u64 << position);
+                        successors[position] = successors[position] | (1u64 << succ);
+                        let handle: u64 = heights[succ];
+                        match handle > tail {
+                            true -> handle,
                             false -> tail
                         }
                     }
                 };
-                scan_successors(rows, row_start, row_count, pos, row, succ + 1u64, next_tail, predecessors, successors, heights)
+                scan_successors(rows, row_start, row_count, position, row, succ + 1u64, next_tail, predecessors, successors, heights)
             }
         }
     }
@@ -473,7 +353,7 @@ public machine plan_latency_window(
         heights: @[u64],
         ready: @[u64],
         cycle: u64,
-        pos: u64,
+        position: u64,
         limit: u64,
         found: bool8,
         best_pos: u64,
@@ -481,34 +361,46 @@ public machine plan_latency_window(
         best_height: u64
     ) -> u64
         requires limit <= LATENCY_WIDTH
-            && pos <= limit
+            && position <= limit
             && predecessors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
             && ready.length >= LATENCY_WIDTH
             && (!found || best_pos < limit)
         ensures result <= limit
-        terminates by limit - pos {
-        transition pos < limit {
+        terminates by limit - position {
+        transition position < limit {
             false ->
                 match found {
                     true -> best_pos,
                     false -> limit
                 },
             true -> {
-                let eligible: bool8 = (pending & (1u64 << pos)) != 0u64 && (predecessors[pos] & pending) == 0u64;
+                let eligible: bool8 = (pending & (1u64 << position)) != 0u64 && (predecessors[position] & pending) == 0u64;
                 match eligible {
-                    false -> pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, found, best_pos, best_ready, best_height),
+                    false -> pick_best_candidate(pending, predecessors, heights, ready, cycle, position + 1u64, limit, found, best_pos, best_ready, best_height),
                     true -> {
-                        let eff_ready: u64 = match ready[pos] > cycle {
-                            true -> ready[pos],
+                        let eff_ready: u64 = match ready[position] > cycle {
+                            true -> ready[position],
                             false -> cycle
                         };
-                        let h: u64 = heights[pos];
-                        let better: bool8 = !found || eff_ready < best_ready || (eff_ready == best_ready && h > best_height);
+                        let handle: u64 = heights[position];
+                        let better: bool8 = !found || eff_ready < best_ready || (eff_ready == best_ready && handle > best_height);
                         match better {
-                            true -> pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, true, pos, eff_ready, h),
+                            true -> pick_best_candidate(pending, predecessors, heights, ready, cycle, position + 1u64, limit, true, position, eff_ready, handle),
                             false ->
-                                pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, found, best_pos, best_ready, best_height)
+                                pick_best_candidate(
+                                    pending,
+                                    predecessors,
+                                    heights,
+                                    ready,
+                                    cycle,
+                                    position + 1u64,
+                                    limit,
+                                    found,
+                                    best_pos,
+                                    best_ready,
+                                    best_height
+                                )
                         }
                     }
                 }
@@ -656,19 +548,19 @@ public machine validate_latency_order(
     machine check_earlier_unseen(
         rows: @[LatencyRow],
         row_start: u64,
-        pos: u64,
+        position: u64,
         row: LatencyRow,
         seen: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires row_start <= rows.length && pos <= rows.length - row_start && idx <= pos && pos < LATENCY_WIDTH
-        terminates by pos - idx {
-        transition idx < pos {
+        requires row_start <= rows.length && position <= rows.length - row_start && index <= position && position < LATENCY_WIDTH
+        terminates by position - index {
+        transition index < position {
             false -> true,
             true ->
-                match (seen & (1u64 << idx)) == 0u64 && rows_conflict(rows[row_start + idx], row) {
+                match (seen & (1u64 << index)) == 0u64 && rows_conflict(rows[row_start + index], row) {
                     true -> false,
-                    false -> check_earlier_unseen(rows, row_start, pos, row, seen, idx + 1u64)
+                    false -> check_earlier_unseen(rows, row_start, position, row, seen, index + 1u64)
                 }
         }
     }
@@ -690,28 +582,28 @@ public machine validate_latency_order(
         transition step < row_count {
             false -> true,
             true -> {
-                let pos: u64 = order[step];
-                match pos < row_count && pos < LATENCY_WIDTH && pos < rows.length - row_start {
+                let position: u64 = order[step];
+                match position < row_count && position < LATENCY_WIDTH && position < rows.length - row_start {
                     false -> false,
                     true ->
-                        match (seen & (1u64 << pos)) != 0u64 {
+                        match (seen & (1u64 << position)) != 0u64 {
                             true -> false,
                             false ->
-                                match pos <= 18446744073709551615u64 - row_start {
+                                match position <= 18446744073709551615u64 - row_start {
                                     false -> false,
                                     true -> {
-                                        let row_idx: u64 = row_start + pos;
+                                        let row_idx: u64 = row_start + position;
                                         match row_idx < rows.length {
                                             false -> false,
                                             true -> {
                                                 let row: LatencyRow = rows[row_idx];
-                                                let earlier_unseen_mask: u64 = ((1u64 << pos) - 1u64) & ~seen;
+                                                let earlier_unseen_mask: u64 = ((1u64 << position) - 1u64) & ~seen;
                                                 match earlier_unseen_mask == 0u64 {
-                                                    true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << pos)),
+                                                    true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << position)),
                                                     false ->
-                                                        match check_earlier_unseen(rows, row_start, pos, row, seen, 0u64) {
+                                                        match check_earlier_unseen(rows, row_start, position, row, seen, 0u64) {
                                                             false -> false,
-                                                            true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << pos))
+                                                            true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << position))
                                                         }
                                                 }
                                             }
@@ -807,28 +699,28 @@ public machine apply_latency_schedule_block(
         win_len: u64,
         order: @[u64],
         cycle_start: u64,
-        dst: u64,
+        destination: u64,
         placed: u64,
         steps_remaining: u64
     ) -> u64
-        requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && dst < win_len
+        requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && destination < win_len
         terminates by steps_remaining {
         transition steps_remaining > 0u64 {
             false -> placed,
             true -> {
-                let src: u64 = order[dst];
-                match src == cycle_start || src >= win_len || src >= LATENCY_WIDTH || dst >= rows.length - start || src > 18446744073709551615u64 - start {
+                let source: u64 = order[destination];
+                match source == cycle_start || source >= win_len || source >= LATENCY_WIDTH || destination >= rows.length - start || source > 18446744073709551615u64 - start {
                     true -> placed,
                     false -> {
-                        let dst_idx: u64 = start + dst;
-                        let src_idx: u64 = start + src;
+                        let dst_idx: u64 = start + destination;
+                        let src_idx: u64 = start + source;
                         match dst_idx < rows.length && src_idx < rows.length {
                             false -> placed,
                             true -> {
-                                let tmp: LatencyRow = rows[dst_idx];
+                                let temporary: LatencyRow = rows[dst_idx];
                                 rows[dst_idx] = rows[src_idx];
-                                rows[src_idx] = tmp;
-                                follow_cycle(rows, start, win_len, order, cycle_start, src, placed | (1u64 << src), steps_remaining - 1u64)
+                                rows[src_idx] = temporary;
+                                follow_cycle(rows, start, win_len, order, cycle_start, source, placed | (1u64 << source), steps_remaining - 1u64)
                             }
                         }
                     }

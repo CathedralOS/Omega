@@ -243,10 +243,10 @@ public machine find_bound_region_loop(
 }
 
 public machine region_eq(
-    a: Region,
-    b: Region
+    left: Region,
+    right: Region
 ) -> bool8 {
-    (a.kind == b.kind) && (a.id == b.id)
+    (left.kind == right.kind) && (left.id == right.id)
 }
 
 public machine record_fixed_region(
@@ -263,13 +263,13 @@ public machine record_fixed_region(
             match is_free {
                 false -> true,
                 true -> {
-                    let cur: u64 = $fixed_count;
-                    let already: bool8 = u64_list_contains_loop(@fixed[..], cur, 0u64, region.id);
-                    match already || cur >= fixed.length {
+                    let current: u64 = $fixed_count;
+                    let already: bool8 = u64_list_contains_loop(@fixed[..], current, 0u64, region.id);
+                    match already || current >= fixed.length {
                         true -> true,
                         false -> {
-                            fixed[cur] = region.id;
-                            $fixed_count = cur + 1u64;
+                            fixed[current] = region.id;
+                            $fixed_count = current + 1u64;
                             true
                         }
                     }
@@ -294,11 +294,11 @@ public machine seed_fixed_from_bound_loop(
             let entry: RegionBinding = bound[index];
             let _kept: bool8 = match entry.region.kind != region_var() {
                 true -> {
-                    let cur: u64 = $fixed_count;
-                    match cur < fixed.length && !u64_list_contains_loop(@fixed[..], cur, 0u64, entry.formal) {
+                    let current: u64 = $fixed_count;
+                    match current < fixed.length && !u64_list_contains_loop(@fixed[..], current, 0u64, entry.formal) {
                         true -> {
-                            fixed[cur] = entry.formal;
-                            $fixed_count = cur + 1u64;
+                            fixed[current] = entry.formal;
+                            $fixed_count = current + 1u64;
                             true
                         },
                         false -> true
@@ -373,9 +373,9 @@ public machine substitute_region(
                 },
                 false -> {}
             };
-            let idx: u64 = find_bound_region_loop(bound, bound_count, 0u64, region.id);
-            match idx < bound.length {
-                true -> bound[idx].region,
+            let index: u64 = find_bound_region_loop(bound, bound_count, 0u64, region.id);
+            match index < bound.length {
+                true -> bound[index].region,
                 false -> region
             }
         }
@@ -407,11 +407,11 @@ public machine unify_single_region(
                         },
                         false -> {}
                     };
-                    let cur: u64 = $bound_count;
-                    let idx: u64 = find_bound_region_loop(@bound[..], cur, 0u64, declared.id);
-                    match idx < bound.length {
+                    let current: u64 = $bound_count;
+                    let index: u64 = find_bound_region_loop(@bound[..], current, 0u64, declared.id);
+                    match index < bound.length {
                         true -> {
-                            let prior: Region = bound[idx].region;
+                            let prior: Region = bound[index].region;
                             match region_eq(prior, actual) {
                                 true -> call_ok(),
                                 false ->
@@ -423,7 +423,7 @@ public machine unify_single_region(
                                                 true -> actual.id,
                                                 false -> prior.id
                                             };
-                                            bound[idx] = RegionBinding {
+                                            bound[index] = RegionBinding {
                                                 formal: declared.id,
                                                 region: Region { kind: region_param(), id: chosen_id }
                                             };
@@ -433,10 +433,10 @@ public machine unify_single_region(
                             }
                         },
                         false ->
-                            match cur < bound.length {
+                            match current < bound.length {
                                 true -> {
-                                    bound[cur] = RegionBinding { formal: declared.id, region: actual };
-                                    $bound_count = cur + 1u64;
+                                    bound[current] = RegionBinding { formal: declared.id, region: actual };
+                                    $bound_count = current + 1u64;
                                     call_ok()
                                 },
                                 false -> call_ok()
@@ -462,21 +462,21 @@ public machine apply_record_lifetimes_loop(
         true -> call_ok(),
         false -> {
             let pair: RegionBinding = record_lifetimes[index];
-            let cur: u64 = $bound_count;
-            let idx: u64 = find_bound_region_loop(@bound[..], cur, 0u64, pair.formal);
-            let step: u64 = match idx < bound.length {
+            let current: u64 = $bound_count;
+            let entry_index: u64 = find_bound_region_loop(@bound[..], current, 0u64, pair.formal);
+            let step: u64 = match entry_index < bound.length {
                 true ->
-                    match region_eq(bound[idx].region, pair.region) {
+                    match region_eq(bound[entry_index].region, pair.region) {
                         true -> call_ok(),
                         false -> call_reject_two_regions()
                     },
                 false ->
                     match u64_list_contains_loop(free, free_count, 0u64, pair.formal) {
                         true ->
-                            match cur < bound.length {
+                            match current < bound.length {
                                 true -> {
-                                    bound[cur] = pair;
-                                    $bound_count = cur + 1u64;
+                                    bound[current] = pair;
+                                    $bound_count = current + 1u64;
                                     call_ok()
                                 },
                                 false -> call_ok()
@@ -618,16 +618,16 @@ public machine verify_arguments_loop(
     match index >= arg_count || index >= formals.length || index >= actuals.length {
         true -> call_ok(),
         false -> {
-            let f: CallFormal = formals[index];
-            let a: CallActual = actuals[index];
-            let expected_region: Region = substitute_region(f.region, bound, bound_count, sub_calls);
-            let type_ok: bool8 = (f.type_tag == a.type_tag);
-            let region_ok: bool8 = match expected_region.kind == region_none() || a.region.kind == region_none() {
+            let field_value: CallFormal = formals[index];
+            let left: CallActual = actuals[index];
+            let expected_region: Region = substitute_region(field_value.region, bound, bound_count, sub_calls);
+            let type_ok: bool8 = (field_value.type_tag == left.type_tag);
+            let region_ok: bool8 = match expected_region.kind == region_none() || left.region.kind == region_none() {
                 true -> true,
                 false ->
-                    match (f.borrow_access == access_mutable()) || (f.borrow_access == access_write()) {
-                        true -> region_eq(a.region, expected_region),
-                        false -> (a.region.kind == expected_region.kind) && (a.region.id <= expected_region.id)
+                    match (field_value.borrow_access == access_mutable()) || (field_value.borrow_access == access_write()) {
+                        true -> region_eq(left.region, expected_region),
+                        false -> (left.region.kind == expected_region.kind) && (left.region.id <= expected_region.id)
                     }
             };
             match type_ok && region_ok {
@@ -649,9 +649,9 @@ public machine formal_mentions_lifetime_loop(
     match index >= formal_count || index >= formals.length {
         true -> false,
         false -> {
-            let f: CallFormal = formals[index];
-            let in_val: bool8 = (f.region.kind == region_param()) && (f.region.id == lifetime_id);
-            let in_borrow: bool8 = (f.borrow_access != access_none()) && (f.borrow_region.kind == region_param()) && (f.borrow_region.id == lifetime_id);
+            let field_value: CallFormal = formals[index];
+            let in_val: bool8 = (field_value.region.kind == region_param()) && (field_value.region.id == lifetime_id);
+            let in_borrow: bool8 = (field_value.borrow_access != access_none()) && (field_value.borrow_region.kind == region_param()) && (field_value.borrow_region.id == lifetime_id);
             match in_val || in_borrow {
                 true -> true,
                 false -> formal_mentions_lifetime_loop(formals, formal_count, index + 1u64, lifetime_id)
@@ -679,10 +679,10 @@ public machine assign_caller_chosen_lifetimes_loop(
         false -> {
             let param: u64 = free[index];
             let in_result: bool8 = has_result && (declared_result_region.kind == region_param()) && (declared_result_region.id == param);
-            let cur: u64 = $bound_count;
-            let already_bound: bool8 = find_bound_region_loop(@bound[..], cur, 0u64, param) < bound.length;
+            let current: u64 = $bound_count;
+            let already_bound: bool8 = find_bound_region_loop(@bound[..], current, 0u64, param) < bound.length;
             let in_formals: bool8 = formal_mentions_lifetime_loop(formals, formal_count, 0u64, param);
-            let _bind: bool8 = match in_result && !already_bound && !in_formals && (cur < bound.length) {
+            let _bind: bool8 = match in_result && !already_bound && !in_formals && (current < bound.length) {
                 true -> {
                     let var_id: u64 = $next_fresh_var;
                     match var_id < 1000000u64 {
@@ -691,11 +691,11 @@ public machine assign_caller_chosen_lifetimes_loop(
                         },
                         false -> {}
                     };
-                    bound[cur] = RegionBinding {
+                    bound[current] = RegionBinding {
                         formal: param,
                         region: Region { kind: region_var(), id: var_id }
                     };
-                    $bound_count = cur + 1u64;
+                    $bound_count = current + 1u64;
                     true
                 },
                 false -> true
@@ -930,23 +930,23 @@ public machine call_with_signature_values(
 }
 
 public machine copy_bindings_loop(
-    src: @[RegionBinding],
+    source: @[RegionBinding],
     count: u64,
     index: u64,
-    dst: @mutable [RegionBinding],
+    destination: @mutable [RegionBinding],
     dst_count: @mutable u64
 ) -> bool8
-    requires index <= src.length
-    terminates by src.length - index {
-    match index >= count || index >= src.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    match index >= count || index >= source.length {
         true -> true,
         false -> {
-            let cur: u64 = $dst_count;
-            match cur < dst.length {
+            let current: u64 = $dst_count;
+            match current < destination.length {
                 true -> {
-                    dst[cur] = src[index];
-                    $dst_count = cur + 1u64;
-                    copy_bindings_loop(src, count, index + 1u64, dst, dst_count)
+                    destination[current] = source[index];
+                    $dst_count = current + 1u64;
+                    copy_bindings_loop(source, count, index + 1u64, destination, dst_count)
                 },
                 false -> false
             }
@@ -1008,11 +1008,11 @@ public machine const_array_extent_agrees(
     match (expected.kind == extent_param()) && (expected.owner == callee) && (const_count > 0u64) {
         false -> false,
         true -> {
-            let pos: u64 = find_const_formal_pos_loop(const_formals, const_count, 0u64, expected.value);
-            match pos >= const_count || pos >= const_values.length {
+            let position: u64 = find_const_formal_pos_loop(const_formals, const_count, 0u64, expected.value);
+            match position >= const_count || position >= const_values.length {
                 true -> false,
                 false -> {
-                    let arg: ConstValueArg = const_values[pos];
+                    let arg: ConstValueArg = const_values[position];
                     match actual.kind == extent_param() {
                         true ->
                             (actual.owner == caller) && arg.is_slot && const_scope_matches_loop(

@@ -47,16 +47,16 @@ public machine validate_jump_displacement(
                             transition inst_len > 18446744073709551615u64 - inst_offset {
                                 true -> false,
                                 _ -> {
-                                    let d: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset + inst_len);
-                                    d.ok && d.value == recorded_disp
+                                    let depth: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset + inst_len);
+                                    depth.ok && depth.value == recorded_disp
                                 }
                             }
                         },
                         _ -> {
                             transition arch == |tp|::ARCH_AARCH64 {
                                 true -> {
-                                    let d: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset);
-                                    d.ok && d.value == recorded_disp
+                                    let delta: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset);
+                                    delta.ok && delta.value == recorded_disp
                                 },
                                 _ -> false
                             }
@@ -90,14 +90,14 @@ public machine validate_conditional_branch(
                         _ -> {
                             transition arch == |tp|::ARCH_X86_64 {
                                 true -> {
-                                    let d: |br|::DeltaResult = |br|::checked_delta(taken_offset, end);
-                                    d.ok && d.value == recorded_disp
+                                    let depth: |br|::DeltaResult = |br|::checked_delta(taken_offset, end);
+                                    depth.ok && depth.value == recorded_disp
                                 },
                                 _ -> {
                                     transition arch == |tp|::ARCH_AARCH64 {
                                         true -> {
-                                            let d: |br|::DeltaResult = |br|::checked_delta(taken_offset, inst_offset);
-                                            d.ok && d.value == recorded_disp
+                                            let delta: |br|::DeltaResult = |br|::checked_delta(taken_offset, inst_offset);
+                                            delta.ok && delta.value == recorded_disp
                                         },
                                         _ -> false
                                     }

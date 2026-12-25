@@ -56,11 +56,11 @@ public machine register_input_count(
 public machine register_inputs(
     ev: RegisterAccessEvent
 ) -> RegInputs2 {
-    let n: u64 = register_input_count(ev.kind);
-    transition n == 0u64 {
+    let count: u64 = register_input_count(ev.kind);
+    transition count == 0u64 {
         true -> RegInputs2 { len: 0u64, v0: 0u64, v1: 0u64 },
         false -> {
-            transition n == 1u64 {
+            transition count == 1u64 {
                 true -> RegInputs2 { len: 1u64, v0: ev.op0, v1: 0u64 },
                 false -> RegInputs2 { len: 2u64, v0: ev.op0, v1: ev.op1 }
             }
@@ -75,11 +75,11 @@ public machine register_map_operands_add(
     requires delta <= 1000000u64
     requires ev.op0 <= 1000000u64
     requires ev.op1 <= 1000000u64 {
-    let n: u64 = register_input_count(ev.kind);
-    transition n == 0u64 {
+    let count: u64 = register_input_count(ev.kind);
+    transition count == 0u64 {
         true -> {},
         false -> {
-            transition n == 1u64 {
+            transition count == 1u64 {
                 true -> {
                     ev.op0 = ev.op0 + delta;
                 },

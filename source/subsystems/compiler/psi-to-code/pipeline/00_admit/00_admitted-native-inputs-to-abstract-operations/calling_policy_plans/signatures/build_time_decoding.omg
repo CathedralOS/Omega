@@ -494,9 +494,9 @@ public machine decode_value_location(
         false ->
             match kind == LOC_REGISTER {
                 true -> {
-                    let r: DecodedRegister = decode_register(reg_family, reg_index_u64);
-                    match r.status != DECODE_OK {
-                        true -> DecodedValueLocation { status: r.status, .. },
+                    let register: DecodedRegister = decode_register(reg_family, reg_index_u64);
+                    match register.status != DECODE_OK {
+                        true -> DecodedValueLocation { status: register.status, .. },
                         false ->
                             match value_byte_offset_u64 > 4294967295u64 {
                                 true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
@@ -504,8 +504,8 @@ public machine decode_value_location(
                                     DecodedValueLocation {
                                         status: DECODE_OK,
                                         kind: LOC_REGISTER,
-                                        reg_family: r.family,
-                                        reg_index: r.index,
+                                        reg_family: register.family,
+                                        reg_index: register.index,
                                         pointer_kind: 0u8,
                                         has_copy: false,
                                         stack_byte_offset: 0u32,
@@ -550,9 +550,9 @@ public machine decode_value_location(
                                                 false ->
                                                     match pointer_kind == INDIRECT_PTR_REGISTER {
                                                         true -> {
-                                                            let r: DecodedRegister = decode_register(reg_family, reg_index_u64);
-                                                            match r.status != DECODE_OK {
-                                                                true -> DecodedValueLocation { status: r.status, .. },
+                                                            let reg_value: DecodedRegister = decode_register(reg_family, reg_index_u64);
+                                                            match reg_value.status != DECODE_OK {
+                                                                true -> DecodedValueLocation { status: reg_value.status, .. },
                                                                 false -> {
                                                                     let copy_off: u32 = match has_copy {
                                                                         true -> stack_byte_offset_u64 as u32,
@@ -561,8 +561,8 @@ public machine decode_value_location(
                                                                     DecodedValueLocation {
                                                                         status: DECODE_OK,
                                                                         kind: LOC_INDIRECT,
-                                                                        reg_family: r.family,
-                                                                        reg_index: r.index,
+                                                                        reg_family: reg_value.family,
+                                                                        reg_index: reg_value.index,
                                                                         pointer_kind: INDIRECT_PTR_REGISTER,
                                                                         has_copy: has_copy,
                                                                         stack_byte_offset: copy_off,
@@ -627,11 +627,11 @@ public machine decode_entry_control_and_policy(
         false ->
             match kind == ENTRY_CTRL_SUPERVISOR_CALL {
                 true -> {
-                    let r: DecodedRegister = decode_register(number_reg_family, number_reg_index_u64);
-                    match r.status != DECODE_OK {
+                    let register: DecodedRegister = decode_register(number_reg_family, number_reg_index_u64);
+                    match register.status != DECODE_OK {
                         true ->
                             DecodedEntryControl {
-                                status: r.status,
+                                status: register.status,
                                 kind: 0u8,
                                 number_reg_family: 0u8,
                                 number_reg_index: 0u8,
@@ -658,8 +658,8 @@ public machine decode_entry_control_and_policy(
                                     DecodedEntryControl {
                                         status: DECODE_OK,
                                         kind: ENTRY_CTRL_SUPERVISOR_CALL,
-                                        number_reg_family: r.family,
-                                        number_reg_index: r.index,
+                                        number_reg_family: register.family,
+                                        number_reg_index: register.index,
                                         immediate: imm,
                                         derived_policy: pol
                                     }
@@ -682,41 +682,41 @@ public machine decode_entry_control_and_policy(
 
 // Mirrors `decode_machine_state_set`: packs all 9 `MachineState` flags into a canonical bitmask.
 public machine encode_machine_state_mask(
-    f: MachineStateFlags
+    field_value: MachineStateFlags
 ) -> u16 {
-    let b0: u16 = match f.general_registers {
+    let b0: u16 = match field_value.general_registers {
         true -> STATE_BIT_GENERAL_REGS,
         false -> 0u16
     };
-    let b1: u16 = match f.vector_registers {
+    let b1: u16 = match field_value.vector_registers {
         true -> STATE_BIT_VECTOR_REGS,
         false -> 0u16
     };
-    let b2: u16 = match f.flags {
+    let b2: u16 = match field_value.flags {
         true -> STATE_BIT_FLAGS,
         false -> 0u16
     };
-    let b3: u16 = match f.instruction_pointer {
+    let b3: u16 = match field_value.instruction_pointer {
         true -> STATE_BIT_INSTRUCTION_PTR,
         false -> 0u16
     };
-    let b4: u16 = match f.stack_pointer {
+    let b4: u16 = match field_value.stack_pointer {
         true -> STATE_BIT_STACK_PTR,
         false -> 0u16
     };
-    let b5: u16 = match f.segment_state {
+    let b5: u16 = match field_value.segment_state {
         true -> STATE_BIT_SEGMENT,
         false -> 0u16
     };
-    let b6: u16 = match f.control_state {
+    let b6: u16 = match field_value.control_state {
         true -> STATE_BIT_CONTROL,
         false -> 0u16
     };
-    let b7: u16 = match f.debug_state {
+    let b7: u16 = match field_value.debug_state {
         true -> STATE_BIT_DEBUG,
         false -> 0u16
     };
-    let b8: u16 = match f.extended_state {
+    let b8: u16 = match field_value.extended_state {
         true -> STATE_BIT_EXTENDED,
         false -> 0u16
     };
@@ -753,7 +753,7 @@ public machine decode_state_plan(
                             match preemption_kind == PREEMPT_NESTABLE && preemption_max_depth_u64 > 65535u64 {
                                 true -> DecodedStatePlan { status: DECODE_ERR_RANGE_U16, .. },
                                 false -> {
-                                    let el: u8 = match regime_kind == REGIME_AARCH64_A64 {
+                                    let element: u8 = match regime_kind == REGIME_AARCH64_A64 {
                                         true -> exception_level_u64 as u8,
                                         false -> 0u8
                                     };
@@ -768,7 +768,7 @@ public machine decode_state_plan(
                                     DecodedStatePlan {
                                         status: DECODE_OK,
                                         regime_kind: regime_kind,
-                                        exception_level: el,
+                                        exception_level: element,
                                         interrupted_mask: encode_machine_state_mask(interrupted),
                                         saved_mask: encode_machine_state_mask(saved),
                                         restored_mask: encode_machine_state_mask(restored),

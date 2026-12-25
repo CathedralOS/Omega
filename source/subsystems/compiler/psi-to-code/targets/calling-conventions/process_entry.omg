@@ -74,7 +74,7 @@ machine int64_shape(
 public machine physical_arrival(
     pkg: u8
 ) -> PhysicalArrival {
-    let z: |voc|::ValueShape = zero_shape();
+    let third_value: |voc|::ValueShape = zero_shape();
     let i32s: |voc|::ValueShape = int32_shape();
     let addr: |voc|::ValueShape = int64_shape();
     match pkg {
@@ -85,7 +85,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_MICROSOFT_X64,
                 policy: |voc|::POLICY_MICROSOFT_X64,
                 parameter_count: 2u8,
-                parameter_shapes: [addr, addr, z, z],
+                parameter_shapes: [addr, addr, third_value, third_value],
                 has_result: true,
                 result_shape: addr,
                 replay_kind: REPLAY_NONE,
@@ -124,7 +124,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_SYSTEM_V_AMD64,
                 policy: |voc|::POLICY_SYSTEM_V_AMD64,
                 parameter_count: 1u8,
-                parameter_shapes: [addr, z, z, z],
+                parameter_shapes: [addr, third_value, third_value, third_value],
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_LINUX_X86_64,
@@ -137,7 +137,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_AAPCS64,
                 policy: |voc|::POLICY_AAPCS64,
                 parameter_count: 1u8,
-                parameter_shapes: [addr, z, z, z],
+                parameter_shapes: [addr, third_value, third_value, third_value],
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_LINUX_ARM64,
@@ -150,7 +150,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_MICROSOFT_X64,
                 policy: |voc|::POLICY_MICROSOFT_X64,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_ORDINARY,
@@ -163,7 +163,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_AAPCS64,
                 policy: |voc|::POLICY_AAPCS64,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_ORDINARY,
@@ -176,9 +176,9 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
                 policy: |voc|::POLICY_WASM32_CORE,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: false,
-                result_shape: z,
+                result_shape: third_value,
                 replay_kind: REPLAY_ORDINARY,
                 has_entry_stack_closure: false
             },
@@ -189,9 +189,9 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
                 policy: |voc|::POLICY_WASM32_CORE,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: false,
-                result_shape: z,
+                result_shape: third_value,
                 replay_kind: REPLAY_ORDINARY,
                 has_entry_stack_closure: false
             },
@@ -202,7 +202,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_WASM_CANONICAL_ABI,
                 policy: |voc|::POLICY_WASM_CANONICAL_ABI,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_ORDINARY,
@@ -215,9 +215,9 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
                 policy: |voc|::POLICY_WASM64_CORE,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: false,
-                result_shape: z,
+                result_shape: third_value,
                 replay_kind: REPLAY_ORDINARY,
                 has_entry_stack_closure: false
             },
@@ -228,9 +228,9 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_WASM_CORE,
                 policy: |voc|::POLICY_WASM64_CORE,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: false,
-                result_shape: z,
+                result_shape: third_value,
                 replay_kind: REPLAY_ORDINARY,
                 has_entry_stack_closure: false
             },
@@ -240,9 +240,9 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_ALPHA,
                 policy: |voc|::POLICY_ALPHA,
                 parameter_count: 0,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: false,
-                result_shape: z,
+                result_shape: third_value,
                 replay_kind: REPLAY_ALPHA,
                 has_entry_stack_closure: false
             },
@@ -253,7 +253,7 @@ public machine physical_arrival(
                 calling_convention: |voc|::ENTRY_CONV_RISCV_LP64D,
                 policy: |voc|::POLICY_RISCV_LP64D,
                 parameter_count: 1u8,
-                parameter_shapes: [addr, z, z, z],
+                parameter_shapes: [addr, third_value, third_value, third_value],
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_LINUX_RISCV64,
@@ -291,9 +291,9 @@ public machine physical_arrival(
                 calling_convention: 0u8,
                 policy: |voc|::POLICY_NONE,
                 parameter_count: 0u8,
-                parameter_shapes: [z, z, z, z],
+                parameter_shapes: [third_value, third_value, third_value, third_value],
                 has_result: false,
-                result_shape: z,
+                result_shape: third_value,
                 replay_kind: REPLAY_NONE,
                 has_entry_stack_closure: false
             }

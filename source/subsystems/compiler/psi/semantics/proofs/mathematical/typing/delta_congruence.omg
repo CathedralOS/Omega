@@ -71,19 +71,19 @@ machine resume(
         top == 0 -> Next::Finish { outcome: Outcome::Proven },
         top > rows.length -> Next::Finish { outcome: Outcome::Capacity },
         _ -> {
-            let i: u64 = top - 1;
-            let row: Application = rows[i];
+            let index: u64 = top - 1;
+            let row: Application = rows[index];
             let left: u64 = row.pair.left as u64;
             let right: u64 = row.pair.right as u64;
             transition {
                 row.parent >= top || left >= arena.length || right >= arena.length -> Next::Finish { outcome: Outcome::NoMatch },
                 row.phase in Phase::Function -> {
-                    rows[i].phase = Phase::Argument;
+                    rows[index].phase = Phase::Argument;
                     let pair: Pair = Pair { left: arena[left].c1, right: arena[right].c1 };
                     Next::Compare { work: Work { pair: pair, top: top, used: used } }
                 },
                 _ -> {
-                    rows[i].phase = Phase::Complete;
+                    rows[index].phase = Phase::Complete;
                     resume(arena, rows, used, row.parent)
                 }
             }
@@ -130,22 +130,22 @@ machine unfold(
     left: |terms|::TermNode,
     right: |terms|::TermNode
 ) -> Next {
-    let l: ValueBody = value_body(arena, decls, left);
-    let r: ValueBody = value_body(arena, decls, right);
-    let has_l: bool8 = l.available;
-    let has_r: bool8 = r.available;
+    let length: ValueBody = value_body(arena, decls, left);
+    let range_value: ValueBody = value_body(arena, decls, right);
+    let has_l: bool8 = length.available;
+    let has_r: bool8 = range_value.available;
     let advance_left: bool8 = has_l && (!has_r || left.payload >= right.payload);
     transition {
         // A mismatch on the same declaration is a disagreement in universe
         // arguments. Unfolding both sides here would erase that distinction.
         left.tag == |terms|::TERM_CONSTANT && right.tag == left.tag && left.payload == right.payload -> Next::Finish { outcome: Outcome::NoMatch },
         !has_l && !has_r -> Next::Finish { outcome: Outcome::NoMatch },
-        !has_r && l.tag == |terms|::TERM_APPLY && right.tag != |terms|::TERM_APPLY -> Next::Finish { outcome: Outcome::NoMatch },
-        !has_l && r.tag == |terms|::TERM_APPLY && left.tag != |terms|::TERM_APPLY -> Next::Finish { outcome: Outcome::NoMatch },
+        !has_r && length.tag == |terms|::TERM_APPLY && right.tag != |terms|::TERM_APPLY -> Next::Finish { outcome: Outcome::NoMatch },
+        !has_l && range_value.tag == |terms|::TERM_APPLY && left.tag != |terms|::TERM_APPLY -> Next::Finish { outcome: Outcome::NoMatch },
         _ -> {
             let pair: Pair = match advance_left {
-                true -> Pair { left: l.handle, right: current.pair.right },
-                false -> Pair { left: current.pair.left, right: r.handle }
+                true -> Pair { left: length.handle, right: current.pair.right },
+                false -> Pair { left: current.pair.left, right: range_value.handle }
             };
             Next::Compare {
                 work: Work { pair: pair, top: current.top, used: current.used }
@@ -193,20 +193,20 @@ public machine compare(
         normal_params: @mutable [|levels|::NormalParameter]
     ) -> Result
         terminates by remaining {
-        let l: u64 = current.pair.left as u64;
-        let r: u64 = current.pair.right as u64;
+        let left_bound: u64 = current.pair.left as u64;
+        let range_value: u64 = current.pair.right as u64;
         let used: u64 = current.used;
         transition {
             remaining == 0 || used > rows.length -> Result { outcome: Outcome::Capacity, budget: budget },
-            l >= arena.length || r >= arena.length -> Result { outcome: Outcome::NoMatch, budget: budget },
+            left_bound >= arena.length || range_value >= arena.length -> Result { outcome: Outcome::NoMatch, budget: budget },
             _ -> {
-                let left: |terms|::TermNode = arena[l];
-                let right: |terms|::TermNode = arena[r];
+                let left: |terms|::TermNode = arena[left_bound];
+                let right: |terms|::TermNode = arena[range_value];
                 mutable next_budget: |terms|::Budget = budget;
                 let action: Next = match {
                     // Descend distinct applications once. Retrying a structural walk
                     // on every suffix revisits all the same function pairs.
-                    l != r && left.tag == |terms|::TERM_APPLY && right.tag == |terms|::TERM_APPLY -> {
+                    left_bound != range_value && left.tag == |terms|::TERM_APPLY && right.tag == |terms|::TERM_APPLY -> {
                         let found: u64 = find(@rows[..used], current.pair, 0);
                         match {
                             found < used && found < rows.length && rows[found].phase in Phase::Complete -> resume(arena, rows, used, current.top),

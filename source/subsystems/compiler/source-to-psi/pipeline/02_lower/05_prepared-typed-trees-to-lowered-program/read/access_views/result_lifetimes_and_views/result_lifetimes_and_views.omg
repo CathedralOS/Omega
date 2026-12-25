@@ -16,10 +16,10 @@ public machine make_region_fixed(
 }
 
 public machine region_key_eq(
-    a: |rl|::RegionKey,
-    b: |rl|::RegionKey
+    left: |rl|::RegionKey,
+    right: |rl|::RegionKey
 ) -> bool8 {
-    |rl|::region_key_eq(a, b)
+    |rl|::region_key_eq(left, right)
 }
 
 public machine should_validate_selected_results(

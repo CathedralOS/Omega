@@ -219,12 +219,16 @@ machine check_generic_binder_coverage_loop(
     match index < machine_count {
         false -> STATIC_REACH_OK,
         true -> {
-            let m: MachineMetaRow = machines[index];
-            let covered: bool8 = match m.has_declaration {
+            let machine_entry: MachineMetaRow = machines[index];
+            let covered: bool8 = match machine_entry.has_declaration {
                 true -> true,
                 false ->
-                    binary_search_u64_loop(sorted_requirements, 0u64, req_count, m.id) || binary_search_u64_loop(sorted_undeclared, 0u64, undecl_count, m.id)
-                        || binary_search_generic_decl_loop(generic_decls, 0u64, generic_decl_count, m.id)
+                    binary_search_u64_loop(sorted_requirements, 0u64, req_count, machine_entry.id) || binary_search_u64_loop(
+                        sorted_undeclared,
+                        0u64,
+                        undecl_count,
+                        machine_entry.id
+                    ) || binary_search_generic_decl_loop(generic_decls, 0u64, generic_decl_count, machine_entry.id)
             };
             match covered {
                 false -> STATIC_REACH_LOST_SOURCE_CONTRACT,
@@ -276,8 +280,8 @@ machine find_param_pair_loop(
     match index < param_count {
         false -> false,
         true -> {
-            let p: StaticReachParamRow = params[index];
-            match p.owner == owner && p.requirement == requirement {
+            let parameter: StaticReachParamRow = params[index];
+            match parameter.owner == owner && parameter.requirement == requirement {
                 true -> true,
                 false -> find_param_pair_loop(params, param_count, owner, requirement, index + 1u64)
             }
@@ -331,20 +335,20 @@ machine check_app_arg_refinement(
     match arg.conformance_idx < conformance_count {
         false -> false,
         true -> {
-            let q: StaticConformanceRow = conformances[arg.conformance_idx];
-            match q.header_matches && q.envelope_matches && q.declaration_matches {
+            let quotient: StaticConformanceRow = conformances[arg.conformance_idx];
+            match quotient.header_matches && quotient.envelope_matches && quotient.declaration_matches {
                 false -> false,
                 true ->
-                    match q.impl_kind == IMPL_MACHINE {
-                        true -> q.impl_target == arg.selected,
+                    match quotient.impl_kind == IMPL_MACHINE {
+                        true -> quotient.impl_target == arg.selected,
                         false ->
-                            match q.impl_kind == IMPL_PARAMETER {
+                            match quotient.impl_kind == IMPL_PARAMETER {
                                 true ->
-                                    q.impl_owner == arg.caller && q.impl_target == arg.selected && arg.child_count == 0u64 && find_param_pair_loop(
+                                    quotient.impl_owner == arg.caller && quotient.impl_target == arg.selected && arg.child_count == 0u64 && find_param_pair_loop(
                                         params,
                                         param_count,
-                                        q.impl_owner,
-                                        q.impl_target,
+                                        quotient.impl_owner,
+                                        quotient.impl_target,
                                         0u64
                                     ),
                                 false -> false
@@ -357,15 +361,15 @@ machine check_app_arg_refinement(
 
 machine zero_app_visited(
     bm: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= bm.length
-    terminates by bm.length - idx {
-    match idx == bm.length {
+    requires index <= bm.length
+    terminates by bm.length - index {
+    match index == bm.length {
         true -> {},
         false -> {
-            bm[idx] = 0u64;
-            zero_app_visited(bm, idx + 1u64)
+            bm[index] = 0u64;
+            zero_app_visited(bm, index + 1u64)
         }
     }
 }
@@ -393,15 +397,15 @@ machine validate_app_stack_loop(
         true -> STATIC_REACH_OK,
         false -> {
             let top: u64 = sp - 1u64;
-            let idx: u64 = pending[top];
-            match idx < arg_count {
+            let index: u64 = pending[top];
+            match index < arg_count {
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                 true -> {
-                    let word_idx: u64 = idx >> 6u64;
+                    let word_idx: u64 = index >> 6u64;
                     match word_idx < visited.length {
                         false -> STATIC_REACH_REFINEMENT_MISMATCH,
                         true -> {
-                            let bit_mask: u64 = 1u64 << (idx & 63u64);
+                            let bit_mask: u64 = 1u64 << (index & 63u64);
                             match (visited[word_idx] & bit_mask) != 0u64 {
                                 true ->
                                     validate_app_stack_loop(
@@ -418,7 +422,7 @@ machine validate_app_stack_loop(
                                     ),
                                 false -> {
                                     visited[word_idx] = visited[word_idx] | bit_mask;
-                                    let arg: StaticAppArgRow = args[idx];
+                                    let arg: StaticAppArgRow = args[index];
                                     match check_app_arg_refinement(arg, conformances, conformance_count, params, param_count) {
                                         false -> STATIC_REACH_REFINEMENT_MISMATCH,
                                         true ->
@@ -550,17 +554,17 @@ machine validate_generic_decls_loop(
             match slot < machine_count {
                 false -> STATIC_REACH_OVERLAPPING_AUTHORITY,
                 true -> {
-                    let m: MachineMetaRow = machines[slot];
-                    let overlaps: bool8 = !m.has_blocks || m.has_declaration || !has_generic_binders || binary_search_u64_loop(
+                    let machine_entry: MachineMetaRow = machines[slot];
+                    let overlaps: bool8 = !machine_entry.has_blocks || machine_entry.has_declaration || !has_generic_binders || binary_search_u64_loop(
                         sorted_requirements,
                         0u64,
                         req_count,
                         decl.machine
-                    ) || decl.has_specialization || m.has_runtime_envelope;
+                    ) || decl.has_specialization || machine_entry.has_runtime_envelope;
                     match overlaps {
                         true -> STATIC_REACH_OVERLAPPING_AUTHORITY,
                         false ->
-                            match decl.published_may_suspend != m.published_may_suspend || decl.published_may_block != m.published_may_block {
+                            match decl.published_may_suspend != machine_entry.published_may_suspend || decl.published_may_block != machine_entry.published_may_block {
                                 true -> STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH,
                                 false ->
                                     validate_generic_decls_loop(

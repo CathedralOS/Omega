@@ -87,8 +87,8 @@ machine unsupported_scan_summary(
 }
 
 machine step_single_inst_operand(
-    op: OperandEvent,
-    idx: u64,
+    operation: OperandEvent,
+    index: u64,
     limit: u64,
     defined: bool8,
     inst_has_redef: bool8,
@@ -97,11 +97,11 @@ machine step_single_inst_operand(
     dedicated: u64,
     reloaded: u64
 ) -> InstScanSummary
-    requires idx < limit && retained <= idx && dedicated <= idx && reloaded <= idx
-    ensures result.retained_count <= idx + 1u64 && result.dedicated_tie_count <= idx + 1u64 && result.reloaded_use_count <= idx + 1u64 {
-    let ok_use_base: bool8 = defined && !op.is_primary_def && !op.has_tied_to && !op.is_early_clobber && op.matches_victim_class;
+    requires index < limit && retained <= index && dedicated <= index && reloaded <= index
+    ensures result.retained_count <= index + 1u64 && result.dedicated_tie_count <= index + 1u64 && result.reloaded_use_count <= index + 1u64 {
+    let ok_use_base: bool8 = defined && !operation.is_primary_def && !operation.has_tied_to && !operation.is_early_clobber && operation.matches_victim_class;
     transition {
-        op.access == ACCESS_DEF && !defined && op.is_primary_def ->
+        operation.access == ACCESS_DEF && !defined && operation.is_primary_def ->
             InstScanSummary {
                 verdict: SCAN_OK,
                 defined_after: true,
@@ -111,7 +111,7 @@ machine step_single_inst_operand(
                 dedicated_tie_count: dedicated,
                 reloaded_use_count: reloaded
             },
-        op.access == ACCESS_DEF && defined && !op.is_primary_def && op.matches_victim_class && !inst_has_redef ->
+        operation.access == ACCESS_DEF && defined && !operation.is_primary_def && operation.matches_victim_class && !inst_has_redef ->
             InstScanSummary {
                 verdict: SCAN_OK,
                 defined_after: defined,
@@ -121,7 +121,7 @@ machine step_single_inst_operand(
                 dedicated_tie_count: dedicated,
                 reloaded_use_count: reloaded
             },
-        op.access == ACCESS_DEF && defined && !op.is_primary_def && op.matches_victim_class && !inst_has_usedef ->
+        operation.access == ACCESS_DEF && defined && !operation.is_primary_def && operation.matches_victim_class && !inst_has_usedef ->
             InstScanSummary {
                 verdict: SCAN_OK,
                 defined_after: defined,
@@ -131,7 +131,7 @@ machine step_single_inst_operand(
                 dedicated_tie_count: dedicated,
                 reloaded_use_count: reloaded
             },
-        op.access == ACCESS_USE && ok_use_base && op.is_established_store && op.operand_idx == 0u16 && op.is_valid_established_store_kind ->
+        operation.access == ACCESS_USE && ok_use_base && operation.is_established_store && operation.operand_idx == 0u16 && operation.is_valid_established_store_kind ->
             InstScanSummary {
                 verdict: SCAN_OK,
                 defined_after: defined,
@@ -141,8 +141,8 @@ machine step_single_inst_operand(
                 dedicated_tie_count: dedicated,
                 reloaded_use_count: reloaded
             },
-        op.access == ACCESS_USE && ok_use_base && !op.is_established_store && !op.has_invalid_tied_def -> {
-            let next_ded: u64 = match op.has_tied_def_early_clobber_with_co_use && !op.is_fixed_view {
+        operation.access == ACCESS_USE && ok_use_base && !operation.is_established_store && !operation.has_invalid_tied_def -> {
+            let next_ded: u64 = match operation.has_tied_def_early_clobber_with_co_use && !operation.is_fixed_view {
                 true -> dedicated + 1u64,
                 false -> dedicated
             };
@@ -156,7 +156,7 @@ machine step_single_inst_operand(
                 reloaded_use_count: reloaded + 1u64
             }
         },
-        op.access == ACCESS_USE_DEF && ok_use_base && !op.is_established_store && !op.has_invalid_tied_def && !inst_has_redef ->
+        operation.access == ACCESS_USE_DEF && ok_use_base && !operation.is_established_store && !operation.has_invalid_tied_def && !inst_has_redef ->
             InstScanSummary {
                 verdict: SCAN_OK,
                 defined_after: defined,
@@ -172,7 +172,7 @@ machine step_single_inst_operand(
 
 machine scan_single_inst_loop(
     ops: @[OperandEvent],
-    idx: u64,
+    index: u64,
     defined: bool8,
     inst_has_redef: bool8,
     inst_has_usedef: bool8,
@@ -180,9 +180,9 @@ machine scan_single_inst_loop(
     dedicated: u64,
     reloaded: u64
 ) -> InstScanSummary
-    requires idx <= ops.length && retained <= idx && dedicated <= idx && reloaded <= idx
-    terminates by ops.length - idx {
-    transition idx < ops.length {
+    requires index <= ops.length && retained <= index && dedicated <= index && reloaded <= index
+    terminates by ops.length - index {
+    transition index < ops.length {
         false ->
             InstScanSummary {
                 verdict: SCAN_OK,
@@ -195,8 +195,8 @@ machine scan_single_inst_loop(
             },
         true -> {
             let step: InstScanSummary = step_single_inst_operand(
-                ops[idx],
-                idx,
+                ops[index],
+                index,
                 ops.length,
                 defined,
                 inst_has_redef,
@@ -210,7 +210,7 @@ machine scan_single_inst_loop(
                 false ->
                     scan_single_inst_loop(
                         ops,
-                        idx + 1u64,
+                        index + 1u64,
                         step.defined_after,
                         step.redef_added,
                         step.usedef_added,
@@ -244,16 +244,16 @@ machine operand_idx_seen_earlier(
 machine ops_valid_single_inst_loop(
     ops: @[OperandEvent],
     expected_inst_idx: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> true,
         true -> {
-            let op: OperandEvent = ops[idx];
-            match op.inst_idx == expected_inst_idx && !operand_idx_seen_earlier(ops, op.operand_idx, idx, 0u64) {
-                true -> ops_valid_single_inst_loop(ops, expected_inst_idx, idx + 1u64),
+            let operation: OperandEvent = ops[index];
+            match operation.inst_idx == expected_inst_idx && !operand_idx_seen_earlier(ops, operation.operand_idx, index, 0u64) {
+                true -> ops_valid_single_inst_loop(ops, expected_inst_idx, index + 1u64),
                 false -> false
             }
         }
@@ -287,17 +287,17 @@ machine any_in_half_open_range_loop(
     sorted_vals: @[u64],
     lo_exclusive: u64,
     hi_inclusive: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= sorted_vals.length
-    terminates by sorted_vals.length - idx {
-    match idx < sorted_vals.length {
+    requires index <= sorted_vals.length
+    terminates by sorted_vals.length - index {
+    match index < sorted_vals.length {
         false -> false,
         true -> {
-            let v: u64 = sorted_vals[idx];
-            match v > lo_exclusive && v <= hi_inclusive {
+            let value: u64 = sorted_vals[index];
+            match value > lo_exclusive && value <= hi_inclusive {
                 true -> true,
-                false -> any_in_half_open_range_loop(sorted_vals, lo_exclusive, hi_inclusive, idx + 1u64)
+                false -> any_in_half_open_range_loop(sorted_vals, lo_exclusive, hi_inclusive, index + 1u64)
             }
         }
     }
@@ -307,17 +307,17 @@ machine any_close_in_range_loop(
     closes: @[u64],
     prev_idx: u64,
     next_idx: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= closes.length
-    terminates by closes.length - idx {
-    match idx < closes.length {
+    requires index <= closes.length
+    terminates by closes.length - index {
+    match index < closes.length {
         false -> false,
         true -> {
-            let c: u64 = closes[idx];
-            match c >= prev_idx && c < next_idx {
+            let count: u64 = closes[index];
+            match count >= prev_idx && count < next_idx {
                 true -> true,
-                false -> any_close_in_range_loop(closes, prev_idx, next_idx, idx + 1u64)
+                false -> any_close_in_range_loop(closes, prev_idx, next_idx, index + 1u64)
             }
         }
     }
@@ -325,16 +325,16 @@ machine any_close_in_range_loop(
 
 machine unpinned_strictly_increasing_loop(
     unpinned: @[RetainableUseRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= unpinned.length
-    terminates by unpinned.length - idx {
-    match idx < unpinned.length {
+    requires index <= unpinned.length
+    terminates by unpinned.length - index {
+    match index < unpinned.length {
         false -> true,
         true ->
-            match idx > 0u64 && unpinned[idx].inst_idx <= unpinned[idx - 1u64].inst_idx {
+            match index > 0u64 && unpinned[index].inst_idx <= unpinned[index - 1u64].inst_idx {
                 true -> false,
-                false -> unpinned_strictly_increasing_loop(unpinned, idx + 1u64)
+                false -> unpinned_strictly_increasing_loop(unpinned, index + 1u64)
             }
     }
 }
@@ -343,22 +343,22 @@ machine retain_span_tail_loop(
     unpinned: @[RetainableUseRow],
     closes: @[u64],
     pinned_or_dedicated: @[u64],
-    idx: u64,
+    index: u64,
     prev_idx: u64,
     retained_insts: u64,
     remaining_reloaded: u64
 ) -> PostDefRetainResult
-    requires idx <= unpinned.length
-    terminates by unpinned.length - idx {
-    match idx < unpinned.length {
+    requires index <= unpinned.length
+    terminates by unpinned.length - index {
+    match index < unpinned.length {
         false -> PostDefRetainResult {
                 retained_inst_count: retained_insts,
                 remaining_reloaded: remaining_reloaded
             },
         true -> {
-            let row: RetainableUseRow = unpinned[idx];
+            let row: RetainableUseRow = unpinned[index];
             match row.inst_idx <= prev_idx {
-                true -> retain_span_tail_loop(unpinned, closes, pinned_or_dedicated, idx + 1u64, prev_idx, retained_insts, remaining_reloaded),
+                true -> retain_span_tail_loop(unpinned, closes, pinned_or_dedicated, index + 1u64, prev_idx, retained_insts, remaining_reloaded),
                 false -> {
                     let blocked_close: bool8 = any_close_in_range_loop(closes, prev_idx, row.inst_idx, 0u64);
                     let blocked_pin: bool8 = any_in_half_open_range_loop(pinned_or_dedicated, prev_idx, row.inst_idx, 0u64);
@@ -372,7 +372,7 @@ machine retain_span_tail_loop(
                                 unpinned,
                                 closes,
                                 pinned_or_dedicated,
-                                idx + 1u64,
+                                index + 1u64,
                                 row.inst_idx,
                                 retained_insts + 1u64,
                                 remaining_reloaded - row.op_count

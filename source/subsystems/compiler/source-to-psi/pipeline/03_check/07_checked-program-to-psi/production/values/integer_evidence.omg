@@ -149,11 +149,11 @@ public machine fact(
     }
 
     machine magnitude(
-        n: i128
+        count: i128
     ) -> u64 {
-        let mag: i128 = match n < 0 {
-            true -> 0i128 -% n,
-            false -> n
+        let mag: i128 = match count < 0 {
+            true -> 0i128 -% count,
+            false -> count
         };
         (mag & 18446744073709551615i128) as u64
     }

@@ -68,15 +68,15 @@ public data RankingCheckResult [copy] {
 
 public machine shape_arity_at(
     shape: DataShapeRow,
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx == 0u64 {
+    match index == 0u64 {
         true -> shape.a0,
         false ->
-            match idx == 1u64 {
+            match index == 1u64 {
                 true -> shape.a1,
                 false ->
-                    match idx == 2u64 {
+                    match index == 2u64 {
                         true -> shape.a2,
                         false -> shape.a3
                     }
@@ -88,18 +88,18 @@ public machine find_case_by_arity_loop(
     shape: DataShapeRow,
     case_count: u64,
     target_arity: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires case_count <= 4u64
-    requires idx <= case_count
-    terminates by case_count - idx
+    requires index <= case_count
+    terminates by case_count - index
     ensures result <= 4u64 {
-    match idx >= case_count {
+    match index >= case_count {
         true -> 4u64,
         false ->
-            match shape_arity_at(shape, idx) == target_arity {
-                true -> idx,
-                false -> find_case_by_arity_loop(shape, case_count, target_arity, idx + 1u64)
+            match shape_arity_at(shape, index) == target_arity {
+                true -> index,
+                false -> find_case_by_arity_loop(shape, case_count, target_arity, index + 1u64)
             }
     }
 }
@@ -110,7 +110,7 @@ public machine natural_terms(
     data_entry: u64,
     order_entry: u64
 ) -> NatTermsResult {
-    let err: NatTermsResult = NatTermsResult {
+    let error: NatTermsResult = NatTermsResult {
         status: ORDER_FOREIGN_IDENTITY,
         zero_ctor: 0u64,
         succ_ctor: 0u64,
@@ -118,20 +118,20 @@ public machine natural_terms(
         order_entry: 0u64
     };
     match data_entry >= entries.length {
-        true -> err,
+        true -> error,
         false -> {
             let row: SignatureEntryRow = entries[data_entry];
             match row.kind != ENTRY_DATA || row.shape_idx >= shapes.length {
-                true -> err,
+                true -> error,
                 false -> {
                     let shape: DataShapeRow = shapes[row.shape_idx];
                     match shape.case_count > 4u64 {
-                        true -> err,
+                        true -> error,
                         false -> {
                             let zero_case: u64 = find_case_by_arity_loop(shape, shape.case_count, 0u64, 0u64);
                             let succ_case: u64 = find_case_by_arity_loop(shape, shape.case_count, 1u64, 0u64);
                             match zero_case >= shape.case_count || succ_case >= shape.case_count || data_entry > 18446744073709551600u64 {
-                                true -> err,
+                                true -> error,
                                 false -> {
                                     let base: u64 = data_entry + 1u64;
                                     NatTermsResult {
@@ -179,18 +179,18 @@ public machine canonical_monus_fingerprint(
 public machine find_function_by_fingerprint_loop(
     entries: @[SignatureEntryRow],
     expected_fp: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= entries.length
-    terminates by entries.length - idx
+    requires index <= entries.length
+    terminates by entries.length - index
     ensures result <= entries.length {
-    match idx >= entries.length {
+    match index >= entries.length {
         true -> entries.length,
         false -> {
-            let row: SignatureEntryRow = entries[idx];
+            let row: SignatureEntryRow = entries[index];
             match row.kind == ENTRY_FUNCTION && row.has_body && row.body_fingerprint == expected_fp {
-                true -> idx,
-                false -> find_function_by_fingerprint_loop(entries, expected_fp, idx + 1u64)
+                true -> index,
+                false -> find_function_by_fingerprint_loop(entries, expected_fp, index + 1u64)
             }
         }
     }
@@ -202,24 +202,24 @@ public machine natural_order_search_loop(
     zero_case: u64,
     succ_case: u64,
     pred_fp: u64,
-    idx: u64
+    index: u64
 ) -> OrderLookupResult
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx >= entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index >= entries.length {
         true -> OrderLookupResult { status: ORDER_VIOLATION, entry: 0u64 },
         false -> {
-            let row: SignatureEntryRow = entries[idx];
+            let row: SignatureEntryRow = entries[index];
             match row.kind == ENTRY_FUNCTION && row.has_body && row.body_fingerprint == pred_fp {
                 true -> {
-                    let monus_fp: u64 = canonical_monus_fingerprint(data_entry, zero_case, succ_case, idx);
+                    let monus_fp: u64 = canonical_monus_fingerprint(data_entry, zero_case, succ_case, index);
                     let found: u64 = find_function_by_fingerprint_loop(entries, monus_fp, 0u64);
                     match found < entries.length {
                         true -> OrderLookupResult { status: ORDER_OK, entry: found },
-                        false -> natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, idx + 1u64)
+                        false -> natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, index + 1u64)
                     }
                 },
-                false -> natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, idx + 1u64)
+                false -> natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, index + 1u64)
             }
         }
     }
@@ -282,14 +282,18 @@ public machine fold_pairs_right_loop(
     term_count: u64,
     values: @[u64],
     remaining: u64,
-    acc: u64
+    accumulator: u64
 ) -> InhabitantResult
     requires term_count <= terms.length
     requires remaining <= values.length
     terminates by remaining
     ensures result.next_term_count <= terms.length {
     match remaining == 0u64 {
-        true -> InhabitantResult { status: ORDER_OK, term_id: acc, next_term_count: term_count },
+        true -> InhabitantResult {
+                status: ORDER_OK,
+                term_id: accumulator,
+                next_term_count: term_count
+            },
         false ->
             match term_count >= terms.length {
                 true -> InhabitantResult {
@@ -298,10 +302,10 @@ public machine fold_pairs_right_loop(
                         next_term_count: term_count
                     },
                 false -> {
-                    let pos: u64 = remaining - 1u64;
-                    let first: u64 = values[pos];
-                    terms[term_count] = TermNode { kind: TERM_PAIR, a: first, b: acc };
-                    fold_pairs_right_loop(terms, term_count + 1u64, values, pos, term_count)
+                    let position: u64 = remaining - 1u64;
+                    let first: u64 = values[position];
+                    terms[term_count] = TermNode { kind: TERM_PAIR, a: first, b: accumulator };
+                    fold_pairs_right_loop(terms, term_count + 1u64, values, position, term_count)
                 }
             }
     }

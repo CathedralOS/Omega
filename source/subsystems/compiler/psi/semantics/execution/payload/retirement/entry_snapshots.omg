@@ -70,17 +70,17 @@ public machine empty_snapshot_frame(
 machine ancestors_contains_loop(
     ancestors: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     target: u64
 ) -> bool8
     requires count <= ancestors.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition ancestors[idx] == target {
+            transition ancestors[index] == target {
                 true -> true,
-                false -> ancestors_contains_loop(ancestors, count, idx + 1u64, target)
+                false -> ancestors_contains_loop(ancestors, count, index + 1u64, target)
             }
         },
         false -> false
@@ -88,12 +88,12 @@ machine ancestors_contains_loop(
 }
 
 machine dec_or_zero(
-    n: u64
+    count: u64
 ) -> u64
-    ensures result <= n {
-    transition n > 0u64 {
+    ensures result <= count {
+    transition count > 0u64 {
         true -> {
-            n - 1u64
+            count - 1u64
         },
         false -> 0u64
     }
@@ -277,7 +277,7 @@ machine walk_snapshots_loop(
                                     transition frame.next_cursor < fields.length {
                                         false -> SnapshotWalkResult { ok: false, count: out_len },
                                         true -> {
-                                            let f: SnapshotFieldRow = fields[frame.next_cursor];
+                                            let field: SnapshotFieldRow = fields[frame.next_cursor];
                                             stack[top_idx] = SnapshotFrame {
                                                 kind: FRAME_FIELDS,
                                                 type_idx: frame.type_idx,
@@ -285,19 +285,19 @@ machine walk_snapshots_loop(
                                                 end_cursor: frame.end_cursor,
                                                 depth: frame.depth
                                             };
-                                            transition f.is_erased {
+                                            transition field.is_erased {
                                                 true -> walk_snapshots_loop(types, fields, root, stack, sp, ancestors, anc_len, out, out_len, remaining - 1u64),
                                                 false -> {
                                                     transition frame.depth < 1000u64 {
                                                         false -> SnapshotWalkResult { ok: false, count: out_len },
                                                         true -> {
-                                                            transition f.is_structural {
+                                                            transition field.is_structural {
                                                                 true -> {
                                                                     transition sp < stack.length {
                                                                         true -> {
                                                                             stack[sp] = SnapshotFrame {
                                                                                 kind: FRAME_VISIT,
-                                                                                type_idx: f.child_type,
+                                                                                type_idx: field.child_type,
                                                                                 next_cursor: 0u64,
                                                                                 end_cursor: 0u64,
                                                                                 depth: frame.depth + 1u64
@@ -324,7 +324,7 @@ machine walk_snapshots_loop(
                                                                             out[out_len] = SnapshotEntry {
                                                                                 root: root,
                                                                                 path_depth: frame.depth + 1u64,
-                                                                                scalar_type: f.scalar_type
+                                                                                scalar_type: field.scalar_type
                                                                             };
                                                                             walk_snapshots_loop(
                                                                                 types,

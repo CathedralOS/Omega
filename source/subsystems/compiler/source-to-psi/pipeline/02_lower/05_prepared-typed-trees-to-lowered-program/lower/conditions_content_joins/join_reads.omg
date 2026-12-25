@@ -75,17 +75,17 @@ machine has_post_split_selector(
     steps: @[ReadStep],
     step_count: u64,
     before_values: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= steps.length
-    terminates by steps.length - idx {
-    match (idx < step_count) && (idx < steps.length) {
+    requires index <= steps.length
+    terminates by steps.length - index {
+    match (index < step_count) && (index < steps.length) {
         false -> false,
         true -> {
-            let s: ReadStep = steps[idx];
-            match s.is_dynamic_index && (s.selector_value_id > before_values) {
+            let state: ReadStep = steps[index];
+            match state.is_dynamic_index && (state.selector_value_id > before_values) {
                 true -> true,
-                false -> has_post_split_selector(steps, step_count, before_values, idx + 1u64)
+                false -> has_post_split_selector(steps, step_count, before_values, index + 1u64)
             }
         }
     }
@@ -93,18 +93,18 @@ machine has_post_split_selector(
 
 machine block_has_non_constant_op(
     info: @JoinBlockInfo,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < info.op_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < info.op_count) && (index < 4u64) {
         false -> false,
         true -> {
-            let k: u64 = info.op_kinds[idx];
-            let is_const: bool8 = (k == 1u64) || (k == 2u64) || (k == 3u64);
+            let key: u64 = info.op_kinds[index];
+            let is_const: bool8 = (key == 1u64) || (key == 2u64) || (key == 3u64);
             match !is_const {
                 true -> true,
-                false -> block_has_non_constant_op(info, idx + 1u64)
+                false -> block_has_non_constant_op(info, index + 1u64)
             }
         }
     }
@@ -115,16 +115,16 @@ machine slice_contains_place(
     start: u64,
     end: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= writes.length
-    terminates by writes.length - idx {
-    match (idx < end) && (idx < writes.length) && (idx >= start) {
+    requires index <= writes.length
+    terminates by writes.length - index {
+    match (index < end) && (index < writes.length) && (index >= start) {
         false -> false,
         true ->
-            match writes[idx] == target {
+            match writes[index] == target {
                 true -> true,
-                false -> slice_contains_place(writes, start, end, target, idx + 1u64)
+                false -> slice_contains_place(writes, start, end, target, index + 1u64)
             }
     }
 }
@@ -159,12 +159,12 @@ machine ancestor_written_in_branches(
 
 machine append_arrival_reads_loop(
     join: @mutable JoinReadsState,
-    idx: u64,
+    index: u64,
     splits_done: @mutable u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < join.arrival_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < join.arrival_count) && (index < 4u64) {
         false -> true,
         true -> {
             match !join.split {
@@ -177,7 +177,7 @@ machine append_arrival_reads_loop(
                         },
                         false -> {}
                     };
-                    join.arrival_blocks[idx] = obs_block;
+                    join.arrival_blocks[index] = obs_block;
                     match $splits_done < 1000u64 {
                         true -> {
                             $splits_done = $splits_done + 1u64;
@@ -187,14 +187,14 @@ machine append_arrival_reads_loop(
                 },
                 false -> {}
             };
-            let cur_args: u64 = join.arrival_jump_arg_counts[idx];
+            let cur_args: u64 = join.arrival_jump_arg_counts[index];
             match cur_args < 1000u64 {
                 true -> {
-                    join.arrival_jump_arg_counts[idx] = cur_args + 1u64;
+                    join.arrival_jump_arg_counts[index] = cur_args + 1u64;
                 },
                 false -> {}
             };
-            append_arrival_reads_loop(join, idx + 1u64, splits_done)
+            append_arrival_reads_loop(join, index + 1u64, splits_done)
         }
     }
 }

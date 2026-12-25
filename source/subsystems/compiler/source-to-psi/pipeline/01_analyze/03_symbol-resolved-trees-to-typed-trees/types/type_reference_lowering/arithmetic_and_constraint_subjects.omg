@@ -141,15 +141,15 @@ public machine resolve_arithmetic_result_carrier_into(
     machine clear_visited(
         visited: @mutable [bool8],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires limit <= visited.length && idx <= limit
-        terminates by limit - idx {
-        transition idx == limit {
+        requires limit <= visited.length && index <= limit
+        terminates by limit - index {
+        transition index == limit {
             true -> {},
             false -> {
-                visited[idx] = false;
-                clear_visited(visited, limit, idx + 1u64)
+                visited[index] = false;
+                clear_visited(visited, limit, index + 1u64)
             }
         }
     }

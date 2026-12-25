@@ -257,17 +257,17 @@ public machine matches(
 
     machine check(
         table: @Table,
-        a: u64,
-        b: u64,
+        left: u64,
+        right: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            a >= table.count || b >= table.count || a >= table.rows.length || b >= table.rows.length -> false,
-            table.rows[a].array_extent != table.rows[b].array_extent || !same_storage(table.rows[a], table.rows[b]) || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
+            left >= table.count || right >= table.count || left >= table.rows.length || right >= table.rows.length -> false,
+            table.rows[left].array_extent != table.rows[right].array_extent || !same_storage(table.rows[left], table.rows[right]) || table.rows[left].access != table.rows[right].access || table.rows[left].count != table.rows[right].count ->
                 false,
-            _ -> check(table, a + 1, b + 1, remaining - 1)
+            _ -> check(table, left + 1, right + 1, remaining - 1)
         }
     }
 }

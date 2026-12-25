@@ -34,17 +34,17 @@ public machine validate_physical_authority_closure(
     machine scan(
         excluded_mask: u16,
         leaves: @[AuthorityClosureLeaf],
-        i: u64
+        index: u64
     ) -> PhysicalClosureResult
-        requires i <= leaves.length
-        terminates by leaves.length - i {
-        transition i < leaves.length {
+        requires index <= leaves.length
+        terminates by leaves.length - index {
+        transition index < leaves.length {
             true -> {
-                let leaf: AuthorityClosureLeaf = leaves[i];
+                let leaf: AuthorityClosureLeaf = leaves[index];
                 transition !leaf.classified {
                     true -> PhysicalClosureResult {
                             status: PHYS_ERR_UNCLASSIFIED_LEAF,
-                            leaf_index: i,
+                            leaf_index: index,
                             offending_mask: 0u16
                         },
                     _ -> {
@@ -52,10 +52,10 @@ public machine validate_physical_authority_closure(
                         transition overlap != 0u16 {
                             true -> PhysicalClosureResult {
                                     status: PHYS_ERR_EXCLUDED_CLASS,
-                                    leaf_index: i,
+                                    leaf_index: index,
                                     offending_mask: overlap
                                 },
-                            _ -> scan(excluded_mask, leaves, i + 1u64)
+                            _ -> scan(excluded_mask, leaves, index + 1u64)
                         }
                     }
                 }

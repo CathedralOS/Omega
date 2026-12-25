@@ -63,9 +63,9 @@ public data SelectBoundaryOutcome [copy] {
 
 machine opt_u32_eq(
     has_a: bool8,
-    a: u32,
+    left: u32,
     has_b: bool8,
-    b: u32
+    right: u32
 ) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
@@ -73,7 +73,7 @@ machine opt_u32_eq(
             transition (!has_a) {
                 true -> true,
                 false -> {
-                    a == b
+                    left == right
                 }
             }
         }
@@ -83,18 +83,18 @@ machine opt_u32_eq(
 machine verify_span_plan_index_iter(
     flat_rows: @[FlatSelectedRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     expected_plan_index: u64,
-    off: u64
+    offset: u64
 ) -> bool8
-    requires start <= flat_rows.length && len <= flat_rows.length - start && off <= len
-    terminates by len - off {
-    transition (off >= len) {
+    requires start <= flat_rows.length && byte_length <= flat_rows.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> true,
         false -> {
-            transition (flat_rows[start + off].plan_index != expected_plan_index) {
+            transition (flat_rows[start + offset].plan_index != expected_plan_index) {
                 true -> false,
-                false -> verify_span_plan_index_iter(flat_rows, start, len, expected_plan_index, off + 1u64)
+                false -> verify_span_plan_index_iter(flat_rows, start, byte_length, expected_plan_index, offset + 1u64)
             }
         }
     }
@@ -104,12 +104,12 @@ machine verify_provenance_iter(
     plans: @[|ep|::PlanSummary],
     provenance: @[PlanProvenanceEntry],
     flat_rows: @[FlatSelectedRow],
-    idx: u64,
+    index: u64,
     covered_rows: u64
 ) -> u32
-    requires idx <= plans.length && plans.length == provenance.length && covered_rows <= flat_rows.length
-    terminates by plans.length - idx {
-    transition (idx >= plans.length) {
+    requires index <= plans.length && plans.length == provenance.length && covered_rows <= flat_rows.length
+    terminates by plans.length - index {
+    transition (index >= plans.length) {
         true -> {
             transition (covered_rows == flat_rows.length) {
                 true -> BND_OK,
@@ -117,18 +117,18 @@ machine verify_provenance_iter(
             }
         },
         false -> {
-            let p: |ep|::PlanSummary = plans[idx];
-            let prov: PlanProvenanceEntry = provenance[idx];
+            let position: |ep|::PlanSummary = plans[index];
+            let prov: PlanProvenanceEntry = provenance[index];
             let span_bad: bool8 = prov.rows_start > flat_rows.length || prov.rows_len > flat_rows.length - prov.rows_start || prov.rows_len > flat_rows.length - covered_rows;
-            let invalid: bool8 = p.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
+            let invalid: bool8 = position.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
                 || span_bad;
             transition (invalid) {
                 true -> BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS,
                 false -> {
-                    let span_matches_plan: bool8 = verify_span_plan_index_iter(flat_rows, prov.rows_start, prov.rows_len, idx, 0u64);
+                    let span_matches_plan: bool8 = verify_span_plan_index_iter(flat_rows, prov.rows_start, prov.rows_len, index, 0u64);
                     transition (!span_matches_plan) {
                         true -> BND_ERR_MISALIGNED_PROVENANCE,
-                        false -> verify_provenance_iter(plans, provenance, flat_rows, idx + 1u64, covered_rows + prov.rows_len)
+                        false -> verify_provenance_iter(plans, provenance, flat_rows, index + 1u64, covered_rows + prov.rows_len)
                     }
                 }
             }
@@ -139,16 +139,16 @@ machine verify_provenance_iter(
 machine verify_flat_rows_plan_indices_iter(
     plans_len: u64,
     flat_rows: @[FlatSelectedRow],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= flat_rows.length
-    terminates by flat_rows.length - idx {
-    transition (idx >= flat_rows.length) {
+    requires index <= flat_rows.length
+    terminates by flat_rows.length - index {
+    transition (index >= flat_rows.length) {
         true -> BND_OK,
         false -> {
-            transition (flat_rows[idx].plan_index >= plans_len) {
+            transition (flat_rows[index].plan_index >= plans_len) {
                 true -> BND_ERR_MISALIGNED_PROVENANCE,
-                false -> verify_flat_rows_plan_indices_iter(plans_len, flat_rows, idx + 1u64)
+                false -> verify_flat_rows_plan_indices_iter(plans_len, flat_rows, index + 1u64)
             }
         }
     }
@@ -163,19 +163,19 @@ machine find_matching_selected_row_iter(
     plans: @[|ep|::PlanSummary],
     flat_rows: @[FlatSelectedRow],
     demand: BoundaryApplicationDemand,
-    idx: u64,
+    index: u64,
     found_count: u64,
     first_idx: u64
 ) -> MatchRowOutcome
-    requires idx <= flat_rows.length
-    terminates by flat_rows.length - idx {
-    transition (idx >= flat_rows.length) {
+    requires index <= flat_rows.length
+    terminates by flat_rows.length - index {
+    transition (index >= flat_rows.length) {
         true -> MatchRowOutcome { found_count: found_count, first_idx: first_idx },
         false -> {
-            let fr: FlatSelectedRow = flat_rows[idx];
+            let fr: FlatSelectedRow = flat_rows[index];
             let p_idx: u64 = fr.plan_index;
             transition (p_idx >= plans.length) {
-                true -> find_matching_selected_row_iter(plans, flat_rows, demand, idx + 1u64, found_count, first_idx),
+                true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, found_count, first_idx),
                 false -> {
                     let plan: |ep|::PlanSummary = plans[p_idx];
                     let matched: bool8 = plan.trait_name_id == demand.requirement_overload_id && opt_u32_eq(
@@ -185,10 +185,10 @@ machine find_matching_selected_row_iter(
                         demand.requirement_package_id
                     ) && fr.row.requirement_identity_id == demand.requirement_overload_id;
                     transition (!matched) {
-                        true -> find_matching_selected_row_iter(plans, flat_rows, demand, idx + 1u64, found_count, first_idx),
+                        true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, found_count, first_idx),
                         false -> {
                             transition (found_count == 0u64) {
-                                true -> find_matching_selected_row_iter(plans, flat_rows, demand, idx + 1u64, 1u64, idx),
+                                true -> find_matching_selected_row_iter(plans, flat_rows, demand, index + 1u64, 1u64, index),
                                 false -> MatchRowOutcome { found_count: 2u64, first_idx: first_idx }
                             }
                         }
@@ -205,23 +205,23 @@ machine select_demands_iter(
     external_providers: @[|ep|::ExternalProviderRecord],
     body_candidates: @[|bd|::BoundaryApplicationCandidate],
     demands: @[BoundaryApplicationDemand],
-    idx: u64,
+    index: u64,
     out_realizations: @mutable [BoundaryApplicationRealization]
 ) -> SelectBoundaryOutcome
-    requires idx <= demands.length && demands.length <= out_realizations.length
-    terminates by demands.length - idx {
-    transition (idx >= demands.length) {
+    requires index <= demands.length && demands.length <= out_realizations.length
+    terminates by demands.length - index {
+    transition (index >= demands.length) {
         true -> SelectBoundaryOutcome { status: BND_OK, written: demands.length },
         false -> {
-            let demand: BoundaryApplicationDemand = demands[idx];
+            let demand: BoundaryApplicationDemand = demands[index];
             let found: MatchRowOutcome = find_matching_selected_row_iter(plans, flat_rows, demand, 0u64, 0u64, 0u64);
             transition (found.found_count != 1u64 || found.first_idx >= flat_rows.length) {
-                true -> SelectBoundaryOutcome { status: BND_ERR_NO_UNIQUE_SELECTED_ROW, written: idx },
+                true -> SelectBoundaryOutcome { status: BND_ERR_NO_UNIQUE_SELECTED_ROW, written: index },
                 false -> {
                     let fr: FlatSelectedRow = flat_rows[found.first_idx];
                     let p_idx: u64 = fr.plan_index;
                     transition (p_idx >= plans.length) {
-                        true -> SelectBoundaryOutcome { status: BND_ERR_MISALIGNED_PROVENANCE, written: idx },
+                        true -> SelectBoundaryOutcome { status: BND_ERR_MISALIGNED_PROVENANCE, written: index },
                         false -> {
                             let plan: |ep|::PlanSummary = plans[p_idx];
                             transition (fr.row.binding_kind == |ep|::BINDING_COMPILER_INTRINSIC) {
@@ -237,12 +237,12 @@ machine select_demands_iter(
                                         fr.external_realization_id
                                     );
                                     transition (exec_out.status != |ep|::EXT_OK) {
-                                        true -> SelectBoundaryOutcome { status: BND_ERR_EXTERNAL_FAILED, written: idx },
+                                        true -> SelectBoundaryOutcome { status: BND_ERR_EXTERNAL_FAILED, written: index },
                                         false -> {
                                             transition (!exec_out.has_execution || exec_out.execution_id == |ep|::EXEC_NONE) {
-                                                true -> SelectBoundaryOutcome { status: BND_ERR_MISSING_EXECUTION_IDENTITY, written: idx },
+                                                true -> SelectBoundaryOutcome { status: BND_ERR_MISSING_EXECUTION_IDENTITY, written: index },
                                                 false -> {
-                                                    out_realizations[idx] = BoundaryApplicationRealization {
+                                                    out_realizations[index] = BoundaryApplicationRealization {
                                                         terminal_operation_id: demand.terminal_operation_id,
                                                         plan_digest: plan.plan_digest,
                                                         kind: REALIZATION_EXACT_INTRINSIC,
@@ -259,7 +259,7 @@ machine select_demands_iter(
                                                         external_providers,
                                                         body_candidates,
                                                         demands,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         out_realizations
                                                     )
                                                 }
@@ -269,7 +269,7 @@ machine select_demands_iter(
                                 },
                                 false -> {
                                     transition (fr.row.binding_kind == |ep|::BINDING_CHECKED_ADAPTER) {
-                                        false -> SelectBoundaryOutcome { status: BND_ERR_UNSUPPORTED_BINDING, written: idx },
+                                        false -> SelectBoundaryOutcome { status: BND_ERR_UNSUPPORTED_BINDING, written: index },
                                         true -> {
                                             let body_out: |bd|::CheckedBodySelectionOutcome = |bd|::select_terminal_checked_body(
                                                 body_candidates,
@@ -279,14 +279,14 @@ machine select_demands_iter(
                                                 fr.row
                                             );
                                             transition (body_out.status != |bd|::BODY_OK || body_out.candidate_index >= body_candidates.length) {
-                                                true -> SelectBoundaryOutcome { status: BND_ERR_CHECKED_BODY_FAILED, written: idx },
+                                                true -> SelectBoundaryOutcome { status: BND_ERR_CHECKED_BODY_FAILED, written: index },
                                                 false -> {
                                                     let cand: |bd|::BoundaryApplicationCandidate = body_candidates[body_out.candidate_index];
                                                     let kind: u8 = match cand.has_specialization {
                                                         true -> REALIZATION_SPECIALIZED_BODY,
                                                         false -> REALIZATION_NONGENERIC_BODY
                                                     };
-                                                    out_realizations[idx] = BoundaryApplicationRealization {
+                                                    out_realizations[index] = BoundaryApplicationRealization {
                                                         terminal_operation_id: demand.terminal_operation_id,
                                                         plan_digest: plan.plan_digest,
                                                         kind: kind,
@@ -303,7 +303,7 @@ machine select_demands_iter(
                                                         external_providers,
                                                         body_candidates,
                                                         demands,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         out_realizations
                                                     )
                                                 }

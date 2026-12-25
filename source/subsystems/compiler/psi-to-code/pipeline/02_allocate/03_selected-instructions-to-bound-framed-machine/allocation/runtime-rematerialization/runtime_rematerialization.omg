@@ -9,10 +9,10 @@ use admission.omg as adm;
 use rewrite.omg as rw;
 
 public machine runtime_remat_sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    |adm|::sat_add_u64(a, b)
+    |adm|::sat_add_u64(left, right)
 }
 
 public machine runtime_remat_is_pure_constant_class(

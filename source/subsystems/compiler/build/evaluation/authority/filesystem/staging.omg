@@ -205,21 +205,21 @@ machine check_no_root_escape(
     walk_depth(path, 1, 1, 0)
 
     machine step_seg(
-        src: @[u8],
+        source: @[u8],
         seg_start: u64,
         seg_end: u64,
         depth: u64
     ) -> u64
-        requires seg_start <= seg_end && seg_end <= src.length && depth <= 1000000000u64
+        requires seg_start <= seg_end && seg_end <= source.length && depth <= 1000000000u64
         ensures result <= 1000000001u64 {
         match seg_start >= seg_end {
             true -> depth,
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
-                match seg_len == 1 && src[seg_start] == 46u8 {
+                match seg_len == 1 && source[seg_start] == 46u8 {
                     true -> depth,
                     false ->
-                        match seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8 {
+                        match seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8 {
                             true ->
                                 match depth == 0 {
                                     true -> 1000000001u64,
@@ -237,25 +237,25 @@ machine check_no_root_escape(
     }
 
     machine walk_depth(
-        src: @[u8],
-        pos: u64,
+        source: @[u8],
+        position: u64,
         seg_start: u64,
         depth: u64
     ) -> bool8
-        requires seg_start <= pos && pos <= src.length && depth <= 1000000000u64
-        terminates by src.length - pos {
-        match pos >= src.length {
-            true -> step_seg(src, seg_start, pos, depth) <= 1000000000u64,
+        requires seg_start <= position && position <= source.length && depth <= 1000000000u64
+        terminates by source.length - position {
+        match position >= source.length {
+            true -> step_seg(source, seg_start, position, depth) <= 1000000000u64,
             false ->
-                match src[pos] == 47u8 {
+                match source[position] == 47u8 {
                     true -> {
-                        let next_d: u64 = step_seg(src, seg_start, pos, depth);
+                        let next_d: u64 = step_seg(source, seg_start, position, depth);
                         match next_d <= 1000000000u64 {
-                            true -> walk_depth(src, pos + 1, pos + 1, next_d),
+                            true -> walk_depth(source, position + 1, position + 1, next_d),
                             false -> false
                         }
                     },
-                    false -> walk_depth(src, pos + 1, seg_start, depth)
+                    false -> walk_depth(source, position + 1, seg_start, depth)
                 }
         }
     }
@@ -289,80 +289,83 @@ public machine normalize_absolute_posix(
     }
 
     machine pop_last_segment(
-        buf: @[u8],
+        buffer: @[u8],
         cur_len: u64
     ) -> u64
-        requires cur_len >= 1 && cur_len <= buf.length
+        requires cur_len >= 1 && cur_len <= buffer.length
         ensures result >= 1 && result <= cur_len
         terminates by cur_len {
         match cur_len <= 1 {
             true -> 1,
             false -> {
                 let prev: u64 = cur_len - 1;
-                match buf[prev] == 47u8 {
+                match buffer[prev] == 47u8 {
                     true -> prev,
-                    false -> pop_last_segment(buf, prev)
+                    false -> pop_last_segment(buffer, prev)
                 }
             }
         }
     }
 
     machine copy_seg(
-        src: @[u8],
+        source: @[u8],
         src_pos: u64,
         src_end: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_pos: u64
     ) -> u64
-        requires src_pos <= src_end && src_end <= src.length && dst_pos <= dst.length
-        ensures result >= dst_pos && result <= dst.length
+        requires src_pos <= src_end && src_end <= source.length && dst_pos <= destination.length
+        ensures result >= dst_pos && result <= destination.length
         terminates by src_end - src_pos {
-        match src_pos < src_end && dst_pos < dst.length {
+        match src_pos < src_end && dst_pos < destination.length {
             true -> {
-                dst[dst_pos] = src[src_pos];
-                copy_seg(src, src_pos + 1, src_end, dst, dst_pos + 1)
+                destination[dst_pos] = source[src_pos];
+                copy_seg(source, src_pos + 1, src_end, destination, dst_pos + 1)
             },
             false -> dst_pos
         }
     }
 
     machine flush_segment(
-        src: @[u8],
+        source: @[u8],
         seg_start: u64,
         seg_end: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         out_len: u64
     ) -> PathNormalizeResult
-        requires seg_start <= seg_end && seg_end <= src.length && out_len >= 1 && out_len <= dst.length
-        ensures result.len <= dst.length {
+        requires seg_start <= seg_end && seg_end <= source.length && out_len >= 1 && out_len <= destination.length
+        ensures result.len <= destination.length {
         match seg_start >= seg_end {
             true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
-                match seg_len == 1 && src[seg_start] == 46u8 {
+                match seg_len == 1 && source[seg_start] == 46u8 {
                     true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
                     false ->
-                        match seg_start + 1 < seg_end && seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8 {
+                        match seg_start + 1 < seg_end && seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8 {
                             true ->
                                 match out_len == 1 {
                                     true -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
-                                    false -> PathNormalizeResult { status: STAGING_OK, len: pop_last_segment(dst, out_len) }
+                                    false -> PathNormalizeResult {
+                                            status: STAGING_OK,
+                                            len: pop_last_segment(destination, out_len)
+                                        }
                                 },
                             false ->
                                 match out_len > 1 {
                                     true ->
-                                        match seg_len <= dst.length && 1 <= dst.length - seg_len && out_len <= dst.length - seg_len - 1 {
+                                        match seg_len <= destination.length && 1 <= destination.length - seg_len && out_len <= destination.length - seg_len - 1 {
                                             true -> {
-                                                dst[out_len] = 47u8;
-                                                let next_len: u64 = copy_seg(src, seg_start, seg_end, dst, out_len + 1);
+                                                destination[out_len] = 47u8;
+                                                let next_len: u64 = copy_seg(source, seg_start, seg_end, destination, out_len + 1);
                                                 PathNormalizeResult { status: STAGING_OK, len: next_len }
                                             },
                                             false -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
                                         },
                                     false ->
-                                        match seg_len <= dst.length && out_len <= dst.length - seg_len {
+                                        match seg_len <= destination.length && out_len <= destination.length - seg_len {
                                             true -> {
-                                                let next_len: u64 = copy_seg(src, seg_start, seg_end, dst, out_len);
+                                                let next_len: u64 = copy_seg(source, seg_start, seg_end, destination, out_len);
                                                 PathNormalizeResult { status: STAGING_OK, len: next_len }
                                             },
                                             false -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
@@ -375,27 +378,27 @@ public machine normalize_absolute_posix(
     }
 
     machine walk(
-        src: @[u8],
-        pos: u64,
+        source: @[u8],
+        position: u64,
         seg_start: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         out_len: u64
     ) -> PathNormalizeResult
-        requires seg_start <= pos && pos <= src.length && out_len >= 1 && out_len <= dst.length
-        ensures result.len <= dst.length
-        terminates by src.length - pos {
-        match pos >= src.length {
-            true -> flush_segment(src, seg_start, pos, dst, out_len),
+        requires seg_start <= position && position <= source.length && out_len >= 1 && out_len <= destination.length
+        ensures result.len <= destination.length
+        terminates by source.length - position {
+        match position >= source.length {
+            true -> flush_segment(source, seg_start, position, destination, out_len),
             false ->
-                match src[pos] == 47u8 {
+                match source[position] == 47u8 {
                     true -> {
-                        let flushed: PathNormalizeResult = flush_segment(src, seg_start, pos, dst, out_len);
+                        let flushed: PathNormalizeResult = flush_segment(source, seg_start, position, destination, out_len);
                         match flushed.status == STAGING_OK && flushed.len >= 1 {
-                            true -> walk(src, pos + 1, pos + 1, dst, flushed.len),
+                            true -> walk(source, position + 1, position + 1, destination, flushed.len),
                             false -> flushed
                         }
                     },
-                    false -> walk(src, pos + 1, seg_start, dst, out_len)
+                    false -> walk(source, position + 1, seg_start, destination, out_len)
                 }
         }
     }
@@ -418,43 +421,43 @@ machine is_canonical_normalized_posix(
     }
 
     machine seg_valid(
-        src: @[u8],
+        source: @[u8],
         seg_start: u64,
         seg_end: u64
     ) -> bool8
-        requires seg_start <= seg_end && seg_end <= src.length {
+        requires seg_start <= seg_end && seg_end <= source.length {
         match seg_start >= seg_end {
             true -> false,
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
-                match seg_len == 1 && src[seg_start] == 46u8 {
+                match seg_len == 1 && source[seg_start] == 46u8 {
                     true -> false,
-                    false -> !(seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8)
+                    false -> !(seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8)
                 }
             }
         }
     }
 
     machine scan(
-        src: @[u8],
-        pos: u64,
+        source: @[u8],
+        position: u64,
         seg_start: u64
     ) -> bool8
-        requires seg_start <= pos && pos <= src.length
-        terminates by src.length - pos {
-        match pos >= src.length {
-            true -> seg_valid(src, seg_start, pos),
+        requires seg_start <= position && position <= source.length
+        terminates by source.length - position {
+        match position >= source.length {
+            true -> seg_valid(source, seg_start, position),
             false ->
-                match src[pos] == 0u8 {
+                match source[position] == 0u8 {
                     true -> false,
                     false ->
-                        match src[pos] == 47u8 {
+                        match source[position] == 47u8 {
                             true ->
-                                match seg_valid(src, seg_start, pos) {
-                                    true -> scan(src, pos + 1, pos + 1),
+                                match seg_valid(source, seg_start, position) {
+                                    true -> scan(source, position + 1, position + 1),
                                     false -> false
                                 },
-                            false -> scan(src, pos + 1, seg_start)
+                            false -> scan(source, position + 1, seg_start)
                         }
                 }
         }
@@ -464,14 +467,14 @@ machine is_canonical_normalized_posix(
 machine bytes_equal_prefix(
     prefix: @[u8],
     candidate: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires prefix.length <= candidate.length && idx <= prefix.length
-    terminates by prefix.length - idx {
-    match idx < prefix.length {
+    requires prefix.length <= candidate.length && index <= prefix.length
+    terminates by prefix.length - index {
+    match index < prefix.length {
         true ->
-            match prefix[idx] == candidate[idx] {
-                true -> bytes_equal_prefix(prefix, candidate, idx + 1),
+            match prefix[index] == candidate[index] {
+                true -> bytes_equal_prefix(prefix, candidate, index + 1),
                 false -> false
             },
         false -> true

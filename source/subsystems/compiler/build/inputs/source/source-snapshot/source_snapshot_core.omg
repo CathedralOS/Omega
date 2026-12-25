@@ -100,8 +100,8 @@ public data CaptureRequestRow [copy] {
 
 machine zero_digest(
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    d
+    mutable depth: [u8; 32];
+    depth
 }
 
 machine empty_row(
@@ -122,7 +122,7 @@ machine compare_bytes_step(
     a_len: u64,
     b_off: u64,
     b_len: u64,
-    idx: u64,
+    index: u64,
     min_len: u64
 ) -> i8
     requires a_off <= pool.length
@@ -131,9 +131,9 @@ machine compare_bytes_step(
     requires b_len <= pool.length - b_off
     requires min_len <= a_len
     requires min_len <= b_len
-    requires idx <= min_len
-    terminates by min_len - idx {
-    transition idx == min_len {
+    requires index <= min_len
+    terminates by min_len - index {
+    transition index == min_len {
         true -> {
             transition a_len < b_len {
                 true -> -1i8,
@@ -146,14 +146,14 @@ machine compare_bytes_step(
             }
         },
         false -> {
-            let ba: u8 = pool[a_off + idx];
-            let bb: u8 = pool[b_off + idx];
+            let ba: u8 = pool[a_off + index];
+            let bb: u8 = pool[b_off + index];
             transition ba < bb {
                 true -> -1i8,
                 false -> {
                     transition ba > bb {
                         true -> 1i8,
-                        false -> compare_bytes_step(pool, a_off, a_len, b_off, b_len, idx + 1u64, min_len)
+                        false -> compare_bytes_step(pool, a_off, a_len, b_off, b_len, index + 1u64, min_len)
                     }
                 }
             }
@@ -164,17 +164,17 @@ machine compare_bytes_step(
 // Returns -1 if a < b, 0 if a == b, 1 if a > b, or 2 if either span is out of bounds.
 public machine compare_spans(
     pool: @[u8],
-    a: NameSpan,
-    b: NameSpan
+    left: NameSpan,
+    right: NameSpan
 ) -> i8 {
-    transition a.offset > pool.length || a.len > pool.length - a.offset || b.offset > pool.length || b.len > pool.length - b.offset {
+    transition left.offset > pool.length || left.len > pool.length - left.offset || right.offset > pool.length || right.len > pool.length - right.offset {
         true -> 2i8,
         false -> {
-            let min_len: u64 = match a.len < b.len {
-                true -> a.len,
-                false -> b.len
+            let min_len: u64 = match left.len < right.len {
+                true -> left.len,
+                false -> right.len
             };
-            compare_bytes_step(pool, a.offset, a.len, b.offset, b.len, 0u64, min_len)
+            compare_bytes_step(pool, left.offset, left.len, right.offset, right.len, 0u64, min_len)
         }
     }
 }
@@ -185,23 +185,23 @@ machine span_is_dir_prefix_of_step(
     a_len: u64,
     b_off: u64,
     b_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires a_off <= pool.length
     requires a_len <= pool.length - a_off
     requires b_off <= pool.length
     requires b_len <= pool.length - b_off
     requires a_len < b_len
-    requires idx <= a_len
-    terminates by a_len - idx {
-    transition idx == a_len {
+    requires index <= a_len
+    terminates by a_len - index {
+    transition index == a_len {
         true -> {
             pool[b_off + a_len] == 47u8
         },
         false -> {
-            transition pool[a_off + idx] != pool[b_off + idx] {
+            transition pool[a_off + index] != pool[b_off + index] {
                 true -> false,
-                false -> span_is_dir_prefix_of_step(pool, a_off, a_len, b_off, b_len, idx + 1u64)
+                false -> span_is_dir_prefix_of_step(pool, a_off, a_len, b_off, b_len, index + 1u64)
             }
         }
     }
@@ -232,18 +232,18 @@ public machine span_is_dir_prefix_of(
 
 machine slice_contains_slash(
     pool: @[u8],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
-    requires pos <= end
+    requires position <= end
     requires end <= pool.length
-    terminates by end - pos {
-    transition pos == end {
+    terminates by end - position {
+    transition position == end {
         true -> false,
         false -> {
-            transition pool[pos] == 47u8 {
+            transition pool[position] == 47u8 {
                 true -> true,
-                false -> slice_contains_slash(pool, pos + 1u64, end)
+                false -> slice_contains_slash(pool, position + 1u64, end)
             }
         }
     }
@@ -259,13 +259,13 @@ machine segment_is_invalid(
     transition seg_start == seg_end {
         true -> true,
         false -> {
-            let p1: u64 = seg_start + 1u64;
-            transition p1 == seg_end {
+            let second_param: u64 = seg_start + 1u64;
+            transition second_param == seg_end {
                 true -> {
                     pool[seg_start] == 46u8
                 },
                 false -> {
-                    (p1 + 1u64 == seg_end) && pool[seg_start] == 46u8 && pool[p1] == 46u8
+                    (second_param + 1u64 == seg_end) && pool[seg_start] == 46u8 && pool[second_param] == 46u8
                 }
             }
         }
@@ -274,31 +274,31 @@ machine segment_is_invalid(
 
 machine scan_metadata_segments(
     pool: @[u8],
-    pos: u64,
+    position: u64,
     seg_start: u64,
     end: u64
 ) -> bool8
-    requires seg_start <= pos
-    requires pos <= end
+    requires seg_start <= position
+    requires position <= end
     requires end <= pool.length
-    terminates by end - pos {
-    transition pos == end {
+    terminates by end - position {
+    transition position == end {
         true -> {
             !segment_is_invalid(pool, seg_start, end)
         },
         false -> {
-            let b: u8 = pool[pos];
-            transition b == 0u8 || b == 92u8 {
+            let byte: u8 = pool[position];
+            transition byte == 0u8 || byte == 92u8 {
                 true -> false,
                 false -> {
-                    transition b == 47u8 {
+                    transition byte == 47u8 {
                         true -> {
-                            transition segment_is_invalid(pool, seg_start, pos) {
+                            transition segment_is_invalid(pool, seg_start, position) {
                                 true -> false,
-                                false -> scan_metadata_segments(pool, pos + 1u64, pos + 1u64, end)
+                                false -> scan_metadata_segments(pool, position + 1u64, position + 1u64, end)
                             }
                         },
-                        false -> scan_metadata_segments(pool, pos + 1u64, seg_start, end)
+                        false -> scan_metadata_segments(pool, position + 1u64, seg_start, end)
                     }
                 }
             }
@@ -363,18 +363,18 @@ public machine charge_canonical_source_content(
 machine rows_strictly_sorted(
     pool: @[u8],
     rows: @[CapturedMetadataRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition count <= 1u64 || idx >= count - 1u64 {
+    requires index <= count
+    terminates by count - index {
+    transition count <= 1u64 || index >= count - 1u64 {
         true -> true,
         false -> {
-            transition compare_spans(pool, rows[idx].name, rows[idx + 1u64].name) >= 0i8 {
+            transition compare_spans(pool, rows[index].name, rows[index + 1u64].name) >= 0i8 {
                 true -> false,
-                false -> rows_strictly_sorted(pool, rows, idx + 1u64, count)
+                false -> rows_strictly_sorted(pool, rows, index + 1u64, count)
             }
         }
     }
@@ -475,18 +475,18 @@ machine sort_captured_rows_heapsort(
 machine rows_have_duplicate(
     pool: @[u8],
     rows: @[CapturedMetadataRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition count <= 1u64 || idx >= count - 1u64 {
+    requires index <= count
+    terminates by count - index {
+    transition count <= 1u64 || index >= count - 1u64 {
         true -> false,
         false -> {
-            transition compare_spans(pool, rows[idx].name, rows[idx + 1u64].name) == 0i8 {
+            transition compare_spans(pool, rows[index].name, rows[index + 1u64].name) == 0i8 {
                 true -> true,
-                false -> rows_have_duplicate(pool, rows, idx + 1u64, count)
+                false -> rows_have_duplicate(pool, rows, index + 1u64, count)
             }
         }
     }
@@ -495,18 +495,18 @@ machine rows_have_duplicate(
 machine rows_spans_in_bounds(
     pool: @[u8],
     rows: @[CapturedMetadataRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            let s: NameSpan = rows[idx].name;
-            transition s.offset <= pool.length && s.len <= pool.length - s.offset {
-                true -> rows_spans_in_bounds(pool, rows, idx + 1u64, count),
+            let span: NameSpan = rows[index].name;
+            transition span.offset <= pool.length && span.len <= pool.length - span.offset {
+                true -> rows_spans_in_bounds(pool, rows, index + 1u64, count),
                 false -> false
             }
         }
@@ -555,11 +555,11 @@ machine binary_search_first_ge(
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let c: i8 = compare_spans(pool, rows[mid].name, target);
-            transition c == 2i8 {
+            let count: i8 = compare_spans(pool, rows[mid].name, target);
+            transition count == 2i8 {
                 true -> hi,
                 false -> {
-                    transition c < 0i8 {
+                    transition count < 0i8 {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             transition hi - next_lo < hi - lo {
@@ -664,9 +664,9 @@ public machine lookup_sorted_row(
                                                             transition last_cmp < 0i8 {
                                                                 true -> LookupResult { found: false, index: 0u64 },
                                                                 false -> {
-                                                                    let pos: u64 = binary_search_first_ge(pool, rows, 1u64, last, target);
-                                                                    transition pos < count && compare_spans(pool, rows[pos].name, target) == 0i8 {
-                                                                        true -> LookupResult { found: true, index: pos },
+                                                                    let position: u64 = binary_search_first_ge(pool, rows, 1u64, last, target);
+                                                                    transition position < count && compare_spans(pool, rows[position].name, target) == 0i8 {
+                                                                        true -> LookupResult { found: true, index: position },
                                                                         false -> LookupResult { found: false, index: 0u64 }
                                                                     }
                                                                 }
@@ -693,7 +693,7 @@ machine compare_to_dir_prefix_step(
     cand_len: u64,
     dir_off: u64,
     dir_len: u64,
-    idx: u64,
+    index: u64,
     min_len: u64
 ) -> i8
     requires cand_off <= pool.length
@@ -702,9 +702,9 @@ machine compare_to_dir_prefix_step(
     requires dir_len <= pool.length - dir_off
     requires min_len <= cand_len
     requires min_len <= dir_len
-    requires idx <= min_len
-    terminates by min_len - idx {
-    transition idx == min_len {
+    requires index <= min_len
+    terminates by min_len - index {
+    transition index == min_len {
         true -> {
             transition cand_len <= dir_len {
                 true -> -1i8,
@@ -723,14 +723,14 @@ machine compare_to_dir_prefix_step(
             }
         },
         false -> {
-            let bc: u8 = pool[cand_off + idx];
-            let bd: u8 = pool[dir_off + idx];
+            let bc: u8 = pool[cand_off + index];
+            let bd: u8 = pool[dir_off + index];
             transition bc < bd {
                 true -> -1i8,
                 false -> {
                     transition bc > bd {
                         true -> 1i8,
-                        false -> compare_to_dir_prefix_step(pool, cand_off, cand_len, dir_off, dir_len, idx + 1u64, min_len)
+                        false -> compare_to_dir_prefix_step(pool, cand_off, cand_len, dir_off, dir_len, index + 1u64, min_len)
                     }
                 }
             }
@@ -797,38 +797,38 @@ machine binary_search_dir_prefix_start(
 machine scan_direct_children(
     pool: @[u8],
     available: @[CapturedMetadataRow],
-    idx: u64,
+    index: u64,
     count: u64,
     dir_name: NameSpan,
     out_indices: @mutable [u64],
     written: u64
 ) -> DirectChildrenResult
     requires count <= available.length
-    requires idx <= count
+    requires index <= count
     requires written <= out_indices.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> DirectChildrenResult { status: SNAP_OK, count: written },
         false -> {
-            let child: NameSpan = available[idx].name;
+            let child: NameSpan = available[index].name;
             let under_dir: bool8 = span_is_dir_prefix_of(pool, dir_name, child);
             transition !under_dir {
                 true -> {
                     transition dir_name.len == 0u64 && child.len == 0u64 {
-                        true -> scan_direct_children(pool, available, idx + 1u64, count, dir_name, out_indices, written),
+                        true -> scan_direct_children(pool, available, index + 1u64, count, dir_name, out_indices, written),
                         false -> DirectChildrenResult { status: SNAP_OK, count: written }
                     }
                 },
                 false -> {
                     let has_nested_slash: bool8 = check_child_suffix_has_slash(pool, child, dir_name.len);
                     transition has_nested_slash {
-                        true -> scan_direct_children(pool, available, idx + 1u64, count, dir_name, out_indices, written),
+                        true -> scan_direct_children(pool, available, index + 1u64, count, dir_name, out_indices, written),
                         false -> {
                             transition written >= out_indices.length {
                                 true -> DirectChildrenResult { status: SNAP_ERR_CAPACITY, count: written },
                                 false -> {
-                                    out_indices[written] = idx;
-                                    scan_direct_children(pool, available, idx + 1u64, count, dir_name, out_indices, written + 1u64)
+                                    out_indices[written] = index;
+                                    scan_direct_children(pool, available, index + 1u64, count, dir_name, out_indices, written + 1u64)
                                 }
                             }
                         }
@@ -853,11 +853,11 @@ machine check_child_suffix_has_slash(
                     transition dir_len >= child.len {
                         true -> false,
                         false -> {
-                            let rem: u64 = child.len - dir_len;
-                            transition rem <= 1u64 {
+                            let remaining: u64 = child.len - dir_len;
+                            transition remaining <= 1u64 {
                                 true -> false,
                                 false -> {
-                                    let suffix_len: u64 = rem - 1u64;
+                                    let suffix_len: u64 = remaining - 1u64;
                                     let end_pos: u64 = child.offset + child.len;
                                     transition suffix_len <= end_pos {
                                         true -> slice_contains_slash(pool, end_pos - suffix_len, end_pos),
@@ -898,20 +898,20 @@ machine check_required_members_step(
     selected: @[CapturedMetadataRow],
     selected_count: u64,
     required: @[NameSpan],
-    idx: u64,
+    index: u64,
     required_count: u64
 ) -> u8
     requires selected_count <= selected.length
     requires required_count <= required.length
-    requires idx <= required_count
-    terminates by required_count - idx {
-    transition idx == required_count {
+    requires index <= required_count
+    terminates by required_count - index {
+    transition index == required_count {
         true -> SNAP_OK,
         false -> {
-            let hit: LookupResult = lookup_sorted_row(pool, selected, selected_count, required[idx]);
+            let hit: LookupResult = lookup_sorted_row(pool, selected, selected_count, required[index]);
             transition !hit.found {
                 true -> SNAP_ERR_MISSING_REQUIRED_MEMBER,
-                false -> check_required_members_step(pool, selected, selected_count, required, idx + 1u64, required_count)
+                false -> check_required_members_step(pool, selected, selected_count, required, index + 1u64, required_count)
             }
         }
     }
@@ -1065,23 +1065,23 @@ machine encode_commitment_rows(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
     rows: @[CapturedMetadataRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u8
     requires count <= rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> SNAP_OK,
         false -> {
-            let row: CapturedMetadataRow = rows[idx];
+            let row: CapturedMetadataRow = rows[index];
             transition !feed_span_bytes(enc, pool, row.name) {
                 true -> SNAP_ERR_NON_CANONICAL_NAME,
                 false -> {
                     transition row.kind == ROW_KIND_DIRECTORY {
                         true -> {
                             |dde|::dde_byte(enc, 0u8);
-                            encode_commitment_rows(enc, pool, rows, idx + 1u64, count)
+                            encode_commitment_rows(enc, pool, rows, index + 1u64, count)
                         },
                         false -> {
                             transition row.kind == ROW_KIND_FILE {
@@ -1096,9 +1096,9 @@ machine encode_commitment_rows(
                                             };
                                             |dde|::dde_byte(enc, exec_byte);
                                             |dde|::dde_u64(enc, row.logical_byte_length);
-                                            let d: [u8; 32] = row.content_digest;
-                                            |dde|::dde_raw(enc, @d[..]);
-                                            encode_commitment_rows(enc, pool, rows, idx + 1u64, count)
+                                            let depth: [u8; 32] = row.content_digest;
+                                            |dde|::dde_raw(enc, @depth[..]);
+                                            encode_commitment_rows(enc, pool, rows, index + 1u64, count)
                                         }
                                     }
                                 },
@@ -1110,9 +1110,9 @@ machine encode_commitment_rows(
                                                 false -> {
                                                     |dde|::dde_byte(enc, 2u8);
                                                     |dde|::dde_u64(enc, row.logical_byte_length);
-                                                    let d: [u8; 32] = row.content_digest;
-                                                    |dde|::dde_raw(enc, @d[..]);
-                                                    encode_commitment_rows(enc, pool, rows, idx + 1u64, count)
+                                                    let delta: [u8; 32] = row.content_digest;
+                                                    |dde|::dde_raw(enc, @delta[..]);
+                                                    encode_commitment_rows(enc, pool, rows, index + 1u64, count)
                                                 }
                                             }
                                         },
@@ -1149,7 +1149,7 @@ public machine canonical_build_source_content_commitment(
 machine ingest_retained_entries_step(
     pool: @[u8],
     input_rows: @[CapturedMetadataRow],
-    idx: u64,
+    index: u64,
     input_count: u64,
     out_rows: @mutable [CapturedMetadataRow],
     written: u64,
@@ -1158,10 +1158,10 @@ machine ingest_retained_entries_step(
     agg_content_bytes: u64
 ) -> RetainedInputResult
     requires input_count <= input_rows.length
-    requires idx <= input_count
+    requires index <= input_count
     requires written <= out_rows.length
-    terminates by input_count - idx {
-    transition idx == input_count {
+    terminates by input_count - index {
+    transition index == input_count {
         true ->
             RetainedInputResult {
                 status: SNAP_OK,
@@ -1191,7 +1191,7 @@ machine ingest_retained_entries_step(
                                 commitment: zero_digest()
                             },
                         false -> {
-                            let row: CapturedMetadataRow = input_rows[idx];
+                            let row: CapturedMetadataRow = input_rows[index];
                             let charged_name: ChargeResult = charge_capture_name_bytes(agg_name_bytes, row.name.len);
                             transition charged_name.status != SNAP_OK {
                                 true ->
@@ -1232,7 +1232,7 @@ machine ingest_retained_entries_step(
                                                     ingest_retained_entries_step(
                                                         pool,
                                                         input_rows,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         input_count,
                                                         out_rows,
                                                         written + 1u64,
@@ -1412,18 +1412,18 @@ machine sort_capture_requests_heapsort(
 machine validate_req_names_step(
     pool: @[u8],
     entries: @[CaptureRequestRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u8
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> SNAP_OK,
         false -> {
-            transition !is_canonical_metadata_name(pool, entries[idx].name, false) {
+            transition !is_canonical_metadata_name(pool, entries[index].name, false) {
                 true -> SNAP_ERR_NON_CANONICAL_NAME,
-                false -> validate_req_names_step(pool, entries, idx + 1u64, count)
+                false -> validate_req_names_step(pool, entries, index + 1u64, count)
             }
         }
     }
@@ -1432,19 +1432,19 @@ machine validate_req_names_step(
 machine has_dir_prefix_before(
     pool: @[u8],
     entries: @[CaptureRequestRow],
-    k: u64,
+    key: u64,
     limit: u64,
     target: NameSpan
 ) -> bool8
     requires limit <= entries.length
-    requires k <= limit
-    terminates by limit - k {
-    transition k == limit {
+    requires key <= limit
+    terminates by limit - key {
+    transition key == limit {
         true -> false,
         false -> {
-            transition span_is_dir_prefix_of(pool, entries[k].name, target) {
+            transition span_is_dir_prefix_of(pool, entries[key].name, target) {
                 true -> true,
-                false -> has_dir_prefix_before(pool, entries, k + 1u64, limit, target)
+                false -> has_dir_prefix_before(pool, entries, key + 1u64, limit, target)
             }
         }
     }
@@ -1453,26 +1453,26 @@ machine has_dir_prefix_before(
 machine check_req_dups_and_nesting(
     pool: @[u8],
     entries: @[CaptureRequestRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u8
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> SNAP_OK,
         false -> {
-            let cur: NameSpan = entries[idx].name;
-            let is_dup: bool8 = match idx > 0u64 {
-                true -> compare_spans(pool, entries[idx - 1u64].name, cur) == 0i8,
+            let current: NameSpan = entries[index].name;
+            let is_dup: bool8 = match index > 0u64 {
+                true -> compare_spans(pool, entries[index - 1u64].name, current) == 0i8,
                 false -> false
             };
             transition is_dup {
                 true -> SNAP_ERR_DUPLICATE_NAME,
                 false -> {
-                    transition has_dir_prefix_before(pool, entries, 0u64, idx, cur) {
+                    transition has_dir_prefix_before(pool, entries, 0u64, index, current) {
                         true -> SNAP_ERR_NESTED_REQUEST,
-                        false -> check_req_dups_and_nesting(pool, entries, idx + 1u64, count)
+                        false -> check_req_dups_and_nesting(pool, entries, index + 1u64, count)
                     }
                 }
             }

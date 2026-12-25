@@ -112,11 +112,11 @@ public machine publish(
             let value: |rel|::PageHandle = match right.arena_index == 0 || (test.connector in |patterns|::MembershipConnector::None) {
                 true -> right,
                 false -> {
-                    let op: |values|::BinaryOperator = match test.connector {
+                    let operation: |values|::BinaryOperator = match test.connector {
                         |patterns|::MembershipConnector::And -> |values|::BinaryOperator::And,
                         _ -> |values|::BinaryOperator::Or
                     };
-                    let infix: |operators|::Infix = |operators|::Infix { operator: op, policy: |domain|::ARITH_EXACT, .. };
+                    let infix: |operators|::Infix = |operators|::Infix { operator: operation, policy: |domain|::ARITH_EXACT, .. };
                     |values|::insert(table, generation, |rel|::SyntaxSourceSpan { .. }, |operators|::binary_node(test.left, infix, right))
                 }
             };

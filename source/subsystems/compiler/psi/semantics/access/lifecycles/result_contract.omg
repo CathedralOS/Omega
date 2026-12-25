@@ -65,7 +65,7 @@ machine bsearch_rc_type(
                 false -> types.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     transition mid < types.length {
                         false -> types.length,
                         true -> {
@@ -75,8 +75,8 @@ machine bsearch_rc_type(
                                 false -> {
                                     transition mid_id < type_id {
                                         true -> {
-                                            transition rem >= 1u64 {
-                                                true -> bsearch_rc_type(types, mid + 1u64, rem - 1u64, type_id),
+                                            transition remaining >= 1u64 {
+                                                true -> bsearch_rc_type(types, mid + 1u64, remaining - 1u64, type_id),
                                                 false -> types.length
                                             }
                                         },
@@ -94,18 +94,18 @@ machine bsearch_rc_type(
 
 machine rc_types_strictly_sorted_loop(
     types: @[RcTypeRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition idx >= types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index >= types.length {
         true -> true,
         false -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             transition next_idx >= types.length {
                 true -> true,
                 false -> {
-                    transition types[idx].type_id < types[next_idx].type_id {
+                    transition types[index].type_id < types[next_idx].type_id {
                         true -> rc_types_strictly_sorted_loop(types, next_idx),
                         false -> false
                     }
@@ -121,11 +121,11 @@ public machine record_storage(
     types: @[RcTypeRow],
     carrier: u32
 ) -> RecordStorage {
-    let idx: u64 = bsearch_rc_type(types, 0u64, types.length, carrier);
+    let index: u64 = bsearch_rc_type(types, 0u64, types.length, carrier);
     transition {
-        idx >= types.length -> RecordStorage::Missing,
-        types[idx].shape != RC_SHAPE_RECORD -> RecordStorage::Other,
-        _ -> types[idx].storage
+        index >= types.length -> RecordStorage::Missing,
+        types[index].shape != RC_SHAPE_RECORD -> RecordStorage::Other,
+        _ -> types[index].storage
     }
 }
 
@@ -166,11 +166,11 @@ public machine access_view_reference_slot(
                                                     transition ready.fields_start < fields.length {
                                                         false -> none,
                                                         true -> {
-                                                            let f: RcFieldRow = fields[ready.fields_start];
-                                                            transition !f.is_erased && f.is_structural {
+                                                            let field: RcFieldRow = fields[ready.fields_start];
+                                                            transition !field.is_erased && field.is_structural {
                                                                 false -> none,
                                                                 true -> {
-                                                                    let rpos: u64 = bsearch_rc_type(types, 0u64, types.length, f.structural_type);
+                                                                    let rpos: u64 = bsearch_rc_type(types, 0u64, types.length, field.structural_type);
                                                                     transition rpos < types.length {
                                                                         false -> none,
                                                                         true -> {
@@ -183,7 +183,7 @@ public machine access_view_reference_slot(
                                                                                     ViewRefSlotResult {
                                                                                         found: true,
                                                                                         case_id: ready.case_id,
-                                                                                        field_identity: f.field_identity,
+                                                                                        field_identity: field.field_identity,
                                                                                         referent: rrow.referent
                                                                                     }
                                                                             }
@@ -208,13 +208,13 @@ public machine access_view_reference_slot(
 }
 
 machine u64_pair_case_ok(
-    c: RcCaseRow,
+    count: RcCaseRow,
     fields: @[RcFieldRow]
 ) -> bool8 {
-    transition c.fields_len == 2u64 {
+    transition count.fields_len == 2u64 {
         false -> false,
         true -> {
-            let start: u64 = c.fields_start;
+            let start: u64 = count.fields_start;
             transition fields.length >= 2u64 {
                 false -> false,
                 true -> {
@@ -292,7 +292,7 @@ public machine validate_storage_qualifications(
 
 // Mirrors structural case/field/ownership shape checks of `access_result_contract` (View-only).
 public machine validate_result_contract_shape(
-    op: u8,
+    operation: u8,
     multiplicity_is_affine: bool8,
     root_quals_empty: bool8,
     case_count: u64,
@@ -307,7 +307,7 @@ public machine validate_result_contract_shape(
     match !multiplicity_is_affine || !root_quals_empty {
         true -> false,
         false ->
-            match op {
+            match operation {
                 0u8 ->
                     case_count == 2u64 && ready_field_count == 1u64 && rejected_field_count == 2u64 && (ready_ref_access == RC_ACCESS_SHARED_BORROW
                         || ready_ref_access == RC_ACCESS_MUTABLE_BORROW) && ready_ref_access == storage_access && returned_empty_non_linear && projected_quals_empty

@@ -49,25 +49,25 @@ const MACHO_DATA_SCRATCH_BYTES: u64 = 256u64;
 const MACHO_DATA_SEGMENT_INDEX: u8 = 2u8;
 
 machine copy_bytes_at(
-    src: @[u8],
+    source: @[u8],
     count: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_offset: u64,
     index: u64
 )
-    requires index <= count && count <= src.length && dst_offset <= dst.length && count <= dst.length - dst_offset
+    requires index <= count && count <= source.length && dst_offset <= destination.length && count <= destination.length - dst_offset
     terminates by count - index {
-    transition count >= 8u64 && index <= count - 8u64 && src.length >= 8u64 && index <= src.length - 8u64 && dst.length >= 8u64 && dst_offset <= dst.length - 8u64
-            && index <= dst.length - dst_offset - 8u64 {
+    transition count >= 8u64 && index <= count - 8u64 && source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64
+            && dst_offset <= destination.length - 8u64 && index <= destination.length - dst_offset - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, dst_offset + index, |byte_obs|::load_u64_le(src, index));
-            copy_bytes_at(src, count, dst, dst_offset, index + 8u64)
+            |byte_obs|::store_u64_le(destination, dst_offset + index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes_at(source, count, destination, dst_offset, index + 8u64)
         },
         false ->
             match index < count {
                 true -> {
-                    dst[dst_offset + index] = src[index];
-                    copy_bytes_at(src, count, dst, dst_offset, index + 1u64)
+                    destination[dst_offset + index] = source[index];
+                    copy_bytes_at(source, count, destination, dst_offset, index + 1u64)
                 },
                 false -> {}
             }
@@ -75,22 +75,22 @@ machine copy_bytes_at(
 }
 
 machine zero_bytes_prefix(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     count: u64,
     index: u64
 )
-    requires index <= count && count <= dst.length
+    requires index <= count && count <= destination.length
     terminates by count - index {
     transition count >= 8u64 && index <= count - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, index, 0u64);
-            zero_bytes_prefix(dst, count, index + 8u64)
+            |byte_obs|::store_u64_le(destination, index, 0u64);
+            zero_bytes_prefix(destination, count, index + 8u64)
         },
         false ->
             match index < count {
                 true -> {
-                    dst[index] = 0u8;
-                    zero_bytes_prefix(dst, count, index + 1u64)
+                    destination[index] = 0u8;
+                    zero_bytes_prefix(destination, count, index + 1u64)
                 },
                 false -> {}
             }
@@ -285,28 +285,28 @@ data LocalSymtabCounts [copy] {
 
 machine write_le_u32_sym(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     value: u32
 ) -> u64
-    requires out.length >= 4u64 && pos <= out.length - 4u64
-    ensures result == pos + 4u64 {
+    requires out.length >= 4u64 && position <= out.length - 4u64
+    ensures result == position + 4u64 {
     let wide: u64 = value as u64;
-    out[pos] = (wide & 255u64) as u8;
-    out[pos + 1u64] = ((wide >> 8u64) & 255u64) as u8;
-    out[pos + 2u64] = ((wide >> 16u64) & 255u64) as u8;
-    out[pos + 3u64] = ((wide >> 24u64) & 255u64) as u8;
-    pos + 4u64
+    out[position] = (wide & 255u64) as u8;
+    out[position + 1u64] = ((wide >> 8u64) & 255u64) as u8;
+    out[position + 2u64] = ((wide >> 16u64) & 255u64) as u8;
+    out[position + 3u64] = ((wide >> 24u64) & 255u64) as u8;
+    position + 4u64
 }
 
 machine write_le_u64_sym(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     value: u64
 ) -> u64
-    requires out.length >= 8u64 && pos <= out.length - 8u64
-    ensures result == pos + 8u64 {
-    let p1: u64 = write_le_u32_sym(out, pos, (value & 4294967295u64) as u32);
-    write_le_u32_sym(out, p1, ((value >> 32u64) & 4294967295u64) as u32)
+    requires out.length >= 8u64 && position <= out.length - 8u64
+    ensures result == position + 8u64 {
+    let second_param: u64 = write_le_u32_sym(out, position, (value & 4294967295u64) as u32);
+    write_le_u32_sym(out, second_param, ((value >> 32u64) & 4294967295u64) as u32)
 }
 
 // Writes Mach-O `nlist_64` records in `sym_buf[0..nlist_cap]` and an 8-byte-aligned
@@ -342,10 +342,10 @@ machine build_macho_local_symtab(
             transition raw.nsyms == 0u64 || raw.strtab_len > strtab_cap || raw.nlist_len > nlist_cap {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> {
-                    let rem: u64 = raw.strtab_len & 7u64;
-                    let pad: u64 = match rem == 0u64 {
+                    let remaining: u64 = raw.strtab_len & 7u64;
+                    let pad: u64 = match remaining == 0u64 {
                         true -> 0u64,
-                        false -> 8u64 - rem
+                        false -> 8u64 - remaining
                     };
                     transition pad > strtab_cap - raw.strtab_len {
                         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
@@ -375,61 +375,61 @@ machine build_macho_local_symtab(
         offsets: @[u32],
         base_addr: u64,
         text_len: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         n_cap: u64,
         s_cap: u64,
-        idx: u64,
+        index: u64,
         npos: u64,
         spos: u64,
         nsyms: u64
     ) -> LocalSymtabCounts
-        requires idx <= funcs.length && npos <= n_cap && spos <= s_cap
+        requires index <= funcs.length && npos <= n_cap && spos <= s_cap
         ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
-        terminates by funcs.length - idx {
-        transition idx >= funcs.length || idx >= offsets.length || n_cap > buf.length || s_cap > buf.length - n_cap || n_cap - npos < 16u64 || s_cap - spos < 40u64
-                || nsyms >= 4294967295u64 {
+        terminates by funcs.length - index {
+        transition index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap || n_cap - npos < 16u64
+                || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
-                let fn_off: u64 = offsets[idx] as u64;
-                let machine_id: u64 = funcs[idx].machine_id;
+                let fn_off: u64 = offsets[index] as u64;
+                let machine_id: u64 = funcs[index].machine_id;
                 let empty_buf: [u8; 1] = [0u8];
                 transition fn_off >= text_len || base_addr > 18446744073709551615u64 - fn_off || spos > 4294967295u64 {
-                    true -> sym_loop(funcs, offsets, base_addr, text_len, buf, n_cap, s_cap, idx + 1u64, npos, spos, nsyms),
+                    true -> sym_loop(funcs, offsets, base_addr, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
-                        let str_end: u64 = buf.length - 1u64;
+                        let str_end: u64 = buffer.length - 1u64;
                         transition str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
                                 let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
                                     machine_id,
                                     @empty_buf[0u64..0u64],
-                                    @mutable buf[str_start..str_end]
+                                    @mutable buffer[str_start..str_end]
                                 );
                                 transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
                                     true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                     false -> {
-                                        transition str_start >= buf.length || written.len >= buf.length - str_start || str_start > 18446744073709551615u64 - written.len
-                                                || npos > buf.length - 16u64 {
+                                        transition str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                                || npos > buffer.length - 16u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
                                                 let nul_pos: u64 = str_start + written.len;
-                                                buf[nul_pos] = 0u8;
-                                                let p1: u64 = write_le_u32_sym(buf, npos, spos as u32);
-                                                buf[p1] = 0x0eu8;
-                                                buf[p1 + 1u64] = 1u8;
-                                                buf[p1 + 2u64] = 0u8;
-                                                buf[p1 + 3u64] = 0u8;
-                                                let p2: u64 = write_le_u64_sym(buf, p1 + 4u64, base_addr + fn_off);
+                                                buffer[nul_pos] = 0u8;
+                                                let second_param: u64 = write_le_u32_sym(buffer, npos, spos as u32);
+                                                buffer[second_param] = 0x0eu8;
+                                                buffer[second_param + 1u64] = 1u8;
+                                                buffer[second_param + 2u64] = 0u8;
+                                                buffer[second_param + 3u64] = 0u8;
+                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, base_addr + fn_off);
                                                 sym_loop(
                                                     funcs,
                                                     offsets,
                                                     base_addr,
                                                     text_len,
-                                                    buf,
+                                                    buffer,
                                                     n_cap,
                                                     s_cap,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     p2,
                                                     spos + written.len + 1u64,
                                                     nsyms + 1u64
@@ -490,63 +490,63 @@ machine build_elf64_local_symtab(
         offsets: @[u32],
         base_addr: u64,
         text_len: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         n_cap: u64,
         s_cap: u64,
-        idx: u64,
+        index: u64,
         npos: u64,
         spos: u64,
         nsyms: u64
     ) -> LocalSymtabCounts
-        requires idx <= funcs.length && npos <= n_cap && spos <= s_cap
+        requires index <= funcs.length && npos <= n_cap && spos <= s_cap
         ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
-        terminates by funcs.length - idx {
-        transition idx >= funcs.length || idx >= offsets.length || n_cap > buf.length || s_cap > buf.length - n_cap || n_cap - npos < 24u64 || s_cap - spos < 40u64
-                || nsyms >= 4294967295u64 {
+        terminates by funcs.length - index {
+        transition index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap || n_cap - npos < 24u64
+                || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
-                let fn_off: u64 = offsets[idx] as u64;
-                let machine_id: u64 = funcs[idx].machine_id;
+                let fn_off: u64 = offsets[index] as u64;
+                let machine_id: u64 = funcs[index].machine_id;
                 let empty_buf: [u8; 1] = [0u8];
                 transition fn_off >= text_len || base_addr > 18446744073709551615u64 - fn_off || spos > 4294967295u64 {
-                    true -> elf_sym_loop(funcs, offsets, base_addr, text_len, buf, n_cap, s_cap, idx + 1u64, npos, spos, nsyms),
+                    true -> elf_sym_loop(funcs, offsets, base_addr, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
-                        let str_end: u64 = buf.length - 1u64;
+                        let str_end: u64 = buffer.length - 1u64;
                         transition str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
                                 let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
                                     machine_id,
                                     @empty_buf[0u64..0u64],
-                                    @mutable buf[str_start..str_end]
+                                    @mutable buffer[str_start..str_end]
                                 );
                                 transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
                                     true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                     false -> {
-                                        transition str_start >= buf.length || written.len >= buf.length - str_start || str_start > 18446744073709551615u64 - written.len
-                                                || npos > buf.length - 24u64 {
+                                        transition str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                                || npos > buffer.length - 24u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
                                                 let nul_pos: u64 = str_start + written.len;
-                                                buf[nul_pos] = 0u8;
+                                                buffer[nul_pos] = 0u8;
                                                 // Elf64_Sym: st_name(4), st_info(1)=STT_FUNC(2)|STB_LOCAL(0), st_other(1)=0, st_shndx(2)=1(.text), st_value(8), st_size(8)=0
-                                                let p1: u64 = write_le_u32_sym(buf, npos, spos as u32);
-                                                buf[p1] = 2u8;
-                                                buf[p1 + 1u64] = 0u8;
-                                                buf[p1 + 2u64] = 1u8;
-                                                buf[p1 + 3u64] = 0u8;
-                                                let p2: u64 = write_le_u64_sym(buf, p1 + 4u64, base_addr + fn_off);
-                                                let p3: u64 = write_le_u64_sym(buf, p2, 0u64);
+                                                let second_param: u64 = write_le_u32_sym(buffer, npos, spos as u32);
+                                                buffer[second_param] = 2u8;
+                                                buffer[second_param + 1u64] = 0u8;
+                                                buffer[second_param + 2u64] = 1u8;
+                                                buffer[second_param + 3u64] = 0u8;
+                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, base_addr + fn_off);
+                                                let p3: u64 = write_le_u64_sym(buffer, p2, 0u64);
                                                 elf_sym_loop(
                                                     funcs,
                                                     offsets,
                                                     base_addr,
                                                     text_len,
-                                                    buf,
+                                                    buffer,
                                                     n_cap,
                                                     s_cap,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     p3,
                                                     spos + written.len + 1u64,
                                                     nsyms + 1u64
@@ -594,64 +594,64 @@ machine build_pe_coff_local_symtab(
         funcs: @[|physical|::PhysicalStackFunction],
         offsets: @[u32],
         text_len: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         n_cap: u64,
         s_cap: u64,
-        idx: u64,
+        index: u64,
         npos: u64,
         spos: u64,
         nsyms: u64
     ) -> LocalSymtabCounts
-        requires idx <= funcs.length && npos <= n_cap && spos <= s_cap
+        requires index <= funcs.length && npos <= n_cap && spos <= s_cap
         ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
-        terminates by funcs.length - idx {
-        transition idx >= funcs.length || idx >= offsets.length || n_cap > buf.length || s_cap > buf.length - n_cap || n_cap - npos < 18u64 || s_cap - spos < 40u64
-                || nsyms >= 4294967295u64 {
+        terminates by funcs.length - index {
+        transition index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap || n_cap - npos < 18u64
+                || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
-                let fn_off: u64 = offsets[idx] as u64;
-                let machine_id: u64 = funcs[idx].machine_id;
+                let fn_off: u64 = offsets[index] as u64;
+                let machine_id: u64 = funcs[index].machine_id;
                 let empty_buf: [u8; 1] = [0u8];
                 transition fn_off >= text_len || fn_off > 4294967295u64 || spos > 4294967295u64 {
-                    true -> coff_sym_loop(funcs, offsets, text_len, buf, n_cap, s_cap, idx + 1u64, npos, spos, nsyms),
+                    true -> coff_sym_loop(funcs, offsets, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
-                        let str_end: u64 = buf.length - 1u64;
+                        let str_end: u64 = buffer.length - 1u64;
                         transition str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
                                 let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
                                     machine_id,
                                     @empty_buf[0u64..0u64],
-                                    @mutable buf[str_start..str_end]
+                                    @mutable buffer[str_start..str_end]
                                 );
                                 transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
                                     true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                     false -> {
-                                        transition str_start >= buf.length || written.len >= buf.length - str_start || str_start > 18446744073709551615u64 - written.len
-                                                || npos > buf.length - 18u64 {
+                                        transition str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                                || npos > buffer.length - 18u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
                                                 let nul_pos: u64 = str_start + written.len;
-                                                buf[nul_pos] = 0u8;
+                                                buffer[nul_pos] = 0u8;
                                                 // IMAGE_SYMBOL: zeroes(4), strtab_off(4), value(4), section(2)=1(.text), type(2)=0x0020(DT_FUNCTION), storage(1)=3(STATIC), aux(1)=0
-                                                let p1: u64 = write_le_u32_sym(buf, npos, 0u32);
-                                                let p2: u64 = write_le_u32_sym(buf, p1, spos as u32);
-                                                let p3: u64 = write_le_u32_sym(buf, p2, fn_off as u32);
-                                                buf[p3] = 1u8;
-                                                buf[p3 + 1u64] = 0u8;
-                                                buf[p3 + 2u64] = 32u8;
-                                                buf[p3 + 3u64] = 0u8;
-                                                buf[p3 + 4u64] = 3u8;
-                                                buf[p3 + 5u64] = 0u8;
+                                                let second_param: u64 = write_le_u32_sym(buffer, npos, 0u32);
+                                                let p2: u64 = write_le_u32_sym(buffer, second_param, spos as u32);
+                                                let p3: u64 = write_le_u32_sym(buffer, p2, fn_off as u32);
+                                                buffer[p3] = 1u8;
+                                                buffer[p3 + 1u64] = 0u8;
+                                                buffer[p3 + 2u64] = 32u8;
+                                                buffer[p3 + 3u64] = 0u8;
+                                                buffer[p3 + 4u64] = 3u8;
+                                                buffer[p3 + 5u64] = 0u8;
                                                 coff_sym_loop(
                                                     funcs,
                                                     offsets,
                                                     text_len,
-                                                    buf,
+                                                    buffer,
                                                     n_cap,
                                                     s_cap,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     p3 + 6u64,
                                                     spos + written.len + 1u64,
                                                     nsyms + 1u64

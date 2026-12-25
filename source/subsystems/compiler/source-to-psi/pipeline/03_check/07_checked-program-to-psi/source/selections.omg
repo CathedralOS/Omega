@@ -218,36 +218,36 @@ public machine allows_supplied_library(
 }
 
 machine captured_call_eq(
-    a: CapturedCall,
-    b: CapturedCall
+    left: CapturedCall,
+    right: CapturedCall
 ) -> bool8 {
-    a.caller == b.caller && a.has_site == b.has_site && a.site == b.site && a.target == b.target
+    left.caller == right.caller && left.has_site == right.has_site && left.site == right.site && left.target == right.target
 }
 
 machine captured_call_lt(
-    a: CapturedCall,
-    b: CapturedCall
+    left: CapturedCall,
+    right: CapturedCall
 ) -> bool8 {
-    match a.caller != b.caller {
-        true -> a.caller < b.caller,
+    match left.caller != right.caller {
+        true -> left.caller < right.caller,
         false ->
-            match a.has_site != b.has_site {
-                true -> !a.has_site && b.has_site,
+            match left.has_site != right.has_site {
+                true -> !left.has_site && right.has_site,
                 false ->
-                    match a.site != b.site {
-                        true -> a.site < b.site,
-                        false -> a.target < b.target
+                    match left.site != right.site {
+                        true -> left.site < right.site,
+                        false -> left.target < right.target
                     }
             }
     }
 }
 
 machine sift_down_calls(
-    buf: @mutable [CapturedCall],
+    buffer: @mutable [CapturedCall],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -256,14 +256,14 @@ machine sift_down_calls(
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_length - tail_count;
-            let largest_with_left: u64 = match captured_call_lt(buf[root_index], buf[left_child]) {
+            let largest_with_left: u64 = match captured_call_lt(buffer[root_index], buffer[left_child]) {
                 true -> left_child,
                 false -> root_index
             };
             let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match captured_call_lt(buf[largest_with_left], buf[right_child]) {
+                    match captured_call_lt(buffer[largest_with_left], buffer[right_child]) {
                         true -> right_child,
                         false -> largest_with_left
                     }
@@ -272,10 +272,10 @@ machine sift_down_calls(
             };
             match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 true -> {
-                    let saved_root: CapturedCall = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_calls(buf, heap_length, largest_index)
+                    let saved_root: CapturedCall = buffer[root_index];
+                    buffer[root_index] = buffer[largest_index];
+                    buffer[largest_index] = saved_root;
+                    sift_down_calls(buffer, heap_length, largest_index)
                 },
                 false -> {}
             }
@@ -284,52 +284,52 @@ machine sift_down_calls(
 }
 
 machine build_calls_heap(
-    buf: @mutable [CapturedCall],
+    buffer: @mutable [CapturedCall],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_calls(buf, heap_length, root_index);
-            build_calls_heap(buf, heap_length, root_index)
+            sift_down_calls(buffer, heap_length, root_index);
+            build_calls_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_calls_heap(
-    buf: @mutable [CapturedCall],
+    buffer: @mutable [CapturedCall],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_call: CapturedCall = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_call;
-            sift_down_calls(buf, last_index, 0u64);
-            extract_calls_heap(buf, last_index)
+            let top_call: CapturedCall = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_call;
+            sift_down_calls(buffer, last_index, 0u64);
+            extract_calls_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_calls_heapsort(
-    buf: @mutable [CapturedCall],
+    buffer: @mutable [CapturedCall],
     call_count: u64
 )
-    requires call_count <= buf.length {
+    requires call_count <= buffer.length {
     match call_count <= 1u64 {
         true -> {},
         false -> {
-            build_calls_heap(buf, call_count, call_count / 2u64);
-            extract_calls_heap(buf, call_count);
+            build_calls_heap(buffer, call_count, call_count / 2u64);
+            extract_calls_heap(buffer, call_count);
         }
     }
 }

@@ -64,10 +64,10 @@ public machine entry_application_in_source(
 }
 
 public machine entry_application_eq(
-    a: EntryApplication,
-    b: EntryApplication
+    left: EntryApplication,
+    right: EntryApplication
 ) -> bool8 {
-    a.source_identity == b.source_identity && a.application_handle == b.application_handle
+    left.source_identity == right.source_identity && left.application_handle == right.application_handle
 }
 
 public machine prepared_new_into(

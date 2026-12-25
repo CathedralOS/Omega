@@ -105,16 +105,16 @@ machine select_u64(
 }
 
 machine ctz_u64(
-    v: u64
+    value: u64
 ) -> u64
     ensures result <= 64u64 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> 64u64,
         false -> {
-            let z32: bool8 = (v & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> v >> 32u64,
-                false -> v
+                true -> value >> 32u64,
+                false -> value
             };
             let b1: u64 = match z32 {
                 true -> 32u64,
@@ -165,16 +165,16 @@ machine ctz_u64(
 }
 
 machine bitlen_u64(
-    v: u64
+    value: u64
 ) -> u64
     ensures result <= 64u64 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> 0u64,
         false -> {
-            let hi32: bool8 = (v & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (value & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
-                true -> v >> 32u64,
-                false -> v
+                true -> value >> 32u64,
+                false -> value
             };
             let b1: u64 = match hi32 {
                 true -> 32u64,
@@ -248,14 +248,14 @@ public machine decompose_float_exact_literal(
                 false -> {
                     let tz: u64 = ctz_u64(magnitude) & 63u64;
                     let odd: u64 = magnitude >> tz;
-                    let k: u64 = bitlen_u64(magnitude);
+                    let key: u64 = bitlen_u64(magnitude);
                     let p_limit: u64 = select_u64(float_fmt == FLOAT_BINARY32, 16777216u64, 9007199254740992u64);
                     let exp_limit: u64 = select_u64(float_fmt == FLOAT_BINARY32, 128u64, 1024u64);
                     FloatLiteralDecomp {
-                        exact: odd <= p_limit && k <= exp_limit,
+                        exact: odd <= p_limit && key <= exp_limit,
                         odd_significand: odd,
                         trailing_zeros: tz,
-                        bit_length: k
+                        bit_length: key
                     }
                 }
             }

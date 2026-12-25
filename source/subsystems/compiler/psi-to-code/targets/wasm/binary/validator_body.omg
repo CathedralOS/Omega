@@ -198,32 +198,32 @@ machine frame_type_at(
 }
 
 machine frame_types_equal(
-    a: BodyFrameTypes,
-    b: BodyFrameTypes,
+    left: BodyFrameTypes,
+    right: BodyFrameTypes,
     val_type_pool: @[u8]
 ) -> bool8 {
-    let la: u64 = frame_types_len(a);
-    let lb: u64 = frame_types_len(b);
+    let la: u64 = frame_types_len(left);
+    let lb: u64 = frame_types_len(right);
     match la != lb {
         true -> false,
-        false -> cmp_loop(a, b, val_type_pool, 0u64, la)
+        false -> cmp_loop(left, right, val_type_pool, 0u64, la)
     }
 
     machine cmp_loop(
         fa: BodyFrameTypes,
         fb: BodyFrameTypes,
         pool: @[u8],
-        idx: u64,
-        len: u64
+        index: u64,
+        length: u64
     ) -> bool8
-        requires idx <= len
-        terminates by len - idx {
-        transition idx >= len {
+        requires index <= length
+        terminates by length - index {
+        transition index >= length {
             true -> true,
             false -> {
-                transition frame_type_at(fa, pool, idx) != frame_type_at(fb, pool, idx) {
+                transition frame_type_at(fa, pool, index) != frame_type_at(fb, pool, index) {
                     true -> false,
-                    false -> cmp_loop(fa, fb, pool, idx + 1u64, len)
+                    false -> cmp_loop(fa, fb, pool, index + 1u64, length)
                 }
             }
         }
@@ -274,8 +274,8 @@ machine body_push_frame_types(
     match state.status != BODY_OK {
         true -> state,
         false -> {
-            let len: u64 = frame_types_len(ft);
-            push_loop(val_stack, val_type_pool, state, ft, 0u64, len)
+            let length: u64 = frame_types_len(ft);
+            push_loop(val_stack, val_type_pool, state, ft, 0u64, length)
         }
     }
 
@@ -284,17 +284,17 @@ machine body_push_frame_types(
         pool: @[u8],
         st: BodyStackState,
         types: BodyFrameTypes,
-        idx: u64,
-        len: u64
+        index: u64,
+        length: u64
     ) -> BodyStackState
-        requires idx <= len
-        terminates by len - idx {
-        transition idx >= len || st.status != BODY_OK {
+        requires index <= length
+        terminates by length - index {
+        transition index >= length || st.status != BODY_OK {
             true -> st,
             false -> {
-                let vt: u8 = frame_type_at(types, pool, idx);
+                let vt: u8 = frame_type_at(types, pool, index);
                 let next_st: BodyStackState = body_push_val(vs_buf, st, vt);
-                push_loop(vs_buf, pool, next_st, types, idx + 1u64, len)
+                push_loop(vs_buf, pool, next_st, types, index + 1u64, length)
             }
         }
     }
@@ -337,11 +337,11 @@ machine body_pop_val(
                         false ->
                             match state.val_depth > 0u64 && state.val_depth <= val_stack.length {
                                 true -> {
-                                    let idx: u64 = state.val_depth - 1u64;
+                                    let index: u64 = state.val_depth - 1u64;
                                     BodyPopVal {
-                                        val_type: val_stack[idx],
+                                        val_type: val_stack[index],
                                         next_state: BodyStackState {
-                                            val_depth: idx,
+                                            val_depth: index,
                                             ctrl_depth: state.ctrl_depth,
                                             status: BODY_OK
                                         }
@@ -394,8 +394,8 @@ machine body_pop_expect_frame_types(
     match state.status != BODY_OK {
         true -> state,
         false -> {
-            let len: u64 = frame_types_len(expected);
-            pop_rev_loop(val_stack, ctrl_stack, val_type_pool, state, expected, len)
+            let length: u64 = frame_types_len(expected);
+            pop_rev_loop(val_stack, ctrl_stack, val_type_pool, state, expected, length)
         }
     }
 
@@ -405,16 +405,16 @@ machine body_pop_expect_frame_types(
         pool: @[u8],
         st: BodyStackState,
         types: BodyFrameTypes,
-        rem: u64
+        remaining: u64
     ) -> BodyStackState
-        terminates by rem {
-        transition rem == 0u64 || st.status != BODY_OK {
+        terminates by remaining {
+        transition remaining == 0u64 || st.status != BODY_OK {
             true -> st,
             false -> {
-                let idx: u64 = rem - 1u64;
-                let vt: u8 = frame_type_at(types, pool, idx);
+                let index: u64 = remaining - 1u64;
+                let vt: u8 = frame_type_at(types, pool, index);
                 let next_st: BodyStackState = body_pop_expect(vs_buf, cs_buf, st, vt);
-                pop_rev_loop(vs_buf, cs_buf, pool, next_st, types, idx)
+                pop_rev_loop(vs_buf, cs_buf, pool, next_st, types, index)
             }
         }
     }
@@ -554,13 +554,13 @@ machine lookup_func_type_index(
     defined_func_types: @[u32],
     func_idx: u32
 ) -> u64 {
-    let idx: u64 = func_idx as u64;
-    match idx < state.imported_func_count && idx < imported_func_types.length {
-        true -> imported_func_types[idx] as u64,
+    let index: u64 = func_idx as u64;
+    match index < state.imported_func_count && index < imported_func_types.length {
+        true -> imported_func_types[index] as u64,
         false ->
-            match idx >= state.imported_func_count {
+            match index >= state.imported_func_count {
                 true -> {
-                    let def_idx: u64 = idx - state.imported_func_count;
+                    let def_idx: u64 = index - state.imported_func_count;
                     match def_idx < state.defined_func_count && def_idx < defined_func_types.length {
                         true -> defined_func_types[def_idx] as u64,
                         false -> 0xFFFFFFFFFFFFFFFFu64
@@ -573,45 +573,45 @@ machine lookup_func_type_index(
 
 machine read_block_type(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     type_count: u64,
     types: @[|vs|::FuncTypeSpan]
 ) -> BlockTypeDecoded
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
     let err_eof: BlockTypeDecoded = BlockTypeDecoded {
-        next_cursor: cur,
+        next_cursor: current,
         start_types: empty_frame_types(),
         end_types: empty_frame_types(),
         status: BODY_ERR_EOF
     };
-    transition cur >= end {
+    transition current >= end {
         true -> err_eof,
         false -> {
-            let b: u8 = bytes[cur];
-            transition b == 0x40u8 {
+            let byte: u8 = bytes[current];
+            transition byte == 0x40u8 {
                 true -> BlockTypeDecoded {
-                        next_cursor: cur + 1u64,
+                        next_cursor: current + 1u64,
                         start_types: empty_frame_types(),
                         end_types: empty_frame_types(),
                         status: BODY_OK
                     },
                 false -> {
-                    transition |vs|::is_valid_val_type(b) {
+                    transition |vs|::is_valid_val_type(byte) {
                         true ->
                             BlockTypeDecoded {
-                                next_cursor: cur + 1u64,
+                                next_cursor: current + 1u64,
                                 start_types: empty_frame_types(),
-                                end_types: single_frame_types(b),
+                                end_types: single_frame_types(byte),
                                 status: BODY_OK
                             },
                         false -> {
-                            let s33: |leb|::DecodeU64Result = |leb|::decode_i33_bits(bytes[..end], cur);
+                            let s33: |leb|::DecodeU64Result = |leb|::decode_i33_bits(bytes[..end], current);
                             transition s33.status != |leb|::CODEC_OK || s33.next_cursor > end {
                                 true ->
                                     BlockTypeDecoded {
-                                        next_cursor: cur,
+                                        next_cursor: current,
                                         start_types: empty_frame_types(),
                                         end_types: empty_frame_types(),
                                         status: BODY_ERR_BAD_LEB128
@@ -648,20 +648,20 @@ machine read_block_type(
 
 machine read_memarg(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     has_memory: bool8,
     is_memory64: bool8,
     natural_max_align_pow2: u32
 ) -> MemArgDecoded
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
     transition !has_memory {
-        true -> MemArgDecoded { next_cursor: cur, status: BODY_ERR_NO_MEMORY },
+        true -> MemArgDecoded { next_cursor: current, status: BODY_ERR_NO_MEMORY },
         false -> {
-            let align_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let align_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition align_dec.status != |leb|::CODEC_OK || align_dec.next_cursor > end {
-                true -> MemArgDecoded { next_cursor: cur, status: BODY_ERR_BAD_LEB128 },
+                true -> MemArgDecoded { next_cursor: current, status: BODY_ERR_BAD_LEB128 },
                 false -> {
                     transition align_dec.value > natural_max_align_pow2 {
                         true -> MemArgDecoded {
@@ -695,27 +695,27 @@ machine read_memarg(
 
 machine decode_func_locals(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     sig: |vs|::FuncTypeSpan,
     val_type_pool: @[u8],
     out_locals: @mutable [u8]
 ) -> LocalsDecoded
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
     let p_count: u64 = sig.param_count;
     transition p_count > out_locals.length || sig.param_start > val_type_pool.length || p_count > val_type_pool.length - sig.param_start {
         true -> LocalsDecoded {
-                next_cursor: cur,
+                next_cursor: current,
                 local_count: 0u64,
                 status: BODY_ERR_BUFFER_FULL
             },
         false -> {
             let copied: u64 = copy_params(val_type_pool, sig.param_start, p_count, out_locals, 0u64);
-            let grp_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let grp_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition grp_dec.status != |leb|::CODEC_OK || grp_dec.next_cursor > end {
                 true -> LocalsDecoded {
-                        next_cursor: cur,
+                        next_cursor: current,
                         local_count: copied,
                         status: BODY_ERR_BAD_LEB128
                     },
@@ -739,63 +739,67 @@ machine decode_func_locals(
         pool: @[u8],
         start: u64,
         count: u64,
-        dst: @mutable [u8],
-        idx: u64
+        destination: @mutable [u8],
+        index: u64
     ) -> u64
-        requires start <= pool.length && count <= pool.length - start && count <= dst.length && idx <= count
+        requires start <= pool.length && count <= pool.length - start && count <= destination.length && index <= count
         ensures result == count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - index {
+        transition index >= count {
             true -> count,
             false -> {
-                dst[idx] = pool[start + idx];
-                copy_params(pool, start, count, dst, idx + 1u64)
+                destination[index] = pool[start + index];
+                copy_params(pool, start, count, destination, index + 1u64)
             }
         }
     }
 
     machine fill_locals(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         start: u64,
-        n: u64,
+        count: u64,
         vt: u8,
-        idx: u64
+        index: u64
     ) -> u64
-        requires start <= dst.length && n <= dst.length - start && idx <= n
-        ensures result == start + n
-        terminates by n - idx {
-        transition idx >= n {
-            true -> start + n,
+        requires start <= destination.length && count <= destination.length - start && index <= count
+        ensures result == start + count
+        terminates by count - index {
+        transition index >= count {
+            true -> start + count,
             false -> {
-                dst[start + idx] = vt;
-                fill_locals(dst, start, n, vt, idx + 1u64)
+                destination[start + index] = vt;
+                fill_locals(destination, start, count, vt, index + 1u64)
             }
         }
     }
 
     machine groups_loop(
-        buf: @[u8],
-        pos: u64,
-        lim: u64,
+        buffer: @[u8],
+        position: u64,
+        limit: u64,
         remaining: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         local_len: u64
     ) -> LocalsDecoded
-        requires lim <= buf.length && pos <= lim && local_len <= dst.length
-        ensures result.next_cursor <= lim
+        requires limit <= buffer.length && position <= limit && local_len <= destination.length
+        ensures result.next_cursor <= limit
         terminates by remaining {
         transition remaining == 0u64 {
-            true -> LocalsDecoded { next_cursor: pos, local_count: local_len, status: BODY_OK },
+            true -> LocalsDecoded {
+                    next_cursor: position,
+                    local_count: local_len,
+                    status: BODY_OK
+                },
             false -> {
-                let n_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..lim], pos);
-                transition n_dec.status != |leb|::CODEC_OK || n_dec.next_cursor >= lim {
+                let n_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..limit], position);
+                transition n_dec.status != |leb|::CODEC_OK || n_dec.next_cursor >= limit {
                     true -> LocalsDecoded {
-                            next_cursor: pos,
+                            next_cursor: position,
                             local_count: local_len,
                             status: BODY_ERR_BAD_LEB128
                         },
                     false -> {
-                        let vt: u8 = buf[n_dec.next_cursor];
+                        let vt: u8 = buffer[n_dec.next_cursor];
                         let after_vt: u64 = n_dec.next_cursor + 1u64;
                         transition !|vs|::is_valid_val_type(vt) {
                             true -> LocalsDecoded {
@@ -804,23 +808,23 @@ machine decode_func_locals(
                                     status: BODY_ERR_BAD_VALTYPE
                                 },
                             false -> {
-                                let n: u64 = n_dec.value as u64;
-                                transition n > MAX_LOCALS || local_len > MAX_LOCALS - n {
+                                let count: u64 = n_dec.value as u64;
+                                transition count > MAX_LOCALS || local_len > MAX_LOCALS - count {
                                     true -> LocalsDecoded {
                                             next_cursor: after_vt,
                                             local_count: local_len,
                                             status: BODY_ERR_EXCESSIVE_LOCALS
                                         },
                                     false -> {
-                                        transition n > dst.length - local_len {
+                                        transition count > destination.length - local_len {
                                             true -> LocalsDecoded {
                                                     next_cursor: after_vt,
                                                     local_count: local_len,
                                                     status: BODY_ERR_BUFFER_FULL
                                                 },
                                             false -> {
-                                                let next_len: u64 = fill_locals(dst, local_len, n, vt, 0u64);
-                                                groups_loop(buf, after_vt, lim, remaining - 1u64, dst, next_len)
+                                                let next_len: u64 = fill_locals(destination, local_len, count, vt, 0u64);
+                                                groups_loop(buffer, after_vt, limit, remaining - 1u64, destination, next_len)
                                             }
                                         }
                                     }
@@ -835,34 +839,34 @@ machine decode_func_locals(
 }
 
 machine fail_step(
-    cur: u64,
+    current: u64,
     st: BodyStackState,
-    err: u8
+    error: u8
 ) -> BodyStepResult
-    ensures result.next_cursor == cur {
+    ensures result.next_cursor == current {
     BodyStepResult {
-        next_cursor: cur,
+        next_cursor: current,
         stack: BodyStackState {
             val_depth: st.val_depth,
             ctrl_depth: st.ctrl_depth,
-            status: err
+            status: error
         },
         done: false
     }
 }
 
 machine ok_step(
-    cur: u64,
+    current: u64,
     st: BodyStackState,
     done: bool8
 ) -> BodyStepResult
-    ensures result.next_cursor == cur {
-    BodyStepResult { next_cursor: cur, stack: st, done: done }
+    ensures result.next_cursor == current {
+    BodyStepResult { next_cursor: current, stack: st, done: done }
 }
 
 machine step_br_table(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     val_stack: @mutable [u8],
     ctrl_stack: @mutable [BodyControlFrame],
@@ -870,20 +874,20 @@ machine step_br_table(
     br_table_scratch: @mutable [u32],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    let n_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+    let n_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
     transition n_dec.status != |leb|::CODEC_OK || n_dec.next_cursor > end {
-        true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+        true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
         false -> {
-            let n: u64 = n_dec.value as u64;
+            let count: u64 = n_dec.value as u64;
             let rem_bytes: u64 = end - n_dec.next_cursor;
-            transition n > rem_bytes {
+            transition count > rem_bytes {
                 true -> fail_step(n_dec.next_cursor, st, BODY_ERR_BR_TABLE_COUNT),
                 false -> {
-                    transition n > br_table_scratch.length {
+                    transition count > br_table_scratch.length {
                         true -> fail_step(n_dec.next_cursor, st, BODY_ERR_BUFFER_FULL),
-                        false -> read_targets(bytes, n_dec.next_cursor, end, n, 0u64, br_table_scratch, val_stack, ctrl_stack, val_type_pool, st)
+                        false -> read_targets(bytes, n_dec.next_cursor, end, count, 0u64, br_table_scratch, val_stack, ctrl_stack, val_type_pool, st)
                     }
                 }
             }
@@ -891,25 +895,25 @@ machine step_br_table(
     }
 
     machine read_targets(
-        buf: @[u8],
-        pos: u64,
-        lim: u64,
+        buffer: @[u8],
+        position: u64,
+        limit: u64,
         total: u64,
-        idx: u64,
+        index: u64,
         targets: @mutable [u32],
         vs_buf: @mutable [u8],
         cs_buf: @mutable [BodyControlFrame],
         pool: @[u8],
         cur_st: BodyStackState
     ) -> BodyStepResult
-        requires lim <= buf.length && pos <= lim && total <= targets.length && idx <= total
-        ensures result.next_cursor <= lim
-        terminates by total - idx {
-        transition idx >= total {
+        requires limit <= buffer.length && position <= limit && total <= targets.length && index <= total
+        ensures result.next_cursor <= limit
+        terminates by total - index {
+        transition index >= total {
             true -> {
-                let def_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..lim], pos);
-                transition def_dec.status != |leb|::CODEC_OK || def_dec.next_cursor > lim {
-                    true -> fail_step(pos, cur_st, BODY_ERR_BAD_LEB128),
+                let def_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..limit], position);
+                transition def_dec.status != |leb|::CODEC_OK || def_dec.next_cursor > limit {
+                    true -> fail_step(position, cur_st, BODY_ERR_BAD_LEB128),
                     false -> {
                         let s1: BodyStackState = body_pop_expect(@vs_buf[..], @cs_buf[..], cur_st, |vs|::VALTYPE_I32);
                         transition s1.status != BODY_OK {
@@ -939,12 +943,12 @@ machine step_br_table(
                 }
             },
             false -> {
-                let lbl_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..lim], pos);
-                transition lbl_dec.status != |leb|::CODEC_OK || lbl_dec.next_cursor > lim {
-                    true -> fail_step(pos, cur_st, BODY_ERR_BAD_LEB128),
+                let lbl_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..limit], position);
+                transition lbl_dec.status != |leb|::CODEC_OK || lbl_dec.next_cursor > limit {
+                    true -> fail_step(position, cur_st, BODY_ERR_BAD_LEB128),
                     false -> {
-                        targets[idx] = lbl_dec.value;
-                        read_targets(buf, lbl_dec.next_cursor, lim, total, idx + 1u64, targets, vs_buf, cs_buf, pool, cur_st)
+                        targets[index] = lbl_dec.value;
+                        read_targets(buffer, lbl_dec.next_cursor, limit, total, index + 1u64, targets, vs_buf, cs_buf, pool, cur_st)
                     }
                 }
             }
@@ -953,7 +957,7 @@ machine step_br_table(
 
     machine check_targets(
         targets: @[u32],
-        idx: u64,
+        index: u64,
         total: u64,
         arity: u64,
         vs_buf: @mutable [u8],
@@ -961,12 +965,12 @@ machine step_br_table(
         pool: @[u8],
         cur_st: BodyStackState
     ) -> BodyStackState
-        requires total <= targets.length && idx <= total
-        terminates by total - idx {
-        transition idx >= total || cur_st.status != BODY_OK {
+        requires total <= targets.length && index <= total
+        terminates by total - index {
+        transition index >= total || cur_st.status != BODY_OK {
             true -> cur_st,
             false -> {
-                let d: u64 = targets[idx] as u64;
+                let depth: u64 = targets[index] as u64;
                 transition cur_st.ctrl_depth == 0u64 || cur_st.ctrl_depth > cs_buf.length {
                     true -> BodyStackState {
                             val_depth: cur_st.val_depth,
@@ -975,15 +979,15 @@ machine step_br_table(
                         },
                     false -> {
                         let top_idx: u64 = cur_st.ctrl_depth - 1u64;
-                        transition d > top_idx {
+                        transition depth > top_idx {
                             true -> BodyStackState {
                                     val_depth: cur_st.val_depth,
                                     ctrl_depth: cur_st.ctrl_depth,
                                     status: BODY_ERR_BAD_BRANCH_DEPTH
                                 },
                             false -> {
-                                let f: BodyControlFrame = cs_buf[top_idx - d];
-                                let t_lbl: BodyFrameTypes = frame_label_types(f);
+                                let field_value: BodyControlFrame = cs_buf[top_idx - depth];
+                                let t_lbl: BodyFrameTypes = frame_label_types(field_value);
                                 transition frame_types_len(t_lbl) != arity {
                                     true -> BodyStackState {
                                             val_depth: cur_st.val_depth,
@@ -993,7 +997,7 @@ machine step_br_table(
                                     false -> {
                                         let popped: BodyStackState = body_pop_expect_frame_types(@vs_buf[..], cs_buf, pool, cur_st, t_lbl);
                                         let pushed: BodyStackState = body_push_frame_types(vs_buf, pool, popped, t_lbl);
-                                        check_targets(targets, idx + 1u64, total, arity, vs_buf, cs_buf, pool, pushed)
+                                        check_targets(targets, index + 1u64, total, arity, vs_buf, cs_buf, pool, pushed)
                                     }
                                 }
                             }
@@ -1006,9 +1010,9 @@ machine step_br_table(
 }
 
 machine step_control_op(
-    op: u8,
+    operation: u8,
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     sig: |vs|::FuncTypeSpan,
     mod_state: |vs|::ModuleSectionState,
@@ -1022,13 +1026,13 @@ machine step_control_op(
     br_table_scratch: @mutable [u32],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    transition op {
-        0x00u8 -> ok_step(cur, body_mark_unreachable(ctrl_stack, st), false),
-        0x01u8 -> ok_step(cur, st, false),
+    transition operation {
+        0x00u8 -> ok_step(current, body_mark_unreachable(ctrl_stack, st), false),
+        0x01u8 -> ok_step(current, st, false),
         0x02u8 -> {
-            let bt: BlockTypeDecoded = read_block_type(bytes, cur, end, mod_state.type_count, types);
+            let bt: BlockTypeDecoded = read_block_type(bytes, current, end, mod_state.type_count, types);
             transition bt.status != BODY_OK {
                 true -> fail_step(bt.next_cursor, st, bt.status),
                 false -> {
@@ -1039,7 +1043,7 @@ machine step_control_op(
             }
         },
         0x03u8 -> {
-            let bt: BlockTypeDecoded = read_block_type(bytes, cur, end, mod_state.type_count, types);
+            let bt: BlockTypeDecoded = read_block_type(bytes, current, end, mod_state.type_count, types);
             transition bt.status != BODY_OK {
                 true -> fail_step(bt.next_cursor, st, bt.status),
                 false -> {
@@ -1050,7 +1054,7 @@ machine step_control_op(
             }
         },
         0x04u8 -> {
-            let bt: BlockTypeDecoded = read_block_type(bytes, cur, end, mod_state.type_count, types);
+            let bt: BlockTypeDecoded = read_block_type(bytes, current, end, mod_state.type_count, types);
             transition bt.status != BODY_OK {
                 true -> fail_step(bt.next_cursor, st, bt.status),
                 false -> {
@@ -1064,10 +1068,10 @@ machine step_control_op(
         0x05u8 -> {
             let pop_f: BodyPopFrame = body_pop_frame(@val_stack[..], @ctrl_stack[..], val_type_pool, st);
             transition pop_f.next_state.status != BODY_OK {
-                true -> ok_step(cur, pop_f.next_state, false),
+                true -> ok_step(current, pop_f.next_state, false),
                 false -> {
                     transition pop_f.frame.kind != |vb|::CTRL_KIND_IF {
-                        true -> fail_step(cur, pop_f.next_state, BODY_ERR_UNEXPECTED_ELSE),
+                        true -> fail_step(current, pop_f.next_state, BODY_ERR_UNEXPECTED_ELSE),
                         false -> {
                             let s2: BodyStackState = body_push_frame(
                                 val_stack,
@@ -1078,7 +1082,7 @@ machine step_control_op(
                                 pop_f.frame.start_types,
                                 pop_f.frame.end_types
                             );
-                            ok_step(cur, s2, false)
+                            ok_step(current, s2, false)
                         }
                     }
                 }
@@ -1087,28 +1091,28 @@ machine step_control_op(
         0x0Bu8 -> {
             let pop_f: BodyPopFrame = body_pop_frame(@val_stack[..], @ctrl_stack[..], val_type_pool, st);
             transition pop_f.next_state.status != BODY_OK {
-                true -> ok_step(cur, pop_f.next_state, false),
+                true -> ok_step(current, pop_f.next_state, false),
                 false -> {
                     transition pop_f.frame.kind == |vb|::CTRL_KIND_IF && !frame_types_equal(pop_f.frame.start_types, pop_f.frame.end_types, val_type_pool) {
-                        true -> fail_step(cur, pop_f.next_state, BODY_ERR_IF_WITHOUT_ELSE),
+                        true -> fail_step(current, pop_f.next_state, BODY_ERR_IF_WITHOUT_ELSE),
                         false -> {
                             let s2: BodyStackState = body_push_frame_types(val_stack, val_type_pool, pop_f.next_state, pop_f.frame.end_types);
-                            ok_step(cur, s2, s2.ctrl_depth == 0u64)
+                            ok_step(current, s2, s2.ctrl_depth == 0u64)
                         }
                     }
                 }
             }
         },
         0x0Cu8 -> {
-            let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition d_dec.status != |leb|::CODEC_OK || d_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
-                    let d: u64 = d_dec.value as u64;
-                    transition d >= st.ctrl_depth || st.ctrl_depth > ctrl_stack.length {
+                    let depth: u64 = d_dec.value as u64;
+                    transition depth >= st.ctrl_depth || st.ctrl_depth > ctrl_stack.length {
                         true -> fail_step(d_dec.next_cursor, st, BODY_ERR_BAD_BRANCH_DEPTH),
                         false -> {
-                            let lbl: BodyFrameTypes = frame_label_types(ctrl_stack[(st.ctrl_depth - 1u64) - d]);
+                            let lbl: BodyFrameTypes = frame_label_types(ctrl_stack[(st.ctrl_depth - 1u64) - depth]);
                             let s1: BodyStackState = body_pop_expect_frame_types(@val_stack[..], @ctrl_stack[..], val_type_pool, st, lbl);
                             let s2: BodyStackState = body_mark_unreachable(ctrl_stack, s1);
                             ok_step(d_dec.next_cursor, s2, false)
@@ -1118,19 +1122,19 @@ machine step_control_op(
             }
         },
         0x0Du8 -> {
-            let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition d_dec.status != |leb|::CODEC_OK || d_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let s0: BodyStackState = body_pop_expect(@val_stack[..], @ctrl_stack[..], st, |vs|::VALTYPE_I32);
-                    let d: u64 = d_dec.value as u64;
+                    let delta: u64 = d_dec.value as u64;
                     transition s0.status != BODY_OK {
                         true -> ok_step(d_dec.next_cursor, s0, false),
                         false -> {
-                            transition d >= s0.ctrl_depth || s0.ctrl_depth > ctrl_stack.length {
+                            transition delta >= s0.ctrl_depth || s0.ctrl_depth > ctrl_stack.length {
                                 true -> fail_step(d_dec.next_cursor, s0, BODY_ERR_BAD_BRANCH_DEPTH),
                                 false -> {
-                                    let lbl: BodyFrameTypes = frame_label_types(ctrl_stack[(s0.ctrl_depth - 1u64) - d]);
+                                    let lbl: BodyFrameTypes = frame_label_types(ctrl_stack[(s0.ctrl_depth - 1u64) - delta]);
                                     let s1: BodyStackState = body_pop_expect_frame_types(@val_stack[..], @ctrl_stack[..], val_type_pool, s0, lbl);
                                     let s2: BodyStackState = body_push_frame_types(val_stack, val_type_pool, s1, lbl);
                                     ok_step(d_dec.next_cursor, s2, false)
@@ -1141,17 +1145,17 @@ machine step_control_op(
                 }
             }
         },
-        0x0Eu8 -> step_br_table(bytes, cur, end, val_stack, ctrl_stack, val_type_pool, br_table_scratch, st),
+        0x0Eu8 -> step_br_table(bytes, current, end, val_stack, ctrl_stack, val_type_pool, br_table_scratch, st),
         0x0Fu8 -> {
             let res_ft: BodyFrameTypes = slice_frame_types(sig.result_start, sig.result_count);
             let s1: BodyStackState = body_pop_expect_frame_types(@val_stack[..], @ctrl_stack[..], val_type_pool, st, res_ft);
             let s2: BodyStackState = body_mark_unreachable(ctrl_stack, s1);
-            ok_step(cur, s2, false)
+            ok_step(current, s2, false)
         },
         0x10u8 -> {
-            let f_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let f_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition f_dec.status != |leb|::CODEC_OK || f_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let tidx: u64 = lookup_func_type_index(mod_state, imported_func_types, defined_func_types, f_dec.value);
                     transition tidx >= mod_state.type_count || tidx >= types.length {
@@ -1169,9 +1173,9 @@ machine step_control_op(
             }
         },
         0x11u8 -> {
-            let t_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let t_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition t_dec.status != |leb|::CODEC_OK || t_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let tbl_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], t_dec.next_cursor);
                     transition tbl_dec.status != |leb|::CODEC_OK || tbl_dec.next_cursor > end {
@@ -1213,9 +1217,9 @@ machine step_control_op(
             }
         },
         0x12u8 -> {
-            let f_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let f_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition f_dec.status != |leb|::CODEC_OK || f_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let tidx: u64 = lookup_func_type_index(mod_state, imported_func_types, defined_func_types, f_dec.value);
                     transition tidx >= mod_state.type_count || tidx >= types.length {
@@ -1239,9 +1243,9 @@ machine step_control_op(
             }
         },
         0x13u8 -> {
-            let t_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let t_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition t_dec.status != |leb|::CODEC_OK || t_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let tbl_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], t_dec.next_cursor);
                     transition tbl_dec.status != |leb|::CODEC_OK || tbl_dec.next_cursor > end {
@@ -1288,14 +1292,14 @@ machine step_control_op(
                 }
             }
         },
-        _ -> fail_step(cur, st, BODY_ERR_UNSUPPORTED_OP)
+        _ -> fail_step(current, st, BODY_ERR_UNSUPPORTED_OP)
     }
 }
 
 machine step_parametric_var_op(
-    op: u8,
+    operation: u8,
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     locals: @[u8],
     local_count: u64,
@@ -1305,26 +1309,26 @@ machine step_parametric_var_op(
     ctrl_stack: @[BodyControlFrame],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    transition op {
+    transition operation {
         0x1Au8 -> {
-            let p: BodyPopVal = body_pop_val(@val_stack[..], ctrl_stack, st);
-            ok_step(cur, p.next_state, false)
+            let position: BodyPopVal = body_pop_val(@val_stack[..], ctrl_stack, st);
+            ok_step(current, position.next_state, false)
         },
         0x1Bu8 -> {
             let s0: BodyStackState = body_pop_expect(@val_stack[..], ctrl_stack, st, |vs|::VALTYPE_I32);
             let pb: BodyPopVal = body_pop_val(@val_stack[..], ctrl_stack, s0);
             let pa: BodyPopVal = body_pop_val(@val_stack[..], ctrl_stack, pb.next_state);
             transition pa.next_state.status != BODY_OK {
-                true -> ok_step(cur, pa.next_state, false),
+                true -> ok_step(current, pa.next_state, false),
                 false -> {
                     transition pa.val_type == |vb|::STACK_VAL_UNKNOWN {
-                        true -> ok_step(cur, body_push_val(val_stack, pa.next_state, pb.val_type), false),
+                        true -> ok_step(current, body_push_val(val_stack, pa.next_state, pb.val_type), false),
                         false -> {
                             transition pb.val_type == |vb|::STACK_VAL_UNKNOWN || pa.val_type == pb.val_type {
-                                true -> ok_step(cur, body_push_val(val_stack, pa.next_state, pa.val_type), false),
-                                false -> fail_step(cur, pa.next_state, BODY_ERR_TYPE_MISMATCH)
+                                true -> ok_step(current, body_push_val(val_stack, pa.next_state, pa.val_type), false),
+                                false -> fail_step(current, pa.next_state, BODY_ERR_TYPE_MISMATCH)
                             }
                         }
                     }
@@ -1332,9 +1336,9 @@ machine step_parametric_var_op(
             }
         },
         0x1Cu8 -> {
-            let c_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let c_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition c_dec.status != |leb|::CODEC_OK || c_dec.next_cursor >= end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     transition c_dec.value != 1u32 {
                         true -> fail_step(c_dec.next_cursor, st, BODY_ERR_TYPED_SELECT_ARITY),
@@ -1357,9 +1361,9 @@ machine step_parametric_var_op(
             }
         },
         0x20u8 -> {
-            let l_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let l_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition l_dec.status != |leb|::CODEC_OK || l_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let lidx: u64 = l_dec.value as u64;
                     transition lidx >= local_count || lidx >= locals.length {
@@ -1370,9 +1374,9 @@ machine step_parametric_var_op(
             }
         },
         0x21u8 -> {
-            let l_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let l_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition l_dec.status != |leb|::CODEC_OK || l_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let lidx: u64 = l_dec.value as u64;
                     transition lidx >= local_count || lidx >= locals.length {
@@ -1383,9 +1387,9 @@ machine step_parametric_var_op(
             }
         },
         0x22u8 -> {
-            let l_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let l_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition l_dec.status != |leb|::CODEC_OK || l_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let lidx: u64 = l_dec.value as u64;
                     transition lidx >= local_count || lidx >= locals.length {
@@ -1400,9 +1404,9 @@ machine step_parametric_var_op(
             }
         },
         0x23u8 -> {
-            let g_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let g_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition g_dec.status != |leb|::CODEC_OK || g_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let gidx: u64 = g_dec.value as u64;
                     transition gidx >= mod_state.global_count || gidx >= globals.length {
@@ -1413,32 +1417,32 @@ machine step_parametric_var_op(
             }
         },
         0x24u8 -> {
-            let g_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+            let g_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
             transition g_dec.status != |leb|::CODEC_OK || g_dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> {
                     let gidx: u64 = g_dec.value as u64;
                     transition gidx >= mod_state.global_count || gidx >= globals.length {
                         true -> fail_step(g_dec.next_cursor, st, BODY_ERR_INDEX_OOB),
                         false -> {
-                            let g: |vs|::DecodedGlobal = globals[gidx];
-                            transition !g.mutable_flag {
+                            let group: |vs|::DecodedGlobal = globals[gidx];
+                            transition !group.mutable_flag {
                                 true -> fail_step(g_dec.next_cursor, st, BODY_ERR_IMMUTABLE_GLOBAL),
-                                false -> ok_step(g_dec.next_cursor, body_pop_expect(@val_stack[..], ctrl_stack, st, g.val_type), false)
+                                false -> ok_step(g_dec.next_cursor, body_pop_expect(@val_stack[..], ctrl_stack, st, group.val_type), false)
                             }
                         }
                     }
                 }
             }
         },
-        _ -> fail_step(cur, st, BODY_ERR_UNSUPPORTED_OP)
+        _ -> fail_step(current, st, BODY_ERR_UNSUPPORTED_OP)
     }
 }
 
 machine step_memory_op(
-    op: u8,
+    operation: u8,
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     mod_state: |vs|::ModuleSectionState,
     is_memory64: bool8,
@@ -1447,12 +1451,12 @@ machine step_memory_op(
     ctrl_stack: @[BodyControlFrame],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
     let has_mem: bool8 = mod_state.memory_count > 0u64;
-    transition op <= 0x35u8 {
+    transition operation <= 0x35u8 {
         true -> {
-            let max_align: u32 = match op {
+            let max_align: u32 = match operation {
                 0x28u8 -> 2u32,
                 0x29u8 -> 3u32,
                 0x2Au8 -> 2u32,
@@ -1467,7 +1471,7 @@ machine step_memory_op(
                 0x33u8 -> 1u32,
                 _ -> 2u32
             };
-            let res_vt: u8 = match op {
+            let res_vt: u8 = match operation {
                 0x28u8 -> |vs|::VALTYPE_I32,
                 0x29u8 -> |vs|::VALTYPE_I64,
                 0x2Au8 -> |vs|::VALTYPE_F32,
@@ -1478,7 +1482,7 @@ machine step_memory_op(
                 0x2Fu8 -> |vs|::VALTYPE_I32,
                 _ -> |vs|::VALTYPE_I64
             };
-            let ma: MemArgDecoded = read_memarg(bytes, cur, end, has_mem, is_memory64, max_align);
+            let ma: MemArgDecoded = read_memarg(bytes, current, end, has_mem, is_memory64, max_align);
             transition ma.status != BODY_OK {
                 true -> fail_step(ma.next_cursor, st, ma.status),
                 false -> {
@@ -1488,9 +1492,9 @@ machine step_memory_op(
             }
         },
         false -> {
-            transition op <= 0x3Eu8 {
+            transition operation <= 0x3Eu8 {
                 true -> {
-                    let max_align: u32 = match op {
+                    let max_align: u32 = match operation {
                         0x36u8 -> 2u32,
                         0x37u8 -> 3u32,
                         0x38u8 -> 2u32,
@@ -1501,7 +1505,7 @@ machine step_memory_op(
                         0x3Du8 -> 1u32,
                         _ -> 2u32
                     };
-                    let val_vt: u8 = match op {
+                    let val_vt: u8 = match operation {
                         0x36u8 -> |vs|::VALTYPE_I32,
                         0x37u8 -> |vs|::VALTYPE_I64,
                         0x38u8 -> |vs|::VALTYPE_F32,
@@ -1510,7 +1514,7 @@ machine step_memory_op(
                         0x3Bu8 -> |vs|::VALTYPE_I32,
                         _ -> |vs|::VALTYPE_I64
                     };
-                    let ma: MemArgDecoded = read_memarg(bytes, cur, end, has_mem, is_memory64, max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, current, end, has_mem, is_memory64, max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -1521,11 +1525,11 @@ machine step_memory_op(
                     }
                 },
                 false -> {
-                    transition op == 0x3Fu8 {
+                    transition operation == 0x3Fu8 {
                         true -> {
-                            let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+                            let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
                             transition m_dec.status != |leb|::CODEC_OK || m_dec.next_cursor > end {
-                                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                                 false -> {
                                     transition (m_dec.value as u64) >= mod_state.memory_count {
                                         true -> fail_step(m_dec.next_cursor, st, BODY_ERR_INDEX_OOB),
@@ -1541,11 +1545,11 @@ machine step_memory_op(
                             }
                         },
                         false -> {
-                            transition op == 0x40u8 {
+                            transition operation == 0x40u8 {
                                 true -> {
-                                    let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+                                    let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
                                     transition m_dec.status != |leb|::CODEC_OK || m_dec.next_cursor > end {
-                                        true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                                        true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                                         false -> {
                                             transition (m_dec.value as u64) >= mod_state.memory_count {
                                                 true -> fail_step(m_dec.next_cursor, st, BODY_ERR_INDEX_OOB),
@@ -1561,7 +1565,7 @@ machine step_memory_op(
                                         }
                                     }
                                 },
-                                false -> fail_step(cur, st, BODY_ERR_UNSUPPORTED_OP)
+                                false -> fail_step(current, st, BODY_ERR_UNSUPPORTED_OP)
                             }
                         }
                     }
@@ -1732,47 +1736,47 @@ machine classify_pure_numeric(
 }
 
 machine step_numeric_op(
-    op: u8,
+    operation: u8,
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     val_stack: @mutable [u8],
     ctrl_stack: @[BodyControlFrame],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    transition op {
+    transition operation {
         0x41u8 -> {
-            let dec: |leb|::DecodeU32Result = |leb|::decode_i32_bits(bytes[..end], cur);
+            let dec: |leb|::DecodeU32Result = |leb|::decode_i32_bits(bytes[..end], current);
             transition dec.status != |leb|::CODEC_OK || dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> ok_step(dec.next_cursor, body_push_val(val_stack, st, |vs|::VALTYPE_I32), false)
             }
         },
         0x42u8 -> {
-            let dec: |leb|::DecodeU64Result = |leb|::decode_i64_bits(bytes[..end], cur);
+            let dec: |leb|::DecodeU64Result = |leb|::decode_i64_bits(bytes[..end], current);
             transition dec.status != |leb|::CODEC_OK || dec.next_cursor > end {
-                true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+                true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
                 false -> ok_step(dec.next_cursor, body_push_val(val_stack, st, |vs|::VALTYPE_I64), false)
             }
         },
         0x43u8 -> {
-            transition end - cur < 4u64 {
-                true -> fail_step(cur, st, BODY_ERR_EOF),
-                false -> ok_step(cur + 4u64, body_push_val(val_stack, st, |vs|::VALTYPE_F32), false)
+            transition end - current < 4u64 {
+                true -> fail_step(current, st, BODY_ERR_EOF),
+                false -> ok_step(current + 4u64, body_push_val(val_stack, st, |vs|::VALTYPE_F32), false)
             }
         },
         0x44u8 -> {
-            transition end - cur < 8u64 {
-                true -> fail_step(cur, st, BODY_ERR_EOF),
-                false -> ok_step(cur + 8u64, body_push_val(val_stack, st, |vs|::VALTYPE_F64), false)
+            transition end - current < 8u64 {
+                true -> fail_step(current, st, BODY_ERR_EOF),
+                false -> ok_step(current + 8u64, body_push_val(val_stack, st, |vs|::VALTYPE_F64), false)
             }
         },
         _ -> {
-            let sig: u8 = classify_pure_numeric(op);
+            let sig: u8 = classify_pure_numeric(operation);
             transition sig == 0u8 {
-                true -> fail_step(cur, st, BODY_ERR_UNSUPPORTED_OP),
+                true -> fail_step(current, st, BODY_ERR_UNSUPPORTED_OP),
                 false -> {
                     let arg_vt: u8 = num_sig_valtype((sig >> 3u8) & 0x07u8);
                     let res_vt: u8 = num_sig_valtype(sig & 0x07u8);
@@ -1780,7 +1784,7 @@ machine step_numeric_op(
                         true -> binary_op(val_stack, ctrl_stack, st, arg_vt, res_vt),
                         false -> unary_op(val_stack, ctrl_stack, st, arg_vt, res_vt)
                     };
-                    ok_step(cur, next_st, false)
+                    ok_step(current, next_st, false)
                 }
             }
         }
@@ -1789,7 +1793,7 @@ machine step_numeric_op(
 
 machine step_fc_op(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     mod_state: |vs|::ModuleSectionState,
     has_data_count: bool8,
@@ -1798,27 +1802,27 @@ machine step_fc_op(
     ctrl_stack: @[BodyControlFrame],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    let sub_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+    let sub_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
     transition sub_dec.status != |leb|::CODEC_OK || sub_dec.next_cursor > end {
-        true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+        true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
         false -> {
             let sub: u32 = sub_dec.value;
-            let pos: u64 = sub_dec.next_cursor;
+            let position: u64 = sub_dec.next_cursor;
             transition sub {
-                0u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I32), false),
-                1u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I32), false),
-                2u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I32), false),
-                3u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I32), false),
-                4u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I64), false),
-                5u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I64), false),
-                6u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I64), false),
-                7u32 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I64), false),
+                0u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I32), false),
+                1u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I32), false),
+                2u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I32), false),
+                3u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I32), false),
+                4u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I64), false),
+                5u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_I64), false),
+                6u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I64), false),
+                7u32 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_I64), false),
                 8u32 -> {
-                    let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], pos);
+                    let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], position);
                     transition d_dec.status != |leb|::CODEC_OK || d_dec.next_cursor > end {
-                        true -> fail_step(pos, st, BODY_ERR_BAD_LEB128),
+                        true -> fail_step(position, st, BODY_ERR_BAD_LEB128),
                         false -> {
                             let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], d_dec.next_cursor);
                             transition m_dec.status != |leb|::CODEC_OK || m_dec.next_cursor > end {
@@ -1848,9 +1852,9 @@ machine step_fc_op(
                     }
                 },
                 9u32 -> {
-                    let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], pos);
+                    let d_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], position);
                     transition d_dec.status != |leb|::CODEC_OK || d_dec.next_cursor > end {
-                        true -> fail_step(pos, st, BODY_ERR_BAD_LEB128),
+                        true -> fail_step(position, st, BODY_ERR_BAD_LEB128),
                         false -> {
                             transition !has_data_count {
                                 true -> fail_step(d_dec.next_cursor, st, BODY_ERR_NO_DATA_COUNT),
@@ -1865,9 +1869,9 @@ machine step_fc_op(
                     }
                 },
                 10u32 -> {
-                    let dst_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], pos);
+                    let dst_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], position);
                     transition dst_dec.status != |leb|::CODEC_OK || dst_dec.next_cursor > end {
-                        true -> fail_step(pos, st, BODY_ERR_BAD_LEB128),
+                        true -> fail_step(position, st, BODY_ERR_BAD_LEB128),
                         false -> {
                             let src_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], dst_dec.next_cursor);
                             transition src_dec.status != |leb|::CODEC_OK || src_dec.next_cursor > end {
@@ -1892,9 +1896,9 @@ machine step_fc_op(
                     }
                 },
                 11u32 -> {
-                    let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], pos);
+                    let m_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], position);
                     transition m_dec.status != |leb|::CODEC_OK || m_dec.next_cursor > end {
-                        true -> fail_step(pos, st, BODY_ERR_BAD_LEB128),
+                        true -> fail_step(position, st, BODY_ERR_BAD_LEB128),
                         false -> {
                             transition (m_dec.value as u64) >= mod_state.memory_count {
                                 true -> fail_step(m_dec.next_cursor, st, BODY_ERR_INDEX_OOB),
@@ -1912,7 +1916,7 @@ machine step_fc_op(
                         }
                     }
                 },
-                _ -> fail_step(pos, st, BODY_ERR_UNSUPPORTED_OP)
+                _ -> fail_step(position, st, BODY_ERR_UNSUPPORTED_OP)
             }
         }
     }
@@ -1942,9 +1946,9 @@ machine classify_simd_subop(
     match sub > 0xFFu32 {
         true -> SIMD_CAT_UNSUPPORTED,
         false -> {
-            let b: u8 = sub as u8;
-            let hi: u8 = b >> 4u8;
-            let lo: u8 = b & 0x0Fu8;
+            let byte: u8 = sub as u8;
+            let hi: u8 = byte >> 4u8;
+            let lo: u8 = byte & 0x0Fu8;
             match hi {
                 0x0u8 ->
                     match lo {
@@ -2122,16 +2126,16 @@ machine classify_simd_subop(
 
 machine check_shuffle_lanes(
     lanes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires lanes.length == 16u64 && idx <= 16u64
-    terminates by 16u64 - idx {
-    transition idx >= 16u64 {
+    requires lanes.length == 16u64 && index <= 16u64
+    terminates by 16u64 - index {
+    transition index >= 16u64 {
         true -> true,
         false -> {
-            transition lanes[idx] >= 32u8 {
+            transition lanes[index] >= 32u8 {
                 true -> false,
-                false -> check_shuffle_lanes(lanes, idx + 1u64)
+                false -> check_shuffle_lanes(lanes, index + 1u64)
             }
         }
     }
@@ -2139,7 +2143,7 @@ machine check_shuffle_lanes(
 
 machine step_fd_op(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     has_memory: bool8,
     is_memory64: bool8,
@@ -2148,14 +2152,14 @@ machine step_fd_op(
     ctrl_stack: @[BodyControlFrame],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    let sub_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+    let sub_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
     transition sub_dec.status != |leb|::CODEC_OK || sub_dec.next_cursor > end {
-        true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+        true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
         false -> {
             let sub: u32 = sub_dec.value;
-            let pos: u64 = sub_dec.next_cursor;
+            let position: u64 = sub_dec.next_cursor;
             let cat: u8 = classify_simd_subop(sub);
             transition cat {
                 1u8 -> {
@@ -2167,14 +2171,14 @@ machine step_fd_op(
                         0x5Cu32 -> 2u32,
                         _ -> 3u32
                     };
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> ok_step(ma.next_cursor, unary_op(val_stack, ctrl_stack, st, addr_type, |vs|::VALTYPE_V128), false)
                     }
                 },
                 2u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, 4u32);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 4u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2197,7 +2201,7 @@ machine step_fd_op(
                         0x56u32 -> 4u8,
                         _ -> 2u8
                     };
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2232,7 +2236,7 @@ machine step_fd_op(
                         0x5Au32 -> 4u8,
                         _ -> 2u8
                     };
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2255,32 +2259,32 @@ machine step_fd_op(
                     }
                 },
                 5u8 -> {
-                    transition end - pos < 16u64 {
-                        true -> fail_step(pos, st, BODY_ERR_EOF),
-                        false -> ok_step(pos + 16u64, body_push_val(val_stack, st, |vs|::VALTYPE_V128), false)
+                    transition end - position < 16u64 {
+                        true -> fail_step(position, st, BODY_ERR_EOF),
+                        false -> ok_step(position + 16u64, body_push_val(val_stack, st, |vs|::VALTYPE_V128), false)
                     }
                 },
                 6u8 -> {
-                    transition end - pos < 16u64 {
-                        true -> fail_step(pos, st, BODY_ERR_EOF),
+                    transition end - position < 16u64 {
+                        true -> fail_step(position, st, BODY_ERR_EOF),
                         false -> {
-                            transition !check_shuffle_lanes(bytes[pos..pos + 16u64], 0u64) {
-                                true -> fail_step(pos, st, BODY_ERR_BAD_SIMD_LANE),
-                                false -> ok_step(pos + 16u64, binary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_V128), false)
+                            transition !check_shuffle_lanes(bytes[position..position + 16u64], 0u64) {
+                                true -> fail_step(position, st, BODY_ERR_BAD_SIMD_LANE),
+                                false -> ok_step(position + 16u64, binary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_V128), false)
                             }
                         }
                     }
                 },
-                7u8 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_I32, |vs|::VALTYPE_V128), false),
-                8u8 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_I64, |vs|::VALTYPE_V128), false),
-                9u8 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_V128), false),
-                10u8 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_V128), false),
+                7u8 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_I32, |vs|::VALTYPE_V128), false),
+                8u8 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_I64, |vs|::VALTYPE_V128), false),
+                9u8 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F32, |vs|::VALTYPE_V128), false),
+                10u8 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_F64, |vs|::VALTYPE_V128), false),
                 11u8 -> {
-                    transition pos >= end {
-                        true -> fail_step(pos, st, BODY_ERR_EOF),
+                    transition position >= end {
+                        true -> fail_step(position, st, BODY_ERR_EOF),
                         false -> {
-                            let lane: u8 = bytes[pos];
-                            let after_lane: u64 = pos + 1u64;
+                            let lane: u8 = bytes[position];
+                            let after_lane: u64 = position + 1u64;
                             let is_replace: bool8 = match sub {
                                 0x17u32 -> true,
                                 0x1Au32 -> true,
@@ -2332,17 +2336,17 @@ machine step_fd_op(
                     let s1: BodyStackState = body_pop_expect(@val_stack[..], ctrl_stack, st, |vs|::VALTYPE_V128);
                     let s2: BodyStackState = body_pop_expect(@val_stack[..], ctrl_stack, s1, |vs|::VALTYPE_V128);
                     let s3: BodyStackState = body_pop_expect(@val_stack[..], ctrl_stack, s2, |vs|::VALTYPE_V128);
-                    ok_step(pos, body_push_val(val_stack, s3, |vs|::VALTYPE_V128), false)
+                    ok_step(position, body_push_val(val_stack, s3, |vs|::VALTYPE_V128), false)
                 },
-                13u8 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_I32), false),
+                13u8 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_I32), false),
                 14u8 -> {
                     let s1: BodyStackState = body_pop_expect(@val_stack[..], ctrl_stack, st, |vs|::VALTYPE_I32);
                     let s2: BodyStackState = body_pop_expect(@val_stack[..], ctrl_stack, s1, |vs|::VALTYPE_V128);
-                    ok_step(pos, body_push_val(val_stack, s2, |vs|::VALTYPE_V128), false)
+                    ok_step(position, body_push_val(val_stack, s2, |vs|::VALTYPE_V128), false)
                 },
-                15u8 -> ok_step(pos, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_V128), false),
-                16u8 -> ok_step(pos, binary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_V128), false),
-                _ -> fail_step(pos, st, BODY_ERR_UNSUPPORTED_OP)
+                15u8 -> ok_step(position, unary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_V128), false),
+                16u8 -> ok_step(position, binary_op(val_stack, ctrl_stack, st, |vs|::VALTYPE_V128, |vs|::VALTYPE_V128), false),
+                _ -> fail_step(position, st, BODY_ERR_UNSUPPORTED_OP)
             }
         }
     }
@@ -2396,7 +2400,7 @@ machine classify_atomic_subop(
 
 machine step_fe_op(
     bytes: @[u8],
-    cur: u64,
+    current: u64,
     end: u64,
     has_memory: bool8,
     is_memory64: bool8,
@@ -2405,18 +2409,18 @@ machine step_fe_op(
     ctrl_stack: @[BodyControlFrame],
     st: BodyStackState
 ) -> BodyStepResult
-    requires end <= bytes.length && cur <= end
+    requires end <= bytes.length && current <= end
     ensures result.next_cursor <= end {
-    let sub_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cur);
+    let sub_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
     transition sub_dec.status != |leb|::CODEC_OK || sub_dec.next_cursor > end {
-        true -> fail_step(cur, st, BODY_ERR_BAD_LEB128),
+        true -> fail_step(current, st, BODY_ERR_BAD_LEB128),
         false -> {
             let sub: u32 = sub_dec.value;
-            let pos: u64 = sub_dec.next_cursor;
+            let position: u64 = sub_dec.next_cursor;
             let cat: u8 = classify_atomic_subop(sub);
             transition cat {
                 1u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, 2u32);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 2u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2427,7 +2431,7 @@ machine step_fe_op(
                     }
                 },
                 2u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, 2u32);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 2u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2439,7 +2443,7 @@ machine step_fe_op(
                     }
                 },
                 3u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, 3u32);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 3u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2451,12 +2455,12 @@ machine step_fe_op(
                     }
                 },
                 4u8 -> {
-                    transition pos >= end {
-                        true -> fail_step(pos, st, BODY_ERR_EOF),
+                    transition position >= end {
+                        true -> fail_step(position, st, BODY_ERR_EOF),
                         false -> {
-                            transition bytes[pos] != 0x00u8 {
-                                true -> fail_step(pos + 1u64, st, BODY_ERR_BAD_ATOMIC_FENCE),
-                                false -> ok_step(pos + 1u64, st, false)
+                            transition bytes[position] != 0x00u8 {
+                                true -> fail_step(position + 1u64, st, BODY_ERR_BAD_ATOMIC_FENCE),
+                                false -> ok_step(position + 1u64, st, false)
                             }
                         }
                     }
@@ -2467,7 +2471,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> ok_step(ma.next_cursor, unary_op(val_stack, ctrl_stack, st, addr_type, info.val_type), false)
@@ -2479,7 +2483,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2495,7 +2499,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2511,7 +2515,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, pos, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2522,7 +2526,7 @@ machine step_fe_op(
                         }
                     }
                 },
-                _ -> fail_step(pos, st, BODY_ERR_UNSUPPORTED_OP)
+                _ -> fail_step(position, st, BODY_ERR_UNSUPPORTED_OP)
             }
         }
     }
@@ -2601,8 +2605,8 @@ public machine validate_function_body(
     }
 
     machine exec_loop(
-        buf: @[u8],
-        cur: u64,
+        buffer: @[u8],
+        current: u64,
         end: u64,
         budget: u64,
         fn_sig: |vs|::FuncTypeSpan,
@@ -2624,28 +2628,28 @@ public machine validate_function_body(
         br_scratch: @mutable [u32],
         st: BodyStackState
     ) -> BodyValidateResult
-        requires end <= buf.length && cur <= end
+        requires end <= buffer.length && current <= end
         terminates by budget {
-        transition cur >= end || budget == 0u64 {
+        transition current >= end || budget == 0u64 {
             true -> {
-                transition cur < end {
-                    true -> BodyValidateResult { error_offset: cur, status: BODY_ERR_EOF },
+                transition current < end {
+                    true -> BodyValidateResult { error_offset: current, status: BODY_ERR_EOF },
                     false -> {
                         transition st.ctrl_depth != 0u64 {
-                            true -> BodyValidateResult { error_offset: cur, status: BODY_ERR_UNCLOSED_BLOCK },
-                            false -> BodyValidateResult { error_offset: cur, status: BODY_OK }
+                            true -> BodyValidateResult { error_offset: current, status: BODY_ERR_UNCLOSED_BLOCK },
+                            false -> BodyValidateResult { error_offset: current, status: BODY_OK }
                         }
                     }
                 }
             },
             false -> {
-                let op: u8 = buf[cur];
-                let after_op: u64 = cur + 1u64;
-                let step: BodyStepResult = match op <= 0x13u8 {
+                let operation: u8 = buffer[current];
+                let after_op: u64 = current + 1u64;
+                let step: BodyStepResult = match operation <= 0x13u8 {
                     true ->
                         step_control_op(
-                            op,
-                            buf,
+                            operation,
+                            buffer,
                             after_op,
                             end,
                             fn_sig,
@@ -2661,22 +2665,22 @@ public machine validate_function_body(
                             st
                         ),
                     false ->
-                        match op <= 0x24u8 {
-                            true -> step_parametric_var_op(op, buf, after_op, end, locs, loc_cnt, m_state, globs, v_stack, @c_stack[..], st),
+                        match operation <= 0x24u8 {
+                            true -> step_parametric_var_op(operation, buffer, after_op, end, locs, loc_cnt, m_state, globs, v_stack, @c_stack[..], st),
                             false ->
-                                match op <= 0x40u8 {
-                                    true -> step_memory_op(op, buf, after_op, end, m_state, is_mem64, addr_ty, v_stack, @c_stack[..], st),
+                                match operation <= 0x40u8 {
+                                    true -> step_memory_op(operation, buffer, after_op, end, m_state, is_mem64, addr_ty, v_stack, @c_stack[..], st),
                                     false ->
-                                        match op <= 0xC4u8 {
-                                            true -> step_numeric_op(op, buf, after_op, end, v_stack, @c_stack[..], st),
+                                        match operation <= 0xC4u8 {
+                                            true -> step_numeric_op(operation, buffer, after_op, end, v_stack, @c_stack[..], st),
                                             false ->
-                                                match op == 0xFCu8 {
-                                                    true -> step_fc_op(buf, after_op, end, m_state, has_dc, dc, v_stack, @c_stack[..], st),
+                                                match operation == 0xFCu8 {
+                                                    true -> step_fc_op(buffer, after_op, end, m_state, has_dc, dc, v_stack, @c_stack[..], st),
                                                     false ->
-                                                        match op == 0xFDu8 {
+                                                        match operation == 0xFDu8 {
                                                             true ->
                                                                 step_fd_op(
-                                                                    buf,
+                                                                    buffer,
                                                                     after_op,
                                                                     end,
                                                                     m_state.memory_count > 0u64,
@@ -2687,10 +2691,10 @@ public machine validate_function_body(
                                                                     st
                                                                 ),
                                                             false ->
-                                                                match op == 0xFEu8 {
+                                                                match operation == 0xFEu8 {
                                                                     true ->
                                                                         step_fe_op(
-                                                                            buf,
+                                                                            buffer,
                                                                             after_op,
                                                                             end,
                                                                             m_state.memory_count > 0u64,
@@ -2709,7 +2713,7 @@ public machine validate_function_body(
                         }
                 };
                 transition step.stack.status != BODY_OK {
-                    true -> BodyValidateResult { error_offset: cur, status: step.stack.status },
+                    true -> BodyValidateResult { error_offset: current, status: step.stack.status },
                     false -> {
                         transition step.done {
                             true -> {
@@ -2722,11 +2726,11 @@ public machine validate_function_body(
                                 }
                             },
                             false -> {
-                                transition step.next_cursor <= cur || step.next_cursor > end {
-                                    true -> BodyValidateResult { error_offset: cur, status: BODY_ERR_EOF },
+                                transition step.next_cursor <= current || step.next_cursor > end {
+                                    true -> BodyValidateResult { error_offset: current, status: BODY_ERR_EOF },
                                     false ->
                                         exec_loop(
-                                            buf,
+                                            buffer,
                                             step.next_cursor,
                                             end,
                                             budget - 1u64,
@@ -2825,10 +2829,10 @@ public machine decode_and_validate_code_section(
     }
 
     machine bodies_loop(
-        buf: @[u8],
-        pos: u64,
-        lim: u64,
-        idx: u64,
+        buffer: @[u8],
+        position: u64,
+        limit: u64,
+        index: u64,
         total: u64,
         m_state: |vs|::ModuleSectionState,
         has_dc: bool8,
@@ -2845,49 +2849,49 @@ public machine decode_and_validate_code_section(
         c_stack: @mutable [BodyControlFrame],
         br_scratch: @mutable [u32]
     ) -> CodeSectionResult
-        requires lim <= buf.length && pos <= lim && total <= def_fn_types.length && idx <= total
-        ensures result.next_cursor <= lim
-        terminates by total - idx {
-        transition idx >= total {
+        requires limit <= buffer.length && position <= limit && total <= def_fn_types.length && index <= total
+        ensures result.next_cursor <= limit
+        terminates by total - index {
+        transition index >= total {
             true -> CodeSectionResult {
-                    next_cursor: pos,
+                    next_cursor: position,
                     code_bodies_seen: total,
-                    error_offset: pos,
+                    error_offset: position,
                     status: BODY_OK
                 },
             false -> {
-                let tidx: u64 = def_fn_types[idx] as u64;
+                let tidx: u64 = def_fn_types[index] as u64;
                 transition tidx >= m_state.type_count || tidx >= fn_types.length {
                     true -> CodeSectionResult {
-                            next_cursor: pos,
-                            code_bodies_seen: idx,
-                            error_offset: pos,
+                            next_cursor: position,
+                            code_bodies_seen: index,
+                            error_offset: position,
                             status: BODY_ERR_INDEX_OOB
                         },
                     false -> {
-                        let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..lim], pos);
-                        transition len_dec.status != |leb|::CODEC_OK || len_dec.next_cursor > lim {
+                        let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..limit], position);
+                        transition len_dec.status != |leb|::CODEC_OK || len_dec.next_cursor > limit {
                             true -> CodeSectionResult {
-                                    next_cursor: pos,
-                                    code_bodies_seen: idx,
-                                    error_offset: pos,
+                                    next_cursor: position,
+                                    code_bodies_seen: index,
+                                    error_offset: position,
                                     status: BODY_ERR_BAD_LEB128
                                 },
                             false -> {
                                 let b_start: u64 = len_dec.next_cursor;
                                 let b_len: u64 = len_dec.value as u64;
-                                let rem: u64 = lim - b_start;
-                                transition b_len > rem {
+                                let remaining: u64 = limit - b_start;
+                                transition b_len > remaining {
                                     true -> CodeSectionResult {
                                             next_cursor: b_start,
-                                            code_bodies_seen: idx,
+                                            code_bodies_seen: index,
                                             error_offset: b_start,
                                             status: BODY_ERR_EOF
                                         },
                                     false -> {
-                                        let b_end: u64 = lim - (rem - b_len);
+                                        let b_end: u64 = limit - (remaining - b_len);
                                         let b_res: BodyValidateResult = validate_function_body(
-                                            buf,
+                                            buffer,
                                             b_start,
                                             b_end,
                                             fn_types[tidx],
@@ -2910,16 +2914,16 @@ public machine decode_and_validate_code_section(
                                             true ->
                                                 CodeSectionResult {
                                                     next_cursor: b_end,
-                                                    code_bodies_seen: idx,
+                                                    code_bodies_seen: index,
                                                     error_offset: b_res.error_offset,
                                                     status: b_res.status
                                                 },
                                             false ->
                                                 bodies_loop(
-                                                    buf,
+                                                    buffer,
                                                     b_end,
-                                                    lim,
-                                                    idx + 1u64,
+                                                    limit,
+                                                    index + 1u64,
                                                     total,
                                                     m_state,
                                                     has_dc,
@@ -2960,36 +2964,36 @@ machine collect_table_section_elems(
     transition cnt_dec.status != |leb|::CODEC_OK || cnt_dec.next_cursor > end {
         true -> BODY_ERR_BAD_LEB128,
         false -> {
-            let cnt: u64 = cnt_dec.value as u64;
-            transition start_table_count > out_table_elems.length || cnt > out_table_elems.length - start_table_count {
+            let count: u64 = cnt_dec.value as u64;
+            transition start_table_count > out_table_elems.length || count > out_table_elems.length - start_table_count {
                 true -> BODY_ERR_BUFFER_FULL,
-                false -> step(bytes, cnt_dec.next_cursor, end, cnt, start_table_count, out_table_elems)
+                false -> step(bytes, cnt_dec.next_cursor, end, count, start_table_count, out_table_elems)
             }
         }
     }
 
     machine step(
-        buf: @[u8],
-        pos: u64,
-        lim: u64,
-        rem: u64,
+        buffer: @[u8],
+        position: u64,
+        limit: u64,
+        remaining: u64,
         out_idx: u64,
-        dst: @mutable [u8]
+        destination: @mutable [u8]
     ) -> u8
-        requires lim <= buf.length && pos <= lim
-        terminates by rem {
-        transition rem == 0u64 {
+        requires limit <= buffer.length && position <= limit
+        terminates by remaining {
+        transition remaining == 0u64 {
             true -> BODY_OK,
             false -> {
-                let tt: |vs|::TableTypeDecoded = |vs|::decode_table_type(buf, pos, lim);
-                transition tt.status != |vs|::SEC_OK || tt.limits.next_cursor > lim {
+                let tt: |vs|::TableTypeDecoded = |vs|::decode_table_type(buffer, position, limit);
+                transition tt.status != |vs|::SEC_OK || tt.limits.next_cursor > limit {
                     true -> BODY_ERR_SECTION_DECODE,
                     false -> {
-                        transition out_idx >= dst.length {
+                        transition out_idx >= destination.length {
                             true -> BODY_ERR_BUFFER_FULL,
                             false -> {
-                                dst[out_idx] = tt.elem_type;
-                                step(buf, tt.limits.next_cursor, lim, rem - 1u64, out_idx + 1u64, dst)
+                                destination[out_idx] = tt.elem_type;
+                                step(buffer, tt.limits.next_cursor, limit, remaining - 1u64, out_idx + 1u64, destination)
                             }
                         }
                     }
@@ -3014,63 +3018,63 @@ machine collect_import_table_elems(
     }
 
     machine step(
-        buf: @[u8],
-        pos: u64,
-        lim: u64,
-        rem: u64,
+        buffer: @[u8],
+        position: u64,
+        limit: u64,
+        remaining: u64,
         tbl_idx: u64,
-        dst: @mutable [u8]
+        destination: @mutable [u8]
     ) -> u8
-        requires lim <= buf.length && pos <= lim
-        terminates by rem {
-        transition rem == 0u64 {
+        requires limit <= buffer.length && position <= limit
+        terminates by remaining {
+        transition remaining == 0u64 {
             true -> BODY_OK,
             false -> {
-                let m_name: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(buf[..lim], pos);
-                transition m_name.status != |leb|::CODEC_OK || m_name.next_cursor > lim {
+                let m_name: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(buffer[..limit], position);
+                transition m_name.status != |leb|::CODEC_OK || m_name.next_cursor > limit {
                     true -> BODY_ERR_SECTION_DECODE,
                     false -> {
-                        let f_name: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(buf[..lim], m_name.next_cursor);
-                        transition f_name.status != |leb|::CODEC_OK || f_name.next_cursor >= lim {
+                        let f_name: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(buffer[..limit], m_name.next_cursor);
+                        transition f_name.status != |leb|::CODEC_OK || f_name.next_cursor >= limit {
                             true -> BODY_ERR_SECTION_DECODE,
                             false -> {
-                                let kind: u8 = buf[f_name.next_cursor];
+                                let kind: u8 = buffer[f_name.next_cursor];
                                 let after_kind: u64 = f_name.next_cursor + 1u64;
                                 transition kind {
                                     0x00u8 -> {
-                                        let ti: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..lim], after_kind);
-                                        transition ti.status != |leb|::CODEC_OK || ti.next_cursor > lim {
+                                        let ti: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..limit], after_kind);
+                                        transition ti.status != |leb|::CODEC_OK || ti.next_cursor > limit {
                                             true -> BODY_ERR_SECTION_DECODE,
-                                            false -> step(buf, ti.next_cursor, lim, rem - 1u64, tbl_idx, dst)
+                                            false -> step(buffer, ti.next_cursor, limit, remaining - 1u64, tbl_idx, destination)
                                         }
                                     },
                                     0x01u8 -> {
-                                        let tt: |vs|::TableTypeDecoded = |vs|::decode_table_type(buf, after_kind, lim);
-                                        transition tt.status != |vs|::SEC_OK || tt.limits.next_cursor > lim {
+                                        let tt: |vs|::TableTypeDecoded = |vs|::decode_table_type(buffer, after_kind, limit);
+                                        transition tt.status != |vs|::SEC_OK || tt.limits.next_cursor > limit {
                                             true -> BODY_ERR_SECTION_DECODE,
                                             false -> {
-                                                transition tbl_idx >= dst.length {
+                                                transition tbl_idx >= destination.length {
                                                     true -> BODY_ERR_BUFFER_FULL,
                                                     false -> {
-                                                        dst[tbl_idx] = tt.elem_type;
-                                                        step(buf, tt.limits.next_cursor, lim, rem - 1u64, tbl_idx + 1u64, dst)
+                                                        destination[tbl_idx] = tt.elem_type;
+                                                        step(buffer, tt.limits.next_cursor, limit, remaining - 1u64, tbl_idx + 1u64, destination)
                                                     }
                                                 }
                                             }
                                         }
                                     },
                                     0x02u8 -> {
-                                        let ml: |vs|::LimitsDecoded = |vs|::decode_limits(buf, after_kind, lim, true);
-                                        transition ml.status != |vs|::SEC_OK || ml.next_cursor > lim {
+                                        let ml: |vs|::LimitsDecoded = |vs|::decode_limits(buffer, after_kind, limit, true);
+                                        transition ml.status != |vs|::SEC_OK || ml.next_cursor > limit {
                                             true -> BODY_ERR_SECTION_DECODE,
-                                            false -> step(buf, ml.next_cursor, lim, rem - 1u64, tbl_idx, dst)
+                                            false -> step(buffer, ml.next_cursor, limit, remaining - 1u64, tbl_idx, destination)
                                         }
                                     },
                                     0x03u8 -> {
-                                        let gt: |vs|::GlobalTypeDecoded = |vs|::decode_global_type(buf, after_kind, lim);
-                                        transition gt.status != |vs|::SEC_OK || gt.next_cursor > lim {
+                                        let gt: |vs|::GlobalTypeDecoded = |vs|::decode_global_type(buffer, after_kind, limit);
+                                        transition gt.status != |vs|::SEC_OK || gt.next_cursor > limit {
                                             true -> BODY_ERR_SECTION_DECODE,
-                                            false -> step(buf, gt.next_cursor, lim, rem - 1u64, tbl_idx, dst)
+                                            false -> step(buffer, gt.next_cursor, limit, remaining - 1u64, tbl_idx, destination)
                                         }
                                     },
                                     _ -> BODY_ERR_SECTION_DECODE
@@ -3112,44 +3116,44 @@ machine section_step_ok(
 }
 
 machine section_step_from_decode(
-    r: |vs|::SectionDecodeResult,
+    range_value: |vs|::SectionDecodeResult,
     p_end: u64,
     has_dc: bool8,
     dc: u32,
     code_seen: u64
 ) -> SectionStepResult {
-    match r.status != |vs|::SEC_OK {
+    match range_value.status != |vs|::SEC_OK {
         true ->
             SectionStepResult {
-                m_state: r.state,
+                m_state: range_value.state,
                 code_seen: code_seen,
-                error_offset: r.next_cursor,
+                error_offset: range_value.next_cursor,
                 dc: dc,
                 has_dc: has_dc,
                 status: BODY_ERR_SECTION_DECODE,
-                section_status: r.status
+                section_status: range_value.status
             },
         false ->
-            match r.next_cursor != p_end {
+            match range_value.next_cursor != p_end {
                 true ->
                     SectionStepResult {
-                        m_state: r.state,
+                        m_state: range_value.state,
                         code_seen: code_seen,
-                        error_offset: r.next_cursor,
+                        error_offset: range_value.next_cursor,
                         dc: dc,
                         has_dc: has_dc,
                         status: BODY_ERR_TRAILING_BYTES,
-                        section_status: r.status
+                        section_status: range_value.status
                     },
-                false -> section_step_ok(r.state, has_dc, dc, code_seen)
+                false -> section_step_ok(range_value.state, has_dc, dc, code_seen)
             }
     }
 }
 
 machine validate_one_section(
     sec_id: u8,
-    buf: @[u8],
-    cur: u64,
+    buffer: @[u8],
+    current: u64,
     p_start: u64,
     p_end: u64,
     m_state: |vs|::ModuleSectionState,
@@ -3169,69 +3173,69 @@ machine validate_one_section(
     c_stack: @mutable [BodyControlFrame],
     br_scratch: @mutable [u32]
 ) -> SectionStepResult
-    requires p_end <= buf.length && p_start <= p_end {
+    requires p_end <= buffer.length && p_start <= p_end {
     transition sec_id {
         0u8 -> section_step_ok(m_state, has_dc, dc, code_seen),
-        1u8 -> section_step_from_decode(|vs|::decode_type_section(buf, p_start, p_end, m_state, fn_types, vt_pool), p_end, has_dc, dc, code_seen),
+        1u8 -> section_step_from_decode(|vs|::decode_type_section(buffer, p_start, p_end, m_state, fn_types, vt_pool), p_end, has_dc, dc, code_seen),
         2u8 -> {
-            let tbl_st: u8 = collect_import_table_elems(buf, p_start, p_end, m_state.table_count, tbl_elems);
-            let r: |vs|::SectionDecodeResult = |vs|::decode_import_section(buf, p_start, p_end, m_state, imp_fn_types, globs);
-            transition r.status != |vs|::SEC_OK || r.next_cursor != p_end {
-                true -> section_step_from_decode(r, p_end, has_dc, dc, code_seen),
+            let tbl_st: u8 = collect_import_table_elems(buffer, p_start, p_end, m_state.table_count, tbl_elems);
+            let range_value: |vs|::SectionDecodeResult = |vs|::decode_import_section(buffer, p_start, p_end, m_state, imp_fn_types, globs);
+            transition range_value.status != |vs|::SEC_OK || range_value.next_cursor != p_end {
+                true -> section_step_from_decode(range_value, p_end, has_dc, dc, code_seen),
                 false -> {
                     transition tbl_st != BODY_OK {
                         true ->
                             SectionStepResult {
-                                m_state: r.state,
+                                m_state: range_value.state,
                                 code_seen: code_seen,
-                                error_offset: r.next_cursor,
+                                error_offset: range_value.next_cursor,
                                 dc: dc,
                                 has_dc: has_dc,
                                 status: tbl_st,
-                                section_status: r.status
+                                section_status: range_value.status
                             },
-                        false -> section_step_ok(r.state, has_dc, dc, code_seen)
+                        false -> section_step_ok(range_value.state, has_dc, dc, code_seen)
                     }
                 }
             }
         },
-        3u8 -> section_step_from_decode(|vs|::decode_function_section(buf, p_start, p_end, m_state, def_fn_types), p_end, has_dc, dc, code_seen),
+        3u8 -> section_step_from_decode(|vs|::decode_function_section(buffer, p_start, p_end, m_state, def_fn_types), p_end, has_dc, dc, code_seen),
         4u8 -> {
-            let tbl_st: u8 = collect_table_section_elems(buf, p_start, p_end, m_state.table_count, tbl_elems);
-            let r: |vs|::SectionDecodeResult = |vs|::decode_table_section(buf, p_start, p_end, m_state);
-            transition r.status != |vs|::SEC_OK || r.next_cursor != p_end {
-                true -> section_step_from_decode(r, p_end, has_dc, dc, code_seen),
+            let tbl_st: u8 = collect_table_section_elems(buffer, p_start, p_end, m_state.table_count, tbl_elems);
+            let right_value: |vs|::SectionDecodeResult = |vs|::decode_table_section(buffer, p_start, p_end, m_state);
+            transition right_value.status != |vs|::SEC_OK || right_value.next_cursor != p_end {
+                true -> section_step_from_decode(right_value, p_end, has_dc, dc, code_seen),
                 false -> {
                     transition tbl_st != BODY_OK {
                         true ->
                             SectionStepResult {
-                                m_state: r.state,
+                                m_state: right_value.state,
                                 code_seen: code_seen,
-                                error_offset: r.next_cursor,
+                                error_offset: right_value.next_cursor,
                                 dc: dc,
                                 has_dc: has_dc,
                                 status: tbl_st,
-                                section_status: r.status
+                                section_status: right_value.status
                             },
-                        false -> section_step_ok(r.state, has_dc, dc, code_seen)
+                        false -> section_step_ok(right_value.state, has_dc, dc, code_seen)
                     }
                 }
             }
         },
-        5u8 -> section_step_from_decode(|vs|::decode_memory_section(buf, p_start, p_end, m_state), p_end, has_dc, dc, code_seen),
-        6u8 -> section_step_from_decode(|vs|::decode_global_section(buf, p_start, p_end, m_state, globs), p_end, has_dc, dc, code_seen),
-        7u8 -> section_step_from_decode(|vs|::decode_export_section(buf, p_start, p_end, m_state, exp_spans), p_end, has_dc, dc, code_seen),
+        5u8 -> section_step_from_decode(|vs|::decode_memory_section(buffer, p_start, p_end, m_state), p_end, has_dc, dc, code_seen),
+        6u8 -> section_step_from_decode(|vs|::decode_global_section(buffer, p_start, p_end, m_state, globs), p_end, has_dc, dc, code_seen),
+        7u8 -> section_step_from_decode(|vs|::decode_export_section(buffer, p_start, p_end, m_state, exp_spans), p_end, has_dc, dc, code_seen),
         8u8 ->
             section_step_from_decode(
-                |vs|::decode_start_section(buf, p_start, p_end, m_state, @fn_types[..], @imp_fn_types[..], @def_fn_types[..]),
+                |vs|::decode_start_section(buffer, p_start, p_end, m_state, @fn_types[..], @imp_fn_types[..], @def_fn_types[..]),
                 p_end,
                 has_dc,
                 dc,
                 code_seen
             ),
-        9u8 -> section_step_from_decode(|vs|::decode_element_section(buf, p_start, p_end, m_state, @globs[..]), p_end, has_dc, dc, code_seen),
+        9u8 -> section_step_from_decode(|vs|::decode_element_section(buffer, p_start, p_end, m_state, @globs[..]), p_end, has_dc, dc, code_seen),
         12u8 -> {
-            let dc_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..p_end], p_start);
+            let dc_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..p_end], p_start);
             transition dc_dec.status != |leb|::CODEC_OK || dc_dec.next_cursor != p_end {
                 true ->
                     SectionStepResult {
@@ -3251,7 +3255,7 @@ machine validate_one_section(
         },
         10u8 -> {
             let c_res: CodeSectionResult = decode_and_validate_code_section(
-                buf,
+                buffer,
                 p_start,
                 p_end,
                 m_state,
@@ -3286,12 +3290,12 @@ machine validate_one_section(
                 false -> section_step_ok(m_state, has_dc, dc, c_res.code_bodies_seen)
             }
         },
-        11u8 -> section_step_from_decode(|vs|::decode_data_section(buf, p_start, p_end, m_state, is_mem64, @globs[..]), p_end, has_dc, dc, code_seen),
+        11u8 -> section_step_from_decode(|vs|::decode_data_section(buffer, p_start, p_end, m_state, is_mem64, @globs[..]), p_end, has_dc, dc, code_seen),
         _ ->
             SectionStepResult {
                 m_state: m_state,
                 code_seen: code_seen,
-                error_offset: cur,
+                error_offset: current,
                 dc: dc,
                 has_dc: has_dc,
                 status: BODY_ERR_HEADER_OR_SECTION,
@@ -3393,8 +3397,8 @@ public machine validate_wasm_binary(
     }
 
     machine sec_loop(
-        buf: @[u8],
-        cur: u64,
+        buffer: @[u8],
+        current: u64,
         end: u64,
         budget: u64,
         m_state: |vs|::ModuleSectionState,
@@ -3416,14 +3420,14 @@ public machine validate_wasm_binary(
         c_stack: @mutable [BodyControlFrame],
         br_scratch: @mutable [u32]
     ) -> ModuleValidateResult
-        requires end <= buf.length && cur <= end
+        requires end <= buffer.length && current <= end
         terminates by budget {
-        transition cur >= end || budget == 0u64 {
+        transition current >= end || budget == 0u64 {
             true -> {
-                transition cur < end {
+                transition current < end {
                     true ->
                         ModuleValidateResult {
-                            error_offset: cur,
+                            error_offset: current,
                             sections_validated: sec_seen,
                             code_bodies_seen: code_seen,
                             status: BODY_ERR_EOF,
@@ -3433,12 +3437,12 @@ public machine validate_wasm_binary(
                 }
             },
             false -> {
-                let sec_id: u8 = buf[cur];
-                let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buf[..end], cur + 1u64);
+                let sec_id: u8 = buffer[current];
+                let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(buffer[..end], current + 1u64);
                 transition len_dec.status != |leb|::CODEC_OK || len_dec.next_cursor > end {
                     true ->
                         ModuleValidateResult {
-                            error_offset: cur,
+                            error_offset: current,
                             sections_validated: sec_seen,
                             code_bodies_seen: code_seen,
                             status: BODY_ERR_BAD_LEB128,
@@ -3447,22 +3451,22 @@ public machine validate_wasm_binary(
                     false -> {
                         let p_start: u64 = len_dec.next_cursor;
                         let p_len: u64 = len_dec.value as u64;
-                        let rem: u64 = end - p_start;
-                        transition p_len > rem {
+                        let remaining: u64 = end - p_start;
+                        transition p_len > remaining {
                             true ->
                                 ModuleValidateResult {
-                                    error_offset: cur,
+                                    error_offset: current,
                                     sections_validated: sec_seen,
                                     code_bodies_seen: code_seen,
                                     status: BODY_ERR_EOF,
                                     section_status: |vs|::SEC_OK
                                 },
                             false -> {
-                                let p_end: u64 = end - (rem - p_len);
-                                transition p_end <= cur {
+                                let p_end: u64 = end - (remaining - p_len);
+                                transition p_end <= current {
                                     true ->
                                         ModuleValidateResult {
-                                            error_offset: cur,
+                                            error_offset: current,
                                             sections_validated: sec_seen,
                                             code_bodies_seen: code_seen,
                                             status: BODY_ERR_EOF,
@@ -3471,8 +3475,8 @@ public machine validate_wasm_binary(
                                     false -> {
                                         let step: SectionStepResult = validate_one_section(
                                             sec_id,
-                                            buf,
-                                            cur,
+                                            buffer,
+                                            current,
                                             p_start,
                                             p_end,
                                             m_state,
@@ -3507,7 +3511,7 @@ public machine validate_wasm_binary(
                                                     false -> sec_seen
                                                 };
                                                 sec_loop(
-                                                    buf,
+                                                    buffer,
                                                     p_end,
                                                     end,
                                                     budget - 1u64,

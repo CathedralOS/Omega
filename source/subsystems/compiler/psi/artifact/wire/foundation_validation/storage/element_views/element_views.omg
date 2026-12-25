@@ -56,37 +56,37 @@ public data ViewResultSpec [copy] {
 }
 
 public machine element_view_result_slot(
-    res: ViewResultSpec,
+    outcome: ViewResultSpec,
     expected_multiplicity: u32
 ) -> bool8 {
-    let access_ok: bool8 = match !res.has_view_access {
+    let access_ok: bool8 = match !outcome.has_view_access {
         true -> true,
         false ->
             match expected_multiplicity == MULT_UNRESTRICTED {
-                true -> res.view_access == ACCESS_SHARED_BORROW,
+                true -> outcome.view_access == ACCESS_SHARED_BORROW,
                 false ->
                     match expected_multiplicity == MULT_AFFINE {
-                        true -> res.view_access == ACCESS_MUTABLE_BORROW,
+                        true -> outcome.view_access == ACCESS_MUTABLE_BORROW,
                         false -> false
                     }
             }
     };
-    let shape_ok: bool8 = (res.shape_kind == SHAPE_ELEMENT_VIEW && access_ok) || res.shape_kind == SHAPE_BORROWED_BYTE_VIEW || (res.shape_kind == SHAPE_BORROWED_BYTE_CARRIER
-        && res.fixed_descriptor_ok);
-    res.is_structural && res.multiplicity == expected_multiplicity && res.quals_empty && res.projected_all_elements_only && res.establishments_empty
-        && res.claims_empty && shape_ok && res.is_fresh_op_result
+    let shape_ok: bool8 = (outcome.shape_kind == SHAPE_ELEMENT_VIEW && access_ok) || outcome.shape_kind == SHAPE_BORROWED_BYTE_VIEW || (outcome.shape_kind == SHAPE_BORROWED_BYTE_CARRIER
+        && outcome.fixed_descriptor_ok);
+    outcome.is_structural && outcome.multiplicity == expected_multiplicity && outcome.quals_empty && outcome.projected_all_elements_only && outcome.establishments_empty
+        && outcome.claims_empty && shape_ok && outcome.is_fresh_op_result
 }
 
 public machine validate_element_memberships(
-    res: ViewResultSpec,
+    outcome: ViewResultSpec,
     required_domains: @[u64],
     contract_domains: @[u64],
     source_is_empty: bool8
 ) -> u32 {
-    match res.projected_empty {
+    match outcome.projected_empty {
         true -> ERR_OK,
         false ->
-            match res.shape_kind != SHAPE_ELEMENT_VIEW {
+            match outcome.shape_kind != SHAPE_ELEMENT_VIEW {
                 true -> ERR_MEMBERSHIP_NOT_VIEW,
                 false ->
                     match source_is_empty {
@@ -103,16 +103,16 @@ public machine validate_element_memberships(
     machine contains_u64(
         haystack: @[u64],
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= haystack.length
-        terminates by haystack.length - idx {
-        match idx >= haystack.length {
+        requires index <= haystack.length
+        terminates by haystack.length - index {
+        match index >= haystack.length {
             true -> false,
             false ->
-                match haystack[idx] == needle {
+                match haystack[index] == needle {
                     true -> true,
-                    false -> contains_u64(haystack, needle, idx + 1u64)
+                    false -> contains_u64(haystack, needle, index + 1u64)
                 }
         }
     }
@@ -120,45 +120,45 @@ public machine validate_element_memberships(
     machine all_contained(
         needles: @[u64],
         haystack: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= needles.length
-        terminates by needles.length - idx {
-        match idx >= needles.length {
+        requires index <= needles.length
+        terminates by needles.length - index {
+        match index >= needles.length {
             true -> true,
             false ->
-                match contains_u64(haystack, needles[idx], 0u64) {
+                match contains_u64(haystack, needles[index], 0u64) {
                     false -> false,
-                    true -> all_contained(needles, haystack, idx + 1u64)
+                    true -> all_contained(needles, haystack, index + 1u64)
                 }
         }
     }
 }
 
 public machine validate_establish_element_view(
-    res: ViewResultSpec,
+    outcome: ViewResultSpec,
     is_mutable: bool8,
     required_domains: @[u64],
     contract_domains: @[u64],
     source_is_empty: bool8
 ) -> u32 {
-    match !res.is_structural {
+    match !outcome.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
         false -> {
             let expected_mult: u32 = match is_mutable {
                 true -> MULT_AFFINE,
                 false -> MULT_UNRESTRICTED
             };
-            match !element_view_result_slot(res, expected_mult) {
+            match !element_view_result_slot(outcome, expected_mult) {
                 true -> ERR_INVALID_RESULT_SLOT,
-                false -> validate_element_memberships(res, required_domains, contract_domains, source_is_empty)
+                false -> validate_element_memberships(outcome, required_domains, contract_domains, source_is_empty)
             }
         }
     }
 }
 
 public machine validate_element_view_subslice(
-    res: ViewResultSpec,
+    outcome: ViewResultSpec,
     source_access: u32,
     has_source_root: bool8,
     source_shape_kind: u32,
@@ -168,10 +168,10 @@ public machine validate_element_view_subslice(
     contract_domains: @[u64],
     source_is_empty: bool8
 ) -> u32 {
-    match !res.is_structural {
+    match !outcome.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
         false ->
-            match res.multiplicity == MULT_LINEAR || !element_view_result_slot(res, res.multiplicity) {
+            match outcome.multiplicity == MULT_LINEAR || !element_view_result_slot(outcome, outcome.multiplicity) {
                 true -> ERR_INVALID_RESULT_SLOT,
                 false ->
                     match source_access == ACCESS_WRITE_ONLY_BORROW {
@@ -180,15 +180,15 @@ public machine validate_element_view_subslice(
                             match !has_source_root {
                                 true -> ERR_SOURCE_UNDECLARED,
                                 false -> {
-                                    let affine_access_ok: bool8 = res.multiplicity != MULT_AFFINE || source_access == ACCESS_OWNED || source_access == ACCESS_MUTABLE_BORROW;
-                                    let same_element: bool8 = source_shape_kind == SHAPE_ELEMENT_VIEW && res.shape_kind == SHAPE_ELEMENT_VIEW
-                                        && source_element_type == res.element_type;
+                                    let affine_access_ok: bool8 = outcome.multiplicity != MULT_AFFINE || source_access == ACCESS_OWNED || source_access == ACCESS_MUTABLE_BORROW;
+                                    let same_element: bool8 = source_shape_kind == SHAPE_ELEMENT_VIEW && outcome.shape_kind == SHAPE_ELEMENT_VIEW
+                                        && source_element_type == outcome.element_type;
                                     match !affine_access_ok || !same_element {
                                         true -> ERR_SUBSLICE_MISMATCH,
                                         false ->
                                             match !measurement_ok {
                                                 true -> ERR_MEASUREMENT_MISMATCH,
-                                                false -> validate_element_memberships(res, required_domains, contract_domains, source_is_empty)
+                                                false -> validate_element_memberships(outcome, required_domains, contract_domains, source_is_empty)
                                             }
                                     }
                                 }
@@ -199,7 +199,7 @@ public machine validate_element_view_subslice(
 }
 
 public machine validate_element_view_fixed_array(
-    res: ViewResultSpec,
+    outcome: ViewResultSpec,
     source_access: u32,
     has_source_root: bool8,
     source_shape_kind: u32,
@@ -212,10 +212,10 @@ public machine validate_element_view_fixed_array(
     array_element_is_u8: bool8,
     measured: bool8
 ) -> u32 {
-    match !res.is_structural {
+    match !outcome.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
         false ->
-            match res.multiplicity != MULT_AFFINE || !res.quals_empty || !res.projected_empty || !res.claims_empty {
+            match outcome.multiplicity != MULT_AFFINE || !outcome.quals_empty || !outcome.projected_empty || !outcome.claims_empty {
                 true -> ERR_FIXED_ARRAY_QUAL,
                 false ->
                     match source_access != ACCESS_SHARED_BORROW {

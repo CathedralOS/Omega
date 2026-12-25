@@ -63,19 +63,23 @@ public data RvCarrierBounds [copy] {
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a > MAX_U64 - b {
+    transition left > MAX_U64 - right {
         true -> MAX_U64,
-        _ -> a + b
+        _ -> left + right
     }
 }
 
 machine fixed_int_reg(
-    reg: u8
+    register: u8
 ) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+    |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: register
+    }
 }
 
 machine push_selected(
@@ -113,36 +117,37 @@ machine optimize_blocks_rev_loop(
     transition remaining == 0u64 {
         true -> RvProgramOptimizeResult { total_instructions: acc_count, elided_jumps: elided },
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            let blk: RvBlockSpan = blocks[idx];
-            match has_next && blk.len > 0u64 && blk.start < code.length {
+            let index: u64 = remaining - 1u64;
+            let block: RvBlockSpan = blocks[index];
+            match has_next && block.len > 0u64 && block.start < code.length {
                 true -> {
-                    let dec_len: u64 = blk.len - 1u64;
-                    let last_idx: u64 = sat_add_u64(blk.start, dec_len);
-                    match dec_len < code.length - blk.start && last_idx < code.length {
+                    let dec_len: u64 = block.len - 1u64;
+                    let last_idx: u64 = sat_add_u64(block.start, dec_len);
+                    match dec_len < code.length - block.start && last_idx < code.length {
                         true -> {
                             let last: |bnd|::RvSelectedInst = code[last_idx];
                             match last.op == OP_JUMP && last.aux0 == LABEL_BLOCK && last.slot_index == next_block_id && last.imm == machine_id {
                                 true -> {
-                                    blocks[idx].len = dec_len;
+                                    blocks[index].len = dec_len;
                                     optimize_blocks_rev_loop(
                                         machine_id,
-                                        idx,
+                                        index,
                                         blocks,
                                         code,
                                         true,
-                                        blk.block_id,
+                                        block.block_id,
                                         sat_add_u64(acc_count, dec_len),
                                         sat_add_u64(elided, 1u64)
                                     )
                                 },
-                                false -> optimize_blocks_rev_loop(machine_id, idx, blocks, code, true, blk.block_id, sat_add_u64(acc_count, blk.len), elided)
+                                false ->
+                                    optimize_blocks_rev_loop(machine_id, index, blocks, code, true, block.block_id, sat_add_u64(acc_count, block.len), elided)
                             }
                         },
-                        false -> optimize_blocks_rev_loop(machine_id, idx, blocks, code, true, blk.block_id, sat_add_u64(acc_count, blk.len), elided)
+                        false -> optimize_blocks_rev_loop(machine_id, index, blocks, code, true, block.block_id, sat_add_u64(acc_count, block.len), elided)
                     }
                 },
-                false -> optimize_blocks_rev_loop(machine_id, idx, blocks, code, true, blk.block_id, sat_add_u64(acc_count, blk.len), elided)
+                false -> optimize_blocks_rev_loop(machine_id, index, blocks, code, true, block.block_id, sat_add_u64(acc_count, block.len), elided)
             }
         }
     }
@@ -236,7 +241,7 @@ public machine rv_select_normalize_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     bits: u8,
     is_signed: bool8
 ) -> u64
@@ -258,7 +263,7 @@ public machine rv_select_normalize_into(
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: temp_reg,
-                    left: src,
+                    left: source,
                     right: zero_reg,
                     third: zero_reg,
                     op: OP_SHIFT_LEFT,
@@ -292,7 +297,7 @@ public machine rv_select_normalize_into(
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: dest,
-                    left: src,
+                    left: source,
                     right: zero_reg,
                     third: zero_reg,
                     op: |bnd|::OP_ADD_IMM,
@@ -309,7 +314,7 @@ public machine rv_select_float_copy_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec
+    source: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -321,8 +326,8 @@ public machine rv_select_float_copy_into(
             imm: 0i64,
             slot_index: 0u64,
             dest: dest,
-            left: src,
-            right: src,
+            left: source,
+            right: source,
             third: zero_reg,
             op: |bnd|::OP_FLOAT_BINARY,
             aux0: |enc|::FP_DOUBLE,

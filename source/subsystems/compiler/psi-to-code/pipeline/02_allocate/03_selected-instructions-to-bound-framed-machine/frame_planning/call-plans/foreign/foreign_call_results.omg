@@ -136,17 +136,17 @@ public data ScalarResultCustodyOutcome [copy] {
 // ---------------------------------------------------------------------------
 
 public machine verify_structural_result_layout(
-    c: StructuralResultLayoutCheck
+    count: StructuralResultLayoutCheck
 ) -> bool8 {
-    let layout_matches: bool8 = match c.has_scalar_ref_codec {
+    let layout_matches: bool8 = match count.has_scalar_ref_codec {
         true ->
-            c.has_declared_codec && c.declared_codec == c.scalar_ref_codec && c.shape_is_integer && c.shape_byte_size == SCALAR_REF_BYTE_SIZE
-                && c.shape_alignment == SCALAR_REF_ALIGNMENT && c.placement_is_integer && c.placement_byte_size == SCALAR_REF_ADDRESS_BYTE_SIZE
-                && c.placement_alignment == SCALAR_REF_ALIGNMENT && c.placement_single_register && c.placement_complete_scalar,
-        false -> !c.has_declared_codec && c.placement_byte_size == c.shape_byte_size && c.placement_alignment == c.shape_alignment
+            count.has_declared_codec && count.declared_codec == count.scalar_ref_codec && count.shape_is_integer && count.shape_byte_size == SCALAR_REF_BYTE_SIZE
+                && count.shape_alignment == SCALAR_REF_ALIGNMENT && count.placement_is_integer && count.placement_byte_size == SCALAR_REF_ADDRESS_BYTE_SIZE
+                && count.placement_alignment == SCALAR_REF_ALIGNMENT && count.placement_single_register && count.placement_complete_scalar,
+        false -> !count.has_declared_codec && count.placement_byte_size == count.shape_byte_size && count.placement_alignment == count.shape_alignment
     };
-    layout_matches && c.operation_matches_invocation && c.result_target_declared && c.result_type_declared && c.matching_slot_count == 1u64 && c.storage_byte_size == c.shape_byte_size
-        && c.storage_alignment == c.shape_alignment
+    layout_matches && count.operation_matches_invocation && count.result_target_declared && count.result_type_declared && count.matching_slot_count == 1u64
+        && count.storage_byte_size == count.shape_byte_size && count.storage_alignment == count.shape_alignment
 }
 
 // ---------------------------------------------------------------------------
@@ -157,17 +157,17 @@ machine find_inst_before_call_loop(
     block_insts: @[CaptureInstRow],
     call_position: u64,
     target_inst_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires call_position <= block_insts.length && idx <= call_position
+    requires call_position <= block_insts.length && index <= call_position
     ensures result <= call_position
-    terminates by call_position - idx {
-    transition idx < call_position {
+    terminates by call_position - index {
+    transition index < call_position {
         false -> call_position,
         true ->
-            match block_insts[idx].inst_id == target_inst_id {
-                true -> idx,
-                false -> find_inst_before_call_loop(block_insts, call_position, target_inst_id, idx + 1u64)
+            match block_insts[index].inst_id == target_inst_id {
+                true -> index,
+                false -> find_inst_before_call_loop(block_insts, call_position, target_inst_id, index + 1u64)
             }
     }
 }
@@ -194,11 +194,11 @@ machine trace_copy_chain_loop(
                     match !(origin.is_abi_transport && origin.target_id == expected_target_id && origin.byte_offset == 0u32) {
                         true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
                         false -> {
-                            let pos: u64 = find_inst_before_call_loop(block_insts, call_position, origin.instruction_id, 0u64);
-                            match pos >= call_position {
+                            let position: u64 = find_inst_before_call_loop(block_insts, call_position, origin.instruction_id, 0u64);
+                            match position >= call_position {
                                 true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
                                 false -> {
-                                    let cand: CaptureInstRow = block_insts[pos];
+                                    let cand: CaptureInstRow = block_insts[position];
                                     match cand.kind == CAP_INST_COPY_I64 && cand.operand_count == 2u8 && cand.op1_vreg == current_vreg && !cand.has_memory_access {
                                         true ->
                                             trace_copy_chain_loop(
@@ -253,12 +253,12 @@ machine transport_vreg_matches(
     target_id: u64,
     byte_offset: u32
 ) -> bool8 {
-    let idx: u64 = vreg as u64;
-    match idx >= vregs.length {
+    let index: u64 = vreg as u64;
+    match index >= vregs.length {
         true -> false,
         false -> {
-            let r: AbiTransportVregRow = vregs[idx];
-            r.is_abi_transport && r.instruction_id == inst_id && r.target_id == target_id && r.byte_offset == byte_offset
+            let row: AbiTransportVregRow = vregs[index];
+            row.is_abi_transport && row.instruction_id == inst_id && row.target_id == target_id && row.byte_offset == byte_offset
         }
     }
 }
@@ -268,7 +268,7 @@ machine verify_direct_locations_loop(
     vregs: @[AbiTransportVregRow],
     locations: @[DirectResultLocationRow],
     loc_idx: u64,
-    pos: u64,
+    position: u64,
     pointer_vreg: u32,
     expected_target_id: u64,
     shape_byte_size: u32
@@ -276,15 +276,15 @@ machine verify_direct_locations_loop(
     requires loc_idx <= locations.length
     terminates by locations.length - loc_idx {
     transition loc_idx < locations.length {
-        false -> pos,
+        false -> position,
         true -> {
             let loc: DirectResultLocationRow = locations[loc_idx];
             let end_u64: u64 = (loc.value_byte_offset as u64) + (loc.byte_size as u64);
-            match !loc.is_register || end_u64 >(shape_byte_size as u64) || pos >= block_insts.length {
+            match !loc.is_register || end_u64 >(shape_byte_size as u64) || position >= block_insts.length {
                 true -> 18446744073709551615u64,
                 false -> {
-                    let cur: CaptureInstRow = block_insts[pos];
-                    let is_float_bits: bool8 = cur.kind == CAP_INST_FLOAT32_TO_BITS || cur.kind == CAP_INST_FLOAT64_TO_BITS;
+                    let current: CaptureInstRow = block_insts[position];
+                    let is_float_bits: bool8 = current.kind == CAP_INST_FLOAT32_TO_BITS || current.kind == CAP_INST_FLOAT64_TO_BITS;
                     match is_float_bits {
                         true -> {
                             let expected_kind: u8 = match loc.byte_size == 4u32 {
@@ -295,21 +295,16 @@ machine verify_direct_locations_loop(
                                         false -> CAP_INST_OTHER
                                     }
                             };
-                            let conv_ok: bool8 = cur.kind == expected_kind && cur.operand_count == 2u8 && cur.op0_vreg == loc.result_vreg && transport_vreg_matches(
-                                vregs,
-                                cur.op1_vreg,
-                                cur.inst_id,
-                                expected_target_id,
-                                loc.value_byte_offset
-                            );
-                            let store_pos: u64 = pos + 1u64;
+                            let conv_ok: bool8 = current.kind == expected_kind && current.operand_count == 2u8 && current.op0_vreg == loc.result_vreg
+                                && transport_vreg_matches(vregs, current.op1_vreg, current.inst_id, expected_target_id, loc.value_byte_offset);
+                            let store_pos: u64 = position + 1u64;
                             match !conv_ok || store_pos >= block_insts.length {
                                 true -> 18446744073709551615u64,
                                 false -> {
                                     let st: CaptureInstRow = block_insts[store_pos];
                                     let st_ok: bool8 = (st.kind == CAP_INST_STORE || st.kind == CAP_INST_STORE_PACKED) && st.operand_count == 2u8
                                         && st.byte_offset == loc.value_byte_offset && st.byte_size == loc.byte_size && st.op0_vreg == pointer_vreg
-                                        && st.op1_vreg == cur.op1_vreg && st.memory_access_valid;
+                                        && st.op1_vreg == current.op1_vreg && st.memory_access_valid;
                                     match !st_ok {
                                         true -> 18446744073709551615u64,
                                         false ->
@@ -328,8 +323,9 @@ machine verify_direct_locations_loop(
                             }
                         },
                         false -> {
-                            let st_ok: bool8 = (cur.kind == CAP_INST_STORE || cur.kind == CAP_INST_STORE_PACKED) && cur.operand_count == 2u8 && cur.byte_offset == loc.value_byte_offset
-                                && cur.byte_size == loc.byte_size && cur.op0_vreg == pointer_vreg && cur.op1_vreg == loc.result_vreg && cur.memory_access_valid;
+                            let st_ok: bool8 = (current.kind == CAP_INST_STORE || current.kind == CAP_INST_STORE_PACKED) && current.operand_count == 2u8
+                                && current.byte_offset == loc.value_byte_offset && current.byte_size == loc.byte_size && current.op0_vreg == pointer_vreg
+                                && current.op1_vreg == loc.result_vreg && current.memory_access_valid;
                             match !st_ok {
                                 true -> 18446744073709551615u64,
                                 false ->
@@ -338,7 +334,7 @@ machine verify_direct_locations_loop(
                                         vregs,
                                         locations,
                                         loc_idx + 1u64,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         pointer_vreg,
                                         expected_target_id,
                                         shape_byte_size
@@ -396,16 +392,16 @@ public machine verify_direct_result_capture_stores(
 machine find_durable_offset_loop(
     offsets: @[|fct|::DurableHomeOffset],
     operation_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= offsets.length
-    terminates by offsets.length - idx {
-    transition idx < offsets.length {
+    requires index <= offsets.length
+    terminates by offsets.length - index {
+    transition index < offsets.length {
         false -> offsets.length,
         true ->
-            match offsets[idx].operation_id == operation_id {
-                true -> idx,
-                false -> find_durable_offset_loop(offsets, operation_id, idx + 1u64)
+            match offsets[index].operation_id == operation_id {
+                true -> index,
+                false -> find_durable_offset_loop(offsets, operation_id, index + 1u64)
             }
     }
 }

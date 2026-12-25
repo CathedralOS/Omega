@@ -64,32 +64,32 @@ public data TargetGeometryOutcome [copy] {
 
 machine has_dup_plan_key_loop(
     plans: @[SortedPlanKey],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= plans.length
-    terminates by plans.length - pos {
-    match plans.length <= 1u64 || pos >= plans.length - 1u64 {
+    requires position <= plans.length
+    terminates by plans.length - position {
+    match plans.length <= 1u64 || position >= plans.length - 1u64 {
         true -> false,
         false ->
-            match plans[pos].identity == plans[pos + 1u64].identity {
+            match plans[position].identity == plans[position + 1u64].identity {
                 true -> true,
-                false -> has_dup_plan_key_loop(plans, pos + 1u64)
+                false -> has_dup_plan_key_loop(plans, position + 1u64)
             }
     }
 }
 
 machine schemas_nondecreasing_loop(
     schemas: @[SortedSchemaEntry],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos >= 1u64
-    requires pos <= schemas.length
-    terminates by schemas.length - pos {
-    match pos < schemas.length {
+    requires position >= 1u64
+    requires position <= schemas.length
+    terminates by schemas.length - position {
+    match position < schemas.length {
         false -> true,
         true ->
-            match schemas[pos - 1u64].semantic_identity <= schemas[pos].semantic_identity {
-                true -> schemas_nondecreasing_loop(schemas, pos + 1u64),
+            match schemas[position - 1u64].semantic_identity <= schemas[position].semantic_identity {
+                true -> schemas_nondecreasing_loop(schemas, position + 1u64),
                 false -> false
             }
     }
@@ -115,9 +115,9 @@ machine lower_bound_schema_loop(
                     let mid: u64 = lo + half;
                     match schemas[mid].semantic_identity < target {
                         true -> {
-                            let rem: u64 = span - half;
-                            match rem >= 1u64 {
-                                true -> lower_bound_schema_loop(schemas, target, mid + 1u64, rem - 1u64),
+                            let remaining: u64 = span - half;
+                            match remaining >= 1u64 {
+                                true -> lower_bound_schema_loop(schemas, target, mid + 1u64, remaining - 1u64),
                                 false -> lo
                             }
                         },
@@ -132,23 +132,23 @@ machine lower_bound_schema_loop(
 machine count_schema_matches_loop(
     schemas: @[SortedSchemaEntry],
     semantic_identity: u64,
-    pos: u64,
+    position: u64,
     matches: u64,
     first_record: u64
 ) -> SortedSchemaEntry
-    requires pos <= schemas.length
+    requires position <= schemas.length
     requires matches <= 2u64
-    terminates by schemas.length - pos {
-    match pos >= schemas.length {
+    terminates by schemas.length - position {
+    match position >= schemas.length {
         true -> SortedSchemaEntry { semantic_identity: matches, schema_record_id: first_record },
         false ->
-            match schemas[pos].semantic_identity == semantic_identity {
+            match schemas[position].semantic_identity == semantic_identity {
                 true ->
                     match matches == 0u64 {
-                        true -> count_schema_matches_loop(schemas, semantic_identity, pos + 1u64, 1u64, schemas[pos].schema_record_id),
+                        true -> count_schema_matches_loop(schemas, semantic_identity, position + 1u64, 1u64, schemas[position].schema_record_id),
                         false -> SortedSchemaEntry { semantic_identity: 2u64, schema_record_id: 0u64 }
                     },
-                false -> count_schema_matches_loop(schemas, semantic_identity, pos + 1u64, matches, first_record)
+                false -> count_schema_matches_loop(schemas, semantic_identity, position + 1u64, matches, first_record)
             }
     }
 }
@@ -161,15 +161,15 @@ machine lookup_unique_schema(
     match schemas_sorted {
         false -> count_schema_matches_loop(schemas, semantic_identity, 0u64, 0u64, 0u64),
         true -> {
-            let pos: u64 = lower_bound_schema_loop(schemas, semantic_identity, 0u64, schemas.length);
-            match pos < schemas.length && schemas[pos].semantic_identity == semantic_identity {
+            let position: u64 = lower_bound_schema_loop(schemas, semantic_identity, 0u64, schemas.length);
+            match position < schemas.length && schemas[position].semantic_identity == semantic_identity {
                 false -> SortedSchemaEntry { semantic_identity: 0u64, schema_record_id: 0u64 },
                 true ->
-                    match pos + 1u64 < schemas.length && schemas[pos + 1u64].semantic_identity == semantic_identity {
+                    match position + 1u64 < schemas.length && schemas[position + 1u64].semantic_identity == semantic_identity {
                         true -> SortedSchemaEntry { semantic_identity: 2u64, schema_record_id: 0u64 },
                         false -> SortedSchemaEntry {
                                 semantic_identity: 1u64,
-                                schema_record_id: schemas[pos].schema_record_id
+                                schema_record_id: schemas[position].schema_record_id
                             }
                     }
             }
@@ -181,18 +181,18 @@ machine publish_candidates_loop(
     candidates: @[LayoutCandidate],
     schemas: @[SortedSchemaEntry],
     schemas_sorted: bool8,
-    pos: u64,
+    position: u64,
     app_count: u64,
     preserved_count: u64,
     built_schemas: bool8,
     out_apps: @mutable [LayoutApplicationOut]
 ) -> PublishLayoutsOutcome
-    requires pos <= candidates.length
-    requires app_count <= pos
-    requires preserved_count <= pos
+    requires position <= candidates.length
+    requires app_count <= position
+    requires preserved_count <= position
     requires app_count <= out_apps.length
-    terminates by candidates.length - pos {
-    match pos >= candidates.length {
+    terminates by candidates.length - position {
+    match position >= candidates.length {
         true ->
             PublishLayoutsOutcome {
                 status: STATUS_OK,
@@ -201,7 +201,7 @@ machine publish_candidates_loop(
                 built_schemas_index: built_schemas
             },
         false -> {
-            let cand: LayoutCandidate = candidates[pos];
+            let cand: LayoutCandidate = candidates[position];
             match !cand.has_storage_application {
                 true ->
                     match !cand.has_old_native {
@@ -213,7 +213,16 @@ machine publish_candidates_loop(
                                 built_schemas_index: built_schemas
                             },
                         false ->
-                            publish_candidates_loop(candidates, schemas, schemas_sorted, pos + 1u64, app_count, preserved_count + 1u64, built_schemas, out_apps)
+                            publish_candidates_loop(
+                                candidates,
+                                schemas,
+                                schemas_sorted,
+                                position + 1u64,
+                                app_count,
+                                preserved_count + 1u64,
+                                built_schemas,
+                                out_apps
+                            )
                     },
                 false ->
                     match cand.data_symbol != cand.declaration_symbol {
@@ -262,7 +271,7 @@ machine publish_candidates_loop(
                                                 candidates,
                                                 schemas,
                                                 schemas_sorted,
-                                                pos + 1u64,
+                                                position + 1u64,
                                                 app_count + 1u64,
                                                 preserved_count,
                                                 true,
@@ -321,12 +330,12 @@ machine check_target_pairs_loop(
     inputs: @[TargetFactsRow],
     members: @[TargetFactsRow],
     is_sum: bool8,
-    pos: u64
+    position: u64
 ) -> TargetGeometryOutcome
-    requires pos <= inputs.length
+    requires position <= inputs.length
     requires inputs.length == members.length
-    terminates by inputs.length - pos {
-    match pos >= inputs.length {
+    terminates by inputs.length - position {
+    match position >= inputs.length {
         true ->
             TargetGeometryOutcome {
                 status: STATUS_OK,
@@ -337,10 +346,10 @@ machine check_target_pairs_loop(
                 }
             },
         false -> {
-            let inp: TargetFactsRow = inputs[pos];
-            let mem: TargetFactsRow = members[pos];
-            let unordered_or_dup_prev: bool8 = match pos > 0u64 {
-                true -> inputs[pos - 1u64].target_id >= inp.target_id,
+            let inp: TargetFactsRow = inputs[position];
+            let mem: TargetFactsRow = members[position];
+            let unordered_or_dup_prev: bool8 = match position > 0u64 {
+                true -> inputs[position - 1u64].target_id >= inp.target_id,
                 false -> false
             };
             let facts_match: bool8 = inp.target_id == mem.target_id && inp.pointer_size == mem.pointer_size && inp.pointer_alignment == mem.pointer_alignment
@@ -348,10 +357,10 @@ machine check_target_pairs_loop(
             match unordered_or_dup_prev || !facts_match {
                 true -> TargetGeometryOutcome {
                         status: STATUS_MALFORMED,
-                        realization_count: pos,
+                        realization_count: position,
                         report_count: 0u64
                     },
-                false -> check_target_pairs_loop(inputs, members, is_sum, pos + 1u64)
+                false -> check_target_pairs_loop(inputs, members, is_sum, position + 1u64)
             }
         }
     }
@@ -407,17 +416,17 @@ machine dedup_sorted_target_facts_loop(
 machine target_facts_nondecreasing_loop(
     rows: @[TargetFactsRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= rows.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match rows[idx - 1u64].target_id <= rows[idx].target_id {
-                true -> target_facts_nondecreasing_loop(rows, count, idx + 1u64),
+            match rows[index - 1u64].target_id <= rows[index].target_id {
+                true -> target_facts_nondecreasing_loop(rows, count, index + 1u64),
                 false -> false
             }
     }
@@ -426,16 +435,16 @@ machine target_facts_nondecreasing_loop(
 machine init_order_indices(
     order: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= order.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            order[idx] = idx;
-            init_order_indices(order, count, idx + 1u64)
+            order[index] = index;
+            init_order_indices(order, count, index + 1u64)
         }
     }
 }
@@ -491,9 +500,9 @@ machine sift_down_target_order(
                     };
                     match best > root && best < end && end - best < end - root {
                         true -> {
-                            let tmp: u64 = order[root];
+                            let temporary: u64 = order[root];
                             order[root] = order[best];
-                            order[best] = tmp;
+                            order[best] = temporary;
                             sift_down_target_order(rows, order, best, end)
                         },
                         false -> root
@@ -583,20 +592,20 @@ machine gather_dedup_target_facts_loop(
 }
 
 machine copy_target_facts_back_loop(
-    src: @[TargetFactsRow],
-    dst: @mutable [TargetFactsRow],
+    source: @[TargetFactsRow],
+    destination: @mutable [TargetFactsRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= src.length
-    requires count <= dst.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= source.length
+    requires count <= destination.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            dst[idx] = src[idx];
-            copy_target_facts_back_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_target_facts_back_loop(source, destination, count, index + 1u64)
         }
     }
 }
@@ -715,16 +724,16 @@ public machine layout_storage_schema_abi_version(
 
 machine remap_layout_storage_fields_loop(
     schema_field_ids: @[u64],
-    pos: u64,
+    position: u64,
     next_field_id: u64,
     out_pairs: @mutable [LayoutStorageFieldPair],
     pair_count: u64
 ) -> LayoutStorageRemapOutcome
-    requires pos <= schema_field_ids.length
+    requires position <= schema_field_ids.length
     requires pair_count <= out_pairs.length
     ensures result.pair_count <= out_pairs.length
-    terminates by schema_field_ids.length - pos {
-    match pos >= schema_field_ids.length {
+    terminates by schema_field_ids.length - position {
+    match position >= schema_field_ids.length {
         true -> LayoutStorageRemapOutcome {
                 status: LAYOUT_STORAGE_OK,
                 pair_count: pair_count,
@@ -748,9 +757,9 @@ machine remap_layout_storage_fields_loop(
                             let fresh_id: u64 = next_field_id + 1u64;
                             out_pairs[pair_count] = LayoutStorageFieldPair {
                                 record_field_id: fresh_id,
-                                schema_field_id: schema_field_ids[pos]
+                                schema_field_id: schema_field_ids[position]
                             };
-                            remap_layout_storage_fields_loop(schema_field_ids, pos + 1u64, fresh_id, out_pairs, pair_count + 1u64)
+                            remap_layout_storage_fields_loop(schema_field_ids, position + 1u64, fresh_id, out_pairs, pair_count + 1u64)
                         }
                     }
             }

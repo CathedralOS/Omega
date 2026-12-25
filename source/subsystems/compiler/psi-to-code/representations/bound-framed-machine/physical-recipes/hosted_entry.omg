@@ -139,17 +139,17 @@ public machine count_failure_labels(
 
 machine count_failure_labels_loop(
     ops: @[HostedEntryOperation],
-    i: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires i <= ops.length && acc <= i
-    terminates by ops.length - i {
-    match i < ops.length {
-        false -> acc,
+    requires index <= ops.length && accumulator <= index
+    terminates by ops.length - index {
+    match index < ops.length {
+        false -> accumulator,
         _ ->
-            match ops[i] {
-                HostedEntryOperation::FailureLabel -> count_failure_labels_loop(ops, i + 1u64, acc + 1u64),
-                _ -> count_failure_labels_loop(ops, i + 1u64, acc)
+            match ops[index] {
+                HostedEntryOperation::FailureLabel -> count_failure_labels_loop(ops, index + 1u64, accumulator + 1u64),
+                _ -> count_failure_labels_loop(ops, index + 1u64, accumulator)
             }
     }
 }
@@ -162,17 +162,17 @@ public machine count_calls(
 
 machine count_calls_loop(
     ops: @[HostedEntryOperation],
-    i: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires i <= ops.length && acc <= i
-    terminates by ops.length - i {
-    match i < ops.length {
-        false -> acc,
+    requires index <= ops.length && accumulator <= index
+    terminates by ops.length - index {
+    match index < ops.length {
+        false -> accumulator,
         _ ->
-            match ops[i] {
-                HostedEntryOperation::Call { destination } -> count_calls_loop(ops, i + 1u64, acc + 1u64),
-                _ -> count_calls_loop(ops, i + 1u64, acc)
+            match ops[index] {
+                HostedEntryOperation::Call { destination } -> count_calls_loop(ops, index + 1u64, accumulator + 1u64),
+                _ -> count_calls_loop(ops, index + 1u64, accumulator)
             }
     }
 }

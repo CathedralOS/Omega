@@ -25,10 +25,10 @@ data CheckedI64 [copy] {
 }
 
 machine checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let sum: i128 = (a as i128) + (b as i128);
+    let sum: i128 = (left as i128) + (right as i128);
     match sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128) {
         true -> CheckedI64 { ok: true, value: sum as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
@@ -36,10 +36,10 @@ machine checked_add_i64(
 }
 
 machine checked_sub_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let diff: i128 = (a as i128) - (b as i128);
+    let diff: i128 = (left as i128) - (right as i128);
     match diff >= (I64_MIN_VAL as i128) && diff <= (I64_MAX_VAL as i128) {
         true -> CheckedI64 { ok: true, value: diff as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
@@ -47,40 +47,40 @@ machine checked_sub_i64(
 }
 
 machine checked_mul_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    match a == 0i64 || b == 0i64 {
+    match left == 0i64 || right == 0i64 {
         true -> CheckedI64 { ok: true, value: 0i64 },
         false ->
-            match a == I64_MIN_VAL {
+            match left == I64_MIN_VAL {
                 true ->
-                    match b == 1i64 {
+                    match right == 1i64 {
                         true -> CheckedI64 { ok: true, value: I64_MIN_VAL },
                         false -> CheckedI64 { ok: false, value: 0i64 }
                     },
                 false ->
-                    match b == I64_MIN_VAL {
+                    match right == I64_MIN_VAL {
                         true ->
-                            match a == 1i64 {
+                            match left == 1i64 {
                                 true -> CheckedI64 { ok: true, value: I64_MIN_VAL },
                                 false -> CheckedI64 { ok: false, value: 0i64 }
                             },
                         false -> {
-                            let ua: u64 = match a < 0i64 {
-                                true -> (0i64 - a) as u64,
-                                false -> a as u64
+                            let ua: u64 = match left < 0i64 {
+                                true -> (0i64 - left) as u64,
+                                false -> left as u64
                             };
-                            let ub: u64 = match b < 0i64 {
-                                true -> (0i64 - b) as u64,
-                                false -> b as u64
+                            let ub: u64 = match right < 0i64 {
+                                true -> (0i64 - right) as u64,
+                                false -> right as u64
                             };
-                            let neg: bool8 = (a < 0i64) != (b < 0i64);
-                            let lim: u64 = match neg {
+                            let neg: bool8 = (left < 0i64) != (right < 0i64);
+                            let limit: u64 = match neg {
                                 true -> 9223372036854775808u64,
                                 false -> 9223372036854775807u64
                             };
-                            match ua <= lim / ub {
+                            match ua <= limit / ub {
                                 false -> CheckedI64 { ok: false, value: 0i64 },
                                 true -> {
                                     let wa: u64 in |numeric_policy|::Wrapping = ua as + |numeric_policy|::Wrapping;
@@ -112,9 +112,9 @@ machine checked_mul_i64(
 }
 
 machine saturating_budget_4x_plus_8(
-    len: u64
+    length: u64
 ) -> u64 {
-    let wide: u128 = (len as u128) * 4u128 + 8u128;
+    let wide: u128 = (length as u128) * 4u128 + 8u128;
     match wide <= 18446744073709551615u128 {
         true -> wide as u64,
         false -> 18446744073709551615u64
@@ -122,9 +122,9 @@ machine saturating_budget_4x_plus_8(
 }
 
 machine saturating_budget_2x_plus_4(
-    len: u64
+    length: u64
 ) -> u64 {
-    let wide: u128 = (len as u128) * 2u128 + 4u128;
+    let wide: u128 = (length as u128) * 2u128 + 4u128;
     match wide <= 18446744073709551615u128 {
         true -> wide as u64,
         false -> 18446744073709551615u64
@@ -280,27 +280,27 @@ data DepScanResult [copy] {
 }
 
 public machine carriers_equal(
-    a: ConstCarrier,
-    b: ConstCarrier
+    left: ConstCarrier,
+    right: ConstCarrier
 ) -> bool8 {
-    match a {
+    match left {
         ConstCarrier::FixedI64 ->
-            match b {
+            match right {
                 ConstCarrier::FixedI64 -> true,
                 _ -> false
             },
         ConstCarrier::FixedU64 ->
-            match b {
+            match right {
                 ConstCarrier::FixedU64 -> true,
                 _ -> false
             },
         ConstCarrier::UnboundedInt ->
-            match b {
+            match right {
                 ConstCarrier::UnboundedInt -> true,
                 _ -> false
             },
         ConstCarrier::Boolean ->
-            match b {
+            match right {
                 ConstCarrier::Boolean -> true,
                 _ -> false
             }
@@ -308,9 +308,9 @@ public machine carriers_equal(
 }
 
 public machine is_integer_carrier(
-    c: ConstCarrier
+    count: ConstCarrier
 ) -> bool8 {
-    match c {
+    match count {
         ConstCarrier::FixedI64 -> true,
         ConstCarrier::FixedU64 -> true,
         ConstCarrier::UnboundedInt -> true,
@@ -753,9 +753,9 @@ machine subject_mode_for_carrier(
 }
 
 machine fact_eval_tag_code(
-    t: FactEvalTag
+    target: FactEvalTag
 ) -> u8 {
-    match t {
+    match target {
         FactEvalTag::Undecided -> 0u8,
         FactEvalTag::KnownInt -> 1u8,
         FactEvalTag::KnownBool -> 2u8
@@ -853,36 +853,36 @@ machine init_forest_carriers(
     folds: @mutable [FoldState],
     resolved_values: @mutable [i64],
     resolved_carriers: @mutable [ConstCarrier],
-    idx: u64
+    index: u64
 ) -> u64
     requires decls.length == folds.length
     requires decls.length == resolved_values.length
     requires decls.length == resolved_carriers.length
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
-        false -> idx,
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
+        false -> index,
         true -> {
-            folds[idx] = FoldState::Unvisited;
-            resolved_values[idx] = decls[idx].initial_value;
-            resolved_carriers[idx] = decls[idx].carrier;
-            init_forest_carriers(decls, folds, resolved_values, resolved_carriers, idx + 1u64)
+            folds[index] = FoldState::Unvisited;
+            resolved_values[index] = decls[index].initial_value;
+            resolved_carriers[index] = decls[index].carrier;
+            init_forest_carriers(decls, folds, resolved_values, resolved_carriers, index + 1u64)
         }
     }
 }
 
 machine any_forest_demanded(
     decls: @[ConstDeclRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> false,
         true ->
-            match !decls[idx].already_normalized && decls[idx].requires_eval {
+            match !decls[index].already_normalized && decls[index].requires_eval {
                 true -> true,
-                false -> any_forest_demanded(decls, idx + 1u64)
+                false -> any_forest_demanded(decls, index + 1u64)
             }
     }
 }
@@ -1148,9 +1148,9 @@ machine fold_state_tag(
 }
 
 machine outcome_is_settled_ok(
-    o: FoldOutcome
+    offset: FoldOutcome
 ) -> bool8 {
-    match o {
+    match offset {
         FoldOutcome::SettledOk -> true,
         _ -> false
     }
@@ -1158,14 +1158,14 @@ machine outcome_is_settled_ok(
 
 machine count_forest_results(
     folds: @[FoldState],
-    idx: u64,
+    index: u64,
     closed: u64,
     carried: u64
 ) -> FoldForestSummary
-    requires idx <= folds.length
-    requires closed <= idx && carried <= idx
-    terminates by folds.length - idx {
-    match idx < folds.length {
+    requires index <= folds.length
+    requires closed <= index && carried <= index
+    terminates by folds.length - index {
+    match index < folds.length {
         false -> FoldForestSummary {
                 outcome: FoldOutcome::SettledOk,
                 closed_count: closed,
@@ -1173,10 +1173,10 @@ machine count_forest_results(
                 failed_const: 0u64
             },
         true ->
-            match fold_state_tag(folds[idx]) {
-                3u8 -> count_forest_results(folds, idx + 1u64, closed + 1u64, carried),
-                2u8 -> count_forest_results(folds, idx + 1u64, closed, carried + 1u64),
-                _ -> count_forest_results(folds, idx + 1u64, closed, carried)
+            match fold_state_tag(folds[index]) {
+                3u8 -> count_forest_results(folds, index + 1u64, closed + 1u64, carried),
+                2u8 -> count_forest_results(folds, index + 1u64, closed, carried + 1u64),
+                _ -> count_forest_results(folds, index + 1u64, closed, carried)
             }
     }
 }
@@ -1538,10 +1538,10 @@ machine eval_fact_loop(
                                             match vp >= 1u64 {
                                                 false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
                                                 true -> {
-                                                    let idx: u64 = vp - 1u64;
-                                                    match fact_eval_tag_code(val_tag[idx]) == 2u8 {
+                                                    let index: u64 = vp - 1u64;
+                                                    match fact_eval_tag_code(val_tag[index]) == 2u8 {
                                                         true -> {
-                                                            val_bool[idx] = !val_bool[idx];
+                                                            val_bool[index] = !val_bool[index];
                                                             eval_fact_loop(
                                                                 nodes,
                                                                 subject_mode,
@@ -1692,19 +1692,19 @@ public machine evaluate_const_fact_tree(
 
 machine visiting_contains(
     visiting: @[u32],
-    len: u64,
+    byte_length: u64,
     target: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= visiting.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= visiting.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match visiting[idx] == target {
+            match visiting[index] == target {
                 true -> true,
-                false -> visiting_contains(visiting, len, target, idx + 1u64)
+                false -> visiting_contains(visiting, byte_length, target, index + 1u64)
             }
     }
 }

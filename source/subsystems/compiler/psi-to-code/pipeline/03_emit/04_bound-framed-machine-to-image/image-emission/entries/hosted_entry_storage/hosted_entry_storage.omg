@@ -31,11 +31,11 @@ public data AlignResult [copy] {
 }
 
 public machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> false,
-        false -> (v & (v - 1u64)) == 0u64
+        false -> (value & (value - 1u64)) == 0u64
     }
 }
 
@@ -50,14 +50,14 @@ public machine checked_next_multiple_of_pow2(
                 true -> AlignResult { ok: false, value: 0u64 },
                 false -> {
                     let mask: u64 = align - 1u64;
-                    let rem: u64 = value & mask;
-                    match rem == 0u64 {
+                    let remaining: u64 = value & mask;
+                    match remaining == 0u64 {
                         true -> AlignResult { ok: true, value: value },
                         false ->
-                            match rem >= align {
+                            match remaining >= align {
                                 true -> AlignResult { ok: false, value: 0u64 },
                                 false -> {
-                                    let add: u64 = align - rem;
+                                    let add: u64 = align - remaining;
                                     match add > MAX_U64 - value {
                                         true -> AlignResult { ok: false, value: 0u64 },
                                         false -> AlignResult { ok: true, value: value + add }
@@ -103,17 +103,17 @@ public machine place_private_ram(
 
     machine walk(
         recipes: @[|recipe|::PrivateRamExtent],
-        i: u64,
+        index: u64,
         cursor: u64,
         write: bool8,
         output: @mutable [PrivateRamPlacement]
     ) -> AlignResult
-        requires i <= recipes.length && (!write || recipes.length <= output.length)
-        terminates by recipes.length - i {
-        transition i < recipes.length {
+        requires index <= recipes.length && (!write || recipes.length <= output.length)
+        terminates by recipes.length - index {
+        transition index < recipes.length {
             false -> AlignResult { ok: true, value: cursor },
             true -> {
-                let extent: |recipe|::PrivateRamExtent = recipes[i];
+                let extent: |recipe|::PrivateRamExtent = recipes[index];
                 let aligned: AlignResult = checked_next_multiple_of_pow2(cursor, extent.alignment);
                 transition !aligned.ok || extent.contents_bytes > MAX_U64 - aligned.value {
                     true -> AlignResult { ok: false, value: 0 },
@@ -125,11 +125,11 @@ public machine place_private_ram(
                                 let end: u64 = header + extent.observation_header_bytes;
                                 match write {
                                     true -> {
-                                        output[i] = PrivateRamPlacement { offset: aligned.value, header_offset: header, end: end };
+                                        output[index] = PrivateRamPlacement { offset: aligned.value, header_offset: header, end: end };
                                     },
                                     false -> {}
                                 };
-                                walk(recipes, i + 1, end, write, output)
+                                walk(recipes, index + 1, end, write, output)
                             }
                         }
                     }
@@ -181,23 +181,23 @@ public machine place_hosted_entry_partitions(
 
 machine max_alignment_loop(
     recipes: @[|recipe|::PrivateRamExtent],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= recipes.length
-    terminates by recipes.length - idx {
-    match idx >= recipes.length {
-        true -> acc,
+    requires index <= recipes.length
+    terminates by recipes.length - index {
+    match index >= recipes.length {
+        true -> accumulator,
         false -> {
-            let a: u64 = recipes[idx].alignment;
-            match !is_power_of_two_u64(a) {
+            let left: u64 = recipes[index].alignment;
+            match !is_power_of_two_u64(left) {
                 true -> 0u64,
                 false -> {
-                    let next_acc: u64 = match a > acc {
-                        true -> a,
-                        false -> acc
+                    let next_acc: u64 = match left > accumulator {
+                        true -> left,
+                        false -> accumulator
                     };
-                    max_alignment_loop(recipes, idx + 1u64, next_acc)
+                    max_alignment_loop(recipes, index + 1u64, next_acc)
                 }
             }
         }

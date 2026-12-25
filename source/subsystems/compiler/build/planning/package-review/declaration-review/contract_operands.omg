@@ -312,15 +312,15 @@ machine inspect(
 
 machine clear(
     work: @mutable [Work],
-    n: u64
+    count: u64
 )
-    requires n <= work.length
-    terminates by n {
-    match n > 0 {
+    requires count <= work.length
+    terminates by count {
+    match count > 0 {
         false -> {},
         true -> {
-            work[n - 1] = Work { operand: Operand::Unavailable, .. };
-            clear(work, n - 1)
+            work[count - 1] = Work { operand: Operand::Unavailable, .. };
+            clear(work, count - 1)
         }
     }
 }

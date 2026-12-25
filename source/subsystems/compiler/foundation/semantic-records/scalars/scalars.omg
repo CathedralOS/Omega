@@ -118,9 +118,9 @@ public machine closed_int_address(
 }
 
 public machine closed_int_is_address(
-    t: ClosedIntegerType
+    type_entry: ClosedIntegerType
 ) -> bool8 {
-    t.carrier == INT_CARRIER_ADDRESS
+    type_entry.carrier == INT_CARRIER_ADDRESS
 }
 
 public machine bounded_signed_new(
@@ -149,13 +149,13 @@ public machine bounded_signed_new(
 }
 
 public machine bounded_signed_contains(
-    b: BoundedSignedInteger,
+    right: BoundedSignedInteger,
     value: i64
 ) -> bool8 {
-    b.closed.carrier == INT_CARRIER_FIXED && b.closed.fixed.sign == |ic|::SIGN_SIGNED && b.minimum <= b.maximum && |ic|::fixed_int_admits_i64(
-        b.closed.fixed,
+    right.closed.carrier == INT_CARRIER_FIXED && right.closed.fixed.sign == |ic|::SIGN_SIGNED && right.minimum <= right.maximum && |ic|::fixed_int_admits_i64(
+        right.closed.fixed,
         value
-    ) && b.minimum <= value && value <= b.maximum
+    ) && right.minimum <= value && value <= right.maximum
 }
 
 public machine scalar_type_is_valid(
@@ -226,30 +226,30 @@ public machine scalar_address_model_is_mathematical(
 public machine encode_scalar_type_identity(
     scalar: ScalarTypeDesc,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length {
+    requires position <= out.length {
     match scalar.kind {
-        1u8 -> |cb|::write_byte(out, pos, 1u8),
-        2u8 -> encode_int(scalar, out, pos),
-        3u8 -> encode_float(scalar.float_format, out, pos),
-        4u8 -> encode_callable(scalar.callable_contract_id, out, pos),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        1u8 -> |cb|::write_byte(out, position, 1u8),
+        2u8 -> encode_int(scalar, out, position),
+        3u8 -> encode_float(scalar.float_format, out, position),
+        4u8 -> encode_callable(scalar.callable_contract_id, out, position),
+        _ -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 
     machine encode_float(
         fmt: u8,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length {
+        requires position <= out.length {
         match fmt == IEEE_FMT_BINARY32 || fmt == IEEE_FMT_BINARY64 {
-            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            false -> |cb|::WriteResult { ok: false, next_pos: position },
             true -> {
-                let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 3u8);
+                let w1: |cb|::WriteResult = |cb|::write_byte(out, position, 3u8);
                 match w1.ok && w1.next_pos <= out.length {
                     true -> |cb|::write_byte(out, w1.next_pos, fmt),
-                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: position }
                 }
             }
         }
@@ -258,42 +258,42 @@ public machine encode_scalar_type_identity(
     machine encode_callable(
         contract_id: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length {
-        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 4u8);
+        requires position <= out.length {
+        let w1: |cb|::WriteResult = |cb|::write_byte(out, position, 4u8);
         match w1.ok && w1.next_pos <= out.length {
             true -> |cb|::write_u64(out, w1.next_pos, contract_id),
-            false -> |cb|::WriteResult { ok: false, next_pos: pos }
+            false -> |cb|::WriteResult { ok: false, next_pos: position }
         }
     }
 
     machine encode_int(
         scalar: ScalarTypeDesc,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length {
+        requires position <= out.length {
         let valid_carrier: bool8 = scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED;
         let valid_sign: bool8 = scalar.int_sign == |ic|::SIGN_SIGNED || scalar.int_sign == |ic|::SIGN_UNSIGNED;
         match valid_carrier && valid_sign {
-            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+            false -> |cb|::WriteResult { ok: false, next_pos: position },
             true -> {
                 let sign_tag: u8 = match scalar.int_sign == |ic|::SIGN_SIGNED {
                     true -> 1u8,
                     false -> 2u8
                 };
-                let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
+                let w1: |cb|::WriteResult = |cb|::write_byte(out, position, 2u8);
                 match w1.ok && w1.next_pos <= out.length {
-                    false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    false -> |cb|::WriteResult { ok: false, next_pos: position },
                     true -> {
                         let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, scalar.int_carrier);
                         match w2.ok && w2.next_pos <= out.length {
-                            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                            false -> |cb|::WriteResult { ok: false, next_pos: position },
                             true -> {
                                 let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, sign_tag);
                                 match w3.ok && w3.next_pos <= out.length {
-                                    false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                                    false -> |cb|::WriteResult { ok: false, next_pos: position },
                                     true ->
                                         match scalar.int_carrier == INT_CARRIER_UNBOUNDED {
                                             true -> w3,

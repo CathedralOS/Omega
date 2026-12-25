@@ -81,27 +81,27 @@ data AllocOne [copy] {
 }
 
 machine fail_stream(
-    s: |am|::EmitStreamResult
+    text: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    ensures !result.ok && result.count == s.count {
-    |am|::EmitStreamResult { ok: false, count: s.count }
+    ensures !result.ok && result.count == text.count {
+    |am|::EmitStreamResult { ok: false, count: text.count }
 }
 
 machine push_op(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
-    op: |am|::WasmOp
+    text: |am|::EmitStreamResult,
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    transition !s.ok {
-        true -> s,
+    transition !text.ok {
+        true -> text,
         false -> {
-            transition s.count < out_ops.length {
-                false -> fail_stream(s),
+            transition text.count < out_ops.length {
+                false -> fail_stream(text),
                 true -> {
-                    out_ops[s.count] = op;
-                    |am|::EmitStreamResult { ok: true, count: s.count + 1u64 }
+                    out_ops[text.count] = operation;
+                    |am|::EmitStreamResult { ok: true, count: text.count + 1u64 }
                 }
             }
         }
@@ -240,21 +240,21 @@ public machine atomic_scalar_geometry(
 
 machine sign_extend_subword_atomic(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     byte_size: u8,
     is_signed: bool8
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
     transition !is_signed {
-        true -> s,
+        true -> text,
         false -> {
             transition byte_size == 1u8 {
-                true -> push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_I32_EXTEND8_S)),
+                true -> push_op(out_ops, text, |am|::wasm_op_simple(|am|::OP_I32_EXTEND8_S)),
                 false -> {
                     transition byte_size == 2u8 {
-                        true -> push_op(out_ops, s, |am|::wasm_op_simple(|am|::OP_I32_EXTEND16_S)),
-                        false -> s
+                        true -> push_op(out_ops, text, |am|::wasm_op_simple(|am|::OP_I32_EXTEND16_S)),
+                        false -> text
                     }
                 }
             }
@@ -264,14 +264,14 @@ machine sign_extend_subword_atomic(
 
 machine adapt_atomic_result_type(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     geom: AtomicScalarGeometry,
     target_vt: u8,
     tmp_i64: u32
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    let s1: |am|::EmitStreamResult = sign_extend_subword_atomic(out_ops, s, geom.byte_size, geom.is_signed);
+    let s1: |am|::EmitStreamResult = sign_extend_subword_atomic(out_ops, text, geom.byte_size, geom.is_signed);
     transition !geom.is_64 && target_vt == |am|::VALTYPE_I64 {
         true -> {
             let ext_op: u8 = match geom.is_signed {
@@ -382,11 +382,11 @@ machine select_rmw_subop(
 
 machine emit_scalar_store_by_size(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     byte_size: u8,
     offset: u64
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
     let op_k: u8 = match byte_size == 1u8 {
         true -> |am|::OP_I32_STORE8,
@@ -400,7 +400,7 @@ machine emit_scalar_store_by_size(
                     }
             }
     };
-    push_op(out_ops, s, |am|::wasm_op_mem(op_k, 0u32, offset))
+    push_op(out_ops, text, |am|::wasm_op_mem(op_k, 0u32, offset))
 }
 
 machine emit_cmpxchg_once(

@@ -81,15 +81,15 @@ public machine new_calling_abi_storage_demand(
         pool: @[u64],
         start: u64,
         extent_count: u64,
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         extent_index: u64
     )
-        requires start <= pool.length && extent_count <= pool.length - start && extent_count <= dst.length && extent_index <= extent_count
+        requires start <= pool.length && extent_count <= pool.length - start && extent_count <= destination.length && extent_index <= extent_count
         terminates by extent_count - extent_index {
         transition extent_index < extent_count {
             true -> {
-                dst[extent_index] = pool[start + extent_index];
-                copy_extents(pool, start, extent_count, dst, extent_index + 1u64)
+                destination[extent_index] = pool[start + extent_index];
+                copy_extents(pool, start, extent_count, destination, extent_index + 1u64)
             },
             false -> {}
         }

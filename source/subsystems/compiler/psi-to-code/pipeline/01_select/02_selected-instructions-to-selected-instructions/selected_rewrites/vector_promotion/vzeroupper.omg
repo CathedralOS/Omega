@@ -113,53 +113,53 @@ machine scan(
     input: @[|inst|::BlockInstructionItem],
     policies: @[|ym|::Policy],
     positions: @mutable [Position],
-    i: u64,
+    index: u64,
     floor: u64,
     dirty: bool8,
     clean_exit: bool8,
     added: u64
 ) -> Result
-    requires floor <= i && i <= input.length && input.length < positions.length
-    requires input.length <= LIMIT && added <= i
-    terminates by input.length - i {
-    positions[i] = Position { .. };
-    transition i < input.length {
+    requires floor <= index && index <= input.length && input.length < positions.length
+    requires input.length <= LIMIT && added <= index
+    terminates by input.length - index {
+    positions[index] = Position { .. };
+    transition index < input.length {
         false -> {
             let clear: bool8 = dirty && clean_exit;
-            positions[i].zero_before = clear;
+            positions[index].zero_before = clear;
             transition clear {
-                true -> Result { valid: true, count: i + added + 1, exit_dirty: false, .. },
-                false -> Result { valid: true, count: i + added, exit_dirty: dirty, .. }
+                true -> Result { valid: true, count: index + added + 1, exit_dirty: false, .. },
+                false -> Result { valid: true, count: index + added, exit_dirty: dirty, .. }
             }
         },
         true -> {
-            let item: |inst|::BlockInstructionItem = input[i];
+            let item: |inst|::BlockInstructionItem = input[index];
             match effect(item, policies) {
                 Effect::Invalid -> Result { .. },
-                Effect::Preserve -> scan(input, policies, positions, i + 1, floor, dirty, clean_exit, added),
-                Effect::Clear -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added),
-                Effect::Dirty -> scan(input, policies, positions, i + 1, i + 1, true, clean_exit, added),
+                Effect::Preserve -> scan(input, policies, positions, index + 1, floor, dirty, clean_exit, added),
+                Effect::Clear -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added),
+                Effect::Dirty -> scan(input, policies, positions, index + 1, index + 1, true, clean_exit, added),
                 Effect::CleanEntry -> {
-                    positions[i].zero_before = dirty;
+                    positions[index].zero_before = dirty;
                     transition dirty {
-                        true -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added + 1),
-                        false -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added)
+                        true -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added + 1),
+                        false -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added)
                     }
                 },
                 Effect::Foreign -> {
                     transition dirty {
-                        false -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added),
+                        false -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added),
                         true -> {
                             let slot: u64 = match item.kind_tag == |inst|::INST_NORMALIZED_FOREIGN_CALL && item.has_boundary_operation {
-                                true -> anchor(input, floor, i, item.boundary_operation_id, i),
-                                false -> i
+                                true -> anchor(input, floor, index, item.boundary_operation_id, index),
+                                false -> index
                             };
-                            transition slot >= floor && slot <= i {
+                            transition slot >= floor && slot <= index {
                                 false -> Result { .. },
                                 true -> {
                                     positions[slot].zero_before = true;
                                     // A foreign callee can dirty the upper halves again.
-                                    scan(input, policies, positions, i + 1, i + 1, true, clean_exit, added + 1)
+                                    scan(input, policies, positions, index + 1, index + 1, true, clean_exit, added + 1)
                                 }
                             }
                         }
@@ -174,14 +174,14 @@ machine emit(
     input: @[|inst|::BlockInstructionItem],
     positions: @mutable [Position],
     output: @mutable [|inst|::BlockInstructionItem],
-    i: u64,
+    entry_index: u64,
     cursor: u64,
     id: u32,
     exit_dirty: bool8
 ) -> Result
-    requires i <= input.length && input.length < positions.length
-    terminates by input.length - i {
-    let clear: bool8 = positions[i].zero_before;
+    requires entry_index <= input.length && input.length < positions.length
+    terminates by input.length - entry_index {
+    let clear: bool8 = positions[entry_index].zero_before;
     transition {
         clear && (cursor >= output.length || id == 4294967295u32) -> Result { .. },
         _ -> {
@@ -199,18 +199,18 @@ machine emit(
             transition out <= 4294967295u64 {
                 false -> Result { .. },
                 true -> {
-                    positions[i].index = out as u32;
+                    positions[entry_index].index = out as u32;
                     transition {
-                        i == input.length -> Result {
+                        entry_index == input.length -> Result {
                                 valid: true,
                                 count: out,
                                 next_id: next,
                                 exit_dirty: exit_dirty
                             },
-                        i >= input.length || out >= output.length -> Result { .. },
+                        entry_index >= input.length || out >= output.length -> Result { .. },
                         _ -> {
-                            output[out] = input[i];
-                            emit(input, positions, output, i + 1, out + 1, next, exit_dirty)
+                            output[out] = input[entry_index];
+                            emit(input, positions, output, entry_index + 1, out + 1, next, exit_dirty)
                         }
                     }
                 }

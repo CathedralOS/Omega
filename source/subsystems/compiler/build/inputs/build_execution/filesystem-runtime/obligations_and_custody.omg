@@ -73,16 +73,16 @@ public data CustodyTotalsOutcome [copy] {
 
 public machine spans_equal(
     pool: @[u8],
-    a: TextSpan,
-    b: TextSpan
+    left: TextSpan,
+    right: TextSpan
 ) -> bool8 {
-    transition a.len == b.len && a.offset <= pool.length && b.offset <= pool.length {
+    transition left.len == right.len && left.offset <= pool.length && right.offset <= pool.length {
         false -> false,
         true -> {
-            let a_avail: u64 = pool.length - a.offset;
-            let b_avail: u64 = pool.length - b.offset;
-            transition a.len <= a_avail && b.len <= b_avail {
-                true -> spans_equal_loop(pool, a.offset, b.offset, a.len, 0u64),
+            let a_avail: u64 = pool.length - left.offset;
+            let b_avail: u64 = pool.length - right.offset;
+            transition left.len <= a_avail && right.len <= b_avail {
+                true -> spans_equal_loop(pool, left.offset, right.offset, left.len, 0u64),
                 false -> false
             }
         }
@@ -93,20 +93,20 @@ machine spans_equal_loop(
     pool: @[u8],
     a_off: u64,
     b_off: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     requires a_off <= pool.length
-    requires len <= pool.length - a_off
+    requires byte_length <= pool.length - a_off
     requires b_off <= pool.length
-    requires len <= pool.length - b_off
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
+    requires byte_length <= pool.length - b_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            transition pool[a_off + idx] == pool[b_off + idx] {
-                true -> spans_equal_loop(pool, a_off, b_off, len, idx + 1u64),
+            transition pool[a_off + index] == pool[b_off + index] {
+                true -> spans_equal_loop(pool, a_off, b_off, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -150,20 +150,20 @@ machine obligations_collide(
     pool: @[u8],
     obligations: @[OutputObligationRow],
     count: u64,
-    idx: u64,
+    index: u64,
     candidate: TextSpan
 ) -> bool8
     requires count <= obligations.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> false,
         false -> {
-            let existing: TextSpan = obligations[idx].name;
+            let existing: TextSpan = obligations[index].name;
             transition !span_nonempty_in_bounds(pool, existing) || spans_equal(pool, existing, candidate) || is_descendant(pool, existing, candidate)
                     || is_descendant(pool, candidate, existing) {
                 true -> true,
-                false -> obligations_collide(pool, obligations, count, idx + 1u64, candidate)
+                false -> obligations_collide(pool, obligations, count, index + 1u64, candidate)
             }
         }
     }
@@ -244,19 +244,19 @@ machine find_sealed_index(
     pool: @[u8],
     sealed: @[SealedOutputRow],
     sealed_count: u64,
-    idx: u64,
+    index: u64,
     target: TextSpan
 ) -> u64
     requires sealed_count <= sealed.length
-    requires idx <= sealed_count
+    requires index <= sealed_count
     ensures result <= sealed_count
-    terminates by sealed_count - idx {
-    transition idx == sealed_count {
+    terminates by sealed_count - index {
+    transition index == sealed_count {
         true -> sealed_count,
         false -> {
-            transition spans_equal(pool, sealed[idx].name, target) {
-                true -> idx,
-                false -> find_sealed_index(pool, sealed, sealed_count, idx + 1u64, target)
+            transition spans_equal(pool, sealed[index].name, target) {
+                true -> index,
+                false -> find_sealed_index(pool, sealed, sealed_count, index + 1u64, target)
             }
         }
     }
@@ -285,8 +285,8 @@ public machine can_complete_obligation(
                 ) {
                 false -> CanCompleteOutcome { status: RT_ERR_NAME_COLLISION, can_complete: false },
                 true -> {
-                    let pos: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
-                    CanCompleteOutcome { status: RT_OK, can_complete: pos < sealed_count }
+                    let position: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
+                    CanCompleteOutcome { status: RT_OK, can_complete: position < sealed_count }
                 }
             }
         }
@@ -449,21 +449,21 @@ public machine finish_runtime_custody(
 machine accumulate_obligations(
     obligations: @[OutputObligationRow],
     count: u64,
-    idx: u64,
+    index: u64,
     rows: u64,
     bytes: u64
 ) -> CustodyTotalsOutcome
     requires count <= obligations.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> CustodyTotalsOutcome { status: RT_OK, total_rows: rows, total_bytes: bytes },
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
-            let len: u64 = obligations[idx].name.len;
-            transition rows == max_u64 || len > max_u64 - bytes {
+            let byte_length: u64 = obligations[index].name.len;
+            transition rows == max_u64 || byte_length > max_u64 - bytes {
                 true -> CustodyTotalsOutcome { status: RT_ERR_OVERFLOW, total_rows: 0u64, total_bytes: 0u64 },
-                false -> accumulate_obligations(obligations, count, idx + 1u64, rows + 1u64, bytes + len)
+                false -> accumulate_obligations(obligations, count, index + 1u64, rows + 1u64, bytes + byte_length)
             }
         }
     }
@@ -472,21 +472,21 @@ machine accumulate_obligations(
 machine accumulate_receipts(
     receipts: @[OutputReceiptRow],
     count: u64,
-    idx: u64,
+    index: u64,
     rows: u64,
     bytes: u64
 ) -> CustodyTotalsOutcome
     requires count <= receipts.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> CustodyTotalsOutcome { status: RT_OK, total_rows: rows, total_bytes: bytes },
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
-            let len: u64 = receipts[idx].name.len;
-            transition rows == max_u64 || len > max_u64 - bytes {
+            let byte_length: u64 = receipts[index].name.len;
+            transition rows == max_u64 || byte_length > max_u64 - bytes {
                 true -> CustodyTotalsOutcome { status: RT_ERR_OVERFLOW, total_rows: 0u64, total_bytes: 0u64 },
-                false -> accumulate_receipts(receipts, count, idx + 1u64, rows + 1u64, bytes + len)
+                false -> accumulate_receipts(receipts, count, index + 1u64, rows + 1u64, bytes + byte_length)
             }
         }
     }

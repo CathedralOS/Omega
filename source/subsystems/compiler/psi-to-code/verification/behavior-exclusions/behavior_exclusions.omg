@@ -114,10 +114,10 @@ public machine behavior_exclusions_zero_digest32(
 }
 
 public machine behavior_exclusions_digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |rcpt|::digest32_eq(a, b)
+    |rcpt|::digest32_eq(left_slice, bytes)
 }
 
 public machine behavior_exclusions_with_service_into(
@@ -182,11 +182,11 @@ public machine behavior_exclusions_excludes_service_slice(
 }
 
 public machine behavior_exclusions_insert_sorted_unique_u64_into(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: u64,
     value: u64
 ) -> |ex|::InsertSortedResult {
-    |ex|::insert_sorted_unique_u64_into(arr, count, value)
+    |ex|::insert_sorted_unique_u64_into(array, count, value)
 }
 
 public machine behavior_exclusions_with_absent_service_into(

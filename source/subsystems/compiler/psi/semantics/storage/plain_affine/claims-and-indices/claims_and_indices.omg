@@ -7,11 +7,11 @@ use claims_state_and_bindings.omg as csb;
 use index_relations_and_transfers.omg as irt;
 
 public machine claims_and_indices_site_cmp(
-    a: |cpt|::InvocationSiteKey,
-    b: |cpt|::InvocationSiteKey
+    left: |cpt|::InvocationSiteKey,
+    right: |cpt|::InvocationSiteKey
 ) -> i8
     reaches none {
-    |cpt|::site_cmp(a, b)
+    |cpt|::site_cmp(left, right)
 }
 
 public machine claims_and_indices_plan_record_frontier_slice(
@@ -130,36 +130,36 @@ public machine claims_and_indices_released_claim_at_slice(
 }
 
 public machine claims_and_indices_paths_equal(
-    a: |csb|::InlinePath,
-    b: |csb|::InlinePath
+    left: |csb|::InlinePath,
+    right: |csb|::InlinePath
 ) -> bool8 {
-    |csb|::paths_equal(a, b)
+    |csb|::paths_equal(left, right)
 }
 
 public machine claims_and_indices_atom_eq(
-    a: |irt|::Atom,
-    b: |irt|::Atom
+    left: |irt|::Atom,
+    right: |irt|::Atom
 ) -> bool8 {
-    |irt|::atom_eq(a, b)
+    |irt|::atom_eq(left, right)
 }
 
 public machine claims_and_indices_add_equal_into(
     eqs: @mutable [|irt|::AtomPair],
     counts: @mutable |irt|::BoundsCounts,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 ) -> bool8 {
-    |irt|::add_equal_into(eqs, counts, x, y)
+    |irt|::add_equal_into(eqs, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_add_weak_into(
     eqs: @mutable [|irt|::AtomPair],
     weak: @mutable [|irt|::AtomPair],
     counts: @mutable |irt|::BoundsCounts,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 ) -> bool8 {
-    |irt|::add_weak_into(eqs, weak, counts, x, y)
+    |irt|::add_weak_into(eqs, weak, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_add_strict_into(
@@ -168,10 +168,10 @@ public machine claims_and_indices_add_strict_into(
     strict: @mutable [|irt|::AtomPair],
     ne: @mutable [|irt|::AtomPair],
     counts: @mutable |irt|::BoundsCounts,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 ) -> bool8 {
-    |irt|::add_strict_into(eqs, weak, strict, ne, counts, x, y)
+    |irt|::add_strict_into(eqs, weak, strict, ne, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_close_bounds_into(
@@ -216,27 +216,27 @@ public machine claims_and_indices_compare_atoms_slice(
     eqs: @[|irt|::AtomPair],
     ne: @[|irt|::AtomPair],
     counts: |irt|::BoundsCounts,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 ) -> u64 {
-    |irt|::compare_atoms_slice(eqs, ne, counts, x, y)
+    |irt|::compare_atoms_slice(eqs, ne, counts, first_value, second_value)
 }
 
 public machine claims_and_indices_bounds_has_pair_slice(
     pairs: @[|irt|::AtomPair],
-    len: u64,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    length: u64,
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 ) -> bool8 {
-    |irt|::bounds_has_pair_slice(pairs, len, x, y)
+    |irt|::bounds_has_pair_slice(pairs, length, first_value, second_value)
 }
 
 public machine claims_and_indices_representative_slice(
     eqs: @[|irt|::AtomPair],
     eq_len: u64,
-    a: |irt|::Atom
+    left: |irt|::Atom
 ) -> |irt|::Atom {
-    |irt|::representative_slice(eqs, eq_len, a)
+    |irt|::representative_slice(eqs, eq_len, left)
 }
 
 public machine claims_and_indices_bucket_block_edge_facts_csr(

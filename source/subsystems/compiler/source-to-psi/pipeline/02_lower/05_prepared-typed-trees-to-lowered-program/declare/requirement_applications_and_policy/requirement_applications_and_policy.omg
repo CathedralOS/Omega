@@ -22,17 +22,17 @@ public machine bitwise_not_allowed(
 }
 
 public machine word_and(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     bits: u64
 ) -> u64 {
-    |pol|::word_and(a, b, bits)
+    |pol|::word_and(left, right, bits)
 }
 
 public machine activation_exact_positions_mask(
-    op: u64
+    operation: u64
 ) -> u64 {
-    |req|::activation_exact_positions_mask(op)
+    |req|::activation_exact_positions_mask(operation)
 }
 
 public machine app_has_machine_arg(

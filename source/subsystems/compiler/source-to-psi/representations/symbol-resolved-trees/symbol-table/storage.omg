@@ -26,9 +26,9 @@ public machine sym_handle_invalid(
 }
 
 public machine sym_handle_is_valid_shape(
-    h: SymbolHandle
+    handle: SymbolHandle
 ) -> bool8 {
-    h.arena_index > 0u32 && h.generation > 0u32
+    handle.arena_index > 0u32 && handle.generation > 0u32
 }
 
 public machine live_symbol(
@@ -104,12 +104,12 @@ public machine sym_rows_meta_init(
 
 public machine sym_rows_is_valid_slice(
     rows: @[SymbolNode],
-    len: u64,
+    byte_length: u64,
     generation: u32,
-    h: SymbolHandle
+    handle: SymbolHandle
 ) -> bool8 {
-    let idx: u64 = h.arena_index as u64;
-    generation > 0u32 && idx >= 1u64 && idx <= len && len <= rows.length && h.generation == generation
+    let index: u64 = handle.arena_index as u64;
+    generation > 0u32 && index >= 1u64 && index <= byte_length && byte_length <= rows.length && handle.generation == generation
 }
 
 // Appends one symbol node into a caller-owned slice, tracking logical
@@ -120,8 +120,8 @@ public machine sym_rows_insert_slice(
     node: SymbolNode
 ) -> SymRowsInsertResult
     ensures result.meta.len <= rows.length || !result.ok {
-    let len: u64 = meta.len;
-    match meta.generation > 0u32 && len < rows.length && len < SYM_HANDLE_MAX_INDEX {
+    let byte_length: u64 = meta.len;
+    match meta.generation > 0u32 && byte_length < rows.length && byte_length < SYM_HANDLE_MAX_INDEX {
         false -> SymRowsInsertResult { ok: false, handle: sym_handle_invalid(), meta: meta },
         true -> {
             let next_page_count: u64 = match meta.page_count == 0u64 {
@@ -144,8 +144,8 @@ public machine sym_rows_insert_slice(
                 true -> base_pending + 1u64,
                 false -> base_pending
             };
-            rows[len] = node;
-            let next_len: u64 = len + 1u64;
+            rows[byte_length] = node;
+            let next_len: u64 = byte_length + 1u64;
             let handle: SymbolHandle = SymbolHandle { arena_index: next_len as u32, generation: meta.generation };
             SymRowsInsertResult {
                 ok: true,
@@ -164,7 +164,7 @@ public machine sym_rows_insert_slice(
 // O(1) endpoint-only span validation across caller-owned symbol row slices.
 public machine sym_rows_contains_span_slice(
     rows: @[SymbolNode],
-    len: u64,
+    byte_length: u64,
     generation: u32,
     span: HandleSpan
 ) -> bool8 {
@@ -173,7 +173,7 @@ public machine sym_rows_contains_span_slice(
         false -> {
             let start_u64: u64 = span.start.arena_index as u64;
             let cnt_u64: u64 = span.count as u64;
-            match len <= rows.length && start_u64 >= 1u64 && start_u64 <= len && cnt_u64 - 1u64 <= len - start_u64 {
+            match byte_length <= rows.length && start_u64 >= 1u64 && start_u64 <= byte_length && cnt_u64 - 1u64 <= byte_length - start_u64 {
                 true -> {
                     let last_u64: u64 = start_u64 + (cnt_u64 - 1u64);
                     match last_u64 <= SYM_HANDLE_MAX_INDEX {
@@ -182,7 +182,7 @@ public machine sym_rows_contains_span_slice(
                                 arena_index: last_u64 as u32,
                                 generation: span.start.generation
                             };
-                            sym_rows_is_valid_slice(rows, len, generation, span.start) && sym_rows_is_valid_slice(rows, len, generation, last_h)
+                            sym_rows_is_valid_slice(rows, byte_length, generation, span.start) && sym_rows_is_valid_slice(rows, byte_length, generation, last_h)
                         },
                         false -> false
                     }
@@ -195,16 +195,16 @@ public machine sym_rows_contains_span_slice(
 
 public machine sym_rows_get_slice(
     rows: @[SymbolNode],
-    len: u64,
+    byte_length: u64,
     generation: u32,
-    h: SymbolHandle,
+    handle: SymbolHandle,
     out: @mutable SymbolNode
 ) -> bool8 {
-    let h_idx: u64 = h.arena_index as u64;
-    match generation > 0u32 && h_idx >= 1u64 && h_idx <= len && len <= rows.length && h.generation == generation {
+    let h_idx: u64 = handle.arena_index as u64;
+    match generation > 0u32 && h_idx >= 1u64 && h_idx <= byte_length && byte_length <= rows.length && handle.generation == generation {
         true -> {
-            let idx: u64 = h_idx - 1u64;
-            $out = rows[idx];
+            let index: u64 = h_idx - 1u64;
+            $out = rows[index];
             true
         },
         false -> false

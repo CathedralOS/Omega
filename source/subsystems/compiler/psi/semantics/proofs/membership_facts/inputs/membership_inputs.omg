@@ -98,36 +98,36 @@ public machine bind_formal_input(
         _ ->
             match row.is_scalar_value {
                 true -> {
-                    let idx: u64 = find_u64(formal_values, row.formal_id, 0u64);
-                    match idx >= formal_values.length {
+                    let index: u64 = find_u64(formal_values, row.formal_id, 0u64);
+                    match index >= formal_values.length {
                         true -> invalid,
                         _ -> {
-                            let actual: u64 = match has_args && idx < actual_values.length {
-                                true -> actual_values[idx],
+                            let actual: u64 = match has_args && index < actual_values.length {
+                                true -> actual_values[index],
                                 _ -> row.formal_id
                             };
                             FormalBindingResult {
                                 ok: true,
                                 param_kind: PARAM_SCALAR,
-                                param_index: idx,
+                                param_index: index,
                                 actual_id: actual
                             }
                         }
                     }
                 },
                 _ -> {
-                    let idx: u64 = find_u64(formal_places, row.formal_id, 0u64);
-                    match idx >= formal_places.length {
+                    let entry_index: u64 = find_u64(formal_places, row.formal_id, 0u64);
+                    match entry_index >= formal_places.length {
                         true -> invalid,
                         _ -> {
-                            let actual: u64 = match has_args && idx < actual_places.length {
-                                true -> actual_places[idx],
+                            let actual: u64 = match has_args && entry_index < actual_places.length {
+                                true -> actual_places[entry_index],
                                 _ -> row.formal_id
                             };
                             FormalBindingResult {
                                 ok: true,
                                 param_kind: PARAM_STRUCTURAL,
-                                param_index: idx,
+                                param_index: entry_index,
                                 actual_id: actual
                             }
                         }
@@ -139,16 +139,16 @@ public machine bind_formal_input(
     machine find_u64(
         haystack: @[u64],
         target: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= haystack.length
-        terminates by haystack.length - idx {
-        transition idx < haystack.length {
+        requires index <= haystack.length
+        terminates by haystack.length - index {
+        transition index < haystack.length {
             false -> haystack.length,
             true ->
-                match haystack[idx] == target {
-                    true -> idx,
-                    _ -> find_u64(haystack, target, idx + 1u64)
+                match haystack[index] == target {
+                    true -> index,
+                    _ -> find_u64(haystack, target, index + 1u64)
                 }
         }
     }
@@ -196,32 +196,32 @@ public machine selected_alternative_span_with_limit(
     machine find_place(
         places: @[u64],
         target: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= places.length
-        terminates by places.length - idx {
-        transition idx < places.length {
+        requires index <= places.length
+        terminates by places.length - index {
+        transition index < places.length {
             false -> places.length,
             true ->
-                match places[idx] == target {
-                    true -> idx,
-                    _ -> find_place(places, target, idx + 1u64)
+                match places[index] == target {
+                    true -> index,
+                    _ -> find_place(places, target, index + 1u64)
                 }
         }
     }
 
     machine find_runtime_index(
         path: @[ArgPathSeg],
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= path.length
-        terminates by path.length - idx {
-        transition idx < path.length {
+        requires index <= path.length
+        terminates by path.length - index {
+        transition index < path.length {
             false -> path.length,
             true ->
-                match path[idx].kind == SEG_RUNTIME_INDEX {
-                    true -> idx,
-                    _ -> find_runtime_index(path, idx + 1u64)
+                match path[index].kind == SEG_RUNTIME_INDEX {
+                    true -> index,
+                    _ -> find_runtime_index(path, index + 1u64)
                 }
         }
     }
@@ -261,18 +261,18 @@ public machine expand_selected_alternatives_into(
         array_len: u64,
         path_buf: @mutable [ArgPathSeg],
         out_indices: @mutable [u64],
-        pos: u64
+        position: u64
     ) -> u64
         requires split_pos < path_buf.length
         requires array_len <= out_indices.length
-        requires pos <= array_len
-        terminates by array_len - pos {
-        transition pos < array_len {
-            false -> pos,
+        requires position <= array_len
+        terminates by array_len - position {
+        transition position < array_len {
+            false -> position,
             true -> {
-                path_buf[split_pos] = ArgPathSeg { kind: SEG_FIXED_INDEX, value: pos };
-                out_indices[pos] = path_buf[split_pos].value;
-                emit(split_pos, array_len, path_buf, out_indices, pos + 1u64)
+                path_buf[split_pos] = ArgPathSeg { kind: SEG_FIXED_INDEX, value: position };
+                out_indices[position] = path_buf[split_pos].value;
+                emit(split_pos, array_len, path_buf, out_indices, position + 1u64)
             }
         }
     }
@@ -308,20 +308,20 @@ public machine domain_supplies_into(
     }
 
     machine contains_u64(
-        buf: @mutable [u64],
-        len: u64,
+        buffer: @mutable [u64],
+        byte_length: u64,
         target: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires len <= buf.length
-        requires idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true ->
-                match buf[idx] == target {
+                match buffer[index] == target {
                     true -> true,
-                    _ -> contains_u64(buf, len, target, idx + 1u64)
+                    _ -> contains_u64(buffer, byte_length, target, index + 1u64)
                 }
         }
     }
@@ -329,7 +329,7 @@ public machine domain_supplies_into(
     machine expand_node(
         edges: @[DomainEdge],
         kind: u8,
-        cur: u64,
+        current: u64,
         required_id: u64,
         visited: @mutable [u64],
         tail: u64,
@@ -342,21 +342,21 @@ public machine domain_supplies_into(
         transition ei < edges.length {
             false -> DomainExpandStep { ok: true, found: false, tail: tail },
             true -> {
-                let e: DomainEdge = edges[ei];
-                match e.domain_kind == kind && e.from_id == cur {
-                    false -> expand_node(edges, kind, cur, required_id, visited, tail, ei + 1u64),
+                let edge: DomainEdge = edges[ei];
+                match edge.domain_kind == kind && edge.from_id == current {
+                    false -> expand_node(edges, kind, current, required_id, visited, tail, ei + 1u64),
                     true ->
-                        match e.req_id == required_id {
+                        match edge.req_id == required_id {
                             true -> DomainExpandStep { ok: true, found: true, tail: tail },
                             _ ->
-                                match contains_u64(visited, tail, e.req_id, 0u64) {
-                                    true -> expand_node(edges, kind, cur, required_id, visited, tail, ei + 1u64),
+                                match contains_u64(visited, tail, edge.req_id, 0u64) {
+                                    true -> expand_node(edges, kind, current, required_id, visited, tail, ei + 1u64),
                                     _ ->
                                         match tail >= visited.length {
                                             true -> DomainExpandStep { ok: false, found: false, tail: tail },
                                             _ -> {
-                                                visited[tail] = e.req_id;
-                                                expand_node(edges, kind, cur, required_id, visited, tail + 1u64, ei + 1u64)
+                                                visited[tail] = edge.req_id;
+                                                expand_node(edges, kind, current, required_id, visited, tail + 1u64, ei + 1u64)
                                             }
                                         }
                                 }
@@ -380,8 +380,8 @@ public machine domain_supplies_into(
         transition head < tail {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
-                let cur: u64 = visited[head];
-                let step: DomainExpandStep = expand_node(edges, kind, cur, required_id, visited, tail, 0u64);
+                let current: u64 = visited[head];
+                let step: DomainExpandStep = expand_node(edges, kind, current, required_id, visited, tail, 0u64);
                 match !step.ok {
                     true -> DomainSupplyResult { ok: false, supplies: false },
                     _ ->
@@ -421,21 +421,21 @@ public machine check_input_entailment_into(
         domain_kind: u8,
         domain_id: u64,
         visited: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> DomainSupplyResult
-        requires idx <= provided.length
-        terminates by provided.length - idx {
-        transition idx < provided.length {
+        requires index <= provided.length
+        terminates by provided.length - index {
+        transition index < provided.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
-                let p: ProvidedFact = provided[idx];
-                match p.param_kind == param_kind && p.actual_id == actual_id && p.domain_kind == domain_kind {
-                    false -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, visited, idx + 1u64),
+                let position: ProvidedFact = provided[index];
+                match position.param_kind == param_kind && position.actual_id == actual_id && position.domain_kind == domain_kind {
+                    false -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, visited, index + 1u64),
                     true -> {
-                        let sup: DomainSupplyResult = domain_supplies_into(edges, domain_kind, p.domain_id, domain_id, visited);
+                        let sup: DomainSupplyResult = domain_supplies_into(edges, domain_kind, position.domain_id, domain_id, visited);
                         match !sup.ok || sup.supplies {
                             true -> sup,
-                            _ -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, visited, idx + 1u64)
+                            _ -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, visited, index + 1u64)
                         }
                     }
                 }
@@ -449,21 +449,21 @@ public machine check_input_entailment_into(
         place_id: u64,
         required_domain: u64,
         visited: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> DomainSupplyResult
-        requires idx <= declared.length
-        terminates by declared.length - idx {
-        transition idx < declared.length {
+        requires index <= declared.length
+        terminates by declared.length - index {
+        transition index < declared.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
-                let d: DeclaredScalarDomain = declared[idx];
-                match d.place_id == place_id {
-                    false -> declared_scalar_proves(declared, edges, place_id, required_domain, visited, idx + 1u64),
+                let declaration: DeclaredScalarDomain = declared[index];
+                match declaration.place_id == place_id {
+                    false -> declared_scalar_proves(declared, edges, place_id, required_domain, visited, index + 1u64),
                     true -> {
-                        let sup: DomainSupplyResult = domain_supplies_into(edges, DOM_SCALAR, d.domain_id, required_domain, visited);
+                        let sup: DomainSupplyResult = domain_supplies_into(edges, DOM_SCALAR, declaration.domain_id, required_domain, visited);
                         match !sup.ok || sup.supplies {
                             true -> sup,
-                            _ -> declared_scalar_proves(declared, edges, place_id, required_domain, visited, idx + 1u64)
+                            _ -> declared_scalar_proves(declared, edges, place_id, required_domain, visited, index + 1u64)
                         }
                     }
                 }
@@ -482,24 +482,24 @@ public machine check_input_entailment_into(
         declared_scalars: @[DeclaredScalarDomain],
         visited: @mutable [u64],
         empty_u64: @[u64],
-        idx: u64
+        index: u64
     ) -> InputEntailmentResult
-        requires idx <= sel_rows.length
-        terminates by sel_rows.length - idx {
-        transition idx < sel_rows.length {
+        requires index <= sel_rows.length
+        terminates by sel_rows.length - index {
+        transition index < sel_rows.length {
             false -> InputEntailmentResult { ok: true, entails: true },
             true -> {
-                let row: MembershipRow = sel_rows[idx];
-                let b: FormalBindingResult = bind_formal_input(sel_values, sel_places, row, false, empty_u64, empty_u64);
-                match !b.ok {
+                let row: MembershipRow = sel_rows[index];
+                let right: FormalBindingResult = bind_formal_input(sel_values, sel_places, row, false, empty_u64, empty_u64);
+                match !right.ok {
                     true -> InputEntailmentResult { ok: true, entails: false },
                     _ ->
-                        match b.param_kind == PARAM_SCALAR {
+                        match right.param_kind == PARAM_SCALAR {
                             true ->
-                                match b.param_index >= req_values.length {
+                                match right.param_index >= req_values.length {
                                     true -> InputEntailmentResult { ok: true, entails: false },
                                     _ -> {
-                                        let rebased_val: u64 = req_values[b.param_index];
+                                        let rebased_val: u64 = req_values[right.param_index];
                                         let prov: DomainSupplyResult = provided_proves(
                                             provided,
                                             domain_edges,
@@ -526,7 +526,7 @@ public machine check_input_entailment_into(
                                                             declared_scalars,
                                                             visited,
                                                             empty_u64,
-                                                            idx + 1u64
+                                                            index + 1u64
                                                         ),
                                                     _ -> InputEntailmentResult { ok: true, entails: false }
                                                 }
@@ -534,10 +534,10 @@ public machine check_input_entailment_into(
                                     }
                                 },
                             _ ->
-                                match b.param_index >= req_places.length {
+                                match right.param_index >= req_places.length {
                                     true -> InputEntailmentResult { ok: true, entails: false },
                                     _ -> {
-                                        let rebased_place: u64 = req_places[b.param_index];
+                                        let rebased_place: u64 = req_places[right.param_index];
                                         let prov: DomainSupplyResult = provided_proves(
                                             provided,
                                             domain_edges,
@@ -564,7 +564,7 @@ public machine check_input_entailment_into(
                                                             declared_scalars,
                                                             visited,
                                                             empty_u64,
-                                                            idx + 1u64
+                                                            index + 1u64
                                                         ),
                                                     _ ->
                                                         match row.domain_kind == DOM_SCALAR && !row.has_case_projection {
@@ -594,7 +594,7 @@ public machine check_input_entailment_into(
                                                                                     declared_scalars,
                                                                                     visited,
                                                                                     empty_u64,
-                                                                                    idx + 1u64
+                                                                                    index + 1u64
                                                                                 ),
                                                                             _ -> InputEntailmentResult { ok: true, entails: false }
                                                                         }

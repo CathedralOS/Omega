@@ -57,8 +57,8 @@ machine all_own_binders(
     transition cursor == param_symbols.length {
         true -> true,
         false -> {
-            let a: DomainArgBinding = args[cursor];
-            transition a.is_named_type && a.named_symbol == param_symbols[cursor] {
+            let left: DomainArgBinding = args[cursor];
+            transition left.is_named_type && left.named_symbol == param_symbols[cursor] {
                 false -> false,
                 true -> all_own_binders(param_symbols, args, cursor + 1u64)
             }
@@ -97,14 +97,14 @@ machine validate_math_binders_loop(
     transition cursor == specs.length {
         true -> MATH_BIND_OK,
         false -> {
-            let s: MathBinderArgSpec = specs[cursor];
-            transition !s.binder_is_type || !s.arg_is_type || s.has_evidence_projection {
+            let state: MathBinderArgSpec = specs[cursor];
+            transition !state.binder_is_type || !state.arg_is_type || state.has_evidence_projection {
                 true -> MATH_BIND_ERR_NON_TYPE_BINDER,
                 false -> {
-                    transition s.named_symbol_valid {
+                    transition state.named_symbol_valid {
                         false -> MATH_BIND_ERR_INVALID_NAMED_TYPE,
                         true -> {
-                            transition s.meets_bounds {
+                            transition state.meets_bounds {
                                 false -> MATH_BIND_ERR_BOUNDS_FAILED,
                                 true -> validate_math_binders_loop(specs, cursor + 1u64)
                             }

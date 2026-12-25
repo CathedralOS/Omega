@@ -126,14 +126,14 @@ machine merge_two_rows(
 
 machine validate_merge_sorted_origins(
     entries: @[EntryOriginRow],
-    len: u64,
+    byte_length: u64,
     read: u64,
     has_acc: bool8,
-    acc: EntryOriginRow
+    accumulator: EntryOriginRow
 ) -> MergeOriginsResult
-    requires read <= len && len <= entries.length
-    terminates by len - read {
-    match read >= len {
+    requires read <= byte_length && byte_length <= entries.length
+    terminates by byte_length - read {
+    match read >= byte_length {
         true -> MergeOriginsResult { status: STATUS_OK, merged_len: 0u64, conflict_identity: 0u64 },
         false -> {
             let row: EntryOriginRow = entries[read];
@@ -145,26 +145,27 @@ machine validate_merge_sorted_origins(
                     },
                 true ->
                     match has_acc {
-                        false -> validate_merge_sorted_origins(entries, len, read + 1u64, true, row),
+                        false -> validate_merge_sorted_origins(entries, byte_length, read + 1u64, true, row),
                         true ->
-                            match row.identity < acc.identity {
+                            match row.identity < accumulator.identity {
                                 true -> MergeOriginsResult {
                                         status: ERR_MISMATCH,
                                         merged_len: 0u64,
                                         conflict_identity: row.identity
                                     },
                                 false ->
-                                    match row.identity == acc.identity {
+                                    match row.identity == accumulator.identity {
                                         true ->
-                                            match rows_conflict(acc, row) {
+                                            match rows_conflict(accumulator, row) {
                                                 true -> MergeOriginsResult {
                                                         status: ERR_RECIPE_CONFLICT,
                                                         merged_len: 0u64,
                                                         conflict_identity: row.identity
                                                     },
-                                                false -> validate_merge_sorted_origins(entries, len, read + 1u64, true, merge_two_rows(acc, row))
+                                                false ->
+                                                    validate_merge_sorted_origins(entries, byte_length, read + 1u64, true, merge_two_rows(accumulator, row))
                                             },
-                                        false -> validate_merge_sorted_origins(entries, len, read + 1u64, true, row)
+                                        false -> validate_merge_sorted_origins(entries, byte_length, read + 1u64, true, row)
                                     }
                             }
                     }
@@ -175,13 +176,13 @@ machine validate_merge_sorted_origins(
 
 machine merge_in_place_loop(
     entries: @mutable [EntryOriginRow],
-    len: u64,
+    byte_length: u64,
     read: u64,
     write: u64
 ) -> MergeOriginsResult
-    requires read <= len && write <= read && len <= entries.length
-    terminates by len - read {
-    match read >= len {
+    requires read <= byte_length && write <= read && byte_length <= entries.length
+    terminates by byte_length - read {
+    match read >= byte_length {
         true -> MergeOriginsResult {
                 status: STATUS_OK,
                 merged_len: write,
@@ -202,18 +203,18 @@ machine merge_in_place_loop(
                                     },
                                 false -> {
                                     entries[write - 1u64] = merge_two_rows(prior, row);
-                                    merge_in_place_loop(entries, len, read + 1u64, write)
+                                    merge_in_place_loop(entries, byte_length, read + 1u64, write)
                                 }
                             },
                         false -> {
                             entries[write] = row;
-                            merge_in_place_loop(entries, len, read + 1u64, write + 1u64)
+                            merge_in_place_loop(entries, byte_length, read + 1u64, write + 1u64)
                         }
                     }
                 },
                 false -> {
                     entries[0u64] = row;
-                    merge_in_place_loop(entries, len, read + 1u64, 1u64)
+                    merge_in_place_loop(entries, byte_length, read + 1u64, 1u64)
                 }
             }
         }
@@ -222,22 +223,22 @@ machine merge_in_place_loop(
 
 public machine merge_sorted_origins_in_place(
     entries: @mutable [EntryOriginRow],
-    len: u64
+    byte_length: u64
 ) -> MergeOriginsResult {
-    match len > entries.length {
+    match byte_length > entries.length {
         true -> MergeOriginsResult {
                 status: ERR_MISMATCH,
                 merged_len: 0u64,
                 conflict_identity: 0u64
             },
         false ->
-            match len == 0u64 {
+            match byte_length == 0u64 {
                 true -> MergeOriginsResult { status: STATUS_OK, merged_len: 0u64, conflict_identity: 0u64 },
                 false -> {
-                    let pre: MergeOriginsResult = validate_merge_sorted_origins(@entries[..], len, 0u64, false, entries[0u64]);
+                    let pre: MergeOriginsResult = validate_merge_sorted_origins(@entries[..], byte_length, 0u64, false, entries[0u64]);
                     match pre.status != STATUS_OK {
                         true -> pre,
-                        false -> merge_in_place_loop(entries, len, 0u64, 0u64)
+                        false -> merge_in_place_loop(entries, byte_length, 0u64, 0u64)
                     }
                 }
             }
@@ -246,21 +247,21 @@ public machine merge_sorted_origins_in_place(
 
 machine origins_strictly_ascending(
     entries: @[EntryOriginRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= entries.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= entries.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> origins_strictly_ascending(entries, len, idx + 1u64),
+            match index > 0u64 {
+                false -> origins_strictly_ascending(entries, byte_length, index + 1u64),
                 true ->
-                    match entries[idx - 1u64].identity < entries[idx].identity {
+                    match entries[index - 1u64].identity < entries[index].identity {
                         false -> false,
-                        true -> origins_strictly_ascending(entries, len, idx + 1u64)
+                        true -> origins_strictly_ascending(entries, byte_length, index + 1u64)
                     }
             }
     }
@@ -279,8 +280,8 @@ machine bs_origin_loop(
         false -> OriginLookup { found: false, index: 0u64 },
         true -> {
             let mid: u64 = lo + half;
-            let rem: u64 = span - half;
-            match mid < entries.length && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match mid < entries.length && remaining >= 1u64 {
                 false -> OriginLookup { found: false, index: 0u64 },
                 true -> {
                     let row: EntryOriginRow = entries[mid];
@@ -288,7 +289,7 @@ machine bs_origin_loop(
                         true -> OriginLookup { found: true, index: mid },
                         false -> {
                             let right_lo: u64 = mid + 1u64;
-                            let right_span: u64 = rem - 1u64;
+                            let right_span: u64 = remaining - 1u64;
                             match right_lo <= entries.length && right_span <= entries.length - right_lo {
                                 false -> OriginLookup { found: false, index: 0u64 },
                                 true ->
@@ -307,15 +308,15 @@ machine bs_origin_loop(
 
 public machine lookup_entry_origin(
     entries: @[EntryOriginRow],
-    len: u64,
+    byte_length: u64,
     identity: u64
 ) -> OriginLookup {
-    match len > entries.length {
+    match byte_length > entries.length {
         true -> OriginLookup { found: false, index: 0u64 },
         false ->
-            match origins_strictly_ascending(entries, len, 0u64) {
+            match origins_strictly_ascending(entries, byte_length, 0u64) {
                 false -> OriginLookup { found: false, index: 0u64 },
-                true -> bs_origin_loop(entries, identity, 0u64, len)
+                true -> bs_origin_loop(entries, identity, 0u64, byte_length)
             }
     }
 }
@@ -403,16 +404,16 @@ public machine scope_keys_sorted(
     machine scan_sorted(
         machines: @[u64],
         operations: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires machines.length == operations.length && idx >= 1u64 && idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+        requires machines.length == operations.length && index >= 1u64 && index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             false -> true,
             true ->
-                match scope_key_le(machines[idx - 1u64], operations[idx - 1u64], machines[idx], operations[idx]) {
+                match scope_key_le(machines[index - 1u64], operations[index - 1u64], machines[index], operations[index]) {
                     false -> false,
-                    true -> scan_sorted(machines, operations, idx + 1u64)
+                    true -> scan_sorted(machines, operations, index + 1u64)
                 }
         }
     }
@@ -432,20 +433,20 @@ public machine find_unique_scope_soa(
     ensures result.index <= machines.length {
     match is_sorted {
         true -> {
-            let idx: u64 = lower_bound(machines, operations, 0u64, machines.length, target_machine, target_operation);
-            match idx < machines.length {
+            let entry_index: u64 = lower_bound(machines, operations, 0u64, machines.length, target_machine, target_operation);
+            match entry_index < machines.length {
                 false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length },
                 true ->
-                    match machines[idx] == target_machine && operations[idx] == target_operation {
+                    match machines[entry_index] == target_machine && operations[entry_index] == target_operation {
                         false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length },
                         true ->
-                            match idx + 1u64 < machines.length {
+                            match entry_index + 1u64 < machines.length {
                                 true ->
-                                    match machines[idx + 1u64] == target_machine && operations[idx + 1u64] == target_operation {
+                                    match machines[entry_index + 1u64] == target_machine && operations[entry_index + 1u64] == target_operation {
                                         true -> ScopeLookupResult { status: SCOPE_LOOKUP_DUPLICATE, index: machines.length },
-                                        false -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: idx }
+                                        false -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: entry_index }
                                     },
-                                false -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: idx }
+                                false -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: entry_index }
                             }
                     }
             }
@@ -457,23 +458,23 @@ public machine find_unique_scope_soa(
         machines: @[u64],
         operations: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target_machine: u64,
         target_operation: u64
     ) -> u64
-        requires machines.length == operations.length && lo <= machines.length && len <= machines.length - lo
+        requires machines.length == operations.length && lo <= machines.length && byte_length <= machines.length - lo
         ensures result <= machines.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < machines.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < machines.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match scope_key_lt(machines[mid], operations[mid], target_machine, target_operation) {
-                            true -> lower_bound(machines, operations, mid + 1u64, len - half - 1u64, target_machine, target_operation),
+                            true -> lower_bound(machines, operations, mid + 1u64, byte_length - half - 1u64, target_machine, target_operation),
                             false -> lower_bound(machines, operations, lo, half, target_machine, target_operation)
                         }
                     }
@@ -487,26 +488,26 @@ public machine find_unique_scope_soa(
         operations: @[u64],
         target_machine: u64,
         target_operation: u64,
-        idx: u64,
+        entry_index: u64,
         found: bool8,
         found_idx: u64
     ) -> ScopeLookupResult
-        requires machines.length == operations.length && idx <= machines.length && found_idx <= machines.length
+        requires machines.length == operations.length && entry_index <= machines.length && found_idx <= machines.length
         ensures result.index <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+        terminates by machines.length - entry_index {
+        transition entry_index < machines.length {
             false ->
                 match found {
                     true -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: found_idx },
                     false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length }
                 },
             true ->
-                match machines[idx] == target_machine && operations[idx] == target_operation {
-                    false -> scan_linear(machines, operations, target_machine, target_operation, idx + 1u64, found, found_idx),
+                match machines[entry_index] == target_machine && operations[entry_index] == target_operation {
+                    false -> scan_linear(machines, operations, target_machine, target_operation, entry_index + 1u64, found, found_idx),
                     true ->
                         match found {
                             true -> ScopeLookupResult { status: SCOPE_LOOKUP_DUPLICATE, index: machines.length },
-                            false -> scan_linear(machines, operations, target_machine, target_operation, idx + 1u64, true, idx)
+                            false -> scan_linear(machines, operations, target_machine, target_operation, entry_index + 1u64, true, entry_index)
                         }
                 }
         }

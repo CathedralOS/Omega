@@ -21,30 +21,30 @@ public data StructuralAccess [copy] {
 }
 
 public machine access_eq(
-    a: StructuralAccess,
-    b: StructuralAccess
+    left: StructuralAccess,
+    right: StructuralAccess
 ) -> bool8 {
-    transition a {
+    transition left {
         StructuralAccess::Owned -> {
-            transition b {
+            transition right {
                 StructuralAccess::Owned -> true,
                 _ -> false
             }
         },
         StructuralAccess::SharedBorrow -> {
-            transition b {
+            transition right {
                 StructuralAccess::SharedBorrow -> true,
                 _ -> false
             }
         },
         StructuralAccess::MutableBorrow -> {
-            transition b {
+            transition right {
                 StructuralAccess::MutableBorrow -> true,
                 _ -> false
             }
         },
         StructuralAccess::WriteOnlyBorrow -> {
-            transition b {
+            transition right {
                 StructuralAccess::WriteOnlyBorrow -> true,
                 _ -> false
             }
@@ -53,24 +53,24 @@ public machine access_eq(
 }
 
 public machine multiplicity_eq(
-    a: StructuralMultiplicity,
-    b: StructuralMultiplicity
+    left: StructuralMultiplicity,
+    right: StructuralMultiplicity
 ) -> bool8 {
-    transition a {
+    transition left {
         StructuralMultiplicity::Unrestricted -> {
-            transition b {
+            transition right {
                 StructuralMultiplicity::Unrestricted -> true,
                 _ -> false
             }
         },
         StructuralMultiplicity::Affine -> {
-            transition b {
+            transition right {
                 StructuralMultiplicity::Affine -> true,
                 _ -> false
             }
         },
         StructuralMultiplicity::Linear -> {
-            transition b {
+            transition right {
                 StructuralMultiplicity::Linear -> true,
                 _ -> false
             }

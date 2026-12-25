@@ -139,13 +139,13 @@ const MAX_U64: u64 = 0xffffffffffffffffu64;
 const BATCH_PROBE_SLOTS: u64 = 2u64 * |abstract_ir|::MAX_BATCH_BLOCKS;
 
 machine alloc_probe_slots(
-    cap: u64
+    capacity: u64
 ) -> |dyn|::CreateOutcome<|direct_probe|::DirectProbeSlotU64U32>
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|direct_probe|::DirectProbeSlotU64U32>(cap) {
+    match |dyn|::allocate::<|direct_probe|::DirectProbeSlotU64U32>(capacity) {
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(move raw, cap) {
+            match |dyn|::resize_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(move raw, capacity) {
                 |dyn|::GrowOutcome::Failed { buffer as kept } -> {
                     |dyn|::release(move kept);
                     |dyn|::CreateOutcome::Failed
@@ -409,23 +409,23 @@ machine find_input_entry_function(
 }
 
 machine valid_trapping_site(
-    op: @|abstract_ir|::AdmittedOpInput
+    operation: @|abstract_ir|::AdmittedOpInput
 ) -> bool8 {
-    |abstract_ir|::valid_trapping_integer(op.psi_operation, op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0 && op.result_value_id != 0
-        && !op.has_immediate && op.obligation == 0 && op.overflow_policy == 0
+    |abstract_ir|::valid_trapping_integer(operation.psi_operation, operation.trapping, operation.result_scalar_type, operation.right_value_id)
+        && operation.left_value_id != 0 && operation.result_value_id != 0 && !operation.has_immediate && operation.obligation == 0 && operation.overflow_policy == 0
 }
 
 // A literal carries the complete low word of its Psi value. Narrow signed
 // integers must already be sign extended. Selection can then use the word
 // directly without guessing whether it is a magnitude or a bit pattern.
 machine valid_constant(
-    op: @|abstract_ir|::AdmittedOpInput
+    operation: @|abstract_ir|::AdmittedOpInput
 ) -> bool8 {
-    let ty: u8 = op.result_scalar_type;
-    let bits: u64 = op.immediate_magnitude;
+    let ty: u8 = operation.result_scalar_type;
+    let bits: u64 = operation.immediate_magnitude;
     transition {
-        !op.has_immediate || op.immediate_negative || op.register_class != |abstract_ir|::REG_CLASS_GPR64 -> false,
-        op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> ty == |abstract_ir|::SCALAR_TYPE_BOOL && bits <= 1,
+        !operation.has_immediate || operation.immediate_negative || operation.register_class != |abstract_ir|::REG_CLASS_GPR64 -> false,
+        operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> ty == |abstract_ir|::SCALAR_TYPE_BOOL && bits <= 1,
         ty == |abstract_ir|::SCALAR_TYPE_U64 || ty == |abstract_ir|::SCALAR_TYPE_I64 -> true,
         _ -> {
             let width: u16 = |abstract_ir|::integer_bits(ty);
@@ -1276,24 +1276,24 @@ machine admit_edge(
         rows: @[|abstract_ir|::ScalarBinding],
         out_rows: @mutable [|abstract_ir|::ScalarBinding],
         out_count: @mutable u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let row: |abstract_ir|::ScalarBinding = rows[i];
+                let row: |abstract_ir|::ScalarBinding = rows[index];
                 let at: u64 = $out_count;
-                let dst: u64 = row.parameter as u64;
+                let destination: u64 = row.parameter as u64;
                 transition {
-                    at >= out_rows.length || dst == 0 || dst >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
+                    at >= out_rows.length || destination == 0 || destination >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) -> false,
                     _ -> {
                         out_rows[at] = row;
                         $out_count = at + 1;
-                        append(rows, out_rows, out_count, i + 1)
+                        append(rows, out_rows, out_count, index + 1)
                     }
                 }
             }

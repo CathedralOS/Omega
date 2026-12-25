@@ -90,15 +90,15 @@ public machine fragment_compatible_call_argument(
     }
 
     machine byte_range_mask(
-        pos: u64,
+        position: u64,
         end: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires pos <= end && end <= 16u64
-        terminates by end - pos {
-        transition (pos < end) {
-            false -> acc,
-            true -> byte_range_mask(pos + 1u64, end, acc | (1u64 << pos))
+        requires position <= end && end <= 16u64
+        terminates by end - position {
+        transition (position < end) {
+            false -> accumulator,
+            true -> byte_range_mask(position + 1u64, end, accumulator | (1u64 << position))
         }
     }
 
@@ -116,19 +116,19 @@ public machine fragment_compatible_call_argument(
             true -> {
                 let location: FragmentLocation = locations[location_index];
                 let kind_ok: bool8 = location.kind == FRAG_LOC_REGISTER || location.kind == FRAG_LOC_STACK;
-                let off: u64 = location.value_byte_offset as u64;
-                let sz: u64 = location.byte_size as u64;
-                match kind_ok && off <= 16u64 && sz > 0u64 && sz <= 16u64 {
+                let offset: u64 = location.value_byte_offset as u64;
+                let size: u64 = location.byte_size as u64;
+                match kind_ok && offset <= 16u64 && size > 0u64 && size <= 16u64 {
                     false -> false,
                     true -> {
-                        let end_offset: u64 = off + sz;
-                        match end_offset > 0u64 && off <= end_offset && end_offset <= (total_size as u64) && end_offset <= 16u64 {
+                        let end_offset: u64 = offset + size;
+                        match end_offset > 0u64 && offset <= end_offset && end_offset <= (total_size as u64) && end_offset <= 16u64 {
                             false -> false,
                             true ->
-                                match (off / 8u64) == ((end_offset - 1u64) / 8u64) {
+                                match (offset / 8u64) == ((end_offset - 1u64) / 8u64) {
                                     false -> false,
                                     true -> {
-                                        let loc_mask: u64 = byte_range_mask(off, end_offset, 0u64);
+                                        let loc_mask: u64 = byte_range_mask(offset, end_offset, 0u64);
                                         match (covered_mask & loc_mask) != 0u64 {
                                             true -> false,
                                             false -> check_locations(total_size, locations, location_index + 1u64, covered_mask | loc_mask)
@@ -543,12 +543,12 @@ public machine check_packed_result_local_vector_only(
                             packed_consumers: 0u64
                         },
                     true -> {
-                        let blk: LocalVectorBlock = blocks[b_slot];
+                        let block: LocalVectorBlock = blocks[b_slot];
                         let next_state: ChainHopScanResult = scan_block_in_chain(
                             insts,
                             b_idx,
-                            blk.inst_start as u64,
-                            blk.inst_count as u64,
+                            block.inst_start as u64,
+                            block.inst_count as u64,
                             cur_block,
                             cur_inst_off,
                             target_place,

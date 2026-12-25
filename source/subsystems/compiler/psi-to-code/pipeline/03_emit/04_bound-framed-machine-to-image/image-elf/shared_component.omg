@@ -23,74 +23,83 @@ public machine shared_section_names(
 }
 
 machine read_le_u16(
-    buf: @[u8],
-    off: u64
+    buffer: @[u8],
+    offset: u64
 ) -> u16
-    requires buf.length >= 2u64 && off <= buf.length - 2u64
+    requires buffer.length >= 2u64 && offset <= buffer.length - 2u64
     reaches none {
-    |cb|::u16_from_le_bytes(buf[off], buf[off + 1u64])
+    |cb|::u16_from_le_bytes(buffer[offset], buffer[offset + 1u64])
 }
 
 machine read_le_u32(
-    buf: @[u8],
-    off: u64
+    buffer: @[u8],
+    offset: u64
 ) -> u32
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
     reaches none {
-    |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64])
+    |cb|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64])
 }
 
 machine read_le_u64(
-    buf: @[u8],
-    off: u64
+    buffer: @[u8],
+    offset: u64
 ) -> u64
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
     reaches none {
-    |cb|::u64_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64], buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64])
+    |cb|::u64_from_le_bytes(
+        buffer[offset],
+        buffer[offset + 1u64],
+        buffer[offset + 2u64],
+        buffer[offset + 3u64],
+        buffer[offset + 4u64],
+        buffer[offset + 5u64],
+        buffer[offset + 6u64],
+        buffer[offset + 7u64]
+    )
 }
 
 machine put_le_u16(
-    dst: @mutable [u8],
-    off: u64,
-    v: u16
+    destination: @mutable [u8],
+    offset: u64,
+    value: u16
 )
-    requires dst.length >= 2u64 && off <= dst.length - 2u64
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
     reaches none {
-    let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
+    let bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    destination[offset] = bytes[0];
+    destination[offset + 1u64] = bytes[1];
 }
 
 machine put_le_u32(
-    dst: @mutable [u8],
-    off: u64,
-    v: u32
+    destination: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
     reaches none {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    destination[offset] = bytes[0];
+    destination[offset + 1u64] = bytes[1];
+    destination[offset + 2u64] = bytes[2];
+    destination[offset + 3u64] = bytes[3];
 }
 
 machine put_le_u64(
-    dst: @mutable [u8],
-    off: u64,
-    v: u64
+    destination: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
     reaches none {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
-    dst[off + 4u64] = b[4];
-    dst[off + 5u64] = b[5];
-    dst[off + 6u64] = b[6];
-    dst[off + 7u64] = b[7];
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    destination[offset] = bytes[0];
+    destination[offset + 1u64] = bytes[1];
+    destination[offset + 2u64] = bytes[2];
+    destination[offset + 3u64] = bytes[3];
+    destination[offset + 4u64] = bytes[4];
+    destination[offset + 5u64] = bytes[5];
+    destination[offset + 6u64] = bytes[6];
+    destination[offset + 7u64] = bytes[7];
 }
 
 // Emits a 16-byte PIC import thunk targeting `got` from `address` into `out[0..16]`:
@@ -171,16 +180,16 @@ public machine emit_component_procedure(
 
     machine fill_nops(
         out: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires out.length >= 16u64 && i <= 16u64
+        requires out.length >= 16u64 && index <= 16u64
         reaches none
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             false -> {},
             true -> {
-                out[i] = 0x90u8;
-                fill_nops(out, i + 1u64)
+                out[index] = 0x90u8;
+                fill_nops(out, index + 1u64)
             }
         }
     }
@@ -240,23 +249,23 @@ public machine encode_shared_elf_headers(
 
     machine zero_head(
         out: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires out.length >= 344u64 && i <= 344u64
+        requires out.length >= 344u64 && index <= 344u64
         reaches none
-        terminates by 344u64 - i {
-        transition i < 344u64 {
+        terminates by 344u64 - index {
+        transition index < 344u64 {
             false -> {},
             true -> {
-                out[i] = 0u8;
-                zero_head(out, i + 1u64)
+                out[index] = 0u8;
+                zero_head(out, index + 1u64)
             }
         }
     }
 
     machine encode_phdr(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         kind: u32,
         flags: u32,
         offset: u64,
@@ -264,16 +273,16 @@ public machine encode_shared_elf_headers(
         mem_size: u64,
         align: u64
     )
-        requires out.length >= 56u64 && pos <= out.length - 56u64
+        requires out.length >= 56u64 && position <= out.length - 56u64
         reaches none {
-        put_le_u32(out, pos, kind);
-        put_le_u32(out, pos + 4u64, flags);
-        put_le_u64(out, pos + 8u64, offset);
-        put_le_u64(out, pos + 16u64, offset);
-        put_le_u64(out, pos + 24u64, offset);
-        put_le_u64(out, pos + 32u64, file_size);
-        put_le_u64(out, pos + 40u64, mem_size);
-        put_le_u64(out, pos + 48u64, align);
+        put_le_u32(out, position, kind);
+        put_le_u32(out, position + 4u64, flags);
+        put_le_u64(out, position + 8u64, offset);
+        put_le_u64(out, position + 16u64, offset);
+        put_le_u64(out, position + 24u64, offset);
+        put_le_u64(out, position + 32u64, file_size);
+        put_le_u64(out, position + 40u64, mem_size);
+        put_le_u64(out, position + 48u64, align);
     }
 }
 
@@ -308,34 +317,34 @@ public machine validate_shared_elf_header(
     machine check_phdrs(
         bytes: @[u8],
         page_size: u64,
-        idx: u64,
-        pos: u64,
+        index: u64,
+        position: u64,
         last_load_end: u64
     ) -> u8
-        requires bytes.length >= 344u64 && idx <= 5u64 && pos == 64u64 + idx * 56u64
+        requires bytes.length >= 344u64 && index <= 5u64 && position == 64u64 + index * 56u64
         reaches none
-        terminates by 5u64 - idx {
-        transition idx < 5u64 {
+        terminates by 5u64 - index {
+        transition index < 5u64 {
             false -> SHARED_OK,
             true -> {
-                let kind: u32 = read_le_u32(bytes, pos);
-                let flags: u32 = read_le_u32(bytes, pos + 4u64);
-                let file_off: u64 = read_le_u64(bytes, pos + 8u64);
-                let addr: u64 = read_le_u64(bytes, pos + 16u64);
-                let paddr: u64 = read_le_u64(bytes, pos + 24u64);
-                let file_sz: u64 = read_le_u64(bytes, pos + 32u64);
-                let mem_sz: u64 = read_le_u64(bytes, pos + 40u64);
-                let align: u64 = read_le_u64(bytes, pos + 48u64);
+                let kind: u32 = read_le_u32(bytes, position);
+                let flags: u32 = read_le_u32(bytes, position + 4u64);
+                let file_off: u64 = read_le_u64(bytes, position + 8u64);
+                let addr: u64 = read_le_u64(bytes, position + 16u64);
+                let paddr: u64 = read_le_u64(bytes, position + 24u64);
+                let file_sz: u64 = read_le_u64(bytes, position + 32u64);
+                let mem_sz: u64 = read_le_u64(bytes, position + 40u64);
+                let align: u64 = read_le_u64(bytes, position + 48u64);
                 match kind == |se|::PT_INTERP || file_off != addr || paddr != addr || file_sz > mem_sz || (flags & 3u32) == 3u32 || (kind == PT_GNU_STACK
                         && (flags & 1u32) != 0u32) || file_sz > bytes.length || file_off > bytes.length - file_sz {
                     true -> SHARED_ERR_INVALID,
                     false ->
                         match kind == |se|::PT_LOAD {
-                            false -> check_phdrs(bytes, page_size, idx + 1u64, pos + 56u64, last_load_end),
+                            false -> check_phdrs(bytes, page_size, index + 1u64, position + 56u64, last_load_end),
                             true ->
                                 match (flags & |se|::PF_R) == 0u32 || align != page_size || addr < last_load_end || mem_sz > 18446744073709551615u64 - addr {
                                     true -> SHARED_ERR_INVALID,
-                                    false -> check_phdrs(bytes, page_size, idx + 1u64, pos + 56u64, addr + mem_sz)
+                                    false -> check_phdrs(bytes, page_size, index + 1u64, position + 56u64, addr + mem_sz)
                                 }
                         }
                 }
@@ -935,8 +944,8 @@ public machine encode_shared_dynamic_table(
                     let o8: u64 = write_dyn_entry(output, o7, DT_FLAGS_1, DF_1_NOW);
                     let o9: u64 = match inputs.data_relative_count > 0u64 {
                         true -> {
-                            let r1: u64 = write_dyn_entry(output, o8, DT_RELA, inputs.rela_dyn_offset);
-                            let r2: u64 = write_dyn_entry(output, r1, DT_RELASZ, inputs.rela_dyn_size);
+                            let second_value: u64 = write_dyn_entry(output, o8, DT_RELA, inputs.rela_dyn_offset);
+                            let r2: u64 = write_dyn_entry(output, second_value, DT_RELASZ, inputs.rela_dyn_size);
                             write_dyn_entry(output, r2, DT_RELAENT, 24u64)
                         },
                         false -> o8
@@ -951,9 +960,9 @@ public machine encode_shared_dynamic_table(
                     };
                     let o11: u64 = match inputs.verneed_count > 0u64 {
                         true -> {
-                            let v1: u64 = write_dyn_entry(output, o10, DT_VERSYM, inputs.versym_offset);
-                            let v2: u64 = write_dyn_entry(output, v1, DT_VERNEED, inputs.verneed_offset);
-                            write_dyn_entry(output, v2, DT_VERNEEDNUM, inputs.verneed_count)
+                            let right_value: u64 = write_dyn_entry(output, o10, DT_VERSYM, inputs.versym_offset);
+                            let third_value: u64 = write_dyn_entry(output, right_value, DT_VERNEED, inputs.verneed_offset);
+                            write_dyn_entry(output, third_value, DT_VERNEEDNUM, inputs.verneed_count)
                         },
                         false -> o10
                     };
@@ -1167,10 +1176,10 @@ machine checked_add_signed_u64(
     reaches none {
     match delta >= 0i64 {
         true -> {
-            let pos: u64 = delta as u64;
-            match pos > 18446744073709551615u64 - base {
+            let position: u64 = delta as u64;
+            match position > 18446744073709551615u64 - base {
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
-                false -> |cb|::OptU64 { some: true, value: base + pos }
+                false -> |cb|::OptU64 { some: true, value: base + position }
             }
         },
         false -> {

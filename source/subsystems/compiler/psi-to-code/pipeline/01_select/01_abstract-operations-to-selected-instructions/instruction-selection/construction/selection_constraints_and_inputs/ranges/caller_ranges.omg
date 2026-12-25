@@ -138,70 +138,70 @@ public data RefineResult [copy] {
 // =========================================================================
 
 public machine s128_from_u64(
-    v: u64
+    value: u64
 ) -> Signed128
     reaches none {
-    Signed128 { hi: 0i64, lo: v }
+    Signed128 { hi: 0i64, lo: value }
 }
 
 public machine s128_from_i64(
-    v: i64
+    value: i64
 ) -> Signed128
     reaches none {
-    match v < 0i64 {
-        false -> Signed128 { hi: 0i64, lo: v as u64 },
+    match value < 0i64 {
+        false -> Signed128 { hi: 0i64, lo: value as u64 },
         true -> {
             // Two's complement low 64 bits: v = -2^64 + lo => lo = 2^63 + (v - i64::MIN).
             let i64_min: i64 = -9223372036854775807i64 - 1i64;
-            let offset: u64 = (v - i64_min) as u64;
+            let offset: u64 = (value - i64_min) as u64;
             Signed128 { hi: -1i64, lo: 9223372036854775808u64 + offset }
         }
     }
 }
 
 public machine s128_eq(
-    a: Signed128,
-    b: Signed128
+    left: Signed128,
+    right: Signed128
 ) -> bool8
     reaches none {
-    a.hi == b.hi && a.lo == b.lo
+    left.hi == right.hi && left.lo == right.lo
 }
 
 public machine s128_lt(
-    a: Signed128,
-    b: Signed128
+    left: Signed128,
+    right: Signed128
 ) -> bool8
     reaches none {
-    a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo)
+    left.hi < right.hi || (left.hi == right.hi && left.lo < right.lo)
 }
 
 public machine s128_le(
-    a: Signed128,
-    b: Signed128
+    left: Signed128,
+    right: Signed128
 ) -> bool8
     reaches none {
-    s128_lt(a, b) || s128_eq(a, b)
+    s128_lt(left, right) || s128_eq(left, right)
 }
 
 machine s128_min(
-    a: Signed128,
-    b: Signed128
+    left: Signed128,
+    right: Signed128
 ) -> Signed128
     reaches none {
-    match s128_le(a, b) {
-        true -> a,
-        false -> b
+    match s128_le(left, right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine s128_max(
-    a: Signed128,
-    b: Signed128
+    left: Signed128,
+    right: Signed128
 ) -> Signed128
     reaches none {
-    match s128_le(a, b) {
-        true -> b,
-        false -> a
+    match s128_le(left, right) {
+        true -> right,
+        false -> left
     }
 }
 
@@ -229,30 +229,30 @@ public machine caller_range_new(
 }
 
 public machine caller_range_eq(
-    a: CallerRange,
-    b: CallerRange
+    left: CallerRange,
+    right: CallerRange
 ) -> bool8
     reaches none {
-    s128_eq(a.min_v, b.min_v) && s128_eq(a.max_v, b.max_v)
+    s128_eq(left.min_v, right.min_v) && s128_eq(left.max_v, right.max_v)
 }
 
 public machine caller_range_union(
-    a: CallerRange,
-    b: CallerRange
+    left: CallerRange,
+    right: CallerRange
 ) -> CallerRange
     reaches none {
     CallerRange {
-        min_v: s128_min(a.min_v, b.min_v),
-        max_v: s128_max(a.max_v, b.max_v)
+        min_v: s128_min(left.min_v, right.min_v),
+        max_v: s128_max(left.max_v, right.max_v)
     }
 }
 
 public machine caller_range_intersect(
-    a: CallerRange,
-    b: CallerRange
+    left: CallerRange,
+    right: CallerRange
 ) -> OptCallerRange
     reaches none {
-    caller_range_new(s128_max(a.min_v, b.min_v), s128_min(a.max_v, b.max_v))
+    caller_range_new(s128_max(left.min_v, right.min_v), s128_min(left.max_v, right.max_v))
 }
 
 // =========================================================================
@@ -260,40 +260,40 @@ public machine caller_range_intersect(
 // =========================================================================
 
 machine site_gt(
-    a: CallSite,
-    b: CallSite
+    left: CallSite,
+    right: CallSite
 ) -> bool8
     reaches none {
-    a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.operation_id > b.operation_id)
+    left.machine_id > right.machine_id || (left.machine_id == right.machine_id && left.operation_id > right.operation_id)
 }
 
 machine site_input_lt(
-    a: JoinSiteInput,
-    b: JoinSiteInput
+    left: JoinSiteInput,
+    right: JoinSiteInput
 ) -> bool8
     reaches none {
-    match a.has != b.has {
-        true -> !a.has,
-        false -> site_gt(b.site, a.site)
+    match left.has != right.has {
+        true -> !left.has,
+        false -> site_gt(right.site, left.site)
     }
 }
 
 machine join_inputs_loop(
     inputs: @[JoinSiteInput],
-    idx: u64,
+    index: u64,
     prev_site: CallSite,
-    acc: CallerRange
+    accumulator: CallerRange
 ) -> OptCallerRange
-    requires idx <= inputs.length
-    terminates by inputs.length - idx
+    requires index <= inputs.length
+    terminates by inputs.length - index
     reaches none {
-    match idx >= inputs.length {
-        true -> OptCallerRange { has: true, range: acc },
+    match index >= inputs.length {
+        true -> OptCallerRange { has: true, range: accumulator },
         false -> {
-            let item: JoinSiteInput = inputs[idx];
+            let item: JoinSiteInput = inputs[index];
             match !item.has || !site_gt(item.site, prev_site) {
                 true -> caller_range_none(),
-                false -> join_inputs_loop(inputs, idx + 1u64, item.site, caller_range_union(acc, item.range))
+                false -> join_inputs_loop(inputs, index + 1u64, item.site, caller_range_union(accumulator, item.range))
             }
         }
     }
@@ -325,17 +325,17 @@ public machine join_caller_inputs(
 
 machine all_targets_resolved(
     reached: @[ReachedInvocationRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= reached.length
-    terminates by reached.length - idx
+    requires index <= reached.length
+    terminates by reached.length - index
     reaches none {
-    match idx >= reached.length {
+    match index >= reached.length {
         true -> true,
         false ->
-            match !reached[idx].targets_resolved {
+            match !reached[index].targets_resolved {
                 true -> false,
-                false -> all_targets_resolved(reached, idx + 1u64)
+                false -> all_targets_resolved(reached, index + 1u64)
             }
     }
 }
@@ -345,17 +345,17 @@ machine all_targets_resolved(
 machine callee_requires_normalization(
     contracts: @[CalleeContractRow],
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= contracts.length
-    terminates by contracts.length - idx
+    requires index <= contracts.length
+    terminates by contracts.length - index
     reaches none {
-    match idx >= contracts.length {
+    match index >= contracts.length {
         true -> true,
         false ->
-            match contracts[idx].machine_id == machine_id {
-                true -> contracts[idx].requires_entry_integer_normalization,
-                false -> callee_requires_normalization(contracts, machine_id, idx + 1u64)
+            match contracts[index].machine_id == machine_id {
+                true -> contracts[index].requires_entry_integer_normalization,
+                false -> callee_requires_normalization(contracts, machine_id, index + 1u64)
             }
     }
 }
@@ -363,21 +363,21 @@ machine callee_requires_normalization(
 machine count_expected_sites(
     reached: @[ReachedInvocationRow],
     callee_machine: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= reached.length && acc <= idx
-    terminates by reached.length - idx
+    requires index <= reached.length && accumulator <= index
+    terminates by reached.length - index
     reaches none {
-    match idx >= reached.length {
-        true -> acc,
+    match index >= reached.length {
+        true -> accumulator,
         false -> {
-            let row: ReachedInvocationRow = reached[idx];
+            let row: ReachedInvocationRow = reached[index];
             let next_acc: u64 = match row.target_is_declaration && row.target_machine == callee_machine {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_expected_sites(reached, callee_machine, idx + 1u64, next_acc)
+            count_expected_sites(reached, callee_machine, index + 1u64, next_acc)
         }
     }
 }
@@ -391,23 +391,23 @@ machine find_unique_call_contract(
     contracts: @[SelectedCallContractRow],
     caller_machine: u64,
     instruction_id: u64,
-    idx: u64,
+    index: u64,
     found: bool8,
     found_idx: u64
 ) -> OptIndex
-    requires idx <= contracts.length
-    terminates by contracts.length - idx
+    requires index <= contracts.length
+    terminates by contracts.length - index
     reaches none {
-    match idx >= contracts.length {
+    match index >= contracts.length {
         true -> OptIndex { found: found, idx: found_idx },
         false -> {
-            let row: SelectedCallContractRow = contracts[idx];
+            let row: SelectedCallContractRow = contracts[index];
             match row.caller_machine == caller_machine && row.instruction_id == instruction_id {
-                false -> find_unique_call_contract(contracts, caller_machine, instruction_id, idx + 1u64, found, found_idx),
+                false -> find_unique_call_contract(contracts, caller_machine, instruction_id, index + 1u64, found, found_idx),
                 true ->
                     match found {
                         true -> OptIndex { found: false, idx: 0u64 },
-                        false -> find_unique_call_contract(contracts, caller_machine, instruction_id, idx + 1u64, true, idx)
+                        false -> find_unique_call_contract(contracts, caller_machine, instruction_id, index + 1u64, true, index)
                     }
             }
         }
@@ -418,18 +418,18 @@ machine find_reached_site(
     reached: @[ReachedInvocationRow],
     caller_machine: u64,
     operation_id: u64,
-    idx: u64
+    index: u64
 ) -> OptIndex
-    requires idx <= reached.length
-    terminates by reached.length - idx
+    requires index <= reached.length
+    terminates by reached.length - index
     reaches none {
-    match idx >= reached.length {
+    match index >= reached.length {
         true -> OptIndex { found: false, idx: 0u64 },
         false -> {
-            let row: ReachedInvocationRow = reached[idx];
+            let row: ReachedInvocationRow = reached[index];
             match row.caller_machine == caller_machine && row.operation_id == operation_id {
-                true -> OptIndex { found: true, idx: idx },
-                false -> find_reached_site(reached, caller_machine, operation_id, idx + 1u64)
+                true -> OptIndex { found: true, idx: index },
+                false -> find_reached_site(reached, caller_machine, operation_id, index + 1u64)
             }
         }
     }
@@ -440,22 +440,22 @@ machine args_match_reached_scalars(
     call_start: u64,
     reached_scalars: @[u64],
     reached_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires call_start <= call_args.length && len <= call_args.length - call_start
-    requires reached_start <= reached_scalars.length && len <= reached_scalars.length - reached_start
-    requires offset <= len
-    terminates by len - offset
+    requires call_start <= call_args.length && byte_length <= call_args.length - call_start
+    requires reached_start <= reached_scalars.length && byte_length <= reached_scalars.length - reached_start
+    requires offset <= byte_length
+    terminates by byte_length - offset
     reaches none {
-    match offset >= len {
+    match offset >= byte_length {
         true -> true,
         false -> {
             let arg: LegalizedScalarArgRow = call_args[call_start + offset];
             let expected_val: u64 = reached_scalars[reached_start + offset];
             match !arg.is_scalar || arg.source_value != expected_val {
                 true -> false,
-                false -> args_match_reached_scalars(call_args, call_start, reached_scalars, reached_start, len, offset + 1u64)
+                false -> args_match_reached_scalars(call_args, call_start, reached_scalars, reached_start, byte_length, offset + 1u64)
             }
         }
     }
@@ -471,26 +471,26 @@ machine access_reads(
 machine find_unique_reading_view_operand(
     operands: @[SelectedOperandRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     view: u64,
     offset: u64,
     found: bool8,
     found_idx: u64
 ) -> OptIndex
-    requires start <= operands.length && len <= operands.length - start && offset <= len
-    terminates by len - offset
+    requires start <= operands.length && byte_length <= operands.length - start && offset <= byte_length
+    terminates by byte_length - offset
     reaches none {
-    match offset >= len {
+    match offset >= byte_length {
         true -> OptIndex { found: found, idx: found_idx },
         false -> {
             let op_idx: u64 = start + offset;
-            let op: SelectedOperandRow = operands[op_idx];
-            match access_reads(op.access) && op.has_fixed_view && op.fixed_view == view {
-                false -> find_unique_reading_view_operand(operands, start, len, view, offset + 1u64, found, found_idx),
+            let operation: SelectedOperandRow = operands[op_idx];
+            match access_reads(operation.access) && operation.has_fixed_view && operation.fixed_view == view {
+                false -> find_unique_reading_view_operand(operands, start, byte_length, view, offset + 1u64, found, found_idx),
                 true ->
                     match found {
                         true -> OptIndex { found: false, idx: 0u64 },
-                        false -> find_unique_reading_view_operand(operands, start, len, view, offset + 1u64, true, op_idx)
+                        false -> find_unique_reading_view_operand(operands, start, byte_length, view, offset + 1u64, true, op_idx)
                     }
             }
         }
@@ -501,17 +501,17 @@ machine find_vreg(
     vregs: @[VirtualRegisterRow],
     machine_id: u64,
     vreg_id: u64,
-    idx: u64
+    index: u64
 ) -> OptIndex
-    requires idx <= vregs.length
-    terminates by vregs.length - idx
+    requires index <= vregs.length
+    terminates by vregs.length - index
     reaches none {
-    match idx >= vregs.length {
+    match index >= vregs.length {
         true -> OptIndex { found: false, idx: 0u64 },
         false ->
-            match vregs[idx].machine_id == machine_id && vregs[idx].vreg_id == vreg_id {
-                true -> OptIndex { found: true, idx: idx },
-                false -> find_vreg(vregs, machine_id, vreg_id, idx + 1u64)
+            match vregs[index].machine_id == machine_id && vregs[index].vreg_id == vreg_id {
+                true -> OptIndex { found: true, idx: index },
+                false -> find_vreg(vregs, machine_id, vreg_id, index + 1u64)
             }
     }
 }
@@ -520,22 +520,22 @@ machine lookup_register_range(
     reg_ranges: @[RegisterRangeEntry],
     machine_id: u64,
     vreg_id: u64,
-    idx: u64
+    index: u64
 ) -> OptCallerRange
-    requires idx <= reg_ranges.length
-    terminates by reg_ranges.length - idx
+    requires index <= reg_ranges.length
+    terminates by reg_ranges.length - index
     reaches none {
-    match idx >= reg_ranges.length {
+    match index >= reg_ranges.length {
         true -> caller_range_none(),
         false -> {
-            let row: RegisterRangeEntry = reg_ranges[idx];
+            let row: RegisterRangeEntry = reg_ranges[index];
             match row.machine_id == machine_id && row.vreg_id == vreg_id {
                 true ->
                     match row.has_range {
                         true -> OptCallerRange { has: true, range: row.range },
                         false -> caller_range_none()
                     },
-                false -> lookup_register_range(reg_ranges, machine_id, vreg_id, idx + 1u64)
+                false -> lookup_register_range(reg_ranges, machine_id, vreg_id, index + 1u64)
             }
         }
     }
@@ -713,46 +713,46 @@ machine evaluate_direct_call_for_formal(
 // =========================================================================
 
 machine build_site_inputs_max_heap(
-    buf: @mutable [JoinSiteInput],
+    buffer: @mutable [JoinSiteInput],
     heap_size: u64,
     parent_index: u64
 )
-    requires heap_size <= buf.length && parent_index < heap_size
+    requires heap_size <= buffer.length && parent_index < heap_size
     terminates by parent_index
     reaches none {
-    sift_site_inputs_heap_down(buf, heap_size, parent_index);
+    sift_site_inputs_heap_down(buffer, heap_size, parent_index);
     match parent_index == 0u64 {
         true -> {},
-        false -> build_site_inputs_max_heap(buf, heap_size, parent_index - 1u64)
+        false -> build_site_inputs_max_heap(buffer, heap_size, parent_index - 1u64)
     }
 }
 
 machine drain_site_inputs_max_heap(
-    buf: @mutable [JoinSiteInput],
+    buffer: @mutable [JoinSiteInput],
     remaining_size: u64
 )
-    requires remaining_size <= buf.length
+    requires remaining_size <= buffer.length
     terminates by remaining_size
     reaches none {
     match remaining_size <= 1u64 {
         true -> {},
         false -> {
             let swap_index: u64 = remaining_size - 1u64;
-            let largest_item: JoinSiteInput = buf[0u64];
-            buf[0u64] = buf[swap_index];
-            buf[swap_index] = largest_item;
-            sift_site_inputs_heap_down(buf, swap_index, 0u64);
-            drain_site_inputs_max_heap(buf, swap_index)
+            let largest_item: JoinSiteInput = buffer[0u64];
+            buffer[0u64] = buffer[swap_index];
+            buffer[swap_index] = largest_item;
+            sift_site_inputs_heap_down(buffer, swap_index, 0u64);
+            drain_site_inputs_max_heap(buffer, swap_index)
         }
     }
 }
 
 machine sift_site_inputs_heap_down(
-    buf: @mutable [JoinSiteInput],
+    buffer: @mutable [JoinSiteInput],
     heap_size: u64,
     root_index: u64
 )
-    requires heap_size <= buf.length && root_index < heap_size
+    requires heap_size <= buffer.length && root_index < heap_size
     terminates by heap_size - root_index
     reaches none {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -764,20 +764,20 @@ machine sift_site_inputs_heap_down(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match site_input_lt(buf[left_child], buf[right_child]) {
+                    match site_input_lt(buffer[left_child], buffer[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match heap_size - largest_child < heap_size - root_index && site_input_lt(buf[root_index], buf[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && site_input_lt(buffer[root_index], buffer[largest_child]) {
                 false -> {},
                 true -> {
-                    let root_item: JoinSiteInput = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = root_item;
-                    sift_site_inputs_heap_down(buf, heap_size, largest_child)
+                    let root_item: JoinSiteInput = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = root_item;
+                    sift_site_inputs_heap_down(buffer, heap_size, largest_child)
                 }
             }
         }
@@ -785,17 +785,17 @@ machine sift_site_inputs_heap_down(
 }
 
 machine sort_site_inputs(
-    buf: @mutable [JoinSiteInput],
-    n: u64
+    buffer: @mutable [JoinSiteInput],
+    count: u64
 )
-    requires n <= buf.length
+    requires count <= buffer.length
     reaches none {
-    match n > 1u64 {
+    match count > 1u64 {
         false -> {},
         true -> {
-            let last_parent: u64 = (n - 2u64) / 2u64;
-            build_site_inputs_max_heap(buf, n, last_parent);
-            drain_site_inputs_max_heap(buf, n);
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_site_inputs_max_heap(buffer, count, last_parent);
+            drain_site_inputs_max_heap(buffer, count);
         }
     }
 }
@@ -822,17 +822,17 @@ machine collect_sites_for_formal(
     vregs: @[VirtualRegisterRow],
     orig_ranges: @[RegisterRangeEntry],
     site_scratch: @mutable [JoinSiteInput],
-    idx: u64,
+    index: u64,
     written: u64
 ) -> CollectSitesResult
-    requires idx <= call_insts.length && written <= site_scratch.length
+    requires index <= call_insts.length && written <= site_scratch.length
     ensures result.count <= site_scratch.length
-    terminates by call_insts.length - idx
+    terminates by call_insts.length - index
     reaches none {
-    match idx >= call_insts.length {
+    match index >= call_insts.length {
         true -> CollectSitesResult { ok: true, count: written },
         false -> {
-            let ci: SelectedCallInstRow = call_insts[idx];
+            let ci: SelectedCallInstRow = call_insts[index];
             match ci.callee_machine != callee_machine {
                 true ->
                     collect_sites_for_formal(
@@ -848,7 +848,7 @@ machine collect_sites_for_formal(
                         vregs,
                         orig_ranges,
                         site_scratch,
-                        idx + 1u64,
+                        index + 1u64,
                         written
                     ),
                 false ->
@@ -880,7 +880,7 @@ machine collect_sites_for_formal(
                                 vregs,
                                 orig_ranges,
                                 site_scratch,
-                                idx + 1u64,
+                                index + 1u64,
                                 written + 1u64
                             )
                         }
@@ -980,18 +980,18 @@ machine plan_refinements_loop(
     vregs: @[VirtualRegisterRow],
     site_scratch: @mutable [JoinSiteInput],
     updates_scratch: @mutable [RangeUpdate],
-    idx: u64,
+    index: u64,
     update_count: u64
 ) -> PlanUpdatesResult
-    requires idx <= reg_ranges.length && update_count <= updates_scratch.length
+    requires index <= reg_ranges.length && update_count <= updates_scratch.length
     ensures result.update_count <= updates_scratch.length
-    terminates by reg_ranges.length - idx
+    terminates by reg_ranges.length - index
     reaches none {
-    match idx >= reg_ranges.length {
+    match index >= reg_ranges.length {
         true -> PlanUpdatesResult { ok: true, update_count: update_count },
         false -> {
             let step: RefinementStep = plan_entry_refinement(
-                reg_ranges[idx],
+                reg_ranges[index],
                 reg_ranges,
                 callee_contracts,
                 call_insts,
@@ -1020,12 +1020,12 @@ machine plan_refinements_loop(
                         vregs,
                         site_scratch,
                         updates_scratch,
-                        idx + 1u64,
+                        index + 1u64,
                         update_count
                     ),
                 update_count >= updates_scratch.length -> PlanUpdatesResult { ok: false, update_count: 0u64 },
                 _ -> {
-                    updates_scratch[update_count] = RangeUpdate { entry_index: idx, range: step.range };
+                    updates_scratch[update_count] = RangeUpdate { entry_index: index, range: step.range };
                     plan_refinements_loop(
                         reg_ranges,
                         callee_contracts,
@@ -1039,7 +1039,7 @@ machine plan_refinements_loop(
                         vregs,
                         site_scratch,
                         updates_scratch,
-                        idx + 1u64,
+                        index + 1u64,
                         update_count + 1u64
                     )
                 }
@@ -1052,15 +1052,15 @@ machine apply_updates_loop(
     reg_ranges: @mutable [RegisterRangeEntry],
     updates: @[RangeUpdate],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= updates.length && idx <= count
-    terminates by count - idx
+    requires count <= updates.length && index <= count
+    terminates by count - index
     reaches none {
-    match idx >= count {
+    match index >= count {
         true -> {},
         false -> {
-            let upd: RangeUpdate = updates[idx];
+            let upd: RangeUpdate = updates[index];
             match upd.entry_index < reg_ranges.length {
                 true -> {
                     let prev: RegisterRangeEntry = reg_ranges[upd.entry_index];
@@ -1073,7 +1073,7 @@ machine apply_updates_loop(
                 },
                 false -> {}
             };
-            apply_updates_loop(reg_ranges, updates, count, idx + 1u64)
+            apply_updates_loop(reg_ranges, updates, count, index + 1u64)
         }
     }
 }

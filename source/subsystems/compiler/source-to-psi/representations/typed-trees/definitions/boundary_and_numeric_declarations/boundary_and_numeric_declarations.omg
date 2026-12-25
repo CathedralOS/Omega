@@ -101,29 +101,29 @@ public machine propagate_external_completion(
     machine scan(
         items: @[u8],
         fallback: u8,
-        idx: u64,
+        index: u64,
         has_ext: bool8,
         first_ext: u8
     ) -> u8
-        requires idx <= items.length
+        requires index <= items.length
         reaches none
-        terminates by items.length - idx {
-        match idx < items.length {
+        terminates by items.length - index {
+        match index < items.length {
             false ->
                 match has_ext {
                     true -> first_ext,
                     false -> fallback
                 },
             true -> {
-                let c: u8 = items[idx];
-                match c == COMP_NORMAL_RETURN {
-                    true -> scan(items, fallback, idx + 1u64, has_ext, first_ext),
+                let byte: u8 = items[index];
+                match byte == COMP_NORMAL_RETURN {
+                    true -> scan(items, fallback, index + 1u64, has_ext, first_ext),
                     false ->
                         match has_ext {
-                            false -> scan(items, fallback, idx + 1u64, true, c),
+                            false -> scan(items, fallback, index + 1u64, true, byte),
                             true ->
-                                match c == first_ext {
-                                    true -> scan(items, fallback, idx + 1u64, true, first_ext),
+                                match byte == first_ext {
+                                    true -> scan(items, fallback, index + 1u64, true, first_ext),
                                     false -> fallback
                                 }
                         }
@@ -196,43 +196,43 @@ public machine resolve_lifetime_declaration_owner(
     machine find_step(
         rows: @[TemplateStep],
         owner: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= rows.length
+        requires index <= rows.length
         reaches none
-        terminates by rows.length - idx {
-        match idx < rows.length {
+        terminates by rows.length - index {
+        match index < rows.length {
             false -> rows.length,
             true ->
-                match rows[idx].owner == owner {
-                    true -> idx,
-                    false -> find_step(rows, owner, idx + 1u64)
+                match rows[index].owner == owner {
+                    true -> index,
+                    false -> find_step(rows, owner, index + 1u64)
                 }
         }
     }
 
     machine seen(
-        buf: @[u32],
+        buffer: @[u32],
         count: u64,
         needle: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= count, count <= buf.length
+        requires index <= count, count <= buffer.length
         reaches none
-        terminates by count - idx {
-        match idx < count {
+        terminates by count - index {
+        match index < count {
             false -> false,
             true ->
-                match buf[idx] == needle {
+                match buffer[index] == needle {
                     true -> true,
-                    false -> seen(buf, count, needle, idx + 1u64)
+                    false -> seen(buffer, count, needle, index + 1u64)
                 }
         }
     }
 
     machine walk(
         rows: @[TemplateStep],
-        cur: u32,
+        current: u32,
         vis: @mutable [u32],
         vis_len: u64,
         budget: u64
@@ -240,22 +240,22 @@ public machine resolve_lifetime_declaration_owner(
         requires vis_len <= vis.length
         reaches none
         terminates by budget {
-        let pos: u64 = find_step(rows, cur, 0u64);
-        match pos < rows.length {
-            false -> cur,
+        let position: u64 = find_step(rows, current, 0u64);
+        match position < rows.length {
+            false -> current,
             true -> {
-                let s: TemplateStep = rows[pos];
-                match s.ambiguous {
+                let state: TemplateStep = rows[position];
+                match state.ambiguous {
                     true -> INVALID_SYMBOL,
                     false ->
-                        match seen(vis, vis_len, cur, 0u64) {
+                        match seen(vis, vis_len, current, 0u64) {
                             true -> INVALID_SYMBOL,
                             false ->
                                 match budget == 0u64 || vis_len >= vis.length {
                                     true -> INVALID_SYMBOL,
                                     false -> {
-                                        vis[vis_len] = cur;
-                                        walk(rows, s.template, vis, vis_len + 1u64, budget - 1u64)
+                                        vis[vis_len] = current;
+                                        walk(rows, state.template, vis, vis_len + 1u64, budget - 1u64)
                                     }
                                 }
                         }

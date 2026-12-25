@@ -79,56 +79,60 @@ public data DeriveIntervalsResult [copy] {
 
 machine has_early_clobber_loop(
     early: @[EarlyClobberRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     instruction: u32,
     operand: u16,
     vreg: u32
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || idx >= early.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || index >= early.length) {
         true -> false,
         false -> {
-            let row: EarlyClobberRow = early[idx];
+            let row: EarlyClobberRow = early[index];
             transition (row.instruction == instruction && row.def_operand == operand && row.def_virtual_register == vreg) {
                 true -> true,
-                false -> has_early_clobber_loop(early, len, idx + 1u64, instruction, operand, vreg)
+                false -> has_early_clobber_loop(early, byte_length, index + 1u64, instruction, operand, vreg)
             }
         }
     }
 }
 
 public machine reject_early_clobber_fixed(
-    c: FixedConstraintRow,
+    count: FixedConstraintRow,
     early: @[EarlyClobberRow],
     early_len: u64
 ) -> bool8 {
-    transition (c.site_tag == SITE_OPERAND && c.access == ACCESS_DEF) {
-        true -> has_early_clobber_loop(early, early_len, 0u64, c.instruction, c.operand, c.virtual_register),
+    transition (count.site_tag == SITE_OPERAND && count.access == ACCESS_DEF) {
+        true -> has_early_clobber_loop(early, early_len, 0u64, count.instruction, count.operand, count.virtual_register),
         false -> false
     }
 }
 
 machine first_fragment_start_for_vreg(
     frags: @[LiveFragmentRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     vreg: u32
 ) -> ResolvedPoint
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || idx >= frags.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || index >= frags.length) {
         true -> ResolvedPoint {
                 status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
                 block: 0u32,
                 point: 0u32
             },
         false -> {
-            let f: LiveFragmentRow = frags[idx];
-            transition (f.virtual_register == vreg) {
-                true -> ResolvedPoint { status: INTERVAL_OK, block: f.block, point: f.start },
-                false -> first_fragment_start_for_vreg(frags, len, idx + 1u64, vreg)
+            let field_value: LiveFragmentRow = frags[index];
+            transition (field_value.virtual_register == vreg) {
+                true -> ResolvedPoint {
+                        status: INTERVAL_OK,
+                        block: field_value.block,
+                        point: field_value.start
+                    },
+                false -> first_fragment_start_for_vreg(frags, byte_length, index + 1u64, vreg)
             }
         }
     }
@@ -136,16 +140,16 @@ machine first_fragment_start_for_vreg(
 
 machine find_unique_fragment_block(
     frags: @[LiveFragmentRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     vreg: u32,
     point: u32,
     found_count: u64,
     found_block: u32
 ) -> ResolvedPoint
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || idx >= frags.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || index >= frags.length) {
         true -> {
             transition (found_count == 1u64) {
                 true -> ResolvedPoint { status: INTERVAL_OK, block: found_block, point: point },
@@ -157,8 +161,8 @@ machine find_unique_fragment_block(
             }
         },
         false -> {
-            let f: LiveFragmentRow = frags[idx];
-            transition (f.virtual_register == vreg && f.start <= point && point < f.end) {
+            let field_value: LiveFragmentRow = frags[index];
+            transition (field_value.virtual_register == vreg && field_value.start <= point && point < field_value.end) {
                 true -> {
                     transition (found_count >= 1u64) {
                         true -> ResolvedPoint {
@@ -166,36 +170,36 @@ machine find_unique_fragment_block(
                                 block: 0u32,
                                 point: point
                             },
-                        false -> find_unique_fragment_block(frags, len, idx + 1u64, vreg, point, 1u64, f.block)
+                        false -> find_unique_fragment_block(frags, byte_length, index + 1u64, vreg, point, 1u64, field_value.block)
                     }
                 },
-                false -> find_unique_fragment_block(frags, len, idx + 1u64, vreg, point, found_count, found_block)
+                false -> find_unique_fragment_block(frags, byte_length, index + 1u64, vreg, point, found_count, found_block)
             }
         }
     }
 }
 
 public machine resolve_point(
-    c: FixedConstraintRow,
+    count: FixedConstraintRow,
     frags: @[LiveFragmentRow],
     frag_len: u64
 ) -> ResolvedPoint {
-    transition (frag_len > frags.length || c.access > ACCESS_USE_DEF || (c.site_tag != SITE_ENTRY && c.site_tag != SITE_OPERAND)) {
+    transition (frag_len > frags.length || count.access > ACCESS_USE_DEF || (count.site_tag != SITE_ENTRY && count.site_tag != SITE_OPERAND)) {
         true -> ResolvedPoint {
                 status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
                 block: 0u32,
-                point: c.point
+                point: count.point
             },
         false -> {
-            transition (c.site_tag == SITE_ENTRY) {
+            transition (count.site_tag == SITE_ENTRY) {
                 true -> {
-                    let first: ResolvedPoint = first_fragment_start_for_vreg(frags, frag_len, 0u64, c.virtual_register);
+                    let first: ResolvedPoint = first_fragment_start_for_vreg(frags, frag_len, 0u64, count.virtual_register);
                     transition (first.status != INTERVAL_OK) {
                         true -> first,
-                        false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, first.point, 0u64, 0u32)
+                        false -> find_unique_fragment_block(frags, frag_len, 0u64, count.virtual_register, first.point, 0u64, 0u32)
                     }
                 },
-                false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, c.point, 0u64, 0u32)
+                false -> find_unique_fragment_block(frags, frag_len, 0u64, count.virtual_register, count.point, 0u64, 0u32)
             }
         }
     }
@@ -205,7 +209,7 @@ machine require_view_loop(
     spans: @[LegalitySpanRow],
     span_len: u64,
     cand_pool: @[u16],
-    idx: u64,
+    index: u64,
     vreg: u32,
     block: u32,
     point: u32,
@@ -213,15 +217,15 @@ machine require_view_loop(
     found_count: u64,
     found_idx: u64
 ) -> u8
-    requires idx <= span_len
-    terminates by span_len - idx {
-    transition (idx >= span_len || idx >= spans.length) {
+    requires index <= span_len
+    terminates by span_len - index {
+    transition (index >= span_len || index >= spans.length) {
         true -> {
             transition (found_count != 1u64 || found_idx >= spans.length) {
                 true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
                 false -> {
-                    let s: LegalitySpanRow = spans[found_idx];
-                    transition (s.cands_len == 1u64 && s.cands_start < cand_pool.length && cand_pool[s.cands_start] == view) {
+                    let span: LegalitySpanRow = spans[found_idx];
+                    transition (span.cands_len == 1u64 && span.cands_start < cand_pool.length && cand_pool[span.cands_start] == view) {
                         true -> INTERVAL_OK,
                         false -> INTERVAL_ERR_CONSTRAINT_VIEW_MISMATCH
                     }
@@ -229,15 +233,15 @@ machine require_view_loop(
             }
         },
         false -> {
-            let s: LegalitySpanRow = spans[idx];
-            transition (s.virtual_register == vreg && s.block == block && s.start <= point && point < s.end) {
+            let byte_span: LegalitySpanRow = spans[index];
+            transition (byte_span.virtual_register == vreg && byte_span.block == block && byte_span.start <= point && point < byte_span.end) {
                 true -> {
                     transition (found_count >= 1u64) {
                         true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
-                        false -> require_view_loop(spans, span_len, cand_pool, idx + 1u64, vreg, block, point, view, 1u64, idx)
+                        false -> require_view_loop(spans, span_len, cand_pool, index + 1u64, vreg, block, point, view, 1u64, index)
                     }
                 },
-                false -> require_view_loop(spans, span_len, cand_pool, idx + 1u64, vreg, block, point, view, found_count, found_idx)
+                false -> require_view_loop(spans, span_len, cand_pool, index + 1u64, vreg, block, point, view, found_count, found_idx)
             }
         }
     }
@@ -259,38 +263,38 @@ public machine require_view(
 }
 
 machine interval_less(
-    a: FixedPrecoloredInterval,
-    b: FixedPrecoloredInterval
+    left: FixedPrecoloredInterval,
+    right: FixedPrecoloredInterval
 ) -> bool8 {
-    transition (a.virtual_register != b.virtual_register) {
+    transition (left.virtual_register != right.virtual_register) {
         true -> {
-            a.virtual_register < b.virtual_register
+            left.virtual_register < right.virtual_register
         },
         false -> {
-            transition (a.site_tag != b.site_tag) {
+            transition (left.site_tag != right.site_tag) {
                 true -> {
-                    a.site_tag < b.site_tag
+                    left.site_tag < right.site_tag
                 },
                 false -> {
-                    transition (a.site_tag == SITE_ENTRY) {
+                    transition (left.site_tag == SITE_ENTRY) {
                         true -> false,
                         false -> {
-                            transition (a.start != b.start) {
+                            transition (left.start != right.start) {
                                 true -> {
-                                    a.start < b.start
+                                    left.start < right.start
                                 },
                                 false -> {
-                                    transition (a.instruction != b.instruction) {
+                                    transition (left.instruction != right.instruction) {
                                         true -> {
-                                            a.instruction < b.instruction
+                                            left.instruction < right.instruction
                                         },
                                         false -> {
-                                            transition (a.operand != b.operand) {
+                                            transition (left.operand != right.operand) {
                                                 true -> {
-                                                    a.operand < b.operand
+                                                    left.operand < right.operand
                                                 },
                                                 false -> {
-                                                    a.access < b.access
+                                                    left.access < right.access
                                                 }
                                             }
                                         }
@@ -307,17 +311,17 @@ machine interval_less(
 
 machine intervals_non_decreasing(
     rows: @[FixedPrecoloredInterval],
-    len: u64,
+    byte_length: u64,
     row_index: u64
 ) -> bool8
-    requires len <= rows.length && row_index >= 1u64 && row_index <= len
-    terminates by len - row_index {
-    match row_index < len {
+    requires byte_length <= rows.length && row_index >= 1u64 && row_index <= byte_length
+    terminates by byte_length - row_index {
+    match row_index < byte_length {
         false -> true,
         true ->
             match interval_less(rows[row_index], rows[row_index - 1u64]) {
                 true -> false,
-                false -> intervals_non_decreasing(rows, len, row_index + 1u64)
+                false -> intervals_non_decreasing(rows, byte_length, row_index + 1u64)
             }
     }
 }
@@ -347,9 +351,9 @@ machine interval_heap_sift_down(
             };
             match best_child > root_index && heap_len - best_child < heap_len - root_index && interval_less(rows[root_index], rows[best_child]) {
                 true -> {
-                    let tmp: FixedPrecoloredInterval = rows[root_index];
+                    let temporary: FixedPrecoloredInterval = rows[root_index];
                     rows[root_index] = rows[best_child];
-                    rows[best_child] = tmp;
+                    rows[best_child] = temporary;
                     interval_heap_sift_down(rows, best_child, heap_len)
                 },
                 false -> {}
@@ -360,17 +364,17 @@ machine interval_heap_sift_down(
 
 machine interval_heap_build(
     rows: @mutable [FixedPrecoloredInterval],
-    len: u64,
+    byte_length: u64,
     remaining_parents: u64
 )
-    requires len <= rows.length && remaining_parents <= len
+    requires byte_length <= rows.length && remaining_parents <= byte_length
     terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            interval_heap_sift_down(rows, parent_index, len);
-            interval_heap_build(rows, len, parent_index)
+            interval_heap_sift_down(rows, parent_index, byte_length);
+            interval_heap_build(rows, byte_length, parent_index)
         }
     }
 }
@@ -396,17 +400,17 @@ machine interval_heap_extract(
 
 machine sort_intervals_heapsort(
     rows: @mutable [FixedPrecoloredInterval],
-    len: u64
+    byte_length: u64
 )
-    requires len <= rows.length {
-    match len <= 1u64 {
+    requires byte_length <= rows.length {
+    match byte_length <= 1u64 {
         true -> {},
         false ->
-            match intervals_non_decreasing(@rows[..], len, 1u64) {
+            match intervals_non_decreasing(@rows[..], byte_length, 1u64) {
                 true -> {},
                 false -> {
-                    interval_heap_build(rows, len, len / 2u64);
-                    interval_heap_extract(rows, len);
+                    interval_heap_build(rows, byte_length, byte_length / 2u64);
+                    interval_heap_extract(rows, byte_length);
                 }
             }
     }
@@ -415,7 +419,7 @@ machine sort_intervals_heapsort(
 machine derive_intervals_loop(
     constraints: @[FixedConstraintRow],
     c_len: u64,
-    idx: u64,
+    index: u64,
     frags: @[LiveFragmentRow],
     frag_len: u64,
     spans: @[LegalitySpanRow],
@@ -426,9 +430,9 @@ machine derive_intervals_loop(
     out: @mutable [FixedPrecoloredInterval],
     out_len: u64
 ) -> DeriveIntervalsResult
-    requires idx <= c_len
-    terminates by c_len - idx {
-    transition (idx >= c_len || idx >= constraints.length) {
+    requires index <= c_len
+    terminates by c_len - index {
+    transition (index >= c_len || index >= constraints.length) {
         true -> {
             transition (out_len > 1u64 && out_len <= out.length) {
                 true -> {
@@ -451,37 +455,37 @@ machine derive_intervals_loop(
             }
         },
         false -> {
-            let c: FixedConstraintRow = constraints[idx];
-            transition (reject_early_clobber_fixed(c, early, early_len)) {
+            let third: FixedConstraintRow = constraints[index];
+            transition (reject_early_clobber_fixed(third, early, early_len)) {
                 true ->
                     DeriveIntervalsResult {
                         status: INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER,
                         count: out_len,
-                        error_register: c.virtual_register,
-                        error_point: c.point,
-                        error_view: c.view
+                        error_register: third.virtual_register,
+                        error_point: third.point,
+                        error_view: third.view
                     },
                 false -> {
-                    let pt: ResolvedPoint = resolve_point(c, frags, frag_len);
+                    let pt: ResolvedPoint = resolve_point(third, frags, frag_len);
                     transition (pt.status != INTERVAL_OK) {
                         true ->
                             DeriveIntervalsResult {
                                 status: pt.status,
                                 count: out_len,
-                                error_register: c.virtual_register,
+                                error_register: third.virtual_register,
                                 error_point: pt.point,
-                                error_view: c.view
+                                error_view: third.view
                             },
                         false -> {
-                            let v_status: u8 = require_view(spans, span_len, cand_pool, c.virtual_register, pt.block, pt.point, c.view);
+                            let v_status: u8 = require_view(spans, span_len, cand_pool, third.virtual_register, pt.block, pt.point, third.view);
                             transition (v_status != INTERVAL_OK) {
                                 true ->
                                     DeriveIntervalsResult {
                                         status: v_status,
                                         count: out_len,
-                                        error_register: c.virtual_register,
+                                        error_register: third.virtual_register,
                                         error_point: pt.point,
-                                        error_view: c.view
+                                        error_view: third.view
                                     },
                                 false -> {
                                     transition (pt.point == 4294967295u32) {
@@ -489,9 +493,9 @@ machine derive_intervals_loop(
                                             DeriveIntervalsResult {
                                                 status: INTERVAL_ERR_INTERVAL_OVERFLOW,
                                                 count: out_len,
-                                                error_register: c.virtual_register,
+                                                error_register: third.virtual_register,
                                                 error_point: pt.point,
-                                                error_view: c.view
+                                                error_view: third.view
                                             },
                                         false -> {
                                             transition (out_len >= out.length) {
@@ -499,28 +503,28 @@ machine derive_intervals_loop(
                                                     DeriveIntervalsResult {
                                                         status: INTERVAL_ERR_CAPACITY,
                                                         count: out_len,
-                                                        error_register: c.virtual_register,
+                                                        error_register: third.virtual_register,
                                                         error_point: pt.point,
-                                                        error_view: c.view
+                                                        error_view: third.view
                                                     },
                                                 false -> {
                                                     out[out_len] = FixedPrecoloredInterval {
-                                                        virtual_register: c.virtual_register,
-                                                        class_id: c.class_id,
-                                                        site_tag: c.site_tag,
-                                                        position: c.position,
-                                                        instruction: c.instruction,
-                                                        operand: c.operand,
-                                                        access: c.access,
+                                                        virtual_register: third.virtual_register,
+                                                        class_id: third.class_id,
+                                                        site_tag: third.site_tag,
+                                                        position: third.position,
+                                                        instruction: third.instruction,
+                                                        operand: third.operand,
+                                                        access: third.access,
                                                         block: pt.block,
                                                         start: pt.point,
                                                         end: pt.point + 1u32,
-                                                        view: c.view
+                                                        view: third.view
                                                     };
                                                     derive_intervals_loop(
                                                         constraints,
                                                         c_len,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         frags,
                                                         frag_len,
                                                         spans,

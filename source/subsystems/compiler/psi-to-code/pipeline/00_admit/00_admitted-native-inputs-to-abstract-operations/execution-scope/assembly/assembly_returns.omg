@@ -67,28 +67,28 @@ data ExitScan [copy] {
 machine scan_exit_kind(
     blocks: @[|av|::AsmBlockDesc],
     wanted_exit_kind: u8,
-    i: u64,
+    index: u64,
     found: bool8,
     tag: u32
 ) -> ExitScan
-    requires i <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - i {
-    match i < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> ExitScan { found: found, disagree: false, tag: tag },
         _ ->
-            match blocks[i].exit_kind == wanted_exit_kind {
+            match blocks[index].exit_kind == wanted_exit_kind {
                 true ->
                     match found {
                         true ->
-                            match blocks[i].exit_tag == tag {
-                                true -> scan_exit_kind(blocks, wanted_exit_kind, i + 1u64, true, tag),
+                            match blocks[index].exit_tag == tag {
+                                true -> scan_exit_kind(blocks, wanted_exit_kind, index + 1u64, true, tag),
                                 _ -> ExitScan { found: true, disagree: true, tag: tag }
                             },
-                        _ -> scan_exit_kind(blocks, wanted_exit_kind, i + 1u64, true, blocks[i].exit_tag)
+                        _ -> scan_exit_kind(blocks, wanted_exit_kind, index + 1u64, true, blocks[index].exit_tag)
                     },
-                _ -> scan_exit_kind(blocks, wanted_exit_kind, i + 1u64, found, tag)
+                _ -> scan_exit_kind(blocks, wanted_exit_kind, index + 1u64, found, tag)
             }
     }
 }
@@ -186,22 +186,22 @@ public machine bind_scalar_assembly_return(
 machine check_hw_exit_blocks(
     blocks: @[|av|::AsmBlockDesc],
     entry: u32,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - i {
-    match i < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> true,
         _ -> {
-            let b: |av|::AsmBlockDesc = blocks[i];
-            let has_scalar_ret: bool8 = b.exit_kind == |av|::ASM_EXIT_SCALAR_RETURN;
-            let has_ord_ret: bool8 = b.term_kind == |av|::TERM_RETURN || b.term_kind == |av|::TERM_RETURN_UNIT || b.term_kind == |av|::TERM_RETURN_STRUCTURAL;
-            let priv_ok: bool8 = (b.term_kind != |av|::TERM_PRIVILEGE_EXIT) || (b.exit_kind == |av|::ASM_EXIT_HARDWARE_ENTRY && b.exit_tag == entry);
-            let hw_ok: bool8 = (b.exit_kind != |av|::ASM_EXIT_HARDWARE_ENTRY) || (b.term_kind == |av|::TERM_PRIVILEGE_EXIT);
+            let block: |av|::AsmBlockDesc = blocks[index];
+            let has_scalar_ret: bool8 = block.exit_kind == |av|::ASM_EXIT_SCALAR_RETURN;
+            let has_ord_ret: bool8 = block.term_kind == |av|::TERM_RETURN || block.term_kind == |av|::TERM_RETURN_UNIT || block.term_kind == |av|::TERM_RETURN_STRUCTURAL;
+            let priv_ok: bool8 = (block.term_kind != |av|::TERM_PRIVILEGE_EXIT) || (block.exit_kind == |av|::ASM_EXIT_HARDWARE_ENTRY && block.exit_tag == entry);
+            let hw_ok: bool8 = (block.exit_kind != |av|::ASM_EXIT_HARDWARE_ENTRY) || (block.term_kind == |av|::TERM_PRIVILEGE_EXIT);
             match !has_scalar_ret && !has_ord_ret && priv_ok && hw_ok {
-                true -> check_hw_exit_blocks(blocks, entry, i + 1u64),
+                true -> check_hw_exit_blocks(blocks, entry, index + 1u64),
                 _ -> false
             }
         }
@@ -212,22 +212,22 @@ machine check_idt_params(
     params: @[HwStructParamDesc],
     expected_words: u64,
     require_frame: bool8,
-    i: u64,
+    index: u64,
     saw_frame: bool8,
     saw_ack: bool8
 ) -> bool8
-    requires i <= params.length
-    terminates by params.length - i {
-    match i < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> !require_frame || saw_frame,
         _ -> {
-            let p: HwStructParamDesc = params[i];
-            let is_frame: bool8 = p.is_borrowed_u64_array && p.array_len == expected_words;
+            let parameter: HwStructParamDesc = params[index];
+            let is_frame: bool8 = parameter.is_borrowed_u64_array && parameter.array_len == expected_words;
             match is_frame && !saw_frame && !saw_ack {
-                true -> check_idt_params(params, expected_words, require_frame, i + 1u64, true, saw_ack),
+                true -> check_idt_params(params, expected_words, require_frame, index + 1u64, true, saw_ack),
                 _ ->
-                    match p.is_owned_linear_opaque && !saw_ack {
-                        true -> check_idt_params(params, expected_words, require_frame, i + 1u64, saw_frame, true),
+                    match parameter.is_owned_linear_opaque && !saw_ack {
+                        true -> check_idt_params(params, expected_words, require_frame, index + 1u64, saw_frame, true),
                         _ -> false
                     }
             }
@@ -237,15 +237,15 @@ machine check_idt_params(
 
 machine all_linear_opaque(
     params: @[HwStructParamDesc],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= params.length
-    terminates by params.length - i {
-    match i < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> true,
         _ ->
-            match params[i].is_owned_linear_opaque {
-                true -> all_linear_opaque(params, i + 1u64),
+            match params[index].is_owned_linear_opaque {
+                true -> all_linear_opaque(params, index + 1u64),
                 _ -> false
             }
     }

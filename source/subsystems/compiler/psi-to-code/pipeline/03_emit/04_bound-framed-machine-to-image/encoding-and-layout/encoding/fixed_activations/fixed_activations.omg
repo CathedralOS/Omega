@@ -251,21 +251,21 @@ public machine fixed_calls_sorted(
     machine scan_sorted(
         ms: @[u64],
         offs: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires ms.length == offs.length && idx >= 1u64 && idx <= ms.length
-        terminates by ms.length - idx {
-        transition idx < ms.length {
+        requires ms.length == offs.length && index >= 1u64 && index <= ms.length
+        terminates by ms.length - index {
+        transition index < ms.length {
             false -> true,
             true -> {
-                let pm: u64 = ms[idx - 1u64];
-                let cm: u64 = ms[idx];
-                let po: u64 = offs[idx - 1u64];
-                let co: u64 = offs[idx];
+                let pm: u64 = ms[index - 1u64];
+                let cm: u64 = ms[index];
+                let po: u64 = offs[index - 1u64];
+                let co: u64 = offs[index];
                 let ordered: bool8 = pm < cm || (pm == cm && po <= co);
                 match ordered {
                     false -> false,
-                    true -> scan_sorted(ms, offs, idx + 1u64)
+                    true -> scan_sorted(ms, offs, index + 1u64)
                 }
             }
         }
@@ -295,19 +295,19 @@ public machine find_unique_fixed_call_index(
     ensures result.index <= machines.length {
     match is_sorted {
         true -> {
-            let pos: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
-            match pos < machines.length {
+            let position: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
+            match position < machines.length {
                 false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
                 true ->
-                    match machines[pos] == target_machine && text_offsets[pos] == target_offset {
+                    match machines[position] == target_machine && text_offsets[position] == target_offset {
                         false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
                         true ->
-                            match pos + 1u64 < machines.length {
-                                false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: pos },
+                            match position + 1u64 < machines.length {
+                                false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: position },
                                 true ->
-                                    match machines[pos + 1u64] == target_machine && text_offsets[pos + 1u64] == target_offset {
+                                    match machines[position + 1u64] == target_machine && text_offsets[position + 1u64] == target_offset {
                                         true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: machines.length },
-                                        false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: pos }
+                                        false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: position }
                                     }
                             }
                     }
@@ -322,16 +322,16 @@ public machine find_unique_fixed_call_index(
         tm: u64,
         to: u64,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> u64
-        requires ms.length == offs.length && lo <= ms.length && len <= ms.length - lo
+        requires ms.length == offs.length && lo <= ms.length && byte_length <= ms.length - lo
         ensures result <= ms.length
-        terminates by len {
-        match len == 0u64 {
+        terminates by byte_length {
+        match byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < ms.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < ms.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
@@ -339,7 +339,7 @@ public machine find_unique_fixed_call_index(
                         let co: u64 = offs[mid];
                         let less: bool8 = cm < tm || (cm == tm && co < to);
                         match less {
-                            true -> lower_bound_pair(ms, offs, tm, to, mid + 1u64, len - half - 1u64),
+                            true -> lower_bound_pair(ms, offs, tm, to, mid + 1u64, byte_length - half - 1u64),
                             false -> lower_bound_pair(ms, offs, tm, to, lo, half)
                         }
                     }
@@ -353,26 +353,26 @@ public machine find_unique_fixed_call_index(
         offs: @[u64],
         tm: u64,
         to: u64,
-        idx: u64,
+        entry_index: u64,
         has_match: bool8,
         found_idx: u64
     ) -> FixedCallLookupResult
-        requires ms.length == offs.length && idx <= ms.length && found_idx <= ms.length
+        requires ms.length == offs.length && entry_index <= ms.length && found_idx <= ms.length
         ensures result.index <= ms.length
-        terminates by ms.length - idx {
-        transition idx < ms.length {
+        terminates by ms.length - entry_index {
+        transition entry_index < ms.length {
             false ->
                 match has_match {
                     true -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: found_idx },
                     false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: ms.length }
                 },
             true ->
-                match ms[idx] == tm && offs[idx] == to {
-                    false -> scan_unique_linear(ms, offs, tm, to, idx + 1u64, has_match, found_idx),
+                match ms[entry_index] == tm && offs[entry_index] == to {
+                    false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, has_match, found_idx),
                     true ->
                         match has_match {
                             true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: ms.length },
-                            false -> scan_unique_linear(ms, offs, tm, to, idx + 1u64, true, idx)
+                            false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, true, entry_index)
                         }
                 }
         }

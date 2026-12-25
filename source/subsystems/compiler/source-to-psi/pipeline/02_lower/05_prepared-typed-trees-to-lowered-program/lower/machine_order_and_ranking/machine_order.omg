@@ -239,20 +239,20 @@ public machine can_wave_schedule(
     specs: @[MachineSpec],
     count: u64,
     workers: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= specs.length
-    terminates by specs.length - idx {
+    requires index <= specs.length
+    terminates by specs.length - index {
     match (count >= 2u64) && (workers > 1u64) {
         false -> false,
         true ->
-            match (idx < count) && (idx < specs.length) {
+            match (index < count) && (index < specs.length) {
                 false -> true,
                 true -> {
-                    let spec: MachineSpec = specs[idx];
+                    let spec: MachineSpec = specs[index];
                     match spec.has_advance && spec.reads_known {
                         false -> false,
-                        true -> can_wave_schedule(specs, count, workers, idx + 1u64)
+                        true -> can_wave_schedule(specs, count, workers, index + 1u64)
                     }
                 }
             }
@@ -263,15 +263,15 @@ machine reads_all_ready(
     deps: @[u64],
     unapplied: @[bool8],
     self_id: u64,
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
-    requires pos <= deps.length
-    terminates by deps.length - pos {
-    match (pos < end) && (pos < deps.length) {
+    requires position <= deps.length
+    terminates by deps.length - position {
+    match (position < end) && (position < deps.length) {
         false -> true,
         true -> {
-            let dep: u64 = deps[pos];
+            let dep: u64 = deps[position];
             let dep_ready: bool8 = match dep == self_id {
                 true -> true,
                 false ->
@@ -282,7 +282,7 @@ machine reads_all_ready(
             };
             match dep_ready {
                 false -> false,
-                true -> reads_all_ready(deps, unapplied, self_id, pos + 1u64, end)
+                true -> reads_all_ready(deps, unapplied, self_id, position + 1u64, end)
             }
         }
     }
@@ -291,22 +291,22 @@ machine reads_all_ready(
 machine reads_any_mutated(
     deps: @[u64],
     mutated: @[bool8],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
-    requires pos <= deps.length
-    terminates by deps.length - pos {
-    match (pos < end) && (pos < deps.length) {
+    requires position <= deps.length
+    terminates by deps.length - position {
+    match (position < end) && (position < deps.length) {
         false -> false,
         true -> {
-            let dep: u64 = deps[pos];
+            let dep: u64 = deps[position];
             let hit: bool8 = match dep < mutated.length {
                 true -> mutated[dep],
                 false -> false
             };
             match hit {
                 true -> true,
-                false -> reads_any_mutated(deps, mutated, pos + 1u64, end)
+                false -> reads_any_mutated(deps, mutated, position + 1u64, end)
             }
         }
     }
@@ -323,7 +323,7 @@ machine partition_wave_loop(
     unapplied: @[bool8],
     remaining: @[u64],
     rem_len: u64,
-    pos: u64,
+    position: u64,
     wave: @mutable [u64],
     wave_len: u64,
     next: @mutable [u64],
@@ -333,18 +333,18 @@ machine partition_wave_loop(
     requires rem_len <= remaining.length
     requires rem_len <= wave.length
     requires rem_len <= next.length
-    requires pos <= rem_len
+    requires position <= rem_len
     requires wave_len <= rem_len
     requires next_len <= rem_len
-    requires wave_len + next_len <= pos
+    requires wave_len + next_len <= position
     ensures result.wave_len <= rem_len
     ensures result.next_len <= rem_len
     ensures result.wave_len + result.next_len <= rem_len
-    terminates by rem_len - pos {
-    match pos < rem_len {
+    terminates by rem_len - position {
+    match position < rem_len {
         false -> PartitionCounts { wave_len: wave_len, next_len: next_len },
         true -> {
-            let slot: u64 = remaining[pos];
+            let slot: u64 = remaining[position];
             let ready: bool8 = match slot < specs.length {
                 true -> {
                     let spec: MachineSpec = specs[slot];
@@ -362,11 +362,11 @@ machine partition_wave_loop(
             match ready {
                 true -> {
                     wave[wave_len] = slot;
-                    partition_wave_loop(specs, deps, unapplied, remaining, rem_len, pos + 1u64, wave, wave_len + 1u64, next, next_len)
+                    partition_wave_loop(specs, deps, unapplied, remaining, rem_len, position + 1u64, wave, wave_len + 1u64, next, next_len)
                 },
                 false -> {
                     next[next_len] = slot;
-                    partition_wave_loop(specs, deps, unapplied, remaining, rem_len, pos + 1u64, wave, wave_len, next, next_len + 1u64)
+                    partition_wave_loop(specs, deps, unapplied, remaining, rem_len, position + 1u64, wave, wave_len, next, next_len + 1u64)
                 }
             }
         }
@@ -374,40 +374,40 @@ machine partition_wave_loop(
 }
 
 machine shift_left_u64(
-    arr: @mutable [u64],
-    len: u64,
-    pos: u64
+    array: @mutable [u64],
+    byte_length: u64,
+    position: u64
 ) -> u64
-    requires arr.length > 0u64
-    requires pos <= arr.length - 1u64
-    ensures (len == 0u64 && result == 0u64) || (len > 0u64 && result == len - 1u64)
-    terminates by arr.length - pos {
-    match (pos < arr.length - 1u64) && ((pos + 1u64) < len) {
+    requires array.length > 0u64
+    requires position <= array.length - 1u64
+    ensures (byte_length == 0u64 && result == 0u64) || (byte_length > 0u64 && result == byte_length - 1u64)
+    terminates by array.length - position {
+    match (position < array.length - 1u64) && ((position + 1u64) < byte_length) {
         false ->
-            match len > 0u64 {
-                true -> len - 1u64,
+            match byte_length > 0u64 {
+                true -> byte_length - 1u64,
                 false -> 0u64
             },
         true -> {
-            arr[pos] = arr[pos + 1u64];
-            shift_left_u64(arr, len, pos + 1u64)
+            array[position] = array[position + 1u64];
+            shift_left_u64(array, byte_length, position + 1u64)
         }
     }
 }
 
 machine copy_u64_slice(
-    dst: @mutable [u64],
-    src: @[u64],
-    len: u64,
-    pos: u64
+    destination: @mutable [u64],
+    source: @[u64],
+    byte_length: u64,
+    position: u64
 ) -> bool8
-    requires pos <= dst.length
-    terminates by dst.length - pos {
-    match (pos < len) && (pos < dst.length) && (pos < src.length) {
+    requires position <= destination.length
+    terminates by destination.length - position {
+    match (position < byte_length) && (position < destination.length) && (position < source.length) {
         false -> true,
         true -> {
-            dst[pos] = src[pos];
-            copy_u64_slice(dst, src, len, pos + 1u64)
+            destination[position] = source[position];
+            copy_u64_slice(destination, source, byte_length, position + 1u64)
         }
     }
 }
@@ -418,15 +418,15 @@ machine count_stale_in_wave(
     mutated: @[bool8],
     wave: @[u64],
     wave_len: u64,
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> u64
-    requires pos <= wave.length
-    terminates by wave.length - pos {
-    match (pos < wave_len) && (pos < wave.length) && (acc < MAX_SCHEDULE_COUNT) {
-        false -> acc,
+    requires position <= wave.length
+    terminates by wave.length - position {
+    match (position < wave_len) && (position < wave.length) && (accumulator < MAX_SCHEDULE_COUNT) {
+        false -> accumulator,
         true -> {
-            let slot: u64 = wave[pos];
+            let slot: u64 = wave[position];
             let is_stale: bool8 = match slot < specs.length {
                 true -> {
                     let spec: MachineSpec = specs[slot];
@@ -442,10 +442,10 @@ machine count_stale_in_wave(
                 false -> false
             };
             let next_acc: u64 = match is_stale {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_stale_in_wave(specs, deps, mutated, wave, wave_len, pos + 1u64, next_acc)
+            count_stale_in_wave(specs, deps, mutated, wave, wave_len, position + 1u64, next_acc)
         }
     }
 }
@@ -461,7 +461,7 @@ machine apply_wave_loop(
     specs: @[MachineSpec],
     wave: @[u64],
     wave_len: u64,
-    pos: u64,
+    position: u64,
     unapplied: @mutable [bool8],
     mutated: @mutable [bool8],
     applied: u64,
@@ -469,9 +469,9 @@ machine apply_wave_loop(
     dirty: u64,
     mutated_added: u64
 ) -> WaveApplyDelta
-    requires pos <= wave.length
-    terminates by wave.length - pos {
-    match (pos < wave_len) && (pos < wave.length) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT) && (dirty < MAX_SCHEDULE_COUNT)
+    requires position <= wave.length
+    terminates by wave.length - position {
+    match (position < wave_len) && (position < wave.length) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT) && (dirty < MAX_SCHEDULE_COUNT)
             && (mutated_added < MAX_SCHEDULE_COUNT) {
         false -> WaveApplyDelta {
                 applied: applied,
@@ -480,9 +480,9 @@ machine apply_wave_loop(
                 mutated_added: mutated_added
             },
         true -> {
-            let slot: u64 = wave[pos];
+            let slot: u64 = wave[position];
             match (slot < specs.length) && (slot < unapplied.length) && (slot < mutated.length) {
-                false -> apply_wave_loop(specs, wave, wave_len, pos + 1u64, unapplied, mutated, applied, committed, dirty, mutated_added),
+                false -> apply_wave_loop(specs, wave, wave_len, position + 1u64, unapplied, mutated, applied, committed, dirty, mutated_added),
                 true -> {
                     unapplied[slot] = false;
                     let outcome: u64 = specs[slot].apply_outcome;
@@ -501,7 +501,7 @@ machine apply_wave_loop(
                         },
                         false -> mutated_added
                     };
-                    apply_wave_loop(specs, wave, wave_len, pos + 1u64, unapplied, mutated, applied + 1u64, next_committed, next_dirty, next_mutated)
+                    apply_wave_loop(specs, wave, wave_len, position + 1u64, unapplied, mutated, applied + 1u64, next_committed, next_dirty, next_mutated)
                 }
             }
         }
@@ -510,18 +510,18 @@ machine apply_wave_loop(
 
 machine init_wave_state(
     count: u64,
-    pos: u64,
+    position: u64,
     remaining: @mutable [u64],
     unapplied: @mutable [bool8]
 ) -> bool8
-    requires pos <= remaining.length
-    terminates by remaining.length - pos {
-    match (pos < count) && (pos < remaining.length) && (pos < unapplied.length) {
+    requires position <= remaining.length
+    terminates by remaining.length - position {
+    match (position < count) && (position < remaining.length) && (position < unapplied.length) {
         false -> true,
         true -> {
-            remaining[pos] = pos;
-            unapplied[pos] = true;
-            init_wave_state(count, pos + 1u64, remaining, unapplied)
+            remaining[position] = position;
+            unapplied[position] = true;
+            init_wave_state(count, position + 1u64, remaining, unapplied)
         }
     }
 }
@@ -943,17 +943,17 @@ machine run_sequential_loop(
 }
 
 machine zero_bool_scratch_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = false;
-            zero_bool_scratch_loop(buf, limit, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_scratch_loop(buffer, limit, index + 1u64)
         }
     }
 }
@@ -1123,33 +1123,33 @@ public machine changed_machine_contains(
 }
 
 machine is_sorted_deps_loop(
-    buf: @[u64],
+    buffer: @[u64],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires count <= buf.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires count <= buffer.length
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> true,
         false ->
-            match pos == 0u64 {
-                true -> is_sorted_deps_loop(buf, count, 1u64),
+            match position == 0u64 {
+                true -> is_sorted_deps_loop(buffer, count, 1u64),
                 false ->
-                    match buf[pos - 1u64] <= buf[pos] {
+                    match buffer[position - 1u64] <= buffer[position] {
                         false -> false,
-                        true -> is_sorted_deps_loop(buf, count, pos + 1u64)
+                        true -> is_sorted_deps_loop(buffer, count, position + 1u64)
                     }
             }
     }
 }
 
 machine sift_down_deps(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= buf.length && root_index < heap_len
+    requires heap_len <= buffer.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -1159,19 +1159,19 @@ machine sift_down_deps(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match buf[right_child] > buf[left_child] {
+                    match buffer[right_child] > buffer[left_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
+            transition heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index] {
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_deps(buf, heap_len, largest_child)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_deps(buffer, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -1181,62 +1181,62 @@ machine sift_down_deps(
 }
 
 machine build_deps_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     remaining: u64
 )
-    requires count <= buf.length && remaining <= count
+    requires count <= buffer.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_deps(buf, count, node_index);
-            build_deps_heap(buf, count, node_index)
+            sift_down_deps(buffer, count, node_index);
+            build_deps_heap(buffer, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_deps_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= buf.length
+    requires heap_len <= buffer.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_dep: u64 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_dep;
-            sift_down_deps(buf, last_index, 0u64);
-            extract_deps_heap(buf, last_index)
+            let top_dep: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_dep;
+            sift_down_deps(buffer, last_index, 0u64);
+            extract_deps_heap(buffer, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_deps_heapsort(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length {
+    requires count <= buffer.length {
     match count <= 1u64 {
         true -> {},
         false -> {
-            build_deps_heap(buf, count, count / 2u64);
-            extract_deps_heap(buf, count)
+            build_deps_heap(buffer, count, count / 2u64);
+            extract_deps_heap(buffer, count)
         }
     }
 }
 
 machine dedup_sorted_deps_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     read_pos: u64,
     write_pos: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     requires read_pos <= count
     requires write_pos <= count
     requires write_pos > 0u64
@@ -1245,15 +1245,15 @@ machine dedup_sorted_deps_loop(
     match read_pos == count {
         true -> write_pos,
         false -> {
-            let cur: u64 = buf[read_pos];
-            let prev: u64 = buf[write_pos - 1u64];
-            match cur == prev {
-                true -> dedup_sorted_deps_loop(buf, count, read_pos + 1u64, write_pos),
+            let current: u64 = buffer[read_pos];
+            let prev: u64 = buffer[write_pos - 1u64];
+            match current == prev {
+                true -> dedup_sorted_deps_loop(buffer, count, read_pos + 1u64, write_pos),
                 false ->
                     match write_pos < count {
                         true -> {
-                            buf[write_pos] = cur;
-                            dedup_sorted_deps_loop(buf, count, read_pos + 1u64, write_pos + 1u64)
+                            buffer[write_pos] = current;
+                            dedup_sorted_deps_loop(buffer, count, read_pos + 1u64, write_pos + 1u64)
                         },
                         false -> write_pos
                     }

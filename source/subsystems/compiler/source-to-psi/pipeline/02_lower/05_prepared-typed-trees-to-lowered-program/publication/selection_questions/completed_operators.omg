@@ -45,104 +45,104 @@ public data CallRange [copy] {
 }
 
 machine read_lt(
-    a: CompletedOperatorRead,
-    b: CompletedOperatorRead
+    left: CompletedOperatorRead,
+    right: CompletedOperatorRead
 ) -> bool8 {
-    match a.owner_id != b.owner_id {
-        true -> a.owner_id < b.owner_id,
+    match left.owner_id != right.owner_id {
+        true -> left.owner_id < right.owner_id,
         false ->
-            match a.expression_id != b.expression_id {
-                true -> a.expression_id < b.expression_id,
-                false -> a.occurrence < b.occurrence
+            match left.expression_id != right.expression_id {
+                true -> left.expression_id < right.expression_id,
+                false -> left.occurrence < right.occurrence
             }
     }
 }
 
 machine read_eq(
-    a: CompletedOperatorRead,
-    b: CompletedOperatorRead
+    left: CompletedOperatorRead,
+    right: CompletedOperatorRead
 ) -> bool8 {
-    a.owner_id == b.owner_id && a.expression_id == b.expression_id && a.occurrence == b.occurrence
+    left.owner_id == right.owner_id && left.expression_id == right.expression_id && left.occurrence == right.occurrence
 }
 
 machine call_read_of(
-    c: CompletedCall
+    count: CompletedCall
 ) -> CompletedOperatorRead {
     CompletedOperatorRead {
-        owner_id: c.owner_id,
-        expression_id: c.expression_id,
-        occurrence: c.occurrence
+        owner_id: count.owner_id,
+        expression_id: count.expression_id,
+        occurrence: count.occurrence
     }
 }
 
 machine call_lt(
-    a: CompletedCall,
-    b: CompletedCall
+    left: CompletedCall,
+    right: CompletedCall
 ) -> bool8 {
-    let ar: CompletedOperatorRead = call_read_of(a);
-    let br: CompletedOperatorRead = call_read_of(b);
+    let ar: CompletedOperatorRead = call_read_of(left);
+    let br: CompletedOperatorRead = call_read_of(right);
     match read_eq(ar, br) {
         false -> read_lt(ar, br),
-        true -> a.selected_id < b.selected_id
+        true -> left.selected_id < right.selected_id
     }
 }
 
 machine call_eq(
-    a: CompletedCall,
-    b: CompletedCall
+    left: CompletedCall,
+    right: CompletedCall
 ) -> bool8 {
-    read_eq(call_read_of(a), call_read_of(b)) && a.selected_id == b.selected_id
+    read_eq(call_read_of(left), call_read_of(right)) && left.selected_id == right.selected_id
 }
 
 machine vacuous_lt(
-    a: VacuousRow,
-    b: VacuousRow
+    left: VacuousRow,
+    right: VacuousRow
 ) -> bool8 {
-    match a.owner_id != b.owner_id {
-        true -> a.owner_id < b.owner_id,
-        false -> a.expression_id < b.expression_id
+    match left.owner_id != right.owner_id {
+        true -> left.owner_id < right.owner_id,
+        false -> left.expression_id < right.expression_id
     }
 }
 
 machine vacuous_eq(
-    a: VacuousRow,
-    b: VacuousRow
+    left: VacuousRow,
+    right: VacuousRow
 ) -> bool8 {
-    a.owner_id == b.owner_id && a.expression_id == b.expression_id
+    left.owner_id == right.owner_id && left.expression_id == right.expression_id
 }
 
 // Sort key for transition reads: ascending (owner_id, statement_id),
 // descending `read` (so dedup keeps the widest read level).
 machine transition_lt(
-    a: TransitionReadRow,
-    b: TransitionReadRow
+    left: TransitionReadRow,
+    right: TransitionReadRow
 ) -> bool8 {
-    match a.owner_id != b.owner_id {
-        true -> a.owner_id < b.owner_id,
+    match left.owner_id != right.owner_id {
+        true -> left.owner_id < right.owner_id,
         false ->
-            match a.statement_id != b.statement_id {
-                true -> a.statement_id < b.statement_id,
-                false -> a.read > b.read
+            match left.statement_id != right.statement_id {
+                true -> left.statement_id < right.statement_id,
+                false -> left.read > right.read
             }
     }
 }
 
 machine transition_loc_lt(
-    a: TransitionReadRow,
+    left: TransitionReadRow,
     owner_id: u64,
     statement_id: u64
 ) -> bool8 {
-    match a.owner_id != owner_id {
-        true -> a.owner_id < owner_id,
-        false -> a.statement_id < statement_id
+    match left.owner_id != owner_id {
+        true -> left.owner_id < owner_id,
+        false -> left.statement_id < statement_id
     }
 }
 
 machine transition_loc_eq(
-    a: TransitionReadRow,
-    b: TransitionReadRow
+    left: TransitionReadRow,
+    right: TransitionReadRow
 ) -> bool8 {
-    a.owner_id == b.owner_id && a.statement_id == b.statement_id
+    left.owner_id == right.owner_id && left.statement_id == right.statement_id
 }
 
 // --- Sort & dedup: CompletedOperatorRead ---
@@ -290,11 +290,11 @@ machine bsearch_read_loop(
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let cur: CompletedOperatorRead = rows[mid];
-                    match read_eq(cur, target) {
+                    let current: CompletedOperatorRead = rows[mid];
+                    match read_eq(current, target) {
                         true -> true,
                         false ->
-                            match read_lt(cur, target) {
+                            match read_lt(current, target) {
                                 true -> bsearch_read_loop(rows, mid + 1u64, hi, target),
                                 false -> bsearch_read_loop(rows, lo, mid, target)
                             }
@@ -467,8 +467,8 @@ machine lower_bound_call_loop(
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 false -> lo,
                 true -> {
-                    let cur: CompletedOperatorRead = call_read_of(calls[mid]);
-                    match read_lt(cur, target) {
+                    let current: CompletedOperatorRead = call_read_of(calls[mid]);
+                    match read_lt(current, target) {
                         true -> lower_bound_call_loop(calls, count, mid + 1u64, hi, target),
                         false -> lower_bound_call_loop(calls, count, lo, mid, target)
                     }
@@ -481,21 +481,21 @@ machine lower_bound_call_loop(
 machine count_matching_calls_loop(
     calls: @[CompletedCall],
     count: u64,
-    pos: u64,
+    position: u64,
     target: CompletedOperatorRead,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires count <= calls.length
-    requires pos <= count
-    requires acc <= pos
-    terminates by count - pos {
-    match pos >= count {
-        true -> acc,
+    requires position <= count
+    requires accumulator <= position
+    terminates by count - position {
+    match position >= count {
+        true -> accumulator,
         false -> {
-            let cur: CompletedOperatorRead = call_read_of(calls[pos]);
-            match read_eq(cur, target) {
-                false -> acc,
-                true -> count_matching_calls_loop(calls, count, pos + 1u64, target, acc + 1u64)
+            let current: CompletedOperatorRead = call_read_of(calls[position]);
+            match read_eq(current, target) {
+                false -> accumulator,
+                true -> count_matching_calls_loop(calls, count, position + 1u64, target, accumulator + 1u64)
             }
         }
     }
@@ -520,8 +520,8 @@ public machine lookup_completed_calls(
                 occurrence: occurrence
             };
             let start: u64 = lower_bound_call_loop(calls, count, 0u64, count, target);
-            let len: u64 = count_matching_calls_loop(calls, count, start, target, 0u64);
-            CallRange { start: start, len: len }
+            let byte_length: u64 = count_matching_calls_loop(calls, count, start, target, 0u64);
+            CallRange { start: start, len: byte_length }
         }
     }
 }
@@ -531,17 +531,17 @@ public machine lookup_completed_calls(
 machine any_non_full_transition_loop(
     rows: @[TransitionReadRow],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= rows.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> false,
         false ->
-            match rows[pos].read != TRANSITION_GUARD_AND_TARGET {
+            match rows[position].read != TRANSITION_GUARD_AND_TARGET {
                 true -> true,
-                false -> any_non_full_transition_loop(rows, count, pos + 1u64)
+                false -> any_non_full_transition_loop(rows, count, position + 1u64)
             }
     }
 }
@@ -706,11 +706,11 @@ machine bsearch_transition_loop(
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 false -> TRANSITION_GUARD_AND_TARGET,
                 true -> {
-                    let cur: TransitionReadRow = rows[mid];
-                    match cur.owner_id == owner_id && cur.statement_id == statement_id {
-                        true -> cur.read,
+                    let current: TransitionReadRow = rows[mid];
+                    match current.owner_id == owner_id && current.statement_id == statement_id {
+                        true -> current.read,
                         false ->
-                            match transition_loc_lt(cur, owner_id, statement_id) {
+                            match transition_loc_lt(current, owner_id, statement_id) {
                                 true -> bsearch_transition_loop(rows, mid + 1u64, hi, owner_id, statement_id),
                                 false -> bsearch_transition_loop(rows, lo, mid, owner_id, statement_id)
                             }
@@ -879,11 +879,11 @@ machine bsearch_vacuous_loop(
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let cur: VacuousRow = rows[mid];
-                    match vacuous_eq(cur, target) {
+                    let current: VacuousRow = rows[mid];
+                    match vacuous_eq(current, target) {
                         true -> true,
                         false ->
-                            match vacuous_lt(cur, target) {
+                            match vacuous_lt(current, target) {
                                 true -> bsearch_vacuous_loop(rows, mid + 1u64, hi, target),
                                 false -> bsearch_vacuous_loop(rows, lo, mid, target)
                             }

@@ -377,10 +377,10 @@ data PushNestedOutcome [copy] {
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let wide: u128 = (a as u128) + (b as u128);
+    let wide: u128 = (left as u128) + (right as u128);
     match wide <= 18446744073709551615u128 {
         true -> wide as u64,
         false -> 18446744073709551615u64

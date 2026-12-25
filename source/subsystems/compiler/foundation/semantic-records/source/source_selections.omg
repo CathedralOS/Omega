@@ -68,11 +68,11 @@ const WF_COMPLETE_MIGRATION: [u8; 17] = "CompleteMigration";
 machine pool_eq(
     pool: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     name: @[u8]
 ) -> bool8
-    requires start <= pool.length && len <= pool.length - start {
-    match name.length == len {
+    requires start <= pool.length && byte_length <= pool.length - start {
+    match name.length == byte_length {
         true -> loop_cmp(pool, start, name, 0u64),
         false -> false
     }
@@ -152,48 +152,48 @@ public machine composition_mode_from_source_case(
 public machine product_target_write_canonical_name(
     target: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length {
+    requires position <= out.length {
     let target_index: u64 = target as u64;
     match target_index < (TARGET_COUNT as u64) {
-        false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_slice(target_index, out, pos)
+        false -> |cb|::WriteResult { ok: false, next_pos: position },
+        true -> write_slice(target_index, out, position)
     }
 
     machine write_slice(
         target_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
-        requires target_index < (TARGET_COUNT as u64) && pos <= out.length {
+        requires target_index < (TARGET_COUNT as u64) && position <= out.length {
         let start: u64 = TARGET_NAME_START[target_index];
-        let len: u64 = TARGET_NAME_LEN[target_index];
-        |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)])
+        let byte_length: u64 = TARGET_NAME_LEN[target_index];
+        |cb|::write_bytes(out, position, @TARGET_NAME_POOL[start..(start + byte_length)])
     }
 }
 
 public machine product_target_write_source_case(
     target: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length {
+    requires position <= out.length {
     let target_index: u64 = target as u64;
     match target_index < (TARGET_COUNT as u64) {
-        false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_slice(target_index, out, pos)
+        false -> |cb|::WriteResult { ok: false, next_pos: position },
+        true -> write_slice(target_index, out, position)
     }
 
     machine write_slice(
         target_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
-        requires target_index < (TARGET_COUNT as u64) && pos <= out.length {
+        requires target_index < (TARGET_COUNT as u64) && position <= out.length {
         let start: u64 = TARGET_CASE_START[target_index];
-        let len: u64 = TARGET_CASE_LEN[target_index];
-        |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)])
+        let byte_length: u64 = TARGET_CASE_LEN[target_index];
+        |cb|::write_bytes(out, position, @TARGET_CASE_POOL[start..(start + byte_length)])
     }
 }
 

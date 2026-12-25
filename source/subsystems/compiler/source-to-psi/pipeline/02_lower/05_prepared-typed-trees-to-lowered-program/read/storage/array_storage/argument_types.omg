@@ -57,10 +57,10 @@ public data ForwardResult [copy] {
 }
 
 public machine extent_equal(
-    a: ArrayExtentDesc,
-    b: ArrayExtentDesc
+    left: ArrayExtentDesc,
+    right: ArrayExtentDesc
 ) -> bool8 {
-    a.kind == b.kind && a.owner == b.owner && a.value_or_len == b.value_or_len
+    left.kind == right.kind && left.owner == right.owner && left.value_or_len == right.value_or_len
 }
 
 machine forwarded_pair_loop(
@@ -68,19 +68,19 @@ machine forwarded_pair_loop(
     sup_vals: @[FormalValueSlot],
     input_id: u64,
     formal_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= req_vals.length
-    requires idx <= sup_vals.length
-    terminates by req_vals.length - idx {
-    match idx < req_vals.length && idx < sup_vals.length {
+    requires index <= req_vals.length
+    requires index <= sup_vals.length
+    terminates by req_vals.length - index {
+    match index < req_vals.length && index < sup_vals.length {
         false -> false,
         true -> {
-            let rv: FormalValueSlot = req_vals[idx];
-            let sv: FormalValueSlot = sup_vals[idx];
+            let rv: FormalValueSlot = req_vals[index];
+            let sv: FormalValueSlot = sup_vals[index];
             match rv.has_value && sv.has_value && rv.value_id == input_id && sv.value_id == formal_id {
                 true -> true,
-                false -> forwarded_pair_loop(req_vals, sup_vals, input_id, formal_id, idx + 1u64)
+                false -> forwarded_pair_loop(req_vals, sup_vals, input_id, formal_id, index + 1u64)
             }
         }
     }
@@ -108,7 +108,7 @@ machine match_record_fields_loop(
     a_start: u64,
     e_start: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     matched_descendant: bool8,
     caller: u64,
     callee: u64,
@@ -120,14 +120,14 @@ machine match_record_fields_loop(
     requires e_start <= fields.length
     requires count <= fields.length - a_start
     requires count <= fields.length - e_start
-    requires idx <= count
+    requires index <= count
     requires depth <= 16u64
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> matched_descendant,
         true -> {
-            let af: RecordFieldDesc = fields[a_start + idx];
-            let ef: RecordFieldDesc = fields[e_start + idx];
+            let af: RecordFieldDesc = fields[a_start + index];
+            let ef: RecordFieldDesc = fields[e_start + index];
             match af.identity_hash != ef.identity_hash || af.byte_predicates_hash != ef.byte_predicates_hash {
                 true -> false,
                 false -> {
@@ -140,7 +140,7 @@ machine match_record_fields_loop(
                                 a_start,
                                 e_start,
                                 count,
-                                idx + 1u64,
+                                index + 1u64,
                                 matched_descendant,
                                 caller,
                                 callee,
@@ -161,7 +161,7 @@ machine match_record_fields_loop(
                                                 a_start,
                                                 e_start,
                                                 count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 true,
                                                 caller,
                                                 callee,
@@ -281,19 +281,19 @@ public machine array_argument_storage_matches(
 machine has_differing_record_pair_loop(
     required: @[ParamTypeSlot],
     supplied: @[ParamTypeSlot],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= required.length
-    requires idx <= supplied.length
-    terminates by required.length - idx {
-    match idx < required.length && idx < supplied.length {
+    requires index <= required.length
+    requires index <= supplied.length
+    terminates by required.length - index {
+    match index < required.length && index < supplied.length {
         false -> false,
         true -> {
-            let a: ParamTypeSlot = required[idx];
-            let e: ParamTypeSlot = supplied[idx];
-            match a.is_record && e.is_record && a.record_id != e.record_id {
+            let left: ParamTypeSlot = required[index];
+            let entry: ParamTypeSlot = supplied[index];
+            match left.is_record && entry.is_record && left.record_id != entry.record_id {
                 true -> true,
-                false -> has_differing_record_pair_loop(required, supplied, idx + 1u64)
+                false -> has_differing_record_pair_loop(required, supplied, index + 1u64)
             }
         }
     }
@@ -308,27 +308,27 @@ machine apply_forwarded_loop(
     sup_vals: @[FormalValueSlot],
     required: @[ParamTypeSlot],
     supplied: @mutable [ParamTypeSlot],
-    idx: u64,
+    index: u64,
     updated: u64
 ) -> u64
-    requires idx <= required.length
-    requires idx <= supplied.length
-    requires updated <= idx
-    terminates by required.length - idx {
-    match idx < required.length && idx < supplied.length {
+    requires index <= required.length
+    requires index <= supplied.length
+    requires updated <= index
+    terminates by required.length - index {
+    match index < required.length && index < supplied.length {
         false -> updated,
         true -> {
-            let a: ParamTypeSlot = required[idx];
-            let e: ParamTypeSlot = supplied[idx];
-            match a.is_record && e.is_record && a.record_id != e.record_id {
-                false -> apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, idx + 1u64, updated),
+            let left: ParamTypeSlot = required[index];
+            let entry: ParamTypeSlot = supplied[index];
+            match left.is_record && entry.is_record && left.record_id != entry.record_id {
+                false -> apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, index + 1u64, updated),
                 true ->
-                    match array_argument_storage_matches(records, fields, a.record_id, e.record_id, caller, callee, req_vals, sup_vals) {
+                    match array_argument_storage_matches(records, fields, left.record_id, entry.record_id, caller, callee, req_vals, sup_vals) {
                         true -> {
-                            supplied[idx] = a;
-                            apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, idx + 1u64, updated + 1u64)
+                            supplied[index] = left;
+                            apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, index + 1u64, updated + 1u64)
                         },
-                        false -> apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, idx + 1u64, updated)
+                        false -> apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, index + 1u64, updated)
                     }
             }
         }
@@ -349,8 +349,8 @@ public machine apply_forwarded_array_lengths(
     match !rigid || !has_differing_record_pair_loop(required, @supplied[..], 0u64) {
         true -> ForwardResult { updated_count: 0u64, computed_formal_values: false },
         false -> {
-            let n: u64 = apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, 0u64, 0u64);
-            ForwardResult { updated_count: n, computed_formal_values: true }
+            let count: u64 = apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, 0u64, 0u64);
+            ForwardResult { updated_count: count, computed_formal_values: true }
         }
     }
 }

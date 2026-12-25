@@ -5,7 +5,7 @@ use {wire}/hashes/fnv1a.omg as f;
 use nodes.omg as n;
 
 machine hash_span_framed_slice(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     bytes: @[u8],
     sp: |n|::TextSpan
 )
@@ -13,53 +13,53 @@ machine hash_span_framed_slice(
     let start: u64 = sp.start as u64;
     let length: u64 = sp.len as u64;
     match start <= bytes.length && length <= bytes.length - start {
-        true -> |f|::fnv1a_bytes_framed(h, @bytes[start..(start + length)]),
-        false -> |f|::fnv1a_u64(h, 0u64)
+        true -> |f|::fnv1a_bytes_framed(handle, @bytes[start..(start + length)]),
+        false -> |f|::fnv1a_u64(handle, 0u64)
     }
 }
 
 machine hash_opt_text_slice(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     bytes: @[u8],
     sp: |n|::TextSpan
 )
     reaches none {
-    |f|::fnv1a_flag(h, sp.some);
+    |f|::fnv1a_flag(handle, sp.some);
     match sp.some {
-        true -> hash_span_framed_slice(h, bytes, sp),
+        true -> hash_span_framed_slice(handle, bytes, sp),
         false -> {}
     }
 }
 
 machine hash_opt_u64(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     present: bool8,
     value: u64
 )
     reaches none {
-    |f|::fnv1a_flag(h, present);
+    |f|::fnv1a_flag(handle, present);
     match present {
-        true -> |f|::fnv1a_u64(h, value),
+        true -> |f|::fnv1a_u64(handle, value),
         false -> {}
     }
 }
 
 machine hash_handles_slice(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     handles: @[u32],
     range: |n|::RangeSpan
 )
     reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
-    |f|::fnv1a_u64(h, length);
+    |f|::fnv1a_u64(handle, length);
     match start <= handles.length && length <= handles.length - start {
-        true -> walk(h, handles, start, length, 0u64),
+        true -> walk(handle, handles, start, length, 0u64),
         false -> {}
     }
 
     machine walk(
-        h: @mutable |f|::Fnv1a,
+        handle: @mutable |f|::Fnv1a,
         handles: @[u32],
         start: u64,
         length: u64,
@@ -70,8 +70,8 @@ machine hash_handles_slice(
         terminates by length - handle_index {
         transition handle_index < length {
             true -> {
-                |f|::fnv1a_u64(h, handles[start + handle_index] as u64);
-                walk(h, handles, start, length, handle_index + 1u64)
+                |f|::fnv1a_u64(handle, handles[start + handle_index] as u64);
+                walk(handle, handles, start, length, handle_index + 1u64)
             },
             false -> {}
         }
@@ -79,21 +79,21 @@ machine hash_handles_slice(
 }
 
 machine hash_u64s_slice(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     u64s: @[u64],
     range: |n|::RangeSpan
 )
     reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
-    |f|::fnv1a_u64(h, length);
+    |f|::fnv1a_u64(handle, length);
     match start <= u64s.length && length <= u64s.length - start {
-        true -> walk(h, u64s, start, length, 0u64),
+        true -> walk(handle, u64s, start, length, 0u64),
         false -> {}
     }
 
     machine walk(
-        h: @mutable |f|::Fnv1a,
+        handle: @mutable |f|::Fnv1a,
         u64s: @[u64],
         start: u64,
         length: u64,
@@ -104,8 +104,8 @@ machine hash_u64s_slice(
         terminates by length - value_index {
         transition value_index < length {
             true -> {
-                |f|::fnv1a_u64(h, u64s[start + value_index]);
-                walk(h, u64s, start, length, value_index + 1u64)
+                |f|::fnv1a_u64(handle, u64s[start + value_index]);
+                walk(handle, u64s, start, length, value_index + 1u64)
             },
             false -> {}
         }
@@ -113,7 +113,7 @@ machine hash_u64s_slice(
 }
 
 machine hash_tparams_slice(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     bytes: @[u8],
     tparams: @[|n|::TypeParamRow],
     range: |n|::RangeSpan
@@ -121,14 +121,14 @@ machine hash_tparams_slice(
     reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
-    |f|::fnv1a_u64(h, length);
+    |f|::fnv1a_u64(handle, length);
     match start <= tparams.length && length <= tparams.length - start {
-        true -> walk(h, bytes, tparams, start, length, 0u64),
+        true -> walk(handle, bytes, tparams, start, length, 0u64),
         false -> {}
     }
 
     machine walk(
-        h: @mutable |f|::Fnv1a,
+        handle: @mutable |f|::Fnv1a,
         bytes: @[u8],
         tparams: @[|n|::TypeParamRow],
         start: u64,
@@ -141,11 +141,11 @@ machine hash_tparams_slice(
         transition parameter_index < length {
             true -> {
                 let param: |n|::TypeParamRow = tparams[start + parameter_index];
-                hash_span_framed_slice(h, bytes, param.name);
-                hash_span_framed_slice(h, bytes, param.kind);
-                hash_opt_text_slice(h, bytes, param.type_identity);
-                hash_span_framed_slice(h, bytes, param.bounds);
-                walk(h, bytes, tparams, start, length, parameter_index + 1u64)
+                hash_span_framed_slice(handle, bytes, param.name);
+                hash_span_framed_slice(handle, bytes, param.kind);
+                hash_opt_text_slice(handle, bytes, param.type_identity);
+                hash_span_framed_slice(handle, bytes, param.bounds);
+                walk(handle, bytes, tparams, start, length, parameter_index + 1u64)
             },
             false -> {}
         }
@@ -153,7 +153,7 @@ machine hash_tparams_slice(
 }
 
 machine hash_lifetimes_slice(
-    h: @mutable |f|::Fnv1a,
+    handle: @mutable |f|::Fnv1a,
     bytes: @[u8],
     lifetimes: @[|n|::TextSpan],
     range: |n|::RangeSpan
@@ -161,14 +161,14 @@ machine hash_lifetimes_slice(
     reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
-    |f|::fnv1a_u64(h, length);
+    |f|::fnv1a_u64(handle, length);
     match start <= lifetimes.length && length <= lifetimes.length - start {
-        true -> walk(h, bytes, lifetimes, start, length, 0u64),
+        true -> walk(handle, bytes, lifetimes, start, length, 0u64),
         false -> {}
     }
 
     machine walk(
-        h: @mutable |f|::Fnv1a,
+        handle: @mutable |f|::Fnv1a,
         bytes: @[u8],
         lifetimes: @[|n|::TextSpan],
         start: u64,
@@ -180,8 +180,8 @@ machine hash_lifetimes_slice(
         terminates by length - lifetime_index {
         transition lifetime_index < length {
             true -> {
-                hash_span_framed_slice(h, bytes, lifetimes[start + lifetime_index]);
-                walk(h, bytes, lifetimes, start, length, lifetime_index + 1u64)
+                hash_span_framed_slice(handle, bytes, lifetimes[start + lifetime_index]);
+                walk(handle, bytes, lifetimes, start, length, lifetime_index + 1u64)
             },
             false -> {}
         }
@@ -198,25 +198,25 @@ public machine schema_graph_revision_slice(
     lifetimes: @[|n|::TextSpan]
 ) -> u64
     reaches none {
-    mutable h: |f|::Fnv1a = |f|::fnv1a_new();
+    mutable handle: |f|::Fnv1a = |f|::fnv1a_new();
     let domain: [u8; 23] = "omega.reflect.schema.v2";
-    |f|::fnv1a_bytes(@mutable h, @domain[..]);
-    |f|::fnv1a_byte(@mutable h, hdr.authority_kind);
-    hash_span_framed_slice(@mutable h, bytes, hdr.requester);
+    |f|::fnv1a_bytes(@mutable handle, @domain[..]);
+    |f|::fnv1a_byte(@mutable handle, hdr.authority_kind);
+    hash_span_framed_slice(@mutable handle, bytes, hdr.requester);
     let node_count: u64 = match hdr.node_count <= nodes.length {
         true -> hdr.node_count,
         false -> nodes.length
     };
-    |f|::fnv1a_u64(@mutable h, node_count);
-    walk_nodes(@mutable h, nodes, bytes, handles, u64s, tparams, lifetimes, 0u64, node_count);
+    |f|::fnv1a_u64(@mutable handle, node_count);
+    walk_nodes(@mutable handle, nodes, bytes, handles, u64s, tparams, lifetimes, 0u64, node_count);
     match hdr.source_revision.len > 0u32 {
-        true -> hash_span_framed_slice(@mutable h, bytes, hdr.source_revision),
+        true -> hash_span_framed_slice(@mutable handle, bytes, hdr.source_revision),
         false -> {}
     };
-    |f|::fnv1a_finish_or(h, 1u64)
+    |f|::fnv1a_finish_or(handle, 1u64)
 
     machine walk_nodes(
-        h: @mutable |f|::Fnv1a,
+        handle: @mutable |f|::Fnv1a,
         nodes: @[|n|::SchemaNode],
         bytes: @[u8],
         handles: @[u32],
@@ -231,15 +231,15 @@ public machine schema_graph_revision_slice(
         terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
-                hash_node(h, bytes, handles, u64s, tparams, lifetimes, nodes[node_index]);
-                walk_nodes(h, nodes, bytes, handles, u64s, tparams, lifetimes, node_index + 1u64, node_count)
+                hash_node(handle, bytes, handles, u64s, tparams, lifetimes, nodes[node_index]);
+                walk_nodes(handle, nodes, bytes, handles, u64s, tparams, lifetimes, node_index + 1u64, node_count)
             },
             false -> {}
         }
     }
 
     machine hash_node(
-        h: @mutable |f|::Fnv1a,
+        handle: @mutable |f|::Fnv1a,
         bytes: @[u8],
         handles: @[u32],
         u64s: @[u64],
@@ -249,69 +249,69 @@ public machine schema_graph_revision_slice(
     )
         reaches none {
         match nd.kind {
-            0u8 -> |f|::fnv1a_byte(h, 0u8),
+            0u8 -> |f|::fnv1a_byte(handle, 0u8),
             1u8 -> {
-                |f|::fnv1a_byte(h, 1u8);
-                hash_span_framed_slice(h, bytes, nd.text_a);
-                |f|::fnv1a_flag(h, nd.identity_is_hermetic);
-                hash_span_framed_slice(h, bytes, nd.text_b);
-                |f|::fnv1a_byte(h, nd.shape);
+                |f|::fnv1a_byte(handle, 1u8);
+                hash_span_framed_slice(handle, bytes, nd.text_a);
+                |f|::fnv1a_flag(handle, nd.identity_is_hermetic);
+                hash_span_framed_slice(handle, bytes, nd.text_b);
+                |f|::fnv1a_byte(handle, nd.shape);
                 match nd.shape == |n|::SHAPE_PRIMITIVE {
-                    true -> hash_span_framed_slice(h, bytes, nd.prim_atom_identity),
+                    true -> hash_span_framed_slice(handle, bytes, nd.prim_atom_identity),
                     false -> {}
                 };
-                hash_span_framed_slice(h, bytes, nd.text_d);
-                hash_span_framed_slice(h, bytes, nd.text_e);
-                |f|::fnv1a_byte(h, 0u8); // Reserved absent property in existing schema revisions.
-                hash_tparams_slice(h, bytes, tparams, nd.tparams);
-                hash_lifetimes_slice(h, bytes, lifetimes, nd.lifetimes);
-                hash_opt_text_slice(h, bytes, nd.text_f);
-                hash_handles_slice(h, handles, nd.handles_a);
-                hash_u64s_slice(h, u64s, nd.u64s_a);
+                hash_span_framed_slice(handle, bytes, nd.text_d);
+                hash_span_framed_slice(handle, bytes, nd.text_e);
+                |f|::fnv1a_byte(handle, 0u8); // Reserved absent property in existing schema revisions.
+                hash_tparams_slice(handle, bytes, tparams, nd.tparams);
+                hash_lifetimes_slice(handle, bytes, lifetimes, nd.lifetimes);
+                hash_opt_text_slice(handle, bytes, nd.text_f);
+                hash_handles_slice(handle, handles, nd.handles_a);
+                hash_u64s_slice(handle, u64s, nd.u64s_a);
                 match nd.handles_b.len > 0u32 {
                     true -> {
                         let tag: [u8; 29] = "schema application parameters";
-                        |f|::fnv1a_string_framed(h, @tag[..]);
-                        hash_handles_slice(h, handles, nd.handles_b);
+                        |f|::fnv1a_string_framed(handle, @tag[..]);
+                        hash_handles_slice(handle, handles, nd.handles_b);
                     },
                     false -> {}
                 };
             },
             2u8 -> {
-                |f|::fnv1a_byte(h, 2u8);
-                hash_span_framed_slice(h, bytes, nd.text_a);
-                hash_span_framed_slice(h, bytes, nd.text_b);
-                |f|::fnv1a_u64(h, nd.declaration_position as u64);
-                hash_opt_u64(h, nd.has_stable_number, nd.stable_number);
-                |f|::fnv1a_flag(h, nd.erased);
-                hash_span_framed_slice(h, bytes, nd.text_c);
-                hash_handles_slice(h, handles, nd.handles_b);
-                |f|::fnv1a_u64(h, nd.owner_case as u64);
+                |f|::fnv1a_byte(handle, 2u8);
+                hash_span_framed_slice(handle, bytes, nd.text_a);
+                hash_span_framed_slice(handle, bytes, nd.text_b);
+                |f|::fnv1a_u64(handle, nd.declaration_position as u64);
+                hash_opt_u64(handle, nd.has_stable_number, nd.stable_number);
+                |f|::fnv1a_flag(handle, nd.erased);
+                hash_span_framed_slice(handle, bytes, nd.text_c);
+                hash_handles_slice(handle, handles, nd.handles_b);
+                |f|::fnv1a_u64(handle, nd.owner_case as u64);
             },
             3u8 -> {
-                |f|::fnv1a_byte(h, 3u8);
-                hash_span_framed_slice(h, bytes, nd.text_a);
-                hash_span_framed_slice(h, bytes, nd.text_b);
-                |f|::fnv1a_u64(h, nd.declaration_position as u64);
-                hash_opt_u64(h, nd.has_stable_number, nd.stable_number);
-                hash_handles_slice(h, handles, nd.handles_a);
-                hash_u64s_slice(h, u64s, nd.u64s_a);
+                |f|::fnv1a_byte(handle, 3u8);
+                hash_span_framed_slice(handle, bytes, nd.text_a);
+                hash_span_framed_slice(handle, bytes, nd.text_b);
+                |f|::fnv1a_u64(handle, nd.declaration_position as u64);
+                hash_opt_u64(handle, nd.has_stable_number, nd.stable_number);
+                hash_handles_slice(handle, handles, nd.handles_a);
+                hash_u64s_slice(handle, u64s, nd.u64s_a);
             },
             4u8 -> {
-                |f|::fnv1a_byte(h, 4u8);
-                hash_span_framed_slice(h, bytes, nd.text_a);
-                hash_span_framed_slice(h, bytes, nd.text_c);
-                hash_span_framed_slice(h, bytes, nd.text_b);
-                hash_span_framed_slice(h, bytes, nd.text_f);
+                |f|::fnv1a_byte(handle, 4u8);
+                hash_span_framed_slice(handle, bytes, nd.text_a);
+                hash_span_framed_slice(handle, bytes, nd.text_c);
+                hash_span_framed_slice(handle, bytes, nd.text_b);
+                hash_span_framed_slice(handle, bytes, nd.text_f);
             },
             _ -> {
-                |f|::fnv1a_byte(h, 5u8);
-                hash_span_framed_slice(h, bytes, nd.text_d);
-                hash_span_framed_slice(h, bytes, nd.text_e);
-                |f|::fnv1a_u64(h, nd.declaration_position as u64);
-                hash_span_framed_slice(h, bytes, nd.text_a);
-                hash_span_framed_slice(h, bytes, nd.text_b);
-                hash_span_framed_slice(h, bytes, nd.text_c);
+                |f|::fnv1a_byte(handle, 5u8);
+                hash_span_framed_slice(handle, bytes, nd.text_d);
+                hash_span_framed_slice(handle, bytes, nd.text_e);
+                |f|::fnv1a_u64(handle, nd.declaration_position as u64);
+                hash_span_framed_slice(handle, bytes, nd.text_a);
+                hash_span_framed_slice(handle, bytes, nd.text_b);
+                hash_span_framed_slice(handle, bytes, nd.text_c);
             }
         }
     }

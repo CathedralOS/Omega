@@ -21,11 +21,11 @@ public data EvaluationWorkMeter [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> |acc|::CheckedU64 {
-    match b <= |acc|::U64_MAX - a {
-        true -> |acc|::CheckedU64 { ok: true, value: a + b },
+    match right <= |acc|::U64_MAX - left {
+        true -> |acc|::CheckedU64 { ok: true, value: left + right },
         _ -> |acc|::CheckedU64 { ok: false, value: 0u64 }
     }
 }
@@ -92,8 +92,8 @@ public machine meter_flush_sponsored(
                     match meter.pending_units == 0u64 {
                         true -> WORK_METER_OK,
                         _ -> {
-                            let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, meter.pending_units);
-                            match res.error {
+                            let outcome: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, meter.pending_units);
+                            match outcome.error {
                                 0u8 -> {
                                     meter.pending_units = 0u64;
                                     WORK_METER_OK
@@ -133,8 +133,8 @@ public machine meter_charge_sponsored(
                             let should_pay: bool8 = !meter.has_quantum || next_pending.value >= meter.quantum;
                             match should_pay {
                                 true -> {
-                                    let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, next_pending.value);
-                                    match res.error {
+                                    let outcome: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, next_pending.value);
+                                    match outcome.error {
                                         0u8 -> {
                                             meter.pending_units = 0u64;
                                             meter.total_units = next_total.value;

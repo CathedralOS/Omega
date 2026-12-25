@@ -30,9 +30,9 @@ public machine body_contracts_require_branch_checks(
 
 // 1. adapters.omg
 public machine pam_reg_bit(
-    reg: u8
+    register: u8
 ) -> u64 {
-    |ad|::reg_bit(reg)
+    |ad|::reg_bit(register)
 }
 
 // 2. instructions.omg + 3. operands.omg
@@ -46,8 +46,8 @@ public machine pam_find_operand_footprint(
 
 // 4. program.omg
 public machine pam_digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    |prog|::digest32_eq(a, b)
+    |prog|::digest32_eq(left_slice, bytes)
 }

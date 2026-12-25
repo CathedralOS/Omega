@@ -310,25 +310,25 @@ public machine empty_layout(
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match b <= U64_MAX - a {
-        true -> CheckedU64 { ok: true, value: a + b },
+    match right <= U64_MAX - left {
+        true -> CheckedU64 { ok: true, value: left + right },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
 // Provable exact overflow-checked 64-bit multiplication via 32-bit half-products.
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
     let mask32: u64 = 4294967295u64;
-    let a_lo: u64 = a & mask32;
-    let a_hi: u64 = a >> 32u64;
-    let b_lo: u64 = b & mask32;
-    let b_hi: u64 = b >> 32u64;
+    let a_lo: u64 = left & mask32;
+    let a_hi: u64 = left >> 32u64;
+    let b_lo: u64 = right & mask32;
+    let b_hi: u64 = right >> 32u64;
     transition a_hi > 0u64 && b_hi > 0u64 {
         true -> CheckedU64 { ok: false, value: 0u64 },
         false -> {
@@ -349,29 +349,29 @@ machine checked_mul_u64(
 }
 
 machine is_power_of_two_u16(
-    x: u16
+    first_value: u16
 ) -> bool8 {
-    x != 0u16 && (x & (x - 1u16)) == 0u16
+    first_value != 0u16 && (first_value & (first_value - 1u16)) == 0u16
 }
 
 machine is_closed_scalar(
-    s: |sc|::ScalarTypeDesc
+    state: |sc|::ScalarTypeDesc
 ) -> bool8 {
-    match s.kind {
+    match state.kind {
         1u8 -> true,
         2u8 -> {
-            let sign_ok: bool8 = s.int_sign == |ic|::SIGN_SIGNED || s.int_sign == |ic|::SIGN_UNSIGNED;
-            match s.int_carrier == |sc|::INT_CARRIER_FIXED {
-                true -> sign_ok && s.int_bits >= 1u16 && s.int_bits <= |sc|::MAX_CLOSED_FIXED_WIDTH,
+            let sign_ok: bool8 = state.int_sign == |ic|::SIGN_SIGNED || state.int_sign == |ic|::SIGN_UNSIGNED;
+            match state.int_carrier == |sc|::INT_CARRIER_FIXED {
+                true -> sign_ok && state.int_bits >= 1u16 && state.int_bits <= |sc|::MAX_CLOSED_FIXED_WIDTH,
                 false ->
-                    match s.int_carrier == |sc|::INT_CARRIER_ADDRESS {
-                        true -> s.int_sign == |ic|::SIGN_UNSIGNED && s.int_bits >= 1u16 && s.int_bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH,
+                    match state.int_carrier == |sc|::INT_CARRIER_ADDRESS {
+                        true -> state.int_sign == |ic|::SIGN_UNSIGNED && state.int_bits >= 1u16 && state.int_bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH,
                         false -> false
                     }
             }
         },
-        3u8 -> s.float_format == |sc|::IEEE_FMT_BINARY32 || s.float_format == |sc|::IEEE_FMT_BINARY64,
-        4u8 -> s.callable_contract_id != 0u64,
+        3u8 -> state.float_format == |sc|::IEEE_FMT_BINARY32 || state.float_format == |sc|::IEEE_FMT_BINARY64,
+        4u8 -> state.callable_contract_id != 0u64,
         _ -> false
     }
 }
@@ -382,18 +382,18 @@ data ScalarWidthResult [copy] {
 }
 
 machine stored_scalar_size(
-    s: |sc|::ScalarTypeDesc
+    state: |sc|::ScalarTypeDesc
 ) -> ScalarWidthResult {
-    match !is_closed_scalar(s) {
+    match !is_closed_scalar(state) {
         true -> ScalarWidthResult { error: BS_ERR_UNCLOSED_SCALAR_TYPE, bytes: 0u64 },
         false ->
-            match s.kind == |sc|::SCALAR_TYPE_INTEGER {
+            match state.kind == |sc|::SCALAR_TYPE_INTEGER {
                 true -> {
-                    let bits: u64 = s.int_bits as u64;
+                    let bits: u64 = state.int_bits as u64;
                     ScalarWidthResult { error: BS_ERR_OK, bytes: (bits + 7u64) / 8u64 }
                 },
                 false -> {
-                    let codec: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(s);
+                    let codec: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(state);
                     match codec.some {
                         true -> ScalarWidthResult {
                                 error: BS_ERR_OK,
@@ -426,22 +426,22 @@ machine path_steps_eq(
         paths: @[NativeStoragePathStep],
         start_a: u64,
         start_b: u64,
-        len: u64,
+        byte_length: u64,
         step_index: u64
     ) -> bool8
         requires start_a <= paths.length
-        requires len <= paths.length - start_a
+        requires byte_length <= paths.length - start_a
         requires start_b <= paths.length
-        requires len <= paths.length - start_b
-        requires step_index <= len
-        terminates by len - step_index {
-        transition step_index < len {
+        requires byte_length <= paths.length - start_b
+        requires step_index <= byte_length
+        terminates by byte_length - step_index {
+        transition step_index < byte_length {
             true -> {
-                let a: NativeStoragePathStep = paths[start_a + step_index];
-                let b: NativeStoragePathStep = paths[start_b + step_index];
-                let eq: bool8 = a.tag == b.tag && (a.tag == PATH_SEG_REFERENT || a.value == b.value);
+                let left: NativeStoragePathStep = paths[start_a + step_index];
+                let right: NativeStoragePathStep = paths[start_b + step_index];
+                let eq: bool8 = left.tag == right.tag && (left.tag == PATH_SEG_REFERENT || left.value == right.value);
                 transition eq {
-                    true -> step(paths, start_a, start_b, len, step_index + 1u64),
+                    true -> step(paths, start_a, start_b, byte_length, step_index + 1u64),
                     false -> false
                 }
             },
@@ -505,29 +505,29 @@ machine path_steps_cmp(
 machine encode_path_step(
     step: NativeStoragePathStep,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> StepStatus
-    requires pos <= out.length {
+    requires position <= out.length {
     match {
         step.tag == PATH_SEG_REFERENT -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, step.tag);
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, position, step.tag);
             match w1.ok && w1.next_pos <= out.length {
                 true -> StepStatus { error: BS_ERR_OK, next_pos: w1.next_pos },
-                false -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos }
+                false -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position }
             }
         },
         step.tag != PATH_SEG_FIELD && step.tag != PATH_SEG_FIXED_INDEX && step.tag != PATH_SEG_CASE ->
-            StepStatus { error: BS_ERR_INVALID_PATH_SEGMENT, next_pos: pos },
-        (step.tag == PATH_SEG_FIELD || step.tag == PATH_SEG_CASE) && step.value == 0u64 -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
+            StepStatus { error: BS_ERR_INVALID_PATH_SEGMENT, next_pos: position },
+        (step.tag == PATH_SEG_FIELD || step.tag == PATH_SEG_CASE) && step.value == 0u64 -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: position },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, step.tag);
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, position, step.tag);
             match !w1.ok || w1.next_pos > out.length {
-                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                 false -> {
                     let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, step.value);
                     match w2.ok && w2.next_pos <= out.length {
                         true -> StepStatus { error: BS_ERR_OK, next_pos: w2.next_pos },
-                        false -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos }
+                        false -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position }
                     }
                 }
             }
@@ -546,15 +546,15 @@ machine encode_path_and_reps(
     byte_size: u64,
     layout_byte_size: u32,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> StepStatus
-    requires pos <= out.length {
+    requires position <= out.length {
     match path_start > paths.length || path_len > paths.length - path_start {
-        true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
+        true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: position },
         false -> {
-            let w_plen: |cb|::WriteResult = |cb|::write_u64(out, pos, path_len);
+            let w_plen: |cb|::WriteResult = |cb|::write_u64(out, position, path_len);
             match !w_plen.ok || w_plen.next_pos > out.length {
-                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                 false -> {
                     let s_steps: StepStatus = write_steps(paths, path_start, path_len, 0u64, out, w_plen.next_pos);
                     match s_steps.error != BS_ERR_OK || s_steps.next_pos > out.length {
@@ -572,7 +572,7 @@ machine encode_path_and_reps(
                                 layout_byte_size,
                                 out,
                                 s_steps.next_pos,
-                                pos
+                                position
                             )
                     }
                 }
@@ -620,46 +620,46 @@ machine encode_path_and_reps(
     machine write_steps(
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         step_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires start <= paths.length
-        requires len <= paths.length - start
-        requires step_index <= len
-        requires pos <= out.length
-        terminates by len - step_index {
-        transition step_index < len {
+        requires byte_length <= paths.length - start
+        requires step_index <= byte_length
+        requires position <= out.length
+        terminates by byte_length - step_index {
+        transition step_index < byte_length {
             true -> {
-                let s: StepStatus = encode_path_step(paths[start + step_index], out, pos);
-                transition s.error == BS_ERR_OK && s.next_pos <= out.length {
-                    true -> write_steps(paths, start, len, step_index + 1u64, out, s.next_pos),
-                    false -> s
+                let state: StepStatus = encode_path_step(paths[start + step_index], out, position);
+                transition state.error == BS_ERR_OK && state.next_pos <= out.length {
+                    true -> write_steps(paths, start, byte_length, step_index + 1u64, out, state.next_pos),
+                    false -> state
                 }
             },
-            false -> StepStatus { error: BS_ERR_OK, next_pos: pos }
+            false -> StepStatus { error: BS_ERR_OK, next_pos: position }
         }
     }
 
     machine reps_strictly_ascending(
         repetitions: @[NativeStorageRepetition],
         start: u64,
-        len: u64,
+        byte_length: u64,
         repetition_index: u64,
         has_prev: bool8,
         prev_pos: u64
     ) -> bool8
         requires start <= repetitions.length
-        requires len <= repetitions.length - start
-        requires repetition_index <= len
-        terminates by len - repetition_index {
-        transition repetition_index < len {
+        requires byte_length <= repetitions.length - start
+        requires repetition_index <= byte_length
+        terminates by byte_length - repetition_index {
+        transition repetition_index < byte_length {
             true -> {
                 let cur_pos: u64 = repetitions[start + repetition_index].path_position;
                 transition has_prev && prev_pos >= cur_pos {
                     true -> false,
-                    false -> reps_strictly_ascending(repetitions, start, len, repetition_index + 1u64, true, cur_pos)
+                    false -> reps_strictly_ascending(repetitions, start, byte_length, repetition_index + 1u64, true, cur_pos)
                 }
             },
             false -> true
@@ -672,27 +672,27 @@ machine encode_path_and_reps(
         path_len: u64,
         rep: NativeStorageRepetition,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires path_start <= paths.length
         requires path_len <= paths.length - path_start
-        requires pos <= out.length {
+        requires position <= out.length {
         let ppos: u64 = rep.path_position;
         match {
-            ppos >= path_len -> StepStatus { error: BS_ERR_REPETITION_NOT_ARRAY_SEG, next_pos: pos },
-            paths[path_start + ppos].tag != PATH_SEG_FIXED_INDEX -> StepStatus { error: BS_ERR_REPETITION_NOT_ARRAY_SEG, next_pos: pos },
+            ppos >= path_len -> StepStatus { error: BS_ERR_REPETITION_NOT_ARRAY_SEG, next_pos: position },
+            paths[path_start + ppos].tag != PATH_SEG_FIXED_INDEX -> StepStatus { error: BS_ERR_REPETITION_NOT_ARRAY_SEG, next_pos: position },
             _ -> {
-                let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, ppos);
+                let w1: |cb|::WriteResult = |cb|::write_u64(out, position, ppos);
                 match !w1.ok || w1.next_pos > out.length {
-                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                     false -> {
                         let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, rep.length);
                         match !w2.ok || w2.next_pos > out.length {
-                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                             false -> {
                                 let w3: |cb|::WriteResult = |cb|::write_u32(out, w2.next_pos, rep.byte_stride);
                                 match !w3.ok || w3.next_pos > out.length {
-                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                                     false -> StepStatus { error: BS_ERR_OK, next_pos: w3.next_pos }
                                 }
                             }
@@ -712,22 +712,22 @@ machine encode_path_and_reps(
         rep_len: u64,
         repetition_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires path_start <= paths.length
         requires path_len <= paths.length - path_start
         requires rep_start <= repetitions.length
         requires rep_len <= repetitions.length - rep_start
         requires repetition_index <= rep_len
-        requires pos <= out.length
+        requires position <= out.length
         terminates by rep_len - repetition_index {
         match repetition_index < rep_len {
-            false -> StepStatus { error: BS_ERR_OK, next_pos: pos },
+            false -> StepStatus { error: BS_ERR_OK, next_pos: position },
             true -> {
-                let s: StepStatus = write_one_rep(paths, path_start, path_len, repetitions[rep_start + repetition_index], out, pos);
-                match s.error != BS_ERR_OK || s.next_pos > out.length {
-                    true -> s,
-                    false -> write_reps(paths, repetitions, path_start, path_len, rep_start, rep_len, repetition_index + 1u64, out, s.next_pos)
+                let state: StepStatus = write_one_rep(paths, path_start, path_len, repetitions[rep_start + repetition_index], out, position);
+                match state.error != BS_ERR_OK || state.next_pos > out.length {
+                    true -> state,
+                    false -> write_reps(paths, repetitions, path_start, path_len, rep_start, rep_len, repetition_index + 1u64, out, state.next_pos)
                 }
             }
         }
@@ -764,18 +764,18 @@ machine encode_path_and_reps(
         machine has_zero_length(
             repetitions: @[NativeStorageRepetition],
             start: u64,
-            len: u64,
+            byte_length: u64,
             repetition_index: u64
         ) -> bool8
             requires start <= repetitions.length
-            requires len <= repetitions.length - start
-            requires repetition_index <= len
-            terminates by len - repetition_index {
-            transition repetition_index < len {
+            requires byte_length <= repetitions.length - start
+            requires repetition_index <= byte_length
+            terminates by byte_length - repetition_index {
+            transition repetition_index < byte_length {
                 true -> {
                     transition repetitions[start + repetition_index].length == 0u64 {
                         true -> true,
-                        false -> has_zero_length(repetitions, start, len, repetition_index + 1u64)
+                        false -> has_zero_length(repetitions, start, byte_length, repetition_index + 1u64)
                     }
                 },
                 false -> false
@@ -785,35 +785,35 @@ machine encode_path_and_reps(
         machine fold_extent(
             repetitions: @[NativeStorageRepetition],
             start: u64,
-            len: u64,
+            byte_length: u64,
             repetition_index: u64,
-            acc: u64
+            accumulator: u64
         ) -> CheckedU64
             requires start <= repetitions.length
-            requires len <= repetitions.length - start
-            requires repetition_index <= len
-            terminates by len - repetition_index {
-            transition repetition_index < len {
+            requires byte_length <= repetitions.length - start
+            requires repetition_index <= byte_length
+            terminates by byte_length - repetition_index {
+            transition repetition_index < byte_length {
                 true -> {
                     let rep: NativeStorageRepetition = repetitions[start + repetition_index];
                     transition rep.length == 0u64 {
-                        true -> CheckedU64 { ok: true, value: acc },
+                        true -> CheckedU64 { ok: true, value: accumulator },
                         false -> {
                             let disp: CheckedU64 = checked_mul_u64(rep.length - 1u64, rep.byte_stride as u64);
                             transition !disp.ok {
                                 true -> CheckedU64 { ok: false, value: 0u64 },
                                 false -> {
-                                    let nxt: CheckedU64 = checked_add_u64(acc, disp.value);
+                                    let nxt: CheckedU64 = checked_add_u64(accumulator, disp.value);
                                     transition !nxt.ok {
                                         true -> CheckedU64 { ok: false, value: 0u64 },
-                                        false -> fold_extent(repetitions, start, len, repetition_index + 1u64, nxt.value)
+                                        false -> fold_extent(repetitions, start, byte_length, repetition_index + 1u64, nxt.value)
                                     }
                                 }
                             }
                         }
                     }
                 },
-                false -> CheckedU64 { ok: true, value: acc }
+                false -> CheckedU64 { ok: true, value: accumulator }
             }
         }
     }
@@ -828,9 +828,9 @@ machine any_non_4_tag_width(
     terminates by layouts.length - layout_index {
     transition layout_index < layouts.length {
         true -> {
-            let l: NativeBorrowedStorageLayout = layouts[layout_index];
-            let ds: u64 = l.disc_start;
-            let dl: u64 = l.disc_len;
+            let left_bound: NativeBorrowedStorageLayout = layouts[layout_index];
+            let ds: u64 = left_bound.disc_start;
+            let dl: u64 = left_bound.disc_len;
             transition ds <= discriminators.length && dl <= discriminators.length - ds {
                 true -> {
                     transition scan_disc(discriminators, ds, dl, 0u64) {
@@ -847,19 +847,19 @@ machine any_non_4_tag_width(
     machine scan_disc(
         discriminators: @[NativeBorrowedStorageDiscriminator],
         start: u64,
-        len: u64,
+        byte_length: u64,
         disc_index: u64
     ) -> bool8
         requires start <= discriminators.length
-        requires len <= discriminators.length - start
-        requires disc_index <= len
-        terminates by len - disc_index {
-        transition disc_index < len {
+        requires byte_length <= discriminators.length - start
+        requires disc_index <= byte_length
+        terminates by byte_length - disc_index {
+        transition disc_index < byte_length {
             true -> {
-                let d: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
-                transition d.present && d.tag_byte_size != 4u8 {
+                let depth: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
+                transition depth.present && depth.tag_byte_size != 4u8 {
                     true -> true,
-                    false -> scan_disc(discriminators, start, len, disc_index + 1u64)
+                    false -> scan_disc(discriminators, start, byte_length, disc_index + 1u64)
                 }
             },
             false -> false
@@ -959,11 +959,11 @@ machine check_unique_field_paths(
     fields: @[NativeBorrowedStorageField],
     paths: @[NativeStoragePathStep],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u8
     requires start <= fields.length
-    requires len <= fields.length - start {
-    let scan: PathOrderScan = scan_order(fields, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
+    requires byte_length <= fields.length - start {
+    let scan: PathOrderScan = scan_order(fields, paths, start, byte_length, 0u64, false, 0u64, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
         false ->
@@ -972,7 +972,7 @@ machine check_unique_field_paths(
                 false ->
                     match scan.has_adjacent_dup {
                         true -> BS_ERR_DUPLICATE_STORAGE_PATH,
-                        false -> outer(fields, paths, start, len, 0u64)
+                        false -> outer(fields, paths, start, byte_length, 0u64)
                     }
             }
     }
@@ -981,7 +981,7 @@ machine check_unique_field_paths(
         fields: @[NativeBorrowedStorageField],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         field_index: u64,
         has_previous: bool8,
         previous_start: u64,
@@ -990,11 +990,11 @@ machine check_unique_field_paths(
         has_adjacent_dup: bool8
     ) -> PathOrderScan
         requires start <= fields.length
-        requires len <= fields.length - start
-        requires field_index <= len
+        requires byte_length <= fields.length - start
+        requires field_index <= byte_length
         requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
-        terminates by len - field_index {
-        transition field_index < len {
+        terminates by byte_length - field_index {
+        transition field_index < byte_length {
             true -> {
                 let row: NativeBorrowedStorageField = fields[start + field_index];
                 let ps: u64 = row.path_start;
@@ -1012,7 +1012,7 @@ machine check_unique_field_paths(
                         };
                         let next_strict: bool8 = strict && order == 1u8;
                         let next_adj_dup: bool8 = has_adjacent_dup || (has_previous && order == 0u8);
-                        scan_order(fields, paths, start, len, field_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
+                        scan_order(fields, paths, start, byte_length, field_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
                     }
                 }
             },
@@ -1028,14 +1028,14 @@ machine check_unique_field_paths(
         fields: @[NativeBorrowedStorageField],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         field_index: u64
     ) -> u8
         requires start <= fields.length
-        requires len <= fields.length - start
-        requires field_index <= len
-        terminates by len - field_index {
-        transition field_index < len {
+        requires byte_length <= fields.length - start
+        requires field_index <= byte_length
+        terminates by byte_length - field_index {
+        transition field_index < byte_length {
             true -> {
                 let fi: NativeBorrowedStorageField = fields[start + field_index];
                 let ps_i: u64 = fi.path_start;
@@ -1043,10 +1043,10 @@ machine check_unique_field_paths(
                 transition ps_i > paths.length || pl_i > paths.length - ps_i {
                     true -> BS_ERR_UNREADABLE_ARENA_SPAN,
                     false -> {
-                        let err: u8 = inner(fields, paths, start, len, ps_i, pl_i, field_index + 1u64);
-                        transition err != BS_ERR_OK {
-                            true -> err,
-                            false -> outer(fields, paths, start, len, field_index + 1u64)
+                        let error: u8 = inner(fields, paths, start, byte_length, ps_i, pl_i, field_index + 1u64);
+                        transition error != BS_ERR_OK {
+                            true -> error,
+                            false -> outer(fields, paths, start, byte_length, field_index + 1u64)
                         }
                     }
                 }
@@ -1059,18 +1059,18 @@ machine check_unique_field_paths(
         fields: @[NativeBorrowedStorageField],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         ps_i: u64,
         pl_i: u64,
         other_index: u64
     ) -> u8
         requires start <= fields.length
-        requires len <= fields.length - start
+        requires byte_length <= fields.length - start
         requires ps_i <= paths.length
         requires pl_i <= paths.length - ps_i
-        requires other_index <= len
-        terminates by len - other_index {
-        transition other_index < len {
+        requires other_index <= byte_length
+        terminates by byte_length - other_index {
+        transition other_index < byte_length {
             true -> {
                 let fj: NativeBorrowedStorageField = fields[start + other_index];
                 let ps_j: u64 = fj.path_start;
@@ -1080,7 +1080,7 @@ machine check_unique_field_paths(
                     false -> {
                         transition path_steps_eq(paths, ps_i, pl_i, ps_j, pl_j) {
                             true -> BS_ERR_DUPLICATE_STORAGE_PATH,
-                            false -> inner(fields, paths, start, len, ps_i, pl_i, other_index + 1u64)
+                            false -> inner(fields, paths, start, byte_length, ps_i, pl_i, other_index + 1u64)
                         }
                     }
                 }
@@ -1094,11 +1094,11 @@ machine check_unique_disc_paths(
     discriminators: @[NativeBorrowedStorageDiscriminator],
     paths: @[NativeStoragePathStep],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u8
     requires start <= discriminators.length
-    requires len <= discriminators.length - start {
-    let scan: PathOrderScan = scan_order(discriminators, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
+    requires byte_length <= discriminators.length - start {
+    let scan: PathOrderScan = scan_order(discriminators, paths, start, byte_length, 0u64, false, 0u64, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
         false ->
@@ -1107,7 +1107,7 @@ machine check_unique_disc_paths(
                 false ->
                     match scan.has_adjacent_dup {
                         true -> BS_ERR_DUPLICATE_STORAGE_PATH,
-                        false -> outer(discriminators, paths, start, len, 0u64)
+                        false -> outer(discriminators, paths, start, byte_length, 0u64)
                     }
             }
     }
@@ -1116,7 +1116,7 @@ machine check_unique_disc_paths(
         discriminators: @[NativeBorrowedStorageDiscriminator],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         disc_index: u64,
         has_previous: bool8,
         previous_start: u64,
@@ -1125,11 +1125,11 @@ machine check_unique_disc_paths(
         has_adjacent_dup: bool8
     ) -> PathOrderScan
         requires start <= discriminators.length
-        requires len <= discriminators.length - start
-        requires disc_index <= len
+        requires byte_length <= discriminators.length - start
+        requires disc_index <= byte_length
         requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
-        terminates by len - disc_index {
-        transition disc_index < len {
+        terminates by byte_length - disc_index {
+        transition disc_index < byte_length {
             true -> {
                 let row: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
                 let ps: u64 = row.path_start;
@@ -1147,7 +1147,7 @@ machine check_unique_disc_paths(
                         };
                         let next_strict: bool8 = strict && order == 1u8;
                         let next_adj_dup: bool8 = has_adjacent_dup || (has_previous && order == 0u8);
-                        scan_order(discriminators, paths, start, len, disc_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
+                        scan_order(discriminators, paths, start, byte_length, disc_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
                     }
                 }
             },
@@ -1163,14 +1163,14 @@ machine check_unique_disc_paths(
         discriminators: @[NativeBorrowedStorageDiscriminator],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         disc_index: u64
     ) -> u8
         requires start <= discriminators.length
-        requires len <= discriminators.length - start
-        requires disc_index <= len
-        terminates by len - disc_index {
-        transition disc_index < len {
+        requires byte_length <= discriminators.length - start
+        requires disc_index <= byte_length
+        terminates by byte_length - disc_index {
+        transition disc_index < byte_length {
             true -> {
                 let di: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
                 let ps_i: u64 = di.path_start;
@@ -1178,10 +1178,10 @@ machine check_unique_disc_paths(
                 transition ps_i > paths.length || pl_i > paths.length - ps_i {
                     true -> BS_ERR_UNREADABLE_ARENA_SPAN,
                     false -> {
-                        let err: u8 = inner(discriminators, paths, start, len, ps_i, pl_i, disc_index + 1u64);
-                        transition err != BS_ERR_OK {
-                            true -> err,
-                            false -> outer(discriminators, paths, start, len, disc_index + 1u64)
+                        let error: u8 = inner(discriminators, paths, start, byte_length, ps_i, pl_i, disc_index + 1u64);
+                        transition error != BS_ERR_OK {
+                            true -> error,
+                            false -> outer(discriminators, paths, start, byte_length, disc_index + 1u64)
                         }
                     }
                 }
@@ -1194,18 +1194,18 @@ machine check_unique_disc_paths(
         discriminators: @[NativeBorrowedStorageDiscriminator],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         ps_i: u64,
         pl_i: u64,
         other_index: u64
     ) -> u8
         requires start <= discriminators.length
-        requires len <= discriminators.length - start
+        requires byte_length <= discriminators.length - start
         requires ps_i <= paths.length
         requires pl_i <= paths.length - ps_i
-        requires other_index <= len
-        terminates by len - other_index {
-        transition other_index < len {
+        requires other_index <= byte_length
+        terminates by byte_length - other_index {
+        transition other_index < byte_length {
             true -> {
                 let dj: NativeBorrowedStorageDiscriminator = discriminators[start + other_index];
                 let ps_j: u64 = dj.path_start;
@@ -1215,7 +1215,7 @@ machine check_unique_disc_paths(
                     false -> {
                         transition path_steps_eq(paths, ps_i, pl_i, ps_j, pl_j) {
                             true -> BS_ERR_DUPLICATE_STORAGE_PATH,
-                            false -> inner(discriminators, paths, start, len, ps_i, pl_i, other_index + 1u64)
+                            false -> inner(discriminators, paths, start, byte_length, ps_i, pl_i, other_index + 1u64)
                         }
                     }
                 }
@@ -1229,11 +1229,11 @@ machine check_unique_opaque_paths(
     regions: @[NativeBorrowedStorageOpaqueRegion],
     paths: @[NativeStoragePathStep],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u8
     requires start <= regions.length
-    requires len <= regions.length - start {
-    let scan: PathOrderScan = scan_order(regions, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
+    requires byte_length <= regions.length - start {
+    let scan: PathOrderScan = scan_order(regions, paths, start, byte_length, 0u64, false, 0u64, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
         false ->
@@ -1242,7 +1242,7 @@ machine check_unique_opaque_paths(
                 false ->
                     match scan.has_adjacent_dup {
                         true -> BS_ERR_DUPLICATE_STORAGE_PATH,
-                        false -> outer(regions, paths, start, len, 0u64)
+                        false -> outer(regions, paths, start, byte_length, 0u64)
                     }
             }
     }
@@ -1251,7 +1251,7 @@ machine check_unique_opaque_paths(
         regions: @[NativeBorrowedStorageOpaqueRegion],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         region_index: u64,
         has_previous: bool8,
         previous_start: u64,
@@ -1260,11 +1260,11 @@ machine check_unique_opaque_paths(
         has_adjacent_dup: bool8
     ) -> PathOrderScan
         requires start <= regions.length
-        requires len <= regions.length - start
-        requires region_index <= len
+        requires byte_length <= regions.length - start
+        requires region_index <= byte_length
         requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
-        terminates by len - region_index {
-        transition region_index < len {
+        terminates by byte_length - region_index {
+        transition region_index < byte_length {
             true -> {
                 let row: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
                 let ps: u64 = row.path_start;
@@ -1282,7 +1282,7 @@ machine check_unique_opaque_paths(
                         };
                         let next_strict: bool8 = strict && order == 1u8;
                         let next_adj_dup: bool8 = has_adjacent_dup || (has_previous && order == 0u8);
-                        scan_order(regions, paths, start, len, region_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
+                        scan_order(regions, paths, start, byte_length, region_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
                     }
                 }
             },
@@ -1298,14 +1298,14 @@ machine check_unique_opaque_paths(
         regions: @[NativeBorrowedStorageOpaqueRegion],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         region_index: u64
     ) -> u8
         requires start <= regions.length
-        requires len <= regions.length - start
-        requires region_index <= len
-        terminates by len - region_index {
-        transition region_index < len {
+        requires byte_length <= regions.length - start
+        requires region_index <= byte_length
+        terminates by byte_length - region_index {
+        transition region_index < byte_length {
             true -> {
                 let ri: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
                 let ps_i: u64 = ri.path_start;
@@ -1313,10 +1313,10 @@ machine check_unique_opaque_paths(
                 transition ps_i > paths.length || pl_i > paths.length - ps_i {
                     true -> BS_ERR_UNREADABLE_ARENA_SPAN,
                     false -> {
-                        let err: u8 = inner(regions, paths, start, len, ps_i, pl_i, region_index + 1u64);
-                        transition err != BS_ERR_OK {
-                            true -> err,
-                            false -> outer(regions, paths, start, len, region_index + 1u64)
+                        let error: u8 = inner(regions, paths, start, byte_length, ps_i, pl_i, region_index + 1u64);
+                        transition error != BS_ERR_OK {
+                            true -> error,
+                            false -> outer(regions, paths, start, byte_length, region_index + 1u64)
                         }
                     }
                 }
@@ -1329,18 +1329,18 @@ machine check_unique_opaque_paths(
         regions: @[NativeBorrowedStorageOpaqueRegion],
         paths: @[NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         ps_i: u64,
         pl_i: u64,
         other_index: u64
     ) -> u8
         requires start <= regions.length
-        requires len <= regions.length - start
+        requires byte_length <= regions.length - start
         requires ps_i <= paths.length
         requires pl_i <= paths.length - ps_i
-        requires other_index <= len
-        terminates by len - other_index {
-        transition other_index < len {
+        requires other_index <= byte_length
+        terminates by byte_length - other_index {
+        transition other_index < byte_length {
             true -> {
                 let rj: NativeBorrowedStorageOpaqueRegion = regions[start + other_index];
                 let ps_j: u64 = rj.path_start;
@@ -1350,7 +1350,7 @@ machine check_unique_opaque_paths(
                     false -> {
                         transition path_steps_eq(paths, ps_i, pl_i, ps_j, pl_j) {
                             true -> BS_ERR_DUPLICATE_STORAGE_PATH,
-                            false -> inner(regions, paths, start, len, ps_i, pl_i, other_index + 1u64)
+                            false -> inner(regions, paths, start, byte_length, ps_i, pl_i, other_index + 1u64)
                         }
                     }
                 }
@@ -1363,11 +1363,11 @@ machine check_unique_opaque_paths(
 machine check_discriminator_cases(
     cases: @[NativeStorageCaseTag],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u8
     requires start <= cases.length
-    requires len <= cases.length - start {
-    let scan: CaseOrderScan = scan_cases(cases, start, len, 0u64, false, 0u64, true, false, 0u64, true, false);
+    requires byte_length <= cases.length - start {
+    let scan: CaseOrderScan = scan_cases(cases, start, byte_length, 0u64, false, 0u64, true, false, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
         false -> {
@@ -1376,7 +1376,7 @@ machine check_discriminator_cases(
                 false ->
                     match scan.has_adjacent_dup_case {
                         true -> BS_ERR_DUPLICATE_DISCRIMINATOR_CASE,
-                        false -> check_dup_case(cases, start, len, 0u64)
+                        false -> check_dup_case(cases, start, byte_length, 0u64)
                     }
             };
             match err_c != BS_ERR_OK {
@@ -1387,7 +1387,7 @@ machine check_discriminator_cases(
                         false ->
                             match scan.has_adjacent_dup_tag {
                                 true -> BS_ERR_DUPLICATE_NATIVE_TAG,
-                                false -> check_dup_tag(cases, start, len, 0u64)
+                                false -> check_dup_tag(cases, start, byte_length, 0u64)
                             }
                     }
             }
@@ -1397,7 +1397,7 @@ machine check_discriminator_cases(
     machine scan_cases(
         cases: @[NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         case_index: u64,
         has_previous: bool8,
         previous_case_id: u64,
@@ -1408,10 +1408,10 @@ machine check_discriminator_cases(
         has_adjacent_dup_tag: bool8
     ) -> CaseOrderScan
         requires start <= cases.length
-        requires len <= cases.length - start
-        requires case_index <= len
-        terminates by len - case_index {
-        transition case_index < len {
+        requires byte_length <= cases.length - start
+        requires case_index <= byte_length
+        terminates by byte_length - case_index {
+        transition case_index < byte_length {
             true -> {
                 let row: NativeStorageCaseTag = cases[start + case_index];
                 match !row.present {
@@ -1437,7 +1437,7 @@ machine check_discriminator_cases(
                         scan_cases(
                             cases,
                             start,
-                            len,
+                            byte_length,
                             case_index + 1u64,
                             true,
                             row.case_id,
@@ -1464,19 +1464,19 @@ machine check_discriminator_cases(
     machine check_dup_case(
         cases: @[NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         case_index: u64
     ) -> u8
         requires start <= cases.length
-        requires len <= cases.length - start
-        requires case_index <= len
-        terminates by len - case_index {
-        transition case_index < len {
+        requires byte_length <= cases.length - start
+        requires case_index <= byte_length
+        terminates by byte_length - case_index {
+        transition case_index < byte_length {
             true -> {
                 let cid: u64 = cases[start + case_index].case_id;
-                transition has_case(cases, start, len, cid, case_index + 1u64) {
+                transition has_case(cases, start, byte_length, cid, case_index + 1u64) {
                     true -> BS_ERR_DUPLICATE_DISCRIMINATOR_CASE,
-                    false -> check_dup_case(cases, start, len, case_index + 1u64)
+                    false -> check_dup_case(cases, start, byte_length, case_index + 1u64)
                 }
             },
             false -> BS_ERR_OK
@@ -1486,19 +1486,19 @@ machine check_discriminator_cases(
     machine has_case(
         cases: @[NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         cid: u64,
         other_index: u64
     ) -> bool8
         requires start <= cases.length
-        requires len <= cases.length - start
-        requires other_index <= len
-        terminates by len - other_index {
-        transition other_index < len {
+        requires byte_length <= cases.length - start
+        requires other_index <= byte_length
+        terminates by byte_length - other_index {
+        transition other_index < byte_length {
             true -> {
                 transition cases[start + other_index].case_id == cid {
                     true -> true,
-                    false -> has_case(cases, start, len, cid, other_index + 1u64)
+                    false -> has_case(cases, start, byte_length, cid, other_index + 1u64)
                 }
             },
             false -> false
@@ -1508,19 +1508,19 @@ machine check_discriminator_cases(
     machine check_dup_tag(
         cases: @[NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         case_index: u64
     ) -> u8
         requires start <= cases.length
-        requires len <= cases.length - start
-        requires case_index <= len
-        terminates by len - case_index {
-        transition case_index < len {
+        requires byte_length <= cases.length - start
+        requires case_index <= byte_length
+        terminates by byte_length - case_index {
+        transition case_index < byte_length {
             true -> {
                 let tag: u64 = cases[start + case_index].native_tag;
-                transition has_tag(cases, start, len, tag, case_index + 1u64) {
+                transition has_tag(cases, start, byte_length, tag, case_index + 1u64) {
                     true -> BS_ERR_DUPLICATE_NATIVE_TAG,
-                    false -> check_dup_tag(cases, start, len, case_index + 1u64)
+                    false -> check_dup_tag(cases, start, byte_length, case_index + 1u64)
                 }
             },
             false -> BS_ERR_OK
@@ -1530,19 +1530,19 @@ machine check_discriminator_cases(
     machine has_tag(
         cases: @[NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         tag: u64,
         other_index: u64
     ) -> bool8
         requires start <= cases.length
-        requires len <= cases.length - start
-        requires other_index <= len
-        terminates by len - other_index {
-        transition other_index < len {
+        requires byte_length <= cases.length - start
+        requires other_index <= byte_length
+        terminates by byte_length - other_index {
+        transition other_index < byte_length {
             true -> {
                 transition cases[start + other_index].native_tag == tag {
                     true -> true,
-                    false -> has_tag(cases, start, len, tag, other_index + 1u64)
+                    false -> has_tag(cases, start, byte_length, tag, other_index + 1u64)
                 }
             },
             false -> false
@@ -1554,34 +1554,34 @@ machine write_tag_bytes(
     tag: u64,
     width: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult
     requires width >= 1u64
     requires width <= 8u64
-    requires pos <= out.length {
+    requires position <= out.length {
     let le: [u8; 8] = |cb|::u64_to_le_bytes(tag);
-    step(@le[..], width, 0u64, out, pos)
+    step(@le[..], width, 0u64, out, position)
 
     machine step(
         le: @[u8],
         width: u64,
         byte_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> |cb|::WriteResult
         requires width <= le.length
         requires byte_index <= width
-        requires pos <= out.length
+        requires position <= out.length
         terminates by width - byte_index {
         transition byte_index < width {
             true -> {
-                let w: |cb|::WriteResult = |cb|::write_byte(out, pos, le[byte_index]);
-                transition w.ok && w.next_pos <= out.length {
-                    true -> step(le, width, byte_index + 1u64, out, w.next_pos),
-                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
+                let writer: |cb|::WriteResult = |cb|::write_byte(out, position, le[byte_index]);
+                transition writer.ok && writer.next_pos <= out.length {
+                    true -> step(le, width, byte_index + 1u64, out, writer.next_pos),
+                    false -> |cb|::WriteResult { ok: false, next_pos: position }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
@@ -1596,26 +1596,26 @@ machine encode_single_layout(
     repetitions: @[NativeStorageRepetition],
     explicit_widths: bool8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> StepStatus
-    requires pos <= out.length {
+    requires position <= out.length {
     transition layout.structural_type == 0u64 {
-        true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
+        true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: position },
         false -> {
             transition !is_power_of_two_u16(layout.alignment) {
-                true -> StepStatus { error: BS_ERR_INVALID_ALIGNMENT, next_pos: pos },
+                true -> StepStatus { error: BS_ERR_INVALID_ALIGNMENT, next_pos: position },
                 false -> {
-                    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, layout.structural_type);
+                    let w1: |cb|::WriteResult = |cb|::write_u64(out, position, layout.structural_type);
                     transition !w1.ok || w1.next_pos > out.length {
-                        true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                        true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                         false -> {
                             let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, layout.byte_size);
                             transition !w2.ok || w2.next_pos > out.length {
-                                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                                 false -> {
                                     let w3: |cb|::WriteResult = |cb|::write_u16(out, w2.next_pos, layout.alignment);
                                     transition !w3.ok || w3.next_pos > out.length {
-                                        true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                        true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                                         false ->
                                             encode_fields_part(
                                                 layout,
@@ -1649,21 +1649,21 @@ machine encode_single_layout(
         repetitions: @[NativeStorageRepetition],
         explicit_widths: bool8,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
-        requires pos <= out.length {
+        requires position <= out.length {
         let fs: u64 = layout.fields_start;
         let fl: u64 = layout.fields_len;
         transition fs > fields.length || fl > fields.length - fs {
-            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
+            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: position },
             false -> {
                 let u_err: u8 = check_unique_field_paths(fields, paths, fs, fl);
                 transition u_err != BS_ERR_OK {
-                    true -> StepStatus { error: u_err, next_pos: pos },
+                    true -> StepStatus { error: u_err, next_pos: position },
                     false -> {
-                        let w_fl: |cb|::WriteResult = |cb|::write_u64(out, pos, fl);
+                        let w_fl: |cb|::WriteResult = |cb|::write_u64(out, position, fl);
                         transition !w_fl.ok || w_fl.next_pos > out.length {
-                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                             false -> {
                                 let sf: StepStatus = write_fields(fields, paths, repetitions, layout.byte_size, fs, fl, 0u64, out, w_fl.next_pos);
                                 transition sf.error != BS_ERR_OK || sf.next_pos > out.length {
@@ -1680,46 +1680,46 @@ machine encode_single_layout(
     }
 
     machine write_one_field(
-        f: NativeBorrowedStorageField,
+        field: NativeBorrowedStorageField,
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
         layout_byte_size: u32,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
-        requires pos <= out.length {
-        let sw: ScalarWidthResult = stored_scalar_size(f.stored_scalar);
+        requires position <= out.length {
+        let sw: ScalarWidthResult = stored_scalar_size(field.stored_scalar);
         match sw.error != BS_ERR_OK {
-            true -> StepStatus { error: sw.error, next_pos: pos },
+            true -> StepStatus { error: sw.error, next_pos: position },
             false -> {
                 let sp: StepStatus = encode_path_and_reps(
                     paths,
                     repetitions,
-                    f.path_start,
-                    f.path_len,
-                    f.rep_start,
-                    f.rep_len,
-                    f.byte_offset,
+                    field.path_start,
+                    field.path_len,
+                    field.rep_start,
+                    field.rep_len,
+                    field.byte_offset,
                     sw.bytes,
                     layout_byte_size,
                     out,
-                    pos
+                    position
                 );
                 match sp.error != BS_ERR_OK || sp.next_pos > out.length {
                     true -> sp,
                     false -> {
-                        let wo: |cb|::WriteResult = |cb|::write_u32(out, sp.next_pos, f.byte_offset);
+                        let wo: |cb|::WriteResult = |cb|::write_u32(out, sp.next_pos, field.byte_offset);
                         match {
-                            !wo.ok || wo.next_pos > out.length -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                            !is_closed_scalar(f.logical_scalar) -> StepStatus { error: BS_ERR_UNCLOSED_SCALAR_TYPE, next_pos: pos },
+                            !wo.ok || wo.next_pos > out.length -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
+                            !is_closed_scalar(field.logical_scalar) -> StepStatus { error: BS_ERR_UNCLOSED_SCALAR_TYPE, next_pos: position },
                             _ -> {
-                                let wl: |cb|::WriteResult = |sc|::encode_scalar_type_identity(f.logical_scalar, out, wo.next_pos);
+                                let wl: |cb|::WriteResult = |sc|::encode_scalar_type_identity(field.logical_scalar, out, wo.next_pos);
                                 match !wl.ok || wl.next_pos > out.length {
-                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                                     false -> {
-                                        let ws: |cb|::WriteResult = |sc|::encode_scalar_type_identity(f.stored_scalar, out, wl.next_pos);
+                                        let ws: |cb|::WriteResult = |sc|::encode_scalar_type_identity(field.stored_scalar, out, wl.next_pos);
                                         match !ws.ok || ws.next_pos > out.length {
-                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                                             false -> StepStatus { error: BS_ERR_OK, next_pos: ws.next_pos }
                                         }
                                     }
@@ -1738,23 +1738,23 @@ machine encode_single_layout(
         repetitions: @[NativeStorageRepetition],
         layout_byte_size: u32,
         start: u64,
-        len: u64,
+        byte_length: u64,
         field_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires start <= fields.length
-        requires len <= fields.length - start
-        requires field_index <= len
-        requires pos <= out.length
-        terminates by len - field_index {
-        match field_index < len {
-            false -> StepStatus { error: BS_ERR_OK, next_pos: pos },
+        requires byte_length <= fields.length - start
+        requires field_index <= byte_length
+        requires position <= out.length
+        terminates by byte_length - field_index {
+        match field_index < byte_length {
+            false -> StepStatus { error: BS_ERR_OK, next_pos: position },
             true -> {
-                let s: StepStatus = write_one_field(fields[start + field_index], paths, repetitions, layout_byte_size, out, pos);
-                match s.error != BS_ERR_OK || s.next_pos > out.length {
-                    true -> s,
-                    false -> write_fields(fields, paths, repetitions, layout_byte_size, start, len, field_index + 1u64, out, s.next_pos)
+                let state: StepStatus = write_one_field(fields[start + field_index], paths, repetitions, layout_byte_size, out, position);
+                match state.error != BS_ERR_OK || state.next_pos > out.length {
+                    true -> state,
+                    false -> write_fields(fields, paths, repetitions, layout_byte_size, start, byte_length, field_index + 1u64, out, state.next_pos)
                 }
             }
         }
@@ -1769,17 +1769,17 @@ machine encode_single_layout(
         repetitions: @[NativeStorageRepetition],
         explicit_widths: bool8,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
-        requires pos <= out.length {
+        requires position <= out.length {
         let ds: u64 = layout.disc_start;
         let dl: u64 = layout.disc_len;
         transition ds > discriminators.length || dl > discriminators.length - ds {
-            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
+            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: position },
             false -> {
-                let w_dl: |cb|::WriteResult = |cb|::write_u64(out, pos, dl);
+                let w_dl: |cb|::WriteResult = |cb|::write_u64(out, position, dl);
                 transition !w_dl.ok || w_dl.next_pos > out.length {
-                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                     false -> {
                         let sd: StepStatus = write_discs(
                             discriminators,
@@ -1799,7 +1799,7 @@ machine encode_single_layout(
                             false -> {
                                 let u_err: u8 = check_unique_disc_paths(discriminators, paths, ds, dl);
                                 transition u_err != BS_ERR_OK {
-                                    true -> StepStatus { error: u_err, next_pos: pos },
+                                    true -> StepStatus { error: u_err, next_pos: position },
                                     false -> encode_opaque_part(layout, opaque_regions, paths, repetitions, out, sd.next_pos)
                                 }
                             }
@@ -1841,7 +1841,7 @@ machine encode_single_layout(
     }
 
     machine write_disc_header_and_cases(
-        d: NativeBorrowedStorageDiscriminator,
+        depth: NativeBorrowedStorageDiscriminator,
         cases: @[NativeStorageCaseTag],
         width_u8: u8,
         explicit_widths: bool8,
@@ -1852,14 +1852,14 @@ machine encode_single_layout(
         requires width_u8 >= 1u8
         requires width_u8 <= 8u8
         requires cur_pos <= out.length {
-        match d.structural_type == 0u64 {
+        match depth.structural_type == 0u64 {
             true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: err_pos },
             false -> {
-                let wt: |cb|::WriteResult = |cb|::write_u64(out, cur_pos, d.structural_type);
+                let wt: |cb|::WriteResult = |cb|::write_u64(out, cur_pos, depth.structural_type);
                 match !wt.ok || wt.next_pos > out.length {
                     true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: err_pos },
                     false -> {
-                        let wo: |cb|::WriteResult = |cb|::write_u32(out, wt.next_pos, d.byte_offset);
+                        let wo: |cb|::WriteResult = |cb|::write_u32(out, wt.next_pos, depth.byte_offset);
                         match !wo.ok || wo.next_pos > out.length {
                             true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: err_pos },
                             false -> {
@@ -1869,7 +1869,7 @@ machine encode_single_layout(
                                 };
                                 match !ww.ok || ww.next_pos > out.length {
                                     true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: err_pos },
-                                    false -> write_disc_cases_section(cases, d.cases_start, d.cases_len, width_u8 as u64, out, ww.next_pos, err_pos)
+                                    false -> write_disc_cases_section(cases, depth.cases_start, depth.cases_len, width_u8 as u64, out, ww.next_pos, err_pos)
                                 }
                             }
                         }
@@ -1880,37 +1880,40 @@ machine encode_single_layout(
     }
 
     machine write_one_disc(
-        d: NativeBorrowedStorageDiscriminator,
+        depth: NativeBorrowedStorageDiscriminator,
         cases: @[NativeStorageCaseTag],
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
         layout_byte_size: u32,
         explicit_widths: bool8,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
-        requires pos <= out.length {
-        let width_u8: u8 = d.tag_byte_size;
+        requires position <= out.length {
+        let width_u8: u8 = depth.tag_byte_size;
         match {
-            !d.present -> StepStatus { error: BS_ERR_MISSING_DISCRIMINATOR_ROW, next_pos: pos },
-            width_u8 < 1u8 || width_u8 > 8u8 -> StepStatus { error: BS_ERR_INVALID_DISCRIMINATOR_WIDTH, next_pos: pos },
+            !depth.present -> StepStatus { error: BS_ERR_MISSING_DISCRIMINATOR_ROW, next_pos: position },
+            width_u8 < 1u8 || width_u8 > 8u8 -> StepStatus {
+                    error: BS_ERR_INVALID_DISCRIMINATOR_WIDTH,
+                    next_pos: position
+                },
             _ -> {
                 let sp: StepStatus = encode_path_and_reps(
                     paths,
                     repetitions,
-                    d.path_start,
-                    d.path_len,
-                    d.rep_start,
-                    d.rep_len,
-                    d.byte_offset,
+                    depth.path_start,
+                    depth.path_len,
+                    depth.rep_start,
+                    depth.rep_len,
+                    depth.byte_offset,
                     width_u8 as u64,
                     layout_byte_size,
                     out,
-                    pos
+                    position
                 );
                 match sp.error != BS_ERR_OK || sp.next_pos > out.length {
                     true -> sp,
-                    false -> write_disc_header_and_cases(d, cases, width_u8, explicit_widths, out, sp.next_pos, pos)
+                    false -> write_disc_header_and_cases(depth, cases, width_u8, explicit_widths, out, sp.next_pos, position)
                 }
             }
         }
@@ -1924,22 +1927,31 @@ machine encode_single_layout(
         layout_byte_size: u32,
         explicit_widths: bool8,
         start: u64,
-        len: u64,
+        byte_length: u64,
         disc_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires start <= discriminators.length
-        requires len <= discriminators.length - start
-        requires disc_index <= len
-        requires pos <= out.length
-        terminates by len - disc_index {
-        match disc_index < len {
-            false -> StepStatus { error: BS_ERR_OK, next_pos: pos },
+        requires byte_length <= discriminators.length - start
+        requires disc_index <= byte_length
+        requires position <= out.length
+        terminates by byte_length - disc_index {
+        match disc_index < byte_length {
+            false -> StepStatus { error: BS_ERR_OK, next_pos: position },
             true -> {
-                let s: StepStatus = write_one_disc(discriminators[start + disc_index], cases, paths, repetitions, layout_byte_size, explicit_widths, out, pos);
-                match s.error != BS_ERR_OK || s.next_pos > out.length {
-                    true -> s,
+                let state: StepStatus = write_one_disc(
+                    discriminators[start + disc_index],
+                    cases,
+                    paths,
+                    repetitions,
+                    layout_byte_size,
+                    explicit_widths,
+                    out,
+                    position
+                );
+                match state.error != BS_ERR_OK || state.next_pos > out.length {
+                    true -> state,
                     false ->
                         write_discs(
                             discriminators,
@@ -1949,10 +1961,10 @@ machine encode_single_layout(
                             layout_byte_size,
                             explicit_widths,
                             start,
-                            len,
+                            byte_length,
                             disc_index + 1u64,
                             out,
-                            s.next_pos
+                            state.next_pos
                         )
                 }
             }
@@ -1962,40 +1974,40 @@ machine encode_single_layout(
     machine write_cases(
         cases: @[NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         width: u64,
         case_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires start <= cases.length
-        requires len <= cases.length - start
+        requires byte_length <= cases.length - start
         requires width >= 1u64
         requires width <= 8u64
-        requires case_index <= len
-        requires pos <= out.length
-        terminates by len - case_index {
-        transition case_index < len {
+        requires case_index <= byte_length
+        requires position <= out.length
+        terminates by byte_length - case_index {
+        transition case_index < byte_length {
             true -> {
-                let c: NativeStorageCaseTag = cases[start + case_index];
-                transition c.case_id == 0u64 {
-                    true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
+                let count: NativeStorageCaseTag = cases[start + case_index];
+                transition count.case_id == 0u64 {
+                    true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: position },
                     false -> {
-                        let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, c.case_id);
+                        let w1: |cb|::WriteResult = |cb|::write_u64(out, position, count.case_id);
                         transition !w1.ok || w1.next_pos > out.length {
-                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                             false -> {
                                 let tag_fits: bool8 = match width == 8u64 {
                                     true -> true,
-                                    false -> (c.native_tag >>(width * 8u64)) == 0u64
+                                    false -> (count.native_tag >>(width * 8u64)) == 0u64
                                 };
                                 transition !tag_fits {
-                                    true -> StepStatus { error: BS_ERR_TAG_EXCEEDS_WIDTH, next_pos: pos },
+                                    true -> StepStatus { error: BS_ERR_TAG_EXCEEDS_WIDTH, next_pos: position },
                                     false -> {
-                                        let w2: |cb|::WriteResult = write_tag_bytes(c.native_tag, width, out, w1.next_pos);
+                                        let w2: |cb|::WriteResult = write_tag_bytes(count.native_tag, width, out, w1.next_pos);
                                         transition !w2.ok || w2.next_pos > out.length {
-                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                                            false -> write_cases(cases, start, len, width, case_index + 1u64, out, w2.next_pos)
+                                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
+                                            false -> write_cases(cases, start, byte_length, width, case_index + 1u64, out, w2.next_pos)
                                         }
                                     }
                                 }
@@ -2004,7 +2016,7 @@ machine encode_single_layout(
                     }
                 }
             },
-            false -> StepStatus { error: BS_ERR_OK, next_pos: pos }
+            false -> StepStatus { error: BS_ERR_OK, next_pos: position }
         }
     }
 
@@ -2014,21 +2026,21 @@ machine encode_single_layout(
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
-        requires pos <= out.length {
+        requires position <= out.length {
         let os: u64 = layout.opaque_start;
         let ol: u64 = layout.opaque_len;
         transition os > regions.length || ol > regions.length - os {
-            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
+            true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: position },
             false -> {
                 let u_err: u8 = check_unique_opaque_paths(regions, paths, os, ol);
                 transition u_err != BS_ERR_OK {
-                    true -> StepStatus { error: u_err, next_pos: pos },
+                    true -> StepStatus { error: u_err, next_pos: position },
                     false -> {
-                        let w_ol: |cb|::WriteResult = |cb|::write_u64(out, pos, ol);
+                        let w_ol: |cb|::WriteResult = |cb|::write_u64(out, position, ol);
                         transition !w_ol.ok || w_ol.next_pos > out.length {
-                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                             false -> write_regions(regions, paths, repetitions, layout.byte_size, os, ol, 0u64, out, w_ol.next_pos)
                         }
                     }
@@ -2043,50 +2055,51 @@ machine encode_single_layout(
         repetitions: @[NativeStorageRepetition],
         layout_byte_size: u32,
         start: u64,
-        len: u64,
+        byte_length: u64,
         region_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> StepStatus
         requires start <= regions.length
-        requires len <= regions.length - start
-        requires region_index <= len
-        requires pos <= out.length
-        terminates by len - region_index {
-        transition region_index < len {
+        requires byte_length <= regions.length - start
+        requires region_index <= byte_length
+        requires position <= out.length
+        terminates by byte_length - region_index {
+        transition region_index < byte_length {
             true -> {
-                let r: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
+                let row: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
                 let sp: StepStatus = encode_path_and_reps(
                     paths,
                     repetitions,
-                    r.path_start,
-                    r.path_len,
-                    r.rep_start,
-                    r.rep_len,
-                    r.byte_offset,
-                    r.byte_size as u64,
+                    row.path_start,
+                    row.path_len,
+                    row.rep_start,
+                    row.rep_len,
+                    row.byte_offset,
+                    row.byte_size as u64,
                     layout_byte_size,
                     out,
-                    pos
+                    position
                 );
                 transition sp.error != BS_ERR_OK || sp.next_pos > out.length {
                     true -> sp,
                     false -> {
-                        let wo: |cb|::WriteResult = |cb|::write_u32(out, sp.next_pos, r.byte_offset);
+                        let wo: |cb|::WriteResult = |cb|::write_u32(out, sp.next_pos, row.byte_offset);
                         transition !wo.ok || wo.next_pos > out.length {
-                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                            true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
                             false -> {
-                                let ws: |cb|::WriteResult = |cb|::write_u32(out, wo.next_pos, r.byte_size);
+                                let ws: |cb|::WriteResult = |cb|::write_u32(out, wo.next_pos, row.byte_size);
                                 transition !ws.ok || ws.next_pos > out.length {
-                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                                    false -> write_regions(regions, paths, repetitions, layout_byte_size, start, len, region_index + 1u64, out, ws.next_pos)
+                                    true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: position },
+                                    false ->
+                                        write_regions(regions, paths, repetitions, layout_byte_size, start, byte_length, region_index + 1u64, out, ws.next_pos)
                                 }
                             }
                         }
                     }
                 }
             },
-            false -> StepStatus { error: BS_ERR_OK, next_pos: pos }
+            false -> StepStatus { error: BS_ERR_OK, next_pos: position }
         }
     }
 }
@@ -2181,14 +2194,14 @@ public machine seal_borrowed_storage_layouts(
         explicit_widths: bool8,
         layout_index: u64,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> SealResult
         requires layout_index <= layouts.length
-        requires pos <= out.length
+        requires position <= out.length
         terminates by layouts.length - layout_index {
         transition layout_index < layouts.length {
             true -> {
-                let s: StepStatus = encode_single_layout(
+                let state: StepStatus = encode_single_layout(
                     layouts[layout_index],
                     fields,
                     discriminators,
@@ -2198,12 +2211,12 @@ public machine seal_borrowed_storage_layouts(
                     repetitions,
                     explicit_widths,
                     out,
-                    pos
+                    position
                 );
-                transition s.error != BS_ERR_OK || s.next_pos > out.length {
+                transition state.error != BS_ERR_OK || state.next_pos > out.length {
                     true ->
                         SealResult {
-                            error: s.error,
+                            error: state.error,
                             error_layout: layout_index,
                             written: 0u64,
                             explicit_widths: explicit_widths,
@@ -2222,16 +2235,16 @@ public machine seal_borrowed_storage_layouts(
                             explicit_widths,
                             layout_index + 1u64,
                             out,
-                            s.next_pos
+                            state.next_pos
                         )
                 }
             },
             false -> {
-                let dig: [u8; 32] = blake3_hash_slice(hasher, @out[0..pos]);
+                let dig: [u8; 32] = blake3_hash_slice(hasher, @out[0..position]);
                 SealResult {
                     error: BS_ERR_OK,
                     error_layout: 0u64,
-                    written: pos,
+                    written: position,
                     explicit_widths: explicit_widths,
                     identity: dig
                 }
@@ -2254,17 +2267,17 @@ public machine read_list_count_checked(
     cursor: @mutable |cur|::Cursor,
     minimum_row_bytes: u64
 ) -> ListBudgetResult {
-    let r: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    match !r.ok {
+    let range_value: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+    match !range_value.ok {
         true -> ListBudgetResult { error: BS_ERR_TRUNCATED, count: 0u64 },
         false -> {
-            let count: u64 = r.value;
+            let count: u64 = range_value.value;
             let min_bytes: CheckedU64 = checked_mul_u64(count, minimum_row_bytes);
             match !min_bytes.ok {
                 true -> ListBudgetResult { error: BS_ERR_ROW_BYTE_COUNT_OVERFLOW, count: 0u64 },
                 false -> {
-                    let rem: u64 = |cur|::cursor_remaining(encoded, cursor);
-                    match min_bytes.value > rem {
+                    let remaining: u64 = |cur|::cursor_remaining(encoded, cursor);
+                    match min_bytes.value > remaining {
                         true -> ListBudgetResult { error: BS_ERR_ROW_COUNT_EXCEEDS_PAYLOAD, count: 0u64 },
                         false -> ListBudgetResult { error: BS_ERR_OK, count: count }
                     }
@@ -2275,26 +2288,26 @@ public machine read_list_count_checked(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> step(a, b, 0u64)
+        false -> step(left_slice, bytes, 0u64)
     }
 
     machine step(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length
-        requires byte_index <= a.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires left_slice.length == bytes.length
+        requires byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> step(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> step(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -2307,13 +2320,13 @@ machine read_nonzero_id(
     encoded: @[u8],
     cursor: @mutable |cur|::Cursor
 ) -> ListBudgetResult {
-    let r: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    match !r.ok {
+    let range_value: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+    match !range_value.ok {
         true -> ListBudgetResult { error: BS_ERR_TRUNCATED, count: 0u64 },
         false ->
-            match r.value == 0u64 {
+            match range_value.value == 0u64 {
                 true -> ListBudgetResult { error: BS_ERR_INVALID_SEMANTIC_ID, count: 0u64 },
-                false -> ListBudgetResult { error: BS_ERR_OK, count: r.value }
+                false -> ListBudgetResult { error: BS_ERR_OK, count: range_value.value }
             }
     }
 }
@@ -2393,20 +2406,20 @@ machine decode_path(
     paths_out: @mutable [NativeStoragePathStep],
     paths_used: @mutable u64
 ) -> ListBudgetResult {
-    let cnt: ListBudgetResult = read_list_count_checked(encoded, cursor, 1u64);
-    transition cnt.error != BS_ERR_OK {
-        true -> cnt,
+    let item_count: ListBudgetResult = read_list_count_checked(encoded, cursor, 1u64);
+    transition item_count.error != BS_ERR_OK {
+        true -> item_count,
         false -> {
             let start: u64 = $paths_used;
-            transition start > paths_out.length || cnt.count > paths_out.length - start {
+            transition start > paths_out.length || item_count.count > paths_out.length - start {
                 true -> ListBudgetResult { error: BS_ERR_BUFFER_TOO_SMALL, count: 0u64 },
                 false -> {
-                    let err: u8 = read_steps(encoded, cursor, paths_out, start, cnt.count, 0u64);
-                    transition err != BS_ERR_OK {
-                        true -> ListBudgetResult { error: err, count: 0u64 },
+                    let failure: u8 = read_steps(encoded, cursor, paths_out, start, item_count.count, 0u64);
+                    transition failure != BS_ERR_OK {
+                        true -> ListBudgetResult { error: failure, count: 0u64 },
                         false -> {
-                            $paths_used = start + cnt.count;
-                            ListBudgetResult { error: BS_ERR_OK, count: cnt.count }
+                            $paths_used = start + item_count.count;
+                            ListBudgetResult { error: BS_ERR_OK, count: item_count.count }
                         }
                     }
                 }
@@ -2419,14 +2432,14 @@ machine decode_path(
         cursor: @mutable |cur|::Cursor,
         paths_out: @mutable [NativeStoragePathStep],
         start: u64,
-        len: u64,
+        byte_length: u64,
         step_index: u64
     ) -> u8
         requires start <= paths_out.length
-        requires len <= paths_out.length - start
-        requires step_index <= len
-        terminates by len - step_index {
-        match step_index < len {
+        requires byte_length <= paths_out.length - start
+        requires step_index <= byte_length
+        terminates by byte_length - step_index {
+        match step_index < byte_length {
             false -> BS_ERR_OK,
             true -> {
                 let tb: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
@@ -2441,7 +2454,7 @@ machine decode_path(
                                     true -> id.error,
                                     false -> {
                                         paths_out[start + step_index] = NativeStoragePathStep { tag: tag, value: id.count };
-                                        read_steps(encoded, cursor, paths_out, start, len, step_index + 1u64)
+                                        read_steps(encoded, cursor, paths_out, start, byte_length, step_index + 1u64)
                                     }
                                 }
                             },
@@ -2451,13 +2464,13 @@ machine decode_path(
                                     true -> BS_ERR_TRUNCATED,
                                     false -> {
                                         paths_out[start + step_index] = NativeStoragePathStep { tag: PATH_SEG_FIXED_INDEX, value: fixed_index.value };
-                                        read_steps(encoded, cursor, paths_out, start, len, step_index + 1u64)
+                                        read_steps(encoded, cursor, paths_out, start, byte_length, step_index + 1u64)
                                     }
                                 }
                             },
                             tag == PATH_SEG_REFERENT -> {
                                 paths_out[start + step_index] = NativeStoragePathStep { tag: PATH_SEG_REFERENT, value: 0u64 };
-                                read_steps(encoded, cursor, paths_out, start, len, step_index + 1u64)
+                                read_steps(encoded, cursor, paths_out, start, byte_length, step_index + 1u64)
                             },
                             _ -> BS_ERR_INVALID_PATH_SEGMENT
                         }
@@ -2474,20 +2487,20 @@ machine decode_repetitions(
     reps_out: @mutable [NativeStorageRepetition],
     reps_used: @mutable u64
 ) -> ListBudgetResult {
-    let cnt: ListBudgetResult = read_list_count_checked(encoded, cursor, 20u64);
-    transition cnt.error != BS_ERR_OK {
-        true -> cnt,
+    let item_count: ListBudgetResult = read_list_count_checked(encoded, cursor, 20u64);
+    transition item_count.error != BS_ERR_OK {
+        true -> item_count,
         false -> {
             let start: u64 = $reps_used;
-            transition start > reps_out.length || cnt.count > reps_out.length - start {
+            transition start > reps_out.length || item_count.count > reps_out.length - start {
                 true -> ListBudgetResult { error: BS_ERR_BUFFER_TOO_SMALL, count: 0u64 },
                 false -> {
-                    let err: u8 = read_reps(encoded, cursor, reps_out, start, cnt.count, 0u64);
-                    transition err != BS_ERR_OK {
-                        true -> ListBudgetResult { error: err, count: 0u64 },
+                    let failure: u8 = read_reps(encoded, cursor, reps_out, start, item_count.count, 0u64);
+                    transition failure != BS_ERR_OK {
+                        true -> ListBudgetResult { error: failure, count: 0u64 },
                         false -> {
-                            $reps_used = start + cnt.count;
-                            ListBudgetResult { error: BS_ERR_OK, count: cnt.count }
+                            $reps_used = start + item_count.count;
+                            ListBudgetResult { error: BS_ERR_OK, count: item_count.count }
                         }
                     }
                 }
@@ -2500,14 +2513,14 @@ machine decode_repetitions(
         cursor: @mutable |cur|::Cursor,
         reps_out: @mutable [NativeStorageRepetition],
         start: u64,
-        len: u64,
+        byte_length: u64,
         repetition_index: u64
     ) -> u8
         requires start <= reps_out.length
-        requires len <= reps_out.length - start
-        requires repetition_index <= len
-        terminates by len - repetition_index {
-        transition repetition_index < len {
+        requires byte_length <= reps_out.length - start
+        requires repetition_index <= byte_length
+        terminates by byte_length - repetition_index {
+        transition repetition_index < byte_length {
             true -> {
                 let ppos: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
                 transition !ppos.ok {
@@ -2526,7 +2539,7 @@ machine decode_repetitions(
                                             length: rlen.value,
                                             byte_stride: stride.value
                                         };
-                                        read_reps(encoded, cursor, reps_out, start, len, repetition_index + 1u64)
+                                        read_reps(encoded, cursor, reps_out, start, byte_length, repetition_index + 1u64)
                                     }
                                 }
                             }
@@ -2552,27 +2565,27 @@ machine read_tag_u64(
         false -> {
             mutable raw: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
             copy_bytes(encoded, taken.start, width, 0u64, @mutable raw[..]);
-            let val: u64 = |cb|::u64_from_le_bytes(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
-            ListBudgetResult { error: BS_ERR_OK, count: val }
+            let value: u64 = |cb|::u64_from_le_bytes(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+            ListBudgetResult { error: BS_ERR_OK, count: value }
         }
     }
 
     machine copy_bytes(
-        src: @[u8],
+        source: @[u8],
         start: u64,
         width: u64,
         byte_index: u64,
-        dst: @mutable [u8]
+        destination: @mutable [u8]
     )
-        requires start <= src.length
-        requires width <= src.length - start
-        requires width <= dst.length
+        requires start <= source.length
+        requires width <= source.length - start
+        requires width <= destination.length
         requires byte_index <= width
         terminates by width - byte_index {
         transition byte_index < width {
             true -> {
-                dst[byte_index] = src[start + byte_index];
-                copy_bytes(src, start, width, byte_index + 1u64, dst)
+                destination[byte_index] = source[start + byte_index];
+                copy_bytes(source, start, width, byte_index + 1u64, destination)
             },
             false -> {}
         }
@@ -2766,8 +2779,8 @@ machine decode_one_layout(
         r_len: u64,
         field_slot: @mutable NativeBorrowedStorageField
     ) -> u8 {
-        let off: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-        match !off.ok {
+        let offset: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
+        match !offset.ok {
             true -> BS_ERR_TRUNCATED,
             false -> {
                 let ls: ScalarReadResult = decode_scalar(encoded, cursor);
@@ -2783,7 +2796,7 @@ machine decode_one_layout(
                                     path_len: p_len,
                                     rep_start: r_start,
                                     rep_len: r_len,
-                                    byte_offset: off.value,
+                                    byte_offset: offset.value,
                                     logical_scalar: ls.value,
                                     stored_scalar: ss.value
                                 };
@@ -2832,24 +2845,24 @@ machine decode_one_layout(
         paths_out: @mutable [NativeStoragePathStep],
         reps_out: @mutable [NativeStorageRepetition],
         start: u64,
-        len: u64,
+        byte_length: u64,
         field_index: u64,
         counts: @mutable DecodeCounts
     ) -> u8
         requires start <= fields_out.length
-        requires len <= fields_out.length - start
-        requires field_index <= len
-        terminates by len - field_index {
-        match field_index < len {
+        requires byte_length <= fields_out.length - start
+        requires field_index <= byte_length
+        terminates by byte_length - field_index {
+        match field_index < byte_length {
             false -> BS_ERR_OK,
             true -> {
                 mutable slot: NativeBorrowedStorageField = fields_out[start + field_index];
-                let err: u8 = read_one_field(encoded, cursor, paths_out, reps_out, @mutable slot, counts);
-                match err != BS_ERR_OK {
-                    true -> err,
+                let error: u8 = read_one_field(encoded, cursor, paths_out, reps_out, @mutable slot, counts);
+                match error != BS_ERR_OK {
+                    true -> error,
                     false -> {
                         fields_out[start + field_index] = slot;
-                        read_fields(encoded, cursor, fields_out, paths_out, reps_out, start, len, field_index + 1u64, counts)
+                        read_fields(encoded, cursor, fields_out, paths_out, reps_out, start, byte_length, field_index + 1u64, counts)
                     }
                 }
             }
@@ -2872,8 +2885,8 @@ machine decode_one_layout(
         match owner.error != BS_ERR_OK {
             true -> owner.error,
             false -> {
-                let off: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-                match !off.ok {
+                let offset: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
+                match !offset.ok {
                     true -> BS_ERR_TRUNCATED,
                     false -> {
                         let wr: |cur|::ReadU8Result = match explicit_widths {
@@ -2892,7 +2905,7 @@ machine decode_one_layout(
                                     r_start,
                                     r_len,
                                     owner.count,
-                                    off.value,
+                                    offset.value,
                                     wr.value,
                                     cases_out,
                                     disc_slot,
@@ -2961,15 +2974,15 @@ machine decode_one_layout(
         paths_out: @mutable [NativeStoragePathStep],
         reps_out: @mutable [NativeStorageRepetition],
         start: u64,
-        len: u64,
+        byte_length: u64,
         disc_index: u64,
         counts: @mutable DecodeCounts
     ) -> u8
         requires start <= disc_out.length
-        requires len <= disc_out.length - start
-        requires disc_index <= len
-        terminates by len - disc_index {
-        match disc_index < len {
+        requires byte_length <= disc_out.length - start
+        requires disc_index <= byte_length
+        terminates by byte_length - disc_index {
+        match disc_index < byte_length {
             false -> BS_ERR_OK,
             true -> {
                 let p_start: u64 = counts.paths;
@@ -2987,7 +3000,7 @@ machine decode_one_layout(
                             false -> {
                                 counts.repetitions = ru;
                                 mutable slot: NativeBorrowedStorageDiscriminator = disc_out[start + disc_index];
-                                let err: u8 = read_disc_tail(
+                                let failure: u8 = read_disc_tail(
                                     encoded,
                                     cursor,
                                     explicit_widths,
@@ -2999,8 +3012,8 @@ machine decode_one_layout(
                                     @mutable slot,
                                     counts
                                 );
-                                match err != BS_ERR_OK {
-                                    true -> err,
+                                match failure != BS_ERR_OK {
+                                    true -> failure,
                                     false -> {
                                         disc_out[start + disc_index] = slot;
                                         read_discs(
@@ -3012,7 +3025,7 @@ machine decode_one_layout(
                                             paths_out,
                                             reps_out,
                                             start,
-                                            len,
+                                            byte_length,
                                             disc_index + 1u64,
                                             counts
                                         )
@@ -3032,16 +3045,16 @@ machine decode_one_layout(
         width: u64,
         cases_out: @mutable [NativeStorageCaseTag],
         start: u64,
-        len: u64,
+        byte_length: u64,
         case_index: u64
     ) -> u8
         requires width >= 1u64
         requires width <= 8u64
         requires start <= cases_out.length
-        requires len <= cases_out.length - start
-        requires case_index <= len
-        terminates by len - case_index {
-        transition case_index < len {
+        requires byte_length <= cases_out.length - start
+        requires case_index <= byte_length
+        terminates by byte_length - case_index {
+        transition case_index < byte_length {
             true -> {
                 let cid: ListBudgetResult = read_nonzero_id(encoded, cursor);
                 transition cid.error != BS_ERR_OK {
@@ -3052,7 +3065,7 @@ machine decode_one_layout(
                             true -> tag.error,
                             false -> {
                                 cases_out[start + case_index] = NativeStorageCaseTag { present: true, case_id: cid.count, native_tag: tag.count };
-                                read_cases(encoded, cursor, width, cases_out, start, len, case_index + 1u64)
+                                read_cases(encoded, cursor, width, cases_out, start, byte_length, case_index + 1u64)
                             }
                         }
                     }
@@ -3084,12 +3097,12 @@ machine decode_one_layout(
                     true -> rr.error,
                     false -> {
                         counts.repetitions = ru;
-                        let off: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-                        match !off.ok {
+                        let offset: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
+                        match !offset.ok {
                             true -> BS_ERR_TRUNCATED,
                             false -> {
-                                let sz: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-                                match !sz.ok {
+                                let size: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
+                                match !size.ok {
                                     true -> BS_ERR_TRUNCATED,
                                     false -> {
                                         $opaque_slot = NativeBorrowedStorageOpaqueRegion {
@@ -3097,8 +3110,8 @@ machine decode_one_layout(
                                             path_len: pr.count,
                                             rep_start: r_start,
                                             rep_len: rr.count,
-                                            byte_offset: off.value,
-                                            byte_size: sz.value
+                                            byte_offset: offset.value,
+                                            byte_size: size.value
                                         };
                                         BS_ERR_OK
                                     }
@@ -3118,24 +3131,24 @@ machine decode_one_layout(
         paths_out: @mutable [NativeStoragePathStep],
         reps_out: @mutable [NativeStorageRepetition],
         start: u64,
-        len: u64,
+        byte_length: u64,
         region_index: u64,
         counts: @mutable DecodeCounts
     ) -> u8
         requires start <= opaque_out.length
-        requires len <= opaque_out.length - start
-        requires region_index <= len
-        terminates by len - region_index {
-        match region_index < len {
+        requires byte_length <= opaque_out.length - start
+        requires region_index <= byte_length
+        terminates by byte_length - region_index {
+        match region_index < byte_length {
             false -> BS_ERR_OK,
             true -> {
                 mutable slot: NativeBorrowedStorageOpaqueRegion = opaque_out[start + region_index];
-                let err: u8 = read_one_opaque(encoded, cursor, paths_out, reps_out, @mutable slot, counts);
-                match err != BS_ERR_OK {
-                    true -> err,
+                let error: u8 = read_one_opaque(encoded, cursor, paths_out, reps_out, @mutable slot, counts);
+                match error != BS_ERR_OK {
+                    true -> error,
                     false -> {
                         opaque_out[start + region_index] = slot;
-                        read_opaques(encoded, cursor, opaque_out, paths_out, reps_out, start, len, region_index + 1u64, counts)
+                        read_opaques(encoded, cursor, opaque_out, paths_out, reps_out, start, byte_length, region_index + 1u64, counts)
                     }
                 }
             }
@@ -3235,7 +3248,7 @@ public machine decode_borrowed_storage_layouts(
                         lc.count > layouts_out.length -> decode_err(BS_ERR_BUFFER_TOO_SMALL, 0u64),
                         _ -> {
                             mutable counts: DecodeCounts = zero_counts();
-                            let res: DecodeResult = read_all_layouts(
+                            let outcome: DecodeResult = read_all_layouts(
                                 encoded,
                                 @mutable cursor,
                                 is_v2,
@@ -3251,7 +3264,7 @@ public machine decode_borrowed_storage_layouts(
                                 @mutable counts
                             );
                             match {
-                                res.error != BS_ERR_OK -> res,
+                                outcome.error != BS_ERR_OK -> outcome,
                                 |cur|::cursor_remaining(encoded, @cursor) != 0u64 -> decode_err(BS_ERR_TRAILING_BYTES, 0u64),
                                 _ -> {
                                     counts.layouts = lc.count;
@@ -3298,7 +3311,7 @@ public machine decode_borrowed_storage_layouts(
         transition layout_index < total {
             true -> {
                 mutable slot: NativeBorrowedStorageLayout = empty_layout();
-                let err: u8 = decode_one_layout(
+                let error: u8 = decode_one_layout(
                     encoded,
                     cursor,
                     explicit_widths,
@@ -3311,8 +3324,8 @@ public machine decode_borrowed_storage_layouts(
                     reps_out,
                     counts
                 );
-                transition err != BS_ERR_OK {
-                    true -> decode_err(err, layout_index),
+                transition error != BS_ERR_OK {
+                    true -> decode_err(error, layout_index),
                     false -> {
                         layouts_out[layout_index] = slot;
                         read_all_layouts(

@@ -41,29 +41,29 @@ machine publish_slots_loop(
     slots: @mutable [ContractSlot],
     count: u64,
     ambient_mask: u64,
-    idx: u64
+    index: u64
 )
     requires count <= slots.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index == count) {
         true -> {},
         false -> {
-            let s: ContractSlot = slots[idx];
-            transition (s.present && (s.req_mask & ambient_mask) != 0u64) {
+            let slot: ContractSlot = slots[index];
+            transition (slot.present && (slot.req_mask & ambient_mask) != 0u64) {
                 true -> {
-                    slots[idx] = ContractSlot {
-                        present: s.present,
-                        place_id: s.place_id,
-                        carrier_id: s.carrier_id,
-                        revision_id: s.revision_id,
-                        req_mask: s.req_mask & ~ambient_mask,
-                        qual_mask: s.qual_mask,
-                        obs_mask: s.obs_mask
+                    slots[index] = ContractSlot {
+                        present: slot.present,
+                        place_id: slot.place_id,
+                        carrier_id: slot.carrier_id,
+                        revision_id: slot.revision_id,
+                        req_mask: slot.req_mask & ~ambient_mask,
+                        qual_mask: slot.qual_mask,
+                        obs_mask: slot.obs_mask
                     };
-                    publish_slots_loop(slots, count, ambient_mask, idx + 1u64)
+                    publish_slots_loop(slots, count, ambient_mask, index + 1u64)
                 },
-                false -> publish_slots_loop(slots, count, ambient_mask, idx + 1u64)
+                false -> publish_slots_loop(slots, count, ambient_mask, index + 1u64)
             }
         }
     }
@@ -97,19 +97,19 @@ machine find_slot_loop(
     slots: @[ContractSlot],
     count: u64,
     place_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= slots.length
-    requires idx <= count
+    requires index <= count
     ensures result <= slots.length
-    terminates by count - idx {
-    transition (idx == count) {
+    terminates by count - index {
+    transition (index == count) {
         true -> slots.length,
         false -> {
-            let s: ContractSlot = slots[idx];
-            transition (s.present && s.place_id == place_id) {
-                true -> idx,
-                false -> find_slot_loop(slots, count, place_id, idx + 1u64)
+            let slot: ContractSlot = slots[index];
+            transition (slot.present && slot.place_id == place_id) {
+                true -> index,
+                false -> find_slot_loop(slots, count, place_id, index + 1u64)
             }
         }
     }
@@ -122,19 +122,19 @@ public machine state_materialize_contract(
     extra_pred_mask: u64
 ) -> ContractSlot
     requires state.slot_count <= slots.length {
-    let idx: u64 = find_slot_loop(slots, state.slot_count, place_id, 0u64);
-    transition (idx >= state.slot_count) {
+    let index: u64 = find_slot_loop(slots, state.slot_count, place_id, 0u64);
+    transition (index >= state.slot_count) {
         true -> empty_slot(),
         false -> {
-            let s: ContractSlot = slots[idx];
+            let slot: ContractSlot = slots[index];
             ContractSlot {
                 present: true,
-                place_id: s.place_id,
-                carrier_id: s.carrier_id,
-                revision_id: s.revision_id,
-                req_mask: s.req_mask | state.shared_req_mask | extra_pred_mask,
-                qual_mask: s.qual_mask,
-                obs_mask: s.obs_mask
+                place_id: slot.place_id,
+                carrier_id: slot.carrier_id,
+                revision_id: slot.revision_id,
+                req_mask: slot.req_mask | state.shared_req_mask | extra_pred_mask,
+                qual_mask: slot.qual_mask,
+                obs_mask: slot.obs_mask
             }
         }
     }
@@ -148,36 +148,36 @@ machine meet_slots_loop(
     prev_shared: u64,
     arr_shared: u64,
     common_shared: u64,
-    idx: u64,
+    index: u64,
     changed: bool8
 ) -> bool8
     requires dst_count <= dst_slots.length
     requires arr_count <= arr_slots.length
-    requires idx <= dst_count
-    terminates by dst_count - idx {
-    transition (idx == dst_count) {
+    requires index <= dst_count
+    terminates by dst_count - index {
+    transition (index == dst_count) {
         true -> changed,
         false -> {
-            let cur: ContractSlot = dst_slots[idx];
-            transition (!cur.present) {
-                true -> meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, idx + 1u64, changed),
+            let current: ContractSlot = dst_slots[index];
+            transition (!current.present) {
+                true -> meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, index + 1u64, changed),
                 false -> {
-                    let aidx: u64 = find_slot_loop(arr_slots, arr_count, cur.place_id, 0u64);
+                    let aidx: u64 = find_slot_loop(arr_slots, arr_count, current.place_id, 0u64);
                     transition (aidx >= arr_count) {
                         true -> {
-                            dst_slots[idx] = empty_slot();
-                            meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, idx + 1u64, true)
+                            dst_slots[index] = empty_slot();
+                            meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, index + 1u64, true)
                         },
                         false -> {
                             let inc: ContractSlot = arr_slots[aidx];
-                            transition (cur.carrier_id != inc.carrier_id) {
+                            transition (current.carrier_id != inc.carrier_id) {
                                 true -> {
-                                    dst_slots[idx] = empty_slot();
-                                    meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, idx + 1u64, true)
+                                    dst_slots[index] = empty_slot();
+                                    meet_slots_loop(dst_slots, dst_count, arr_slots, arr_count, prev_shared, arr_shared, common_shared, index + 1u64, true)
                                 },
                                 false -> {
                                     // Fast path: identical contract revision + identical shared premises.
-                                    transition (cur.revision_id != 0u64 && cur.revision_id == inc.revision_id && prev_shared == arr_shared) {
+                                    transition (current.revision_id != 0u64 && current.revision_id == inc.revision_id && prev_shared == arr_shared) {
                                         true ->
                                             meet_slots_loop(
                                                 dst_slots,
@@ -187,21 +187,21 @@ machine meet_slots_loop(
                                                 prev_shared,
                                                 arr_shared,
                                                 common_shared,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 changed
                                             ),
                                         false -> {
-                                            let cur_total_req: u64 = cur.req_mask | prev_shared;
+                                            let cur_total_req: u64 = current.req_mask | prev_shared;
                                             let inc_total_req: u64 = inc.req_mask | arr_shared;
                                             let met_total_req: u64 = cur_total_req & inc_total_req;
                                             let new_local_req: u64 = met_total_req & ~common_shared;
-                                            let new_qual: u64 = cur.qual_mask & inc.qual_mask;
-                                            let new_obs: u64 = cur.obs_mask & inc.obs_mask;
-                                            let slot_changed: bool8 = met_total_req != cur_total_req || new_qual != cur.qual_mask || new_obs != cur.obs_mask;
-                                            dst_slots[idx] = ContractSlot {
+                                            let new_qual: u64 = current.qual_mask & inc.qual_mask;
+                                            let new_obs: u64 = current.obs_mask & inc.obs_mask;
+                                            let slot_changed: bool8 = met_total_req != cur_total_req || new_qual != current.qual_mask || new_obs != current.obs_mask;
+                                            dst_slots[index] = ContractSlot {
                                                 present: true,
-                                                place_id: cur.place_id,
-                                                carrier_id: cur.carrier_id,
+                                                place_id: current.place_id,
+                                                carrier_id: current.carrier_id,
                                                 revision_id: 0u64,
                                                 req_mask: new_local_req,
                                                 qual_mask: new_qual,
@@ -215,7 +215,7 @@ machine meet_slots_loop(
                                                 prev_shared,
                                                 arr_shared,
                                                 common_shared,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 changed || slot_changed
                                             )
                                         }

@@ -233,18 +233,18 @@ machine count_place_inputs_loop(
     erased_len: u64,
     borrowed: @[BorrowedSlot],
     borrowed_len: u64,
-    pos: u64,
+    cursor_position: u64,
     erased_cursor: u64,
     borrow_cursor: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires pos <= param_is_record.length
-    terminates by param_is_record.length - pos {
-    match (pos < param_count) && (pos < param_is_record.length) {
-        false -> acc,
+    requires cursor_position <= param_is_record.length
+    terminates by param_is_record.length - cursor_position {
+    match (cursor_position < param_count) && (cursor_position < param_is_record.length) {
+        false -> accumulator,
         true -> {
-            let is_er: bool8 = (erased_cursor < erased_len) && (erased_cursor < erased.length) && (erased[erased_cursor] == pos);
-            let is_br: bool8 = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == pos);
+            let is_er: bool8 = (erased_cursor < erased_len) && (erased_cursor < erased.length) && (erased[erased_cursor] == cursor_position);
+            let is_br: bool8 = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == cursor_position);
             let next_er_cur: u64 = match is_er {
                 true -> erased_cursor +| 1u64,
                 false -> erased_cursor
@@ -253,11 +253,22 @@ machine count_place_inputs_loop(
                 true -> borrow_cursor +| 1u64,
                 false -> borrow_cursor
             };
-            let next_acc: u64 = match formal_is_place(param_is_record[pos], is_br, is_er) {
-                true -> acc +| 1u64,
-                false -> acc
+            let next_acc: u64 = match formal_is_place(param_is_record[cursor_position], is_br, is_er) {
+                true -> accumulator +| 1u64,
+                false -> accumulator
             };
-            count_place_inputs_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, pos + 1u64, next_er_cur, next_br_cur, next_acc)
+            count_place_inputs_loop(
+                param_is_record,
+                param_count,
+                erased,
+                erased_len,
+                borrowed,
+                borrowed_len,
+                cursor_position + 1u64,
+                next_er_cur,
+                next_br_cur,
+                next_acc
+            )
         }
     }
 }
@@ -297,19 +308,19 @@ machine formal_positions_loop(
     erased_len: u64,
     borrowed: @[BorrowedSlot],
     borrowed_len: u64,
-    pos: u64,
+    cursor_position: u64,
     erased_cursor: u64,
     borrow_cursor: u64,
     next_col: u64,
     out: @mutable [FormalSpan]
 ) -> u64
-    requires pos <= param_is_record.length
-    terminates by param_is_record.length - pos {
-    match (pos < param_count) && (pos < param_is_record.length) && (pos < out.length) {
+    requires cursor_position <= param_is_record.length
+    terminates by param_is_record.length - cursor_position {
+    match (cursor_position < param_count) && (cursor_position < param_is_record.length) && (cursor_position < out.length) {
         false -> next_col,
         true -> {
-            let is_er: bool8 = (erased_cursor < erased_len) && (erased_cursor < erased.length) && (erased[erased_cursor] == pos);
-            let matches_borrow: bool8 = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == pos);
+            let is_er: bool8 = (erased_cursor < erased_len) && (erased_cursor < erased.length) && (erased[erased_cursor] == cursor_position);
+            let matches_borrow: bool8 = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == cursor_position);
             let width: u64 = match matches_borrow {
                 true -> {
                     let pf: u64 = borrowed[borrow_cursor].proof_field_count;
@@ -319,7 +330,7 @@ machine formal_positions_loop(
                     }
                 },
                 false ->
-                    match !param_is_record[pos] || !is_er {
+                    match !param_is_record[cursor_position] || !is_er {
                         true -> 1u64,
                         false -> 0u64
                     }
@@ -333,8 +344,20 @@ machine formal_positions_loop(
                 false -> borrow_cursor
             };
             let end_col: u64 = next_col +| width;
-            out[pos] = FormalSpan { start: next_col, end: end_col };
-            formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, pos + 1u64, next_er_cur, next_br_cur, end_col, out)
+            out[cursor_position] = FormalSpan { start: next_col, end: end_col };
+            formal_positions_loop(
+                param_is_record,
+                param_count,
+                erased,
+                erased_len,
+                borrowed,
+                borrowed_len,
+                cursor_position + 1u64,
+                next_er_cur,
+                next_br_cur,
+                end_col,
+                out
+            )
         }
     }
 }
@@ -373,16 +396,16 @@ machine relax_routes_loop(
     relax_abort: bool8,
     reached_trap: bool8,
     reached_abort: bool8,
-    pos: u64,
+    position: u64,
     kept: u64
 ) -> CrashRelaxResult
-    requires pos <= causes.length
-    terminates by causes.length - pos {
-    match (pos < route_count) && (pos < causes.length) {
+    requires position <= causes.length
+    terminates by causes.length - position {
+    match (position < route_count) && (position < causes.length) {
         false -> CrashRelaxResult { kept_count: kept, fast_path: false },
         true -> {
-            let c: u64 = causes[pos];
-            let keep: bool8 = match c == cause_trap() {
+            let count: u64 = causes[position];
+            let keep: bool8 = match count == cause_trap() {
                 true -> !relax_trap || reached_trap,
                 false -> !relax_abort || reached_abort
             };
@@ -390,7 +413,7 @@ machine relax_routes_loop(
                 true -> kept +| 1u64,
                 false -> kept
             };
-            relax_routes_loop(causes, route_count, relax_trap, relax_abort, reached_trap, reached_abort, pos + 1u64, next_kept)
+            relax_routes_loop(causes, route_count, relax_trap, relax_abort, reached_trap, reached_abort, position + 1u64, next_kept)
         }
     }
 }

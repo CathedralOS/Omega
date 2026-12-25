@@ -170,7 +170,7 @@ public machine alloc_algebra_workspace(
     match alloc_algdynbufs() {
         AlgDynAlloc::Failed -> AlgebraWorkspaceOutcome::Failed,
         AlgDynAlloc::Ok { bufs as b_raw } -> {
-            mutable b: AlgDynBufs = move b_raw;
+            mutable right: AlgDynBufs = move b_raw;
             mutable syms_zero: [AlgebraSymbol; 64];
             mutable ranges_zero: [AlgebraRangeEntry; 64];
             AlgebraWorkspaceOutcome::Ok {
@@ -179,15 +179,15 @@ public machine alloc_algebra_workspace(
                     symbol_count: 0u64,
                     ranges: ranges_zero,
                     range_count: 0u64,
-                    values: move b.values,
+                    values: move right.values,
                     value_count: 0u64,
-                    terms: move b.terms,
+                    terms: move right.terms,
                     term_count: 0u64,
-                    term_syms: move b.term_syms,
+                    term_syms: move right.term_syms,
                     term_sym_count: 0u64,
-                    scratch_terms: move b.scratch_terms,
+                    scratch_terms: move right.scratch_terms,
                     scratch_term_count: 0u64,
-                    scratch_syms: move b.scratch_syms,
+                    scratch_syms: move right.scratch_syms,
                     scratch_sym_count: 0u64
                 }
             }
@@ -449,12 +449,12 @@ public machine s128_checked_add(
         false -> 0u64
     };
     let high: u64 = (left.high +% right.high) +% carry;
-    let res: Signed128 = Signed128 { high: high, low: low };
+    let outcome: Signed128 = Signed128 { high: high, low: low };
     let left_neg: bool8 = s128_is_neg(left);
     let right_neg: bool8 = s128_is_neg(right);
-    let res_neg: bool8 = s128_is_neg(res);
+    let res_neg: bool8 = s128_is_neg(outcome);
     let overflow: bool8 = left_neg == right_neg && res_neg != left_neg;
-    Signed128Result { ok: !overflow, value: res }
+    Signed128Result { ok: !overflow, value: outcome }
 }
 
 public machine s128_checked_sub(
@@ -481,14 +481,14 @@ machine u64_widening_mul(
     left: u64,
     right: u64
 ) -> Signed128 {
-    let a0: u64 = left & 0xFFFFFFFFu64;
-    let a1: u64 = left >> 32u64;
+    let first_arg: u64 = left & 0xFFFFFFFFu64;
+    let second_arg: u64 = left >> 32u64;
     let b0: u64 = right & 0xFFFFFFFFu64;
     let b1: u64 = right >> 32u64;
-    let p00: u64 = a0 *% b0;
-    let p01: u64 = a0 *% b1;
-    let p10: u64 = a1 *% b0;
-    let p11: u64 = a1 *% b1;
+    let p00: u64 = first_arg *% b0;
+    let p01: u64 = first_arg *% b1;
+    let p10: u64 = second_arg *% b0;
+    let p11: u64 = second_arg *% b1;
     let mid_sum: u64 = (p00 >> 32u64) +% (p01 & 0xFFFFFFFFu64) +% (p10 & 0xFFFFFFFFu64);
     let low: u64 = (p00 & 0xFFFFFFFFu64) | (mid_sum <<% 32u64);
     let high: u64 = p11 +% (p01 >> 32u64) +% (p10 >> 32u64) +% (mid_sum >> 32u64);
@@ -596,15 +596,15 @@ public machine interval128_product(
     match !left.valid || !right.valid {
         true -> interval128_none(),
         false -> {
-            let p0: Signed128Result = s128_checked_mul(left.low, right.low);
-            let p1: Signed128Result = s128_checked_mul(left.low, right.high);
+            let first_param: Signed128Result = s128_checked_mul(left.low, right.low);
+            let second_param: Signed128Result = s128_checked_mul(left.low, right.high);
             let p2: Signed128Result = s128_checked_mul(left.high, right.low);
             let p3: Signed128Result = s128_checked_mul(left.high, right.high);
-            match !p0.ok || !p1.ok || !p2.ok || !p3.ok {
+            match !first_param.ok || !second_param.ok || !p2.ok || !p3.ok {
                 true -> interval128_none(),
                 false -> {
-                    let lo: Signed128 = s128_min(s128_min(p0.value, p1.value), s128_min(p2.value, p3.value));
-                    let hi: Signed128 = s128_max(s128_max(p0.value, p1.value), s128_max(p2.value, p3.value));
+                    let lo: Signed128 = s128_min(s128_min(first_param.value, second_param.value), s128_min(p2.value, p3.value));
+                    let hi: Signed128 = s128_max(s128_max(first_param.value, second_param.value), s128_max(p2.value, p3.value));
                     Interval128 { valid: true, low: lo, high: hi }
                 }
             }
@@ -808,12 +808,12 @@ machine algebra_sym_slice_cmp_loop(
                     }
             },
         false -> {
-            let a: u32 = syms_left[start_left + offset];
-            let b: u32 = syms_right[start_right + offset];
-            transition a < b {
+            let left: u32 = syms_left[start_left + offset];
+            let right: u32 = syms_right[start_right + offset];
+            transition left < right {
                 true -> -1i8,
                 false -> {
-                    transition a > b {
+                    transition left > right {
                         true -> 1i8,
                         false ->
                             algebra_sym_slice_cmp_loop(syms_left, start_left, len_left, syms_right, start_right, len_right, offset + 1u64, steps_left - 1u64)
@@ -985,9 +985,9 @@ public machine algebra_literal(
 }
 
 machine copy_u32_range(
-    src: @[u32],
+    source: @[u32],
     src_start: u64,
-    dst: @mutable [u32],
+    destination: @mutable [u32],
     dst_start: u64,
     count: u64,
     offset: u64
@@ -998,13 +998,13 @@ machine copy_u32_range(
         true -> {
             let s_idx: u64 = src_start +% offset;
             let d_idx: u64 = dst_start +% offset;
-            match s_idx < src.length && d_idx < dst.length {
+            match s_idx < source.length && d_idx < destination.length {
                 true -> {
-                    dst[d_idx] = src[s_idx];
+                    destination[d_idx] = source[s_idx];
                 },
                 false -> {}
             };
-            copy_u32_range(src, src_start, dst, dst_start, count, offset + 1u64)
+            copy_u32_range(source, src_start, destination, dst_start, count, offset + 1u64)
         },
         false -> {}
     }
@@ -1012,25 +1012,25 @@ machine copy_u32_range(
 
 // Insertion sort for a small u32 slice range `[start .. start + len)`.
 machine sort_u32_inner(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     start: u64,
-    pos: u64,
+    position: u64,
     key: u32
 )
-    requires start <= pos
-    terminates by pos - start {
-    transition pos > start {
+    requires start <= position
+    terminates by position - start {
+    transition position > start {
         true -> {
-            let prev: u64 = pos - 1u64;
-            match prev < buf.length && pos < buf.length && buf[prev] > key {
+            let prev: u64 = position - 1u64;
+            match prev < buffer.length && position < buffer.length && buffer[prev] > key {
                 true -> {
-                    buf[pos] = buf[prev];
-                    sort_u32_inner(buf, start, prev, key)
+                    buffer[position] = buffer[prev];
+                    sort_u32_inner(buffer, start, prev, key)
                 },
                 false -> {
-                    match pos < buf.length {
+                    match position < buffer.length {
                         true -> {
-                            buf[pos] = key;
+                            buffer[position] = key;
                         },
                         false -> {}
                     };
@@ -1038,9 +1038,9 @@ machine sort_u32_inner(
             }
         },
         false -> {
-            match pos < buf.length {
+            match position < buffer.length {
                 true -> {
-                    buf[pos] = key;
+                    buffer[position] = key;
                 },
                 false -> {}
             };
@@ -1049,7 +1049,7 @@ machine sort_u32_inner(
 }
 
 machine sort_u32_outer(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     start: u64,
     end: u64,
     cursor: u64
@@ -1059,14 +1059,14 @@ machine sort_u32_outer(
     terminates by end - cursor {
     transition cursor < end {
         true -> {
-            match cursor < buf.length {
+            match cursor < buffer.length {
                 true -> {
-                    let key: u32 = buf[cursor];
-                    sort_u32_inner(buf, start, cursor, key);
+                    let key: u32 = buffer[cursor];
+                    sort_u32_inner(buffer, start, cursor, key);
                 },
                 false -> {}
             };
-            sort_u32_outer(buf, start, end, cursor + 1u64)
+            sort_u32_outer(buffer, start, end, cursor + 1u64)
         },
         false -> {}
     }
@@ -1076,18 +1076,18 @@ machine is_scratch_terms_sorted_loop(
     terms: @[AlgebraTerm],
     syms: @[u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= terms.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= terms.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> is_scratch_terms_sorted_loop(terms, syms, count, idx + 1u64),
+            match index > 0u64 {
+                false -> is_scratch_terms_sorted_loop(terms, syms, count, index + 1u64),
                 true ->
-                    match algebra_term_cmp_in_slices(syms, terms[idx - 1u64], syms, terms[idx]) <= 0i8 {
-                        true -> is_scratch_terms_sorted_loop(terms, syms, count, idx + 1u64),
+                    match algebra_term_cmp_in_slices(syms, terms[index - 1u64], syms, terms[index]) <= 0i8 {
+                        true -> is_scratch_terms_sorted_loop(terms, syms, count, index + 1u64),
                         false -> false
                     }
             }
@@ -1206,7 +1206,7 @@ machine commit_reduced_scratch_loop(
                     $ok_flag = false;
                 },
                 false -> {
-                    let cur: AlgebraTerm = alg_get_scratch_term(ws, src_idx);
+                    let current: AlgebraTerm = alg_get_scratch_term(ws, src_idx);
                     let merged: bool8 = match $out_len > 0u64 {
                         true -> {
                             let prev_off: u64 = $out_len - 1u64;
@@ -1221,8 +1221,8 @@ machine commit_reduced_scratch_loop(
                                                 prev.symbol_start as u64,
                                                 prev.symbol_len as u64,
                                                 |dyn|::as_slice::<u32>(@ws.scratch_syms),
-                                                cur.symbol_start as u64,
-                                                cur.symbol_len as u64
+                                                current.symbol_start as u64,
+                                                current.symbol_len as u64
                                             );
                                             match sym_cmp == ALG_CMP_INVALID {
                                                 true -> {
@@ -1238,7 +1238,7 @@ machine commit_reduced_scratch_loop(
                                                                 AlgebraTerm {
                                                                     symbol_start: prev.symbol_start,
                                                                     symbol_len: prev.symbol_len,
-                                                                    coefficient: prev.coefficient +% cur.coefficient
+                                                                    coefficient: prev.coefficient +% current.coefficient
                                                                 }
                                                             );
                                                             true
@@ -1265,7 +1265,7 @@ machine commit_reduced_scratch_loop(
                         true -> {},
                         false -> {
                             let write_term_idx: u64 = out_start +% $out_len;
-                            let syms_needed: u64 = cur.symbol_len as u64;
+                            let syms_needed: u64 = current.symbol_len as u64;
                             match write_term_idx >= ALG_MAX_TERMS || ws.term_sym_count > ALG_MAX_TERM_SYMS || syms_needed > ALG_MAX_TERM_SYMS - ws.term_sym_count {
                                 true -> {
                                     $ok_flag = false;
@@ -1274,7 +1274,7 @@ machine commit_reduced_scratch_loop(
                                     let sym_dst: u64 = ws.term_sym_count;
                                     copy_u32_range(
                                         |dyn|::as_slice::<u32>(@ws.scratch_syms),
-                                        cur.symbol_start as u64,
+                                        current.symbol_start as u64,
                                         |dyn|::as_mut_slice::<u32>(@mutable ws.term_syms),
                                         sym_dst,
                                         syms_needed,
@@ -1286,8 +1286,8 @@ machine commit_reduced_scratch_loop(
                                         write_term_idx,
                                         AlgebraTerm {
                                             symbol_start: sym_dst as u32,
-                                            symbol_len: cur.symbol_len,
-                                            coefficient: cur.coefficient
+                                            symbol_len: current.symbol_len,
+                                            coefficient: current.coefficient
                                         }
                                     );
                                     $out_len = $out_len +% 1u64;
@@ -1851,13 +1851,13 @@ machine intersect_factors(
         false -> write,
         true -> {
             let symbol: u32 = common[read];
-            let pos: u64 = lower_bound(ids, start, symbol);
+            let position: u64 = lower_bound(ids, start, symbol);
             transition {
-                pos >= ids.length -> write,
-                ids[pos] != symbol -> intersect_factors(common, ids, read + 1, write, pos),
+                position >= ids.length -> write,
+                ids[position] != symbol -> intersect_factors(common, ids, read + 1, write, position),
                 _ -> {
                     common[write] = symbol;
-                    intersect_factors(common, ids, read + 1, write + 1, pos + 1)
+                    intersect_factors(common, ids, read + 1, write + 1, position + 1)
                 }
             }
         }
@@ -1873,31 +1873,31 @@ machine common_factors(
     terms: @[AlgebraTerm],
     syms: @[u32],
     common: @mutable [u32],
-    i: u64
+    index: u64
 ) -> FactorCount
-    requires i <= terms.length
-    terminates by terms.length - i {
+    requires index <= terms.length
+    terminates by terms.length - index {
     transition {
         terms.length <= 1 -> FactorCount { valid: true, count: 0 },
-        i >= terms.length || common.length == 0 -> FactorCount { valid: true, count: common.length },
+        index >= terms.length || common.length == 0 -> FactorCount { valid: true, count: common.length },
         _ -> {
-            let term: AlgebraTerm = terms[i];
+            let term: AlgebraTerm = terms[index];
             let start: u64 = term.symbol_start as u64;
             let end: u64 = start + (term.symbol_len as u64);
             transition {
                 end > syms.length || (term.symbol_len as u64) > ALG_BUDGET_MAX_MONOMIAL_FACTORS -> FactorCount { .. },
                 _ -> {
                     let ids: @[u32] = @syms[start..end];
-                    let n: u64 = match i == 0 {
+                    let total_count: u64 = match index == 0 {
                         true -> {
                             copy_u32_range(ids, 0, common, 0, ids.length, 0);
                             ids.length
                         },
                         false -> intersect_factors(common, ids, 0, 0, 0)
                     };
-                    match n <= common.length {
+                    match total_count <= common.length {
                         false -> FactorCount { .. },
-                        true -> common_factors(terms, syms, @mutable common[..n], i + 1)
+                        true -> common_factors(terms, syms, @mutable common[..total_count], index + 1)
                     }
                 }
             }
@@ -1929,21 +1929,21 @@ machine product_bounds(
     common: @[u32],
     offset: u64,
     skipped: u64,
-    acc: Interval128
+    accumulator: Interval128
 ) -> Interval128
     requires offset <= ids.length
     terminates by ids.length - offset {
     transition {
-        !acc.valid -> interval128_none(),
+        !accumulator.valid -> interval128_none(),
         offset == ids.length ->
             match skipped == common.length {
-                true -> acc,
+                true -> accumulator,
                 false -> interval128_none()
             },
-        skipped < common.length && ids[offset] == common[skipped] -> product_bounds(ws, ranges, allow_inputs, ids, common, offset + 1, skipped + 1, acc),
+        skipped < common.length && ids[offset] == common[skipped] -> product_bounds(ws, ranges, allow_inputs, ids, common, offset + 1, skipped + 1, accumulator),
         _ -> {
             let factor: Interval128 = factor_bounds(ws, ranges, allow_inputs, ids[offset] as u64);
-            product_bounds(ws, ranges, allow_inputs, ids, common, offset + 1, skipped, interval128_product(acc, factor))
+            product_bounds(ws, ranges, allow_inputs, ids, common, offset + 1, skipped, interval128_product(accumulator, factor))
         }
     }
 }
@@ -1955,16 +1955,16 @@ machine sum_bounds(
     terms: @[AlgebraTerm],
     syms: @[u32],
     common: @[u32],
-    i: u64,
+    index: u64,
     low: Signed128,
     high: Signed128
 ) -> Interval128
-    requires i <= terms.length
-    terminates by terms.length - i {
-    transition i < terms.length {
+    requires index <= terms.length
+    terminates by terms.length - index {
+    transition index < terms.length {
         false -> Interval128 { valid: true, low: low, high: high },
         true -> {
-            let term: AlgebraTerm = terms[i];
+            let term: AlgebraTerm = terms[index];
             let start: u64 = term.symbol_start as u64;
             let end: u64 = start + (term.symbol_len as u64);
             transition {
@@ -1985,7 +1985,7 @@ machine sum_bounds(
                     let hi: Signed128Result = s128_checked_add(high, body.high);
                     match body.valid && lo.ok && hi.ok {
                         false -> interval128_none(),
-                        true -> sum_bounds(ws, ranges, allow_inputs, terms, syms, common, i + 1, lo.value, hi.value)
+                        true -> sum_bounds(ws, ranges, allow_inputs, terms, syms, common, index + 1, lo.value, hi.value)
                     }
                 }
             }
@@ -2000,16 +2000,16 @@ machine restore_factors(
     ranges: @[Interval128],
     allow_inputs: bool8,
     common: @[u32],
-    n: u64,
+    count: u64,
     body: Interval128
 ) -> Interval128
-    requires n <= common.length
-    terminates by n {
-    transition n > 0 && body.valid {
+    requires count <= common.length
+    terminates by count {
+    transition count > 0 && body.valid {
         false -> body,
         true -> {
-            let factor: Interval128 = factor_bounds(ws, ranges, allow_inputs, common[n - 1] as u64);
-            restore_factors(ws, ranges, allow_inputs, common, n - 1, interval128_product(factor, body))
+            let factor: Interval128 = factor_bounds(ws, ranges, allow_inputs, common[count - 1] as u64);
+            restore_factors(ws, ranges, allow_inputs, common, count - 1, interval128_product(factor, body))
         }
     }
 }
@@ -2040,12 +2040,22 @@ machine polynomial_bounds(
                             let syms: @[u32] = @syms_all[..used];
                             mutable factors: [u32; ALG_BUDGET_MAX_MONOMIAL_FACTORS];
                             let shared: FactorCount = common_factors(terms, syms, @mutable factors[..], 0);
-                            let n: u64 = shared.count;
-                            match shared.valid && n <= factors.length {
+                            let total_count: u64 = shared.count;
+                            match shared.valid && total_count <= factors.length {
                                 false -> interval128_none(),
                                 true -> {
-                                    let body: Interval128 = sum_bounds(ws, ranges, allow_inputs, terms, syms, @factors[..n], 0, s128_zero(), s128_zero());
-                                    restore_factors(ws, ranges, allow_inputs, @factors[..n], n, body)
+                                    let body: Interval128 = sum_bounds(
+                                        ws,
+                                        ranges,
+                                        allow_inputs,
+                                        terms,
+                                        syms,
+                                        @factors[..total_count],
+                                        0,
+                                        s128_zero(),
+                                        s128_zero()
+                                    );
+                                    restore_factors(ws, ranges, allow_inputs, @factors[..total_count], total_count, body)
                                 }
                             }
                         }
@@ -2130,21 +2140,21 @@ public machine algebra_bounds(
         ws: @AlgebraWorkspace,
         terms: @[AlgebraTerm],
         ranges: @mutable [Interval128],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= terms.length
-        terminates by terms.length - i {
-        transition i < terms.length {
+        requires index <= terms.length
+        terminates by terms.length - index {
+        transition index < terms.length {
             false -> true,
             true -> {
-                let term: AlgebraTerm = terms[i];
+                let term: AlgebraTerm = terms[index];
                 let start: u64 = term.symbol_start as u64;
                 let end: u64 = start + (term.symbol_len as u64);
                 let term_syms_all: @[u32] = |dyn|::as_slice::<u32>(@ws.term_syms);
                 transition {
                     end > ws.term_sym_count || end > ALG_MAX_TERM_SYMS || (term.symbol_len as u64) > ALG_BUDGET_MAX_MONOMIAL_FACTORS -> false,
                     end > term_syms_all.length || !resolve_symbols(ws, @term_syms_all[start..end], ranges, 0) -> false,
-                    _ -> resolve_terms(ws, terms, ranges, i + 1)
+                    _ -> resolve_terms(ws, terms, ranges, index + 1)
                 }
             }
         }
@@ -2154,14 +2164,14 @@ public machine algebra_bounds(
         ws: @AlgebraWorkspace,
         ids: @[u32],
         ranges: @mutable [Interval128],
-        i: u64
+        entry_index: u64
     ) -> bool8
-        requires i <= ids.length
-        terminates by ids.length - i {
-        transition i < ids.length {
+        requires entry_index <= ids.length
+        terminates by ids.length - entry_index {
+        transition entry_index < ids.length {
             false -> true,
             true -> {
-                let index: u64 = ids[i] as u64;
+                let index: u64 = ids[entry_index] as u64;
                 transition {
                     index >= ranges.length -> false,
                     _ -> {
@@ -2173,7 +2183,7 @@ public machine algebra_bounds(
                         };
                         match ranges[index].valid {
                             false -> false,
-                            true -> resolve_symbols(ws, ids, ranges, i + 1)
+                            true -> resolve_symbols(ws, ids, ranges, entry_index + 1)
                         }
                     }
                 }
@@ -2253,11 +2263,11 @@ public machine algebra_symbol_bounds(
                                                         true ->
                                                             match sym.amount < 64u8 {
                                                                 true -> {
-                                                                    let lim: u64 = algebra_unsigned_limit(ws, sym.left_value);
+                                                                    let upper_limit: u64 = algebra_unsigned_limit(ws, sym.left_value);
                                                                     Interval128 {
                                                                         valid: true,
                                                                         low: s128_zero(),
-                                                                        high: s128_from_u64(lim >>(sym.amount as u64))
+                                                                        high: s128_from_u64(upper_limit >>(sym.amount as u64))
                                                                     }
                                                                 },
                                                                 false -> interval128_none()
@@ -2366,16 +2376,16 @@ machine possible_bits_unit_symbol(
 machine expand_coeff_support_loop(
     unit_bits: u64,
     remaining: u64,
-    acc: u64,
+    accumulator: u64,
     steps_left: u64
 ) -> u64
     terminates by steps_left {
     transition steps_left == 0u64 || remaining == 0u64 {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let shift: u64 = trailing_zeros_u64(remaining);
             let shifted: u64 = unit_bits <<% shift;
-            let next_acc: u64 = sum_support(acc, shifted);
+            let next_acc: u64 = sum_support(accumulator, shifted);
             expand_coeff_support_loop(unit_bits, remaining & (remaining - 1u64), next_acc, steps_left - 1u64)
         }
     }
@@ -2415,12 +2425,12 @@ machine possible_bits_terms_loop(
     terms_start: u64,
     terms_len: u64,
     offset: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires offset <= terms_len
     terminates by terms_len - offset {
     transition offset >= terms_len {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let t_idx: u64 = terms_start +% offset;
             match t_idx >= ALG_MAX_TERMS {
@@ -2428,7 +2438,7 @@ machine possible_bits_terms_loop(
                 false -> {
                     let term: AlgebraTerm = alg_get_term(ws, t_idx);
                     let term_bits: u64 = possible_bits_single_term(ws, term);
-                    possible_bits_terms_loop(ws, terms_start, terms_len, offset + 1u64, sum_support(acc, term_bits))
+                    possible_bits_terms_loop(ws, terms_start, terms_len, offset + 1u64, sum_support(accumulator, term_bits))
                 }
             }
         }
@@ -2484,11 +2494,11 @@ machine eval_const_unary(
                                     let width: u64 = amount as u64;
                                     let low_mask: u64 = (1u64 <<% width) -% 1u64;
                                     let sign_bit: u64 = (bits >>(width - 1u64)) & 1u64;
-                                    let res: u64 = match sign_bit != 0u64 {
+                                    let outcome: u64 = match sign_bit != 0u64 {
                                         true -> (bits & low_mask) | (low_mask ^ 0xFFFFFFFFFFFFFFFFu64),
                                         false -> bits & low_mask
                                     };
-                                    AlgebraConstResult { is_const: true, bits: res }
+                                    AlgebraConstResult { is_const: true, bits: outcome }
                                 },
                                 false -> AlgebraConstResult { is_const: false, bits: 0u64 }
                             },
@@ -2531,8 +2541,8 @@ machine algebra_unary_logical_loop(
     match amount == 0u8 || amount >= 64u8 {
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {
-            let lim: u64 = algebra_unsigned_limit(ws, value_id);
-            match (lim >>(amount as u64)) == 0u64 {
+            let limit: u64 = algebra_unsigned_limit(ws, value_id);
+            match (limit >>(amount as u64)) == 0u64 {
                 true -> algebra_literal(ws, 0u64),
                 false -> {
                     let unit: SingleSymbolMatch = extract_unit_symbol(ws, value_id);
@@ -3049,23 +3059,23 @@ public machine algebra_apply_shifted_alu(
 
 public machine alg_get_value(
     ws: @AlgebraWorkspace,
-    idx: u64
+    index: u64
 ) -> AlgebraValueSpan {
-    let s: @[AlgebraValueSpan] = |dyn|::as_slice::<AlgebraValueSpan>(@ws.values);
-    match idx < s.length {
-        true -> s[idx],
+    let slice: @[AlgebraValueSpan] = |dyn|::as_slice::<AlgebraValueSpan>(@ws.values);
+    match index < slice.length {
+        true -> slice[index],
         false -> AlgebraValueSpan { terms_start: 0u32, terms_len: 0u32 }
     }
 }
 
 machine write_value_slot(
-    s: @mutable [AlgebraValueSpan],
-    idx: u64,
-    val: AlgebraValueSpan
+    slice: @mutable [AlgebraValueSpan],
+    index: u64,
+    value: AlgebraValueSpan
 ) {
-    match idx < s.length {
+    match index < slice.length {
         true -> {
-            s[idx] = val;
+            slice[index] = value;
         },
         false -> {}
     }
@@ -3073,32 +3083,32 @@ machine write_value_slot(
 
 public machine alg_set_value(
     ws: @mutable AlgebraWorkspace,
-    idx: u64,
-    val: AlgebraValueSpan
+    index: u64,
+    value: AlgebraValueSpan
 ) {
-    let s: @mutable [AlgebraValueSpan] = |dyn|::as_mut_slice::<AlgebraValueSpan>(@mutable ws.values);
-    write_value_slot(s, idx, val);
+    let slice: @mutable [AlgebraValueSpan] = |dyn|::as_mut_slice::<AlgebraValueSpan>(@mutable ws.values);
+    write_value_slot(slice, index, value);
 }
 
 machine alg_get_term(
     ws: @AlgebraWorkspace,
-    idx: u64
+    index: u64
 ) -> AlgebraTerm {
-    let s: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.terms);
-    match idx < s.length {
-        true -> s[idx],
+    let slice: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.terms);
+    match index < slice.length {
+        true -> slice[index],
         false -> AlgebraTerm { symbol_start: 0u32, symbol_len: 0u32, coefficient: 0u64 }
     }
 }
 
 machine write_term_slot(
-    s: @mutable [AlgebraTerm],
-    idx: u64,
-    val: AlgebraTerm
+    slice: @mutable [AlgebraTerm],
+    index: u64,
+    value: AlgebraTerm
 ) {
-    match idx < s.length {
+    match index < slice.length {
         true -> {
-            s[idx] = val;
+            slice[index] = value;
         },
         false -> {}
     }
@@ -3106,32 +3116,32 @@ machine write_term_slot(
 
 machine alg_set_term(
     ws: @mutable AlgebraWorkspace,
-    idx: u64,
-    val: AlgebraTerm
+    index: u64,
+    value: AlgebraTerm
 ) {
-    let s: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.terms);
-    write_term_slot(s, idx, val);
+    let slice: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.terms);
+    write_term_slot(slice, index, value);
 }
 
 machine alg_get_term_sym(
     ws: @AlgebraWorkspace,
-    idx: u64
+    index: u64
 ) -> u32 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@ws.term_syms);
-    match idx < s.length {
-        true -> s[idx],
+    let slice: @[u32] = |dyn|::as_slice::<u32>(@ws.term_syms);
+    match index < slice.length {
+        true -> slice[index],
         false -> 0u32
     }
 }
 
 machine write_u32_slot(
-    s: @mutable [u32],
-    idx: u64,
-    val: u32
+    slice: @mutable [u32],
+    index: u64,
+    value: u32
 ) {
-    match idx < s.length {
+    match index < slice.length {
         true -> {
-            s[idx] = val;
+            slice[index] = value;
         },
         false -> {}
     }
@@ -3139,29 +3149,29 @@ machine write_u32_slot(
 
 machine alg_set_term_sym(
     ws: @mutable AlgebraWorkspace,
-    idx: u64,
-    val: u32
+    index: u64,
+    value: u32
 ) {
-    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable ws.term_syms);
-    write_u32_slot(s, idx, val);
+    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable ws.term_syms);
+    write_u32_slot(slice, index, value);
 }
 
 machine alg_get_scratch_term(
     ws: @AlgebraWorkspace,
-    idx: u64
+    index: u64
 ) -> AlgebraTerm {
-    let s: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.scratch_terms);
-    match idx < s.length {
-        true -> s[idx],
+    let slice: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.scratch_terms);
+    match index < slice.length {
+        true -> slice[index],
         false -> AlgebraTerm { symbol_start: 0u32, symbol_len: 0u32, coefficient: 0u64 }
     }
 }
 
 machine alg_set_scratch_term(
     ws: @mutable AlgebraWorkspace,
-    idx: u64,
-    val: AlgebraTerm
+    index: u64,
+    value: AlgebraTerm
 ) {
-    let s: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.scratch_terms);
-    write_term_slot(s, idx, val);
+    let slice: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.scratch_terms);
+    write_term_slot(slice, index, value);
 }

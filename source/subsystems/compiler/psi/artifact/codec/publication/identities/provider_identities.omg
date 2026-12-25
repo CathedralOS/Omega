@@ -90,7 +90,7 @@ machine intern_boundary(
     let ceiling: u64 = spec.first_service_ceiling;
     let reach: u64 = spec.service_ceiling_count;
     let entries: u64 = spec.first_sync_entry;
-    let n: u64 = spec.sync_entry_count;
+    let total_count: u64 = spec.sync_entry_count;
     let used: u64 = input.boundary_service_id_count;
     transition {
         slot >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES || at >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES -> false,
@@ -100,7 +100,7 @@ machine intern_boundary(
         input.name_len > input.name_pool.length || size == 0 || start > input.name_len || size > input.name_len - start -> false,
         length == 0 || result > input.name_len || length > input.name_len - result -> false,
         first > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first -> false,
-        used > input.boundary_service_ids.length || ceiling > used || reach > used - ceiling || entries > used || n > used - entries -> false,
+        used > input.boundary_service_ids.length || ceiling > used || reach > used - ceiling || entries > used || total_count > used - entries -> false,
         _ -> {
             let requirement: @[u8] = @input.name_pool[start..start + size];
             let output: @[u8] = @input.name_pool[result..result + length];
@@ -114,7 +114,7 @@ machine intern_boundary(
             |digest|::dde_byte(@mutable enc, 255);
             transition {
                 !types || state == 0 || semantic == 0 || result_id == 0 || !services -> false,
-                !service_names(input, scratch, @input.boundary_service_ids[entries..entries + n], true, @mutable enc, 0) -> false,
+                !service_names(input, scratch, @input.boundary_service_ids[entries..entries + total_count], true, @mutable enc, 0) -> false,
                 _ -> {
                     scratch.boundary_sources[slot].present = true;
                     scratch.boundary_sources[slot].execution = row.execution;
@@ -280,26 +280,26 @@ machine intern_calling_policies(
         pool: @[u8],
         rows: @|policies|::CallingPolicies,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.abi_count && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by rows.abi_count - i {
+        requires index <= rows.abi_count && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by rows.abi_count - index {
         transition {
-            i == rows.abi_count -> true,
-            i >= rows.abis.length || i >= scratch.calling_keys.applications.length || i >= scratch.calling_keys.requirements.length -> false,
+            index == rows.abi_count -> true,
+            index >= rows.abis.length || index >= scratch.calling_keys.applications.length || index >= scratch.calling_keys.requirements.length -> false,
             _ -> {
-                let row: |policies|::Abi = rows.abis[i];
+                let row: |policies|::Abi = rows.abis[index];
                 let requirement: u32 = intern(pool, scratch, row.requirement.start, row.requirement.len);
                 let application: u32 = intern(pool, scratch, row.application.start, row.application.len);
-                scratch.calling_keys.applications[i] = application;
-                scratch.calling_keys.requirements[i] = requirement;
+                scratch.calling_keys.applications[index] = application;
+                scratch.calling_keys.requirements[index] = requirement;
                 let accepted_row: bool8 = requirement != 0 && application != 0 && (row.result_type == 0 || |machine_graph|::find_structural_type_slot_top(
                     input,
                     row.result_type,
                     0
                 ) < input.structural_type_count);
                 transition accepted_row {
-                    true -> abis(input, pool, rows, scratch, i + 1),
+                    true -> abis(input, pool, rows, scratch, index + 1),
                     false -> false
                 }
             }
@@ -309,15 +309,15 @@ machine intern_calling_policies(
     machine parameters(
         input: @|canon|::CanonicalPublishInput,
         rows: @|policies|::CallingPolicies,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.parameter_count && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by rows.parameter_count - i {
+        requires index <= rows.parameter_count && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by rows.parameter_count - index {
         transition {
-            i == rows.parameter_count -> true,
-            i >= rows.parameters.length || |machine_graph|::find_structural_type_slot_top(input, rows.parameters[i].structural_type, 0) >= input.structural_type_count ->
+            index == rows.parameter_count -> true,
+            index >= rows.parameters.length || |machine_graph|::find_structural_type_slot_top(input, rows.parameters[index].structural_type, 0) >= input.structural_type_count ->
                 false,
-            _ -> parameters(input, rows, i + 1)
+            _ -> parameters(input, rows, index + 1)
         }
     }
 
@@ -325,18 +325,18 @@ machine intern_calling_policies(
         pool: @[u8],
         rows: @|policies|::CallingPolicies,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.operand_count
-        terminates by rows.operand_count - i {
+        requires index <= rows.operand_count
+        terminates by rows.operand_count - index {
         transition {
-            i == rows.operand_count -> true,
-            i >= rows.operands.length || i >= scratch.calling_keys.operands.length -> false,
+            index == rows.operand_count -> true,
+            index >= rows.operands.length || index >= scratch.calling_keys.operands.length -> false,
             _ -> {
-                let key: u32 = intern(pool, scratch, rows.operands[i].id_start, rows.operands[i].id_len);
-                scratch.calling_keys.operands[i] = key;
+                let key: u32 = intern(pool, scratch, rows.operands[index].id_start, rows.operands[index].id_len);
+                scratch.calling_keys.operands[index] = key;
                 transition key != 0 {
-                    true -> operands(pool, rows, scratch, i + 1),
+                    true -> operands(pool, rows, scratch, index + 1),
                     false -> false
                 }
             }
@@ -347,19 +347,19 @@ machine intern_calling_policies(
         pool: @[u8],
         rows: @|policies|::CallingPolicies,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.request_count
-        terminates by rows.request_count - i {
+        requires index <= rows.request_count
+        terminates by rows.request_count - index {
         transition {
-            i == rows.request_count -> true,
-            i >= rows.requests.length || i >= scratch.calling_keys.declarations.length -> false,
-            rows.requests[i].declaration_refused -> requests(pool, rows, scratch, i + 1),
+            index == rows.request_count -> true,
+            index >= rows.requests.length || index >= scratch.calling_keys.declarations.length -> false,
+            rows.requests[index].declaration_refused -> requests(pool, rows, scratch, index + 1),
             _ -> {
-                let key: u32 = intern(pool, scratch, rows.requests[i].declaration.start, rows.requests[i].declaration.len);
-                scratch.calling_keys.declarations[i] = key;
+                let key: u32 = intern(pool, scratch, rows.requests[index].declaration.start, rows.requests[index].declaration.len);
+                scratch.calling_keys.declarations[index] = key;
                 transition key != 0 {
-                    true -> requests(pool, rows, scratch, i + 1),
+                    true -> requests(pool, rows, scratch, index + 1),
                     false -> false
                 }
             }
@@ -370,18 +370,18 @@ machine intern_calling_policies(
         pool: @[u8],
         rows: @|policies|::CallingPolicies,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.instance_count
-        terminates by rows.instance_count - i {
+        requires index <= rows.instance_count
+        terminates by rows.instance_count - index {
         transition {
-            i == rows.instance_count -> true,
-            i >= rows.instances.length || i >= scratch.calling_keys.instances.length -> false,
+            index == rows.instance_count -> true,
+            index >= rows.instances.length || index >= scratch.calling_keys.instances.length -> false,
             _ -> {
-                let key: u32 = intern(pool, scratch, rows.instances[i].application.start, rows.instances[i].application.len);
-                scratch.calling_keys.instances[i] = key;
+                let key: u32 = intern(pool, scratch, rows.instances[index].application.start, rows.instances[index].application.len);
+                scratch.calling_keys.instances[index] = key;
                 transition key != 0 {
-                    true -> instances(pool, rows, scratch, i + 1),
+                    true -> instances(pool, rows, scratch, index + 1),
                     false -> false
                 }
             }
@@ -401,15 +401,15 @@ machine intern_schemas(
         true -> true,
         false -> {
             let row: |interfaces|::ServiceSchema = input.interfaces.schemas[index];
-            let d: u64 = row.declaration.start;
-            let a: u64 = row.application.start;
+            let depth: u64 = row.declaration.start;
+            let left: u64 = row.application.start;
             let dl: u64 = row.declaration.len;
             let al: u64 = row.application.len;
             transition {
-                d > input.name_len || dl > input.name_len - d || a > input.name_len || al > input.name_len - a -> false,
+                depth > input.name_len || dl > input.name_len - depth || left > input.name_len || al > input.name_len - left -> false,
                 _ -> {
-                    let declaration: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[d..d + dl]);
-                    let application: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[a..a + al]);
+                    let declaration: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[depth..depth + dl]);
+                    let application: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[left..left + al]);
                     let key: |interfaces|::SchemaKey = |interfaces|::SchemaKey { declaration: declaration, application: application };
                     transition |interfaces|::insert(@mutable scratch.schema_keys, index, key) {
                         true -> intern_schemas(input, scratch, index + 1),
@@ -471,14 +471,14 @@ machine candidate_before(
     scratch: @|canon|::CanonicalPublishScratch,
     left: |candidates|::Candidate,
     right: |candidates|::Candidate,
-    a: |candidates|::Keys,
-    b: |candidates|::Keys
+    first: |candidates|::Keys,
+    second: |candidates|::Keys
 ) -> bool8 {
     transition {
         left.boundary != right.boundary -> left.boundary < right.boundary,
-        a.provider != b.provider -> earlier(scratch, a.provider, b.provider),
-        a.declaration != b.declaration -> earlier(scratch, a.declaration, b.declaration),
-        a.callable != b.callable -> earlier(scratch, a.callable, b.callable),
+        first.provider != second.provider -> earlier(scratch, first.provider, second.provider),
+        first.declaration != second.declaration -> earlier(scratch, first.declaration, second.declaration),
+        first.callable != second.callable -> earlier(scratch, first.callable, second.callable),
         _ -> left.candidate < right.candidate
     }
 
@@ -487,11 +487,12 @@ machine candidate_before(
         left: u32,
         right: u32
     ) -> bool8 {
-        let a: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, left);
-        let b: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, right);
+        let first: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, left);
+        let second: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, right);
         transition {
-            a.start >= a.end || a.end > scratch.identity_text.length || b.start >= b.end || b.end > scratch.identity_text.length -> false,
-            _ -> |publication_lists|::bytes_less_than(@scratch.identity_text[a.start..a.end], @scratch.identity_text[b.start..b.end], 0)
+            first.start >= first.end || first.end > scratch.identity_text.length || second.start >= second.end || second.end > scratch.identity_text.length ->
+                false,
+            _ -> |publication_lists|::bytes_less_than(@scratch.identity_text[first.start..first.end], @scratch.identity_text[second.start..second.end], 0)
         }
     }
 }

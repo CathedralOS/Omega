@@ -92,26 +92,26 @@ public machine is_operator_family_member_kind(
 
 // Returns true iff `a` is strictly lexicographically less than `b`.
 machine bytes_lex_lt(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires idx <= a.length && idx <= b.length
+        requires index <= left_slice.length && index <= bytes.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length -> (a.length < b.length),
-            idx >= b.length -> false,
-            a[idx] < b[idx] -> true,
-            a[idx] > b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            index >= left_slice.length -> (left_slice.length < bytes.length),
+            index >= bytes.length -> false,
+            left_slice[index] < bytes[index] -> true,
+            left_slice[index] > bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -136,24 +136,24 @@ public machine validate_retained_operator_family(
     machine check(
         coords: @[RetainedOperatorCoordinate],
         pool: @[u8],
-        idx: u64,
+        index: u64,
         previous: |cu|::TextSpan
     ) -> u8
-        requires idx <= coords.length
+        requires index <= coords.length
         reaches none
-        terminates by coords.length - idx {
-        transition idx == coords.length {
+        terminates by coords.length - index {
+        transition index == coords.length {
             true -> FAMILY_OK,
             false -> {
-                let member: RetainedOperatorCoordinate = coords[idx];
+                let member: RetainedOperatorCoordinate = coords[index];
                 let id: |cu|::TextSpan = member.requirement_identity;
                 transition {
                     id.len == 0 || id.start > pool.length || id.len > pool.length - id.start -> FAMILY_ERR_EMPTY_REQ_ID,
                     !is_operator_family_member_kind(member.declaration.kind) -> FAMILY_ERR_BAD_KIND,
                     previous.start > pool.length || previous.len > pool.length - previous.start -> FAMILY_ERR_EMPTY_REQ_ID,
-                    idx > 0 && !bytes_lex_lt(@pool[previous.start..previous.start + previous.len], @pool[id.start..id.start + id.len]) ->
+                    index > 0 && !bytes_lex_lt(@pool[previous.start..previous.start + previous.len], @pool[id.start..id.start + id.len]) ->
                         FAMILY_ERR_NOT_STRICTLY_SORTED,
-                    _ -> check(coords, pool, idx + 1, id)
+                    _ -> check(coords, pool, index + 1, id)
                 }
             }
         }
@@ -172,14 +172,14 @@ public machine selection_record_declaration_count(
 public machine selection_record_declaration_at(
     sel: RetainedProviderSelection,
     record_constants: @[|cu|::RetainedDeclaration],
-    idx: u64
+    index: u64
 ) -> |cu|::RetainedDeclaration
     requires sel.record_const_start <= record_constants.length
         && sel.record_const_len <= record_constants.length - sel.record_const_start
-        && idx <= sel.record_const_len
+        && index <= sel.record_const_len
     reaches none {
-    match idx < sel.record_const_len {
-        true -> record_constants[sel.record_const_start + idx],
+    match index < sel.record_const_len {
+        true -> record_constants[sel.record_const_start + index],
         _ -> sel.provider
     }
 }
@@ -197,14 +197,14 @@ public machine subject_declaration_count(
 public machine subject_declaration_at(
     subject: RetainedProviderSubject,
     family_coords: @[RetainedOperatorCoordinate],
-    idx: u64
+    index: u64
 ) -> |cu|::RetainedDeclaration
-    requires (subject.kind == SUBJECT_DECLARATION && idx == 0u64)
-        || (subject.kind == SUBJECT_OPERATOR_FAMILY && subject.family.coord_start <= family_coords.length && subject.family.coord_len <= family_coords.length - subject.family.coord_start && idx < subject.family.coord_len)
+    requires (subject.kind == SUBJECT_DECLARATION && index == 0u64)
+        || (subject.kind == SUBJECT_OPERATOR_FAMILY && subject.family.coord_start <= family_coords.length && subject.family.coord_len <= family_coords.length - subject.family.coord_start && index < subject.family.coord_len)
     reaches none {
     match subject.kind == SUBJECT_DECLARATION {
         true -> subject.declaration,
-        _ -> family_coords[subject.family.coord_start + idx].declaration
+        _ -> family_coords[subject.family.coord_start + index].declaration
     }
 }
 
@@ -218,11 +218,11 @@ public machine subject_has_application(
 // --- RetainedProductApplication::declaration_spans --------------------------
 
 machine source_span_eq(
-    a: |st|::SourceSpan,
-    b: |st|::SourceSpan
+    left: |st|::SourceSpan,
+    right: |st|::SourceSpan
 ) -> bool8
     reaches none {
-    a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
+    left.source_id.index == right.source_id.index && left.span.start == right.span.start && left.span.end == right.span.end
 }
 
 // Iterate in spelling order, then visit closed operands whose declaration
@@ -278,10 +278,10 @@ public machine next_declaration(
         transition index < operands.length {
             false -> Declaration::End,
             true -> {
-                let op: |po|::ProductStaticOperand = operands[index];
+                let operation: |po|::ProductStaticOperand = operands[index];
                 cursor.operand = index + 1;
-                transition op.has_declaration && !already_written(names, op) {
-                    true -> Declaration::Span { value: op.declaration },
+                transition operation.has_declaration && !already_written(names, operation) {
+                    true -> Declaration::Span { value: operation.declaration },
                     false -> walk_operands(names, operands, cursor, index + 1)
                 }
             }
@@ -290,14 +290,14 @@ public machine next_declaration(
 
     machine already_written(
         names: @[|po|::ProductOperandName],
-        op: |po|::ProductStaticOperand
+        operation: |po|::ProductStaticOperand
     ) -> bool8
         reaches none {
         // An overflowing last index saturates outside every valid slice.
-        let last: u64 = op.path_start +| (op.path_len -| 1);
-        transition op.path_len > 0 && last < names.length {
+        let last: u64 = operation.path_start +| (operation.path_len -| 1);
+        transition operation.path_len > 0 && last < names.length {
             false -> false,
-            true -> names[last].has_declaration && source_span_eq(names[last].declaration, op.declaration)
+            true -> names[last].has_declaration && source_span_eq(names[last].declaration, operation.declaration)
         }
     }
 }

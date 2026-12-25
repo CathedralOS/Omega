@@ -48,54 +48,54 @@ public machine empty_input_row(
 }
 
 machine sat_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match a > max_u64 - b {
+    match left > max_u64 - right {
         true -> max_u64,
-        false -> a + b
+        false -> left + right
     }
 }
 
 machine init_inputs_loop(
     out_inputs: @mutable [MachineInputRow],
     machine_count: u64,
-    pos: u64,
+    position: u64,
     visits: u64
 ) -> u64
     requires machine_count <= out_inputs.length
-    requires pos <= machine_count
-    terminates by machine_count - pos {
-    match pos >= machine_count {
+    requires position <= machine_count
+    terminates by machine_count - position {
+    match position >= machine_count {
         true -> visits,
         false -> {
-            out_inputs[pos] = empty_input_row();
-            init_inputs_loop(out_inputs, machine_count, pos + 1u64, sat_add(visits, 1u64))
+            out_inputs[position] = empty_input_row();
+            init_inputs_loop(out_inputs, machine_count, position + 1u64, sat_add(visits, 1u64))
         }
     }
 }
 
 machine bind_one_authored_source(
-    src: AuthoredSourceRow,
+    source: AuthoredSourceRow,
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
     requires machine_count <= out_inputs.length {
-    match src.machine_id >= 1u64 {
+    match source.machine_id >= 1u64 {
         false -> {},
         true -> {
-            let slot: u64 = src.machine_id - 1u64;
+            let slot: u64 = source.machine_id - 1u64;
             match slot < machine_count {
                 false -> {},
                 true -> {
-                    let cur: MachineInputRow = out_inputs[slot];
+                    let current: MachineInputRow = out_inputs[slot];
                     out_inputs[slot] = MachineInputRow {
-                        branch_start: src.branch_start,
-                        branch_len: src.branch_len,
-                        has_carried: cur.has_carried,
-                        carried_index: cur.carried_index,
-                        requirement: cur.requirement
+                        branch_start: source.branch_start,
+                        branch_len: source.branch_len,
+                        has_carried: current.has_carried,
+                        carried_index: current.carried_index,
+                        requirement: current.requirement
                     };
                 }
             }
@@ -107,19 +107,19 @@ machine bind_authored_sources_loop(
     authored: @[AuthoredSourceRow],
     authored_count: u64,
     machine_count: u64,
-    pos: u64,
+    position: u64,
     visits: u64,
     out_inputs: @mutable [MachineInputRow]
 ) -> u64
     requires authored_count <= authored.length
     requires machine_count <= out_inputs.length
-    requires pos <= authored_count
-    terminates by authored_count - pos {
-    match pos >= authored_count {
+    requires position <= authored_count
+    terminates by authored_count - position {
+    match position >= authored_count {
         true -> visits,
         false -> {
-            bind_one_authored_source(authored[pos], machine_count, out_inputs);
-            bind_authored_sources_loop(authored, authored_count, machine_count, pos + 1u64, sat_add(visits, 1u64), out_inputs)
+            bind_one_authored_source(authored[position], machine_count, out_inputs);
+            bind_authored_sources_loop(authored, authored_count, machine_count, position + 1u64, sat_add(visits, 1u64), out_inputs)
         }
     }
 }
@@ -148,19 +148,19 @@ machine mark_requirements_loop(
     requirements: @[u64],
     req_count: u64,
     machine_count: u64,
-    pos: u64,
+    position: u64,
     visits: u64,
     out_inputs: @mutable [MachineInputRow]
 ) -> u64
     requires req_count <= requirements.length
     requires machine_count <= out_inputs.length
-    requires pos <= req_count
-    terminates by req_count - pos {
-    match pos >= req_count {
+    requires position <= req_count
+    terminates by req_count - position {
+    match position >= req_count {
         true -> visits,
         false -> {
-            mark_one_requirement(requirements[pos], machine_count, out_inputs);
-            mark_requirements_loop(requirements, req_count, machine_count, pos + 1u64, sat_add(visits, 1u64), out_inputs)
+            mark_one_requirement(requirements[position], machine_count, out_inputs);
+            mark_requirements_loop(requirements, req_count, machine_count, position + 1u64, sat_add(visits, 1u64), out_inputs)
         }
     }
 }
@@ -196,19 +196,19 @@ machine bind_first_carried_loop(
     carried: @[CarriedOffer],
     carried_count: u64,
     machine_count: u64,
-    pos: u64,
+    position: u64,
     visits: u64,
     out_inputs: @mutable [MachineInputRow]
 ) -> u64
     requires carried_count <= carried.length
     requires machine_count <= out_inputs.length
-    requires pos <= carried_count
-    terminates by carried_count - pos {
-    match pos >= carried_count {
+    requires position <= carried_count
+    terminates by carried_count - position {
+    match position >= carried_count {
         true -> visits,
         false -> {
-            bind_one_carried(carried[pos], pos, machine_count, out_inputs);
-            bind_first_carried_loop(carried, carried_count, machine_count, pos + 1u64, sat_add(visits, 1u64), out_inputs)
+            bind_one_carried(carried[position], position, machine_count, out_inputs);
+            bind_first_carried_loop(carried, carried_count, machine_count, position + 1u64, sat_add(visits, 1u64), out_inputs)
         }
     }
 }
@@ -227,9 +227,9 @@ public machine prepare_machine_inputs(
     requires authored_count <= authored.length
     requires req_count <= requirements.length
     requires carried_count <= carried.length {
-    let v1: u64 = init_inputs_loop(out_inputs, machine_count, 0u64, 0u64);
-    let v2: u64 = bind_authored_sources_loop(authored, authored_count, machine_count, 0u64, v1, out_inputs);
-    let v3: u64 = mark_requirements_loop(requirements, req_count, machine_count, 0u64, v2, out_inputs);
+    let second_value: u64 = init_inputs_loop(out_inputs, machine_count, 0u64, 0u64);
+    let third_value: u64 = bind_authored_sources_loop(authored, authored_count, machine_count, 0u64, second_value, out_inputs);
+    let v3: u64 = mark_requirements_loop(requirements, req_count, machine_count, 0u64, third_value, out_inputs);
     let v4: u64 = bind_first_carried_loop(carried, carried_count, machine_count, 0u64, v3, out_inputs);
     PrepareSummary { machine_count: machine_count, association_visits: v4 }
 }

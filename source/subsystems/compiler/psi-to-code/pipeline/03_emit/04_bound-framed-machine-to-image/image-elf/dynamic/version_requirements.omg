@@ -72,17 +72,17 @@ public machine valid_name(
 }
 
 machine pair_lt(
-    a: VersionPair,
-    b: VersionPair
+    left: VersionPair,
+    right: VersionPair
 ) -> bool8 {
-    a.file < b.file || (a.file == b.file && a.name < b.name)
+    left.file < right.file || (left.file == right.file && left.name < right.name)
 }
 
 machine pair_eq(
-    a: VersionPair,
-    b: VersionPair
+    left: VersionPair,
+    right: VersionPair
 ) -> bool8 {
-    a.file == b.file && a.name == b.name
+    left.file == right.file && left.name == right.name
 }
 
 machine sift_down_pairs(
@@ -110,9 +110,9 @@ machine sift_down_pairs(
             };
             transition heap_len - best_child < heap_len - root_index && pair_lt(pairs[root_index], pairs[best_child]) {
                 true -> {
-                    let tmp: VersionPair = pairs[root_index];
+                    let temporary: VersionPair = pairs[root_index];
                     pairs[root_index] = pairs[best_child];
-                    pairs[best_child] = tmp;
+                    pairs[best_child] = temporary;
                     sift_down_pairs(pairs, best_child, heap_len)
                 },
                 false -> {}
@@ -148,9 +148,9 @@ machine extract_heap_pairs(
         true -> {},
         false -> {
             let last: u64 = end_index - 1u64;
-            let tmp: VersionPair = pairs[0u64];
+            let temporary: VersionPair = pairs[0u64];
             pairs[0u64] = pairs[last];
-            pairs[last] = tmp;
+            pairs[last] = temporary;
             sift_down_pairs(pairs, 0u64, last);
             extract_heap_pairs(pairs, last)
         }
@@ -169,11 +169,11 @@ machine dedup_sorted_pairs(
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let cur: VersionPair = pairs[read_idx];
-            match write_idx > 0u64 && pair_eq(pairs[write_idx - 1u64], cur) {
+            let current: VersionPair = pairs[read_idx];
+            match write_idx > 0u64 && pair_eq(pairs[write_idx - 1u64], current) {
                 true -> dedup_sorted_pairs(pairs, count, read_idx + 1u64, write_idx),
                 false -> {
-                    pairs[write_idx] = cur;
+                    pairs[write_idx] = current;
                     dedup_sorted_pairs(pairs, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }

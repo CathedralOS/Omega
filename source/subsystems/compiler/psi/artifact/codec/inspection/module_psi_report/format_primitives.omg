@@ -46,17 +46,17 @@ machine has_reportable_declarations(
 machine validate_identity_slots(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= identities.length
-    terminates by identities.length - idx {
-    transition idx == identities.length {
+    requires index <= identities.length
+    terminates by identities.length - index {
+    transition index == identities.length {
         true -> true,
         false -> {
-            let slot: |prefix|::IdentitySlot = identities[idx];
+            let slot: |prefix|::IdentitySlot = identities[index];
             transition slot.start <= slot.end && slot.end <= semantic.length {
                 false -> false,
-                true -> validate_identity_slots(semantic, identities, idx + 1u64)
+                true -> validate_identity_slots(semantic, identities, index + 1u64)
             }
         }
     }
@@ -67,11 +67,11 @@ machine write_byte(
     out: @mutable [u8],
     value: u8
 ) {
-    let pos: u64 = cursor.pos;
-    match cursor.ok && pos < out.length {
+    let position: u64 = cursor.pos;
+    match cursor.ok && position < out.length {
         true -> {
-            out[pos] = value;
-            cursor.pos = pos + 1u64;
+            out[position] = value;
+            cursor.pos = position + 1u64;
         },
         false -> {
             cursor.ok = false;
@@ -80,16 +80,16 @@ machine write_byte(
 }
 
 machine copy_bytes(
-    dst: @mutable [u8],
+    destination_value: @mutable [u8],
     dst_offset: u64,
-    src: @[u8],
-    idx: u64
+    source_value: @[u8],
+    index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    copy_words_loop(@mutable dst[dst_offset + idx..dst_offset + src.length], @src[idx..src.length], 0u64);
+    requires dst_offset <= destination_value.length
+    requires source_value.length <= destination_value.length - dst_offset
+    requires index <= source_value.length
+    terminates by source_value.length - index {
+    copy_words_loop(@mutable destination_value[dst_offset + index..dst_offset + source_value.length], @source_value[index..source_value.length], 0u64);
 
     machine copy_words_loop(
         destination: @mutable [u8],
@@ -123,13 +123,13 @@ machine copy_bytes(
 machine write_slice(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
-    src: @[u8]
+    source: @[u8]
 ) {
-    let pos: u64 = cursor.pos;
-    match cursor.ok && pos <= out.length && src.length <= out.length - pos {
+    let position: u64 = cursor.pos;
+    match cursor.ok && position <= out.length && source.length <= out.length - position {
         true -> {
-            copy_bytes(out, pos, src, 0u64);
-            cursor.pos = pos + src.length;
+            copy_bytes(out, position, source, 0u64);
+            cursor.pos = position + source.length;
         },
         false -> {
             cursor.ok = false;
@@ -164,20 +164,20 @@ machine write_u64(
 
     machine fill_u64_digits(
         digits: @mutable [u8],
-        rem: u64,
-        pos: u64
+        remaining: u64,
+        position: u64
     ) -> u64
-        requires pos <= digits.length
-        ensures result <= pos
-        terminates by pos {
-        transition rem > 0u64 && pos > 0u64 {
+        requires position <= digits.length
+        ensures result <= position
+        terminates by position {
+        transition remaining > 0u64 && position > 0u64 {
             true -> {
-                let p: u64 = pos - 1u64;
-                let d: u64 = rem % 10u64;
-                digits[p] = (48u64 +% d) as u8;
-                fill_u64_digits(digits, rem / 10u64, p)
+                let pointer: u64 = position - 1u64;
+                let depth: u64 = remaining % 10u64;
+                digits[pointer] = (48u64 +% depth) as u8;
+                fill_u64_digits(digits, remaining / 10u64, pointer)
             },
-            false -> pos
+            false -> position
         }
     }
 }
@@ -201,25 +201,25 @@ machine write_u128(
         digits: @mutable [u8],
         hi: u64,
         lo: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= digits.length
-        ensures result <= pos
-        terminates by pos {
-        transition (hi > 0u64 || lo > 0u64) && pos > 0u64 {
+        requires position <= digits.length
+        ensures result <= position
+        terminates by position {
+        transition (hi > 0u64 || lo > 0u64) && position > 0u64 {
             true -> {
-                let p: u64 = pos - 1u64;
+                let pointer: u64 = position - 1u64;
                 let q_hi: u64 = hi / 10u64;
                 let r_hi: u64 = hi % 10u64;
                 let low_div: u64 = lo / 10u64;
                 let low_rem: u64 = lo % 10u64;
                 let carry_num: u64 = (r_hi *% 6u64) +% low_rem;
-                let rem: u64 = carry_num % 10u64;
+                let remaining: u64 = carry_num % 10u64;
                 let q_lo: u64 = ((r_hi *% 1844674407370955161u64) +% low_div) +% (carry_num / 10u64);
-                digits[p] = (48u64 +% rem) as u8;
-                fill_u128_digits(digits, q_hi, q_lo, p)
+                digits[pointer] = (48u64 +% remaining) as u8;
+                fill_u128_digits(digits, q_hi, q_lo, pointer)
             },
-            false -> pos
+            false -> position
         }
     }
 }
@@ -231,13 +231,13 @@ machine write_identity(
     identities: @[|prefix|::IdentitySlot],
     index: u32
 ) {
-    let idx: u64 = index as u64;
-    match cursor.ok && idx < identities.length {
+    let entry_index: u64 = index as u64;
+    match cursor.ok && entry_index < identities.length {
         false -> {
             cursor.ok = false;
         },
         true -> {
-            let slot: |prefix|::IdentitySlot = identities[idx];
+            let slot: |prefix|::IdentitySlot = identities[entry_index];
             match slot.start <= slot.end && slot.end <= semantic.length {
                 false -> {
                     cursor.ok = false;
@@ -250,17 +250,17 @@ machine write_identity(
 
 machine find_structural_type_identity(
     types_table: @[|structural|::StructuralRow],
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> u64
-    requires idx <= types_table.length
+    requires index <= types_table.length
     ensures result <= types_table.length
-    terminates by types_table.length - idx {
+    terminates by types_table.length - index {
     transition {
-        idx == 0u64 && target_id > 0u64 && target_id <= types_table.length && types_table[target_id - 1u64].header.type_id == target_id -> target_id - 1u64,
-        idx == types_table.length -> types_table.length,
-        types_table[idx].header.type_id == target_id -> idx,
-        _ -> find_structural_type_identity(types_table, idx + 1u64, target_id)
+        index == 0u64 && target_id > 0u64 && target_id <= types_table.length && types_table[target_id - 1u64].header.type_id == target_id -> target_id - 1u64,
+        index == types_table.length -> types_table.length,
+        types_table[index].header.type_id == target_id -> index,
+        _ -> find_structural_type_identity(types_table, index + 1u64, target_id)
     }
 }
 
@@ -323,14 +323,14 @@ machine write_provider_candidates(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     candidates: @[|provider_schema|::ProviderCandidateRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    transition idx == candidates.length || !cursor.ok {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index == candidates.length || !cursor.ok {
         true -> {},
         false -> {
-            let row: |provider_schema|::ProviderCandidateRow = candidates[idx];
+            let row: |provider_schema|::ProviderCandidateRow = candidates[index];
             write_slice(cursor, out, "provider_candidate boundary=boundary:");
             write_u64(cursor, out, row.boundary);
             write_slice(cursor, out, " requirement=");
@@ -342,7 +342,7 @@ machine write_provider_candidates(
             write_slice(cursor, out, " callable=machine:");
             write_u64(cursor, out, row.candidate);
             write_byte(cursor, out, 10u8);
-            write_provider_candidates(cursor, out, semantic, identities, candidates, idx + 1u64)
+            write_provider_candidates(cursor, out, semantic, identities, candidates, index + 1u64)
         }
     }
 }
@@ -388,69 +388,69 @@ machine write_rust_debug_string(
     write_byte(cursor, out, 34u8);
 
     machine write_unicode_escape_byte(
-        c: @mutable ReportCursor,
-        dst: @mutable [u8],
+        cursor: @mutable ReportCursor,
+        destination: @mutable [u8],
         value: u8
     ) {
-        write_slice(c, dst, "\\u{");
+        write_slice(cursor, destination, "\\u{");
         match value >= 16u8 {
             true -> {
-                write_byte(c, dst, hex_lower_digit(value / 16u8));
-                write_byte(c, dst, hex_lower_digit(value % 16u8));
+                write_byte(cursor, destination, hex_lower_digit(value / 16u8));
+                write_byte(cursor, destination, hex_lower_digit(value % 16u8));
             },
-            false -> write_byte(c, dst, hex_lower_digit(value))
+            false -> write_byte(cursor, destination, hex_lower_digit(value))
         };
-        write_byte(c, dst, 125u8);
+        write_byte(cursor, destination, 125u8);
     }
 
     machine escape_loop(
-        c: @mutable ReportCursor,
-        dst: @mutable [u8],
-        src: @[u8],
-        idx: u64
+        cursor: @mutable ReportCursor,
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx == src.length || !c.ok {
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index == source.length || !cursor.ok {
             true -> {},
             false -> {
-                let b: u8 = src[idx];
+                let byte: u8 = source[index];
                 match {
-                    b == 0u8 -> {
-                        write_slice(c, dst, "\\0");
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte == 0u8 -> {
+                        write_slice(cursor, destination, "\\0");
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b == 9u8 -> {
-                        write_slice(c, dst, "\\t");
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte == 9u8 -> {
+                        write_slice(cursor, destination, "\\t");
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b == 10u8 -> {
-                        write_slice(c, dst, "\\n");
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte == 10u8 -> {
+                        write_slice(cursor, destination, "\\n");
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b == 13u8 -> {
-                        write_slice(c, dst, "\\r");
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte == 13u8 -> {
+                        write_slice(cursor, destination, "\\r");
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b == 34u8 -> {
-                        write_slice(c, dst, "\\\"");
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte == 34u8 -> {
+                        write_slice(cursor, destination, "\\\"");
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b == 92u8 -> {
-                        write_slice(c, dst, "\\\\");
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte == 92u8 -> {
+                        write_slice(cursor, destination, "\\\\");
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b < 32u8 || b == 127u8 -> {
-                        write_unicode_escape_byte(c, dst, b);
-                        escape_loop(c, dst, src, idx + 1u64)
+                    byte < 32u8 || byte == 127u8 -> {
+                        write_unicode_escape_byte(cursor, destination, byte);
+                        escape_loop(cursor, destination, source, index + 1u64)
                     },
-                    b == 194u8 && src.length >= 2u64 && idx <= src.length - 2u64 && src[idx + 1u64] >= 128u8 && src[idx + 1u64] <= 159u8 -> {
-                        write_unicode_escape_byte(c, dst, src[idx + 1u64]);
-                        escape_loop(c, dst, src, idx + 2u64)
+                    byte == 194u8 && source.length >= 2u64 && index <= source.length - 2u64 && source[index + 1u64] >= 128u8 && source[index + 1u64] <= 159u8 -> {
+                        write_unicode_escape_byte(cursor, destination, source[index + 1u64]);
+                        escape_loop(cursor, destination, source, index + 2u64)
                     },
                     _ -> {
-                        write_byte(c, dst, b);
-                        escape_loop(c, dst, src, idx + 1u64)
+                        write_byte(cursor, destination, byte);
+                        escape_loop(cursor, destination, source, index + 1u64)
                     }
                 }
             }
@@ -463,13 +463,13 @@ machine write_rust_debug_span(
     out: @mutable [u8],
     bytes: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) {
-    match start <= bytes.length && len <= bytes.length - start {
+    match start <= bytes.length && byte_length <= bytes.length - start {
         false -> {
             cursor.ok = false;
         },
-        true -> write_rust_debug_string(cursor, out, @bytes[start..start + len])
+        true -> write_rust_debug_string(cursor, out, @bytes[start..start + byte_length])
     }
 }
 
@@ -479,8 +479,8 @@ machine write_debug_string_at(
     bytes: @[u8],
     offset: u64
 ) {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let sp: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable r, bytes);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let sp: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable reader, bytes);
     match sp.status == |codec|::CODEC_OK {
         false -> {
             cursor.ok = false;
@@ -495,44 +495,44 @@ machine write_debug_string_list_at(
     bytes: @[u8],
     offset: u64
 ) {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, bytes, 4u64);
-    match cnt.status == |codec|::CODEC_OK {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let item_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 4u64);
+    match item_count.status == |codec|::CODEC_OK {
         false -> {
             cursor.ok = false;
         },
         true -> {
             write_byte(cursor, out, 91u8);
-            write_list_loop(cursor, out, @mutable r, bytes, 0u64, cnt.value);
+            write_list_loop(cursor, out, @mutable reader, bytes, 0u64, item_count.value);
             write_byte(cursor, out, 93u8);
         }
     }
 
     machine write_list_loop(
-        c: @mutable ReportCursor,
-        dst: @mutable [u8],
+        cursor: @mutable ReportCursor,
+        destination: @mutable [u8],
         rd: @mutable |wire|::WireReader,
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !c.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
-                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(rd, src);
-                match sp.status == |codec|::CODEC_OK && sp.start <= src.length && sp.len <= src.length - sp.start {
+                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(rd, source);
+                match sp.status == |codec|::CODEC_OK && sp.start <= source.length && sp.len <= source.length - sp.start {
                     false -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
-                            true -> write_slice(c, dst, ", "),
+                        match index > 0u64 {
+                            true -> write_slice(cursor, destination, ", "),
                             false -> {}
                         };
-                        write_rust_debug_string(c, dst, @src[sp.start..sp.start + sp.len]);
-                        write_list_loop(c, dst, rd, src, idx + 1u64, count)
+                        write_rust_debug_string(cursor, destination, @source[sp.start..sp.start + sp.len]);
+                        write_list_loop(cursor, destination, rd, source, index + 1u64, count)
                     }
                 }
             }
@@ -565,17 +565,17 @@ machine write_fingerprint(
 
 machine find_boundary_identity(
     boundaries: @[|access_calling|::BoundaryMachineRow],
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> u64
-    requires idx <= boundaries.length
+    requires index <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - idx {
+    terminates by boundaries.length - index {
     transition {
-        idx == 0u64 && target_id > 0u64 && target_id <= boundaries.length && boundaries[target_id - 1u64].boundary_id == target_id -> target_id - 1u64,
-        idx == boundaries.length -> boundaries.length,
-        boundaries[idx].boundary_id == target_id -> idx,
-        _ -> find_boundary_identity(boundaries, idx + 1u64, target_id)
+        index == 0u64 && target_id > 0u64 && target_id <= boundaries.length && boundaries[target_id - 1u64].boundary_id == target_id -> target_id - 1u64,
+        index == boundaries.length -> boundaries.length,
+        boundaries[index].boundary_id == target_id -> index,
+        _ -> find_boundary_identity(boundaries, index + 1u64, target_id)
     }
 }
 
@@ -596,17 +596,17 @@ machine write_boundary_name(
 
 machine find_machine_index(
     machines: @[|catalog|::MachineEntryRow],
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> u64
-    requires idx <= machines.length
+    requires index <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - idx {
+    terminates by machines.length - index {
     transition {
-        idx == 0u64 && target_id > 0u64 && target_id <= machines.length && machines[target_id - 1u64].body.machine_id == target_id -> target_id - 1u64,
-        idx == machines.length -> machines.length,
-        machines[idx].body.machine_id == target_id -> idx,
-        _ -> find_machine_index(machines, idx + 1u64, target_id)
+        index == 0u64 && target_id > 0u64 && target_id <= machines.length && machines[target_id - 1u64].body.machine_id == target_id -> target_id - 1u64,
+        index == machines.length -> machines.length,
+        machines[index].body.machine_id == target_id -> index,
+        _ -> find_machine_index(machines, index + 1u64, target_id)
     }
 }
 
@@ -628,8 +628,8 @@ machine write_machine_attachment_by_id(
             match b_end <= semantic.length && b_start <= 18446744073709551606u64 && b_start + 9u64 <= b_end {
                 false -> write_slice(cursor, out, "none"),
                 true -> {
-                    mutable r: |wire|::WireReader = |wire|::WireReader { offset: b_start + 9u64 };
-                    let att: |wire|::ReadOptIdResult = |wire|::read_optional_id(@mutable r, @semantic[0u64..b_end]);
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: b_start + 9u64 };
+                    let att: |wire|::ReadOptIdResult = |wire|::read_optional_id(@mutable reader, @semantic[0u64..b_end]);
                     match att.status == |codec|::CODEC_OK {
                         true -> write_attachment_identity(cursor, out, semantic, identities, types_table, att.present, att.value),
                         false -> write_slice(cursor, out, "none")
@@ -680,22 +680,22 @@ machine skip_rank_tuple_wire(
     }
 
     machine skip_rank_tuple_entries_wire(
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
         remaining: u64
     ) -> u8
         terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let ty_status: u8 = |places|::decode_integer_type_wire(r, b).status;
+                let ty_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
                 let id_status: u8 = match ty_status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(r, b).status,
+                    true -> |wire|::read_id(reader, bytes).status,
                     false -> ty_status
                 };
                 match id_status != |codec|::CODEC_OK {
                     true -> id_status,
-                    false -> skip_rank_tuple_entries_wire(r, b, remaining - 1u64)
+                    false -> skip_rank_tuple_entries_wire(reader, bytes, remaining - 1u64)
                 }
             }
         }
@@ -712,9 +712,9 @@ machine skip_remaining_block_ranks_wire(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let blk: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match blk.status != |codec|::CODEC_OK {
-                true -> blk.status,
+            let block: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match block.status != |codec|::CODEC_OK {
+                true -> block.status,
                 false -> {
                     let tuple: |wire|::ReadU64Result = skip_rank_tuple_wire(reader, bytes);
                     transition {

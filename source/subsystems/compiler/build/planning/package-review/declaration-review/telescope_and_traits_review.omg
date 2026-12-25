@@ -96,16 +96,16 @@ machine scope_slice_has_binder(
 machine slice_has_u32(
     values: @[u32],
     symbol_id: u32,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count && count <= values.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= values.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match values[idx] == symbol_id {
+            match values[index] == symbol_id {
                 true -> true,
-                false -> slice_has_u32(values, symbol_id, idx + 1u64, count)
+                false -> slice_has_u32(values, symbol_id, index + 1u64, count)
             },
         false -> false
     }
@@ -327,44 +327,44 @@ public data ResolveBoundsOutcome [copy] {
 machine find_u32_index(
     haystack: @[u32],
     needle: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= haystack.length
-    terminates by haystack.length - idx {
-    transition idx < haystack.length {
+    requires index <= haystack.length
+    terminates by haystack.length - index {
+    transition index < haystack.length {
         true ->
-            match haystack[idx] == needle {
-                true -> idx,
-                false -> find_u32_index(haystack, needle, idx + 1u64)
+            match haystack[index] == needle {
+                true -> index,
+                false -> find_u32_index(haystack, needle, index + 1u64)
             },
         false -> haystack.length
     }
 }
 
 machine bound_less(
-    a: ConformanceBoundRow,
-    b: ConformanceBoundRow
+    left: ConformanceBoundRow,
+    right: ConformanceBoundRow
 ) -> bool8 {
-    match a.binder_ordinal < b.binder_ordinal {
+    match left.binder_ordinal < right.binder_ordinal {
         true -> true,
         false ->
-            match a.binder_ordinal > b.binder_ordinal {
+            match left.binder_ordinal > right.binder_ordinal {
                 true -> false,
                 false ->
-                    match a.trait_symbol < b.trait_symbol {
+                    match left.trait_symbol < right.trait_symbol {
                         true -> true,
                         false ->
-                            match a.trait_symbol > b.trait_symbol {
+                            match left.trait_symbol > right.trait_symbol {
                                 true -> false,
                                 false ->
-                                    match !a.has_lifetime_arg && b.has_lifetime_arg {
+                                    match !left.has_lifetime_arg && right.has_lifetime_arg {
                                         true -> true,
                                         false ->
-                                            match a.has_lifetime_arg && !b.has_lifetime_arg {
+                                            match left.has_lifetime_arg && !right.has_lifetime_arg {
                                                 true -> false,
                                                 false ->
-                                                    match a.has_lifetime_arg {
-                                                        true -> a.lifetime_ordinal < b.lifetime_ordinal,
+                                                    match left.has_lifetime_arg {
+                                                        true -> left.lifetime_ordinal < right.lifetime_ordinal,
                                                         false -> false
                                                     }
                                             }
@@ -477,48 +477,48 @@ public machine resolve_conformance_bounds(
         params: @[u32],
         lifetimes: @[u32],
         bs: @[ConformanceBoundInput],
-        dst: @mutable [ConformanceBoundRow],
-        idx: u64
+        destination: @mutable [ConformanceBoundRow],
+        index: u64
     ) -> ResolveBoundsOutcome
-        requires idx <= bs.length && bs.length <= dst.length
-        terminates by bs.length - idx {
-        transition idx < bs.length {
+        requires index <= bs.length && bs.length <= destination.length
+        terminates by bs.length - index {
+        transition index < bs.length {
             true -> {
-                let b: ConformanceBoundInput = bs[idx];
-                let p_idx: u64 = find_u32_index(params, b.binder_symbol, 0u64);
+                let right: ConformanceBoundInput = bs[index];
+                let p_idx: u64 = find_u32_index(params, right.binder_symbol, 0u64);
                 match p_idx < params.length && p_idx <= 4294967295u64 {
                     true ->
-                        match b.has_lifetime_arg {
+                        match right.has_lifetime_arg {
                             true -> {
-                                let lt_idx: u64 = find_u32_index(lifetimes, b.lifetime_name_id, 0u64);
+                                let lt_idx: u64 = find_u32_index(lifetimes, right.lifetime_name_id, 0u64);
                                 match lt_idx < lifetimes.length && lt_idx <= 4294967295u64 {
                                     true -> {
-                                        dst[idx] = ConformanceBoundRow {
+                                        destination[index] = ConformanceBoundRow {
                                             binder_ordinal: p_idx as u32,
-                                            trait_symbol: b.trait_symbol,
+                                            trait_symbol: right.trait_symbol,
                                             has_lifetime_arg: true,
                                             lifetime_ordinal: lt_idx as u32
                                         };
-                                        walk(params, lifetimes, bs, dst, idx + 1u64)
+                                        walk(params, lifetimes, bs, destination, index + 1u64)
                                     },
-                                    false -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_LIFETIME, count: idx }
+                                    false -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_LIFETIME, count: index }
                                 }
                             },
                             false -> {
-                                dst[idx] = ConformanceBoundRow {
+                                destination[index] = ConformanceBoundRow {
                                     binder_ordinal: p_idx as u32,
-                                    trait_symbol: b.trait_symbol,
+                                    trait_symbol: right.trait_symbol,
                                     has_lifetime_arg: false,
                                     lifetime_ordinal: 0u32
                                 };
-                                walk(params, lifetimes, bs, dst, idx + 1u64)
+                                walk(params, lifetimes, bs, destination, index + 1u64)
                             }
                         },
-                    false -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_BINDER, count: idx }
+                    false -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_BINDER, count: index }
                 }
             },
             false -> {
-                heapsort_bounds(dst, bs.length);
+                heapsort_bounds(destination, bs.length);
                 ResolveBoundsOutcome { status: TT_OK, count: bs.length }
             }
         }
@@ -697,16 +697,16 @@ machine search_u32_sorted(
             let half: u64 = span / 2u64;
             match half < span {
                 true -> {
-                    let rem: u64 = span - half;
-                    match rem > 0u64 && half <= sorted.length - lo {
+                    let remaining: u64 = span - half;
+                    match remaining > 0u64 && half <= sorted.length - lo {
                         true -> {
                             let mid: u64 = lo + half;
-                            let cur: u32 = sorted[mid];
-                            match cur == target {
+                            let current: u32 = sorted[mid];
+                            match current == target {
                                 true -> mid,
                                 false ->
-                                    match cur < target {
-                                        true -> search_u32_sorted(sorted, target, mid + 1u64, rem - 1u64),
+                                    match current < target {
+                                        true -> search_u32_sorted(sorted, target, mid + 1u64, remaining - 1u64),
                                         false -> search_u32_sorted(sorted, target, lo, half)
                                     }
                             }
@@ -722,24 +722,24 @@ machine search_u32_sorted(
 }
 
 machine qual_less(
-    a: ParameterQualificationRow,
-    b: ParameterQualificationRow
+    left: ParameterQualificationRow,
+    right: ParameterQualificationRow
 ) -> bool8 {
-    match a.structural_index < b.structural_index {
+    match left.structural_index < right.structural_index {
         true -> true,
         false ->
-            match a.structural_index > b.structural_index {
+            match left.structural_index > right.structural_index {
                 true -> false,
-                false -> a.domain_symbol < b.domain_symbol
+                false -> left.domain_symbol < right.domain_symbol
             }
     }
 }
 
 machine qual_eq(
-    a: ParameterQualificationRow,
-    b: ParameterQualificationRow
+    left: ParameterQualificationRow,
+    right: ParameterQualificationRow
 ) -> bool8 {
-    a.structural_index == b.structural_index && a.domain_symbol == b.domain_symbol
+    left.structural_index == right.structural_index && left.domain_symbol == right.domain_symbol
 }
 
 machine heapsort_quals(
@@ -830,27 +830,27 @@ machine heapsort_quals(
 
 machine dedup_quals(
     rows: @mutable [ParameterQualificationRow],
-    n: u64,
+    count: u64,
     read_idx: u64,
     write_len: u64
 ) -> u64
-    requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx {
-    transition read_idx < n {
+    requires count <= rows.length && read_idx <= count && write_len <= read_idx
+    terminates by count - read_idx {
+    transition read_idx < count {
         true -> {
-            let cur: ParameterQualificationRow = rows[read_idx];
+            let current: ParameterQualificationRow = rows[read_idx];
             match write_len == 0u64 {
                 true -> {
-                    rows[0u64] = cur;
-                    dedup_quals(rows, n, read_idx + 1u64, 1u64)
+                    rows[0u64] = current;
+                    dedup_quals(rows, count, read_idx + 1u64, 1u64)
                 },
                 false -> {
                     let prev_idx: u64 = write_len - 1u64;
-                    match qual_eq(rows[prev_idx], cur) {
-                        true -> dedup_quals(rows, n, read_idx + 1u64, write_len),
+                    match qual_eq(rows[prev_idx], current) {
+                        true -> dedup_quals(rows, count, read_idx + 1u64, write_len),
                         false -> {
-                            rows[write_len] = cur;
-                            dedup_quals(rows, n, read_idx + 1u64, write_len + 1u64)
+                            rows[write_len] = current;
+                            dedup_quals(rows, count, read_idx + 1u64, write_len + 1u64)
                         }
                     }
                 }
@@ -873,34 +873,34 @@ public machine project_parameter_qualifications(
     machine walk(
         spos: @[u32],
         ins: @[ParameterQualificationInput],
-        dst: @mutable [ParameterQualificationRow],
-        idx: u64,
+        destination: @mutable [ParameterQualificationRow],
+        index: u64,
         out_len: u64
     ) -> ProjectQualificationsOutcome
-        requires idx <= ins.length && out_len <= dst.length
-        terminates by ins.length - idx {
-        transition idx < ins.length {
+        requires index <= ins.length && out_len <= destination.length
+        terminates by ins.length - index {
+        transition index < ins.length {
             true -> {
-                let q: ParameterQualificationInput = ins[idx];
-                let slot: u64 = lookup_u32_sorted_fast(spos, q.position);
+                let quotient: ParameterQualificationInput = ins[index];
+                let slot: u64 = lookup_u32_sorted_fast(spos, quotient.position);
                 match slot < spos.length && slot <= 4294967295u64 {
                     true ->
-                        match out_len < dst.length {
+                        match out_len < destination.length {
                             true -> {
-                                dst[out_len] = ParameterQualificationRow {
+                                destination[out_len] = ParameterQualificationRow {
                                     structural_index: slot as u32,
-                                    domain_symbol: q.domain_symbol
+                                    domain_symbol: quotient.domain_symbol
                                 };
-                                walk(spos, ins, dst, idx + 1u64, out_len + 1u64)
+                                walk(spos, ins, destination, index + 1u64, out_len + 1u64)
                             },
                             false -> ProjectQualificationsOutcome { status: TT_ERR_CAPACITY, count: out_len }
                         },
-                    false -> walk(spos, ins, dst, idx + 1u64, out_len)
+                    false -> walk(spos, ins, destination, index + 1u64, out_len)
                 }
             },
             false -> {
-                heapsort_quals(dst, out_len);
-                let unique: u64 = dedup_quals(dst, out_len, 0u64, 0u64);
+                heapsort_quals(destination, out_len);
+                let unique: u64 = dedup_quals(destination, out_len, 0u64, 0u64);
                 ProjectQualificationsOutcome { status: TT_OK, count: unique }
             }
         }

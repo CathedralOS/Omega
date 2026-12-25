@@ -369,9 +369,9 @@ public machine authority_admit_linux_direct_syscall_mechanism(
 }
 
 public machine authority_digest32_is_zero(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8 {
-    |mech|::digest32_is_zero(d)
+    |mech|::digest32_is_zero(depth)
 }
 
 public machine authority_encode_mechanism_identity_into(

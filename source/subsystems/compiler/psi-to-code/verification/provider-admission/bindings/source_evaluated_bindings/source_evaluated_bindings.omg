@@ -65,14 +65,14 @@ public data Demand [copy] {
 
 public machine clear_demand(
     slots: @mutable [Demand],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[i] = Demand::Ignored;
-            clear_demand(slots, i + 1)
+            slots[index] = Demand::Ignored;
+            clear_demand(slots, index + 1)
         },
         false -> {}
     }
@@ -81,18 +81,18 @@ public machine clear_demand(
 machine mark(
     slots: @mutable [Demand],
     demanded: @[u32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= demanded.length
-    terminates by demanded.length - i {
-    transition i < demanded.length {
+    requires index <= demanded.length
+    terminates by demanded.length - index {
+    transition index < demanded.length {
         false -> true,
         true -> {
-            let key: u64 = demanded[i] as u64;
+            let key: u64 = demanded[index] as u64;
             transition key > 0 && key < slots.length {
                 true -> {
                     slots[key] = Demand::Requested;
-                    mark(slots, demanded, i + 1)
+                    mark(slots, demanded, index + 1)
                 },
                 false -> false
             }
@@ -115,20 +115,20 @@ machine collect(
     text_len: u64,
     remaining: u64,
     rows: @[PlanRow],
-    i: u64,
+    index: u64,
     imports: u64
 ) -> Result
-    requires imports <= i && i <= rows.length
+    requires imports <= index && index <= rows.length
     requires slots.length == names.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> Result::Prepared { count: imports },
         true -> {
-            let row: PlanRow = rows[i];
+            let row: PlanRow = rows[index];
             let key: u64 = row.requirement as u64;
             transition {
                 key == 0 || key >= names.length -> Result::InvalidIdentity,
-                ignored(slots[key]) -> collect(slots, names, text_len, remaining, rows, i + 1, imports),
+                ignored(slots[key]) -> collect(slots, names, text_len, remaining, rows, index + 1, imports),
                 names[key].start >= names[key].end || names[key].end > text_len -> Result::InvalidIdentity,
                 plan_report(@row.commitment) == 0 -> Result::InvalidPlan,
                 _ ->
@@ -142,7 +142,7 @@ machine collect(
                                     transition {
                                         |stack|::digest_is_zero(@locator_digest) -> Result::InvalidPlan,
                                         remaining == 0 -> Result::InsufficientStorage,
-                                        _ -> collect(slots, names, text_len, remaining - 1, rows, i + 1, imports + 1)
+                                        _ -> collect(slots, names, text_len, remaining - 1, rows, index + 1, imports + 1)
                                     }
                                 }
                             },
@@ -151,7 +151,7 @@ machine collect(
                                 Demand::Requested -> {
                                     slots[key] = Demand::SystemCall;
                                     transition remaining > 0 {
-                                        true -> collect(slots, names, text_len, remaining - 1, rows, i + 1, imports),
+                                        true -> collect(slots, names, text_len, remaining - 1, rows, index + 1, imports),
                                         false -> Result::InsufficientStorage
                                     }
                                 },
@@ -162,9 +162,9 @@ machine collect(
                                 Demand::SystemCall -> Result::AmbiguousSystemCall,
                                 Demand::Requested -> {
                                     slots[key] = Demand::Other;
-                                    collect(slots, names, text_len, remaining, rows, i + 1, imports)
+                                    collect(slots, names, text_len, remaining, rows, index + 1, imports)
                                 },
-                                _ -> collect(slots, names, text_len, remaining, rows, i + 1, imports)
+                                _ -> collect(slots, names, text_len, remaining, rows, index + 1, imports)
                             }
                     }
             }
@@ -220,9 +220,9 @@ machine syscall_report(
 }
 
 machine plan_report(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> u64 {
-    |cb|::u64_from_le_bytes(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+    |cb|::u64_from_le_bytes(depth[0], depth[1], depth[2], depth[3], depth[4], depth[5], depth[6], depth[7])
 }
 
 machine syscall_execution(
@@ -259,27 +259,27 @@ machine mint(
     rows: @[PlanRow],
     slots: @mutable [Demand],
     out: @mutable [Settlement],
-    i: u64,
+    index: u64,
     next_import: u64,
     next_syscall: u64
 ) -> Result
-    requires i <= rows.length
+    requires index <= rows.length
     requires slots.length == names.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> Result::Prepared { count: next_syscall },
         true -> {
-            let row: PlanRow = rows[i];
+            let row: PlanRow = rows[index];
             let key: u64 = row.requirement as u64;
             transition {
                 key >= slots.length -> Result::InvalidIdentity,
-                ignored(slots[key]) -> mint(enc, text, names, rows, slots, out, i + 1, next_import, next_syscall),
+                ignored(slots[key]) -> mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall),
                 names[key].start >= names[key].end || names[key].end > text.length -> Result::InvalidIdentity,
                 _ -> {
                     let requirement: @[u8] = @text[names[key].start..names[key].end];
                     let report: u64 = plan_report(@row.commitment);
                     match row.binding {
-                        Binding::Other -> mint(enc, text, names, rows, slots, out, i + 1, next_import, next_syscall),
+                        Binding::Other -> mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall),
                         Binding::SystemCall { number } ->
                             match {
                                 report == 0 -> Result::InvalidPlan,
@@ -292,7 +292,7 @@ machine mint(
                                         execution: execution,
                                         realization: Realization::SystemCall
                                     };
-                                    mint(enc, text, names, rows, slots, out, i + 1, next_import, next_syscall + 1)
+                                    mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall + 1)
                                 }
                             },
                         Binding::Import { locator_digest, stack_bytes } ->
@@ -330,7 +330,7 @@ machine mint(
                                                 execution: execution,
                                                 realization: Realization::Foreign { contribution: contribution }
                                             };
-                                            mint(enc, text, names, rows, slots, out, i + 1, next_import + 1, next_syscall)
+                                            mint(enc, text, names, rows, slots, out, index + 1, next_import + 1, next_syscall)
                                         }
                                     }
                                 }

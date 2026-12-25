@@ -109,17 +109,17 @@ public machine minimum_spill_traffic_with_scratch(
         slots: @[u32],
         slot_count: u64,
         slot: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires slot_count <= slots.length && idx <= slot_count
+        requires slot_count <= slots.length && index <= slot_count
         ensures result <= slot_count
-        terminates by slot_count - idx {
-        transition idx < slot_count {
+        terminates by slot_count - index {
+        transition index < slot_count {
             false -> slot_count,
             true ->
-                match slots[idx] == slot {
-                    true -> idx,
-                    false -> find_slot_index(slots, slot_count, slot, idx + 1u64)
+                match slots[index] == slot {
+                    true -> index,
+                    false -> find_slot_index(slots, slot_count, slot, index + 1u64)
                 }
         }
     }
@@ -127,23 +127,23 @@ public machine minimum_spill_traffic_with_scratch(
     machine collect_unique_slots(
         requests: @[SpillRequest],
         request_count: u64,
-        idx: u64,
+        index: u64,
         slot_count: u64,
         slots: @mutable [u32]
     ) -> u64
-        requires request_count <= requests.length && request_count <= slots.length && idx <= request_count && slot_count <= idx
+        requires request_count <= requests.length && request_count <= slots.length && index <= request_count && slot_count <= index
         ensures result <= request_count
-        terminates by request_count - idx {
-        transition idx < request_count {
+        terminates by request_count - index {
+        transition index < request_count {
             false -> slot_count,
             true -> {
-                let s: u32 = requests[idx].slot;
-                let existing: u64 = find_slot_index(slots, slot_count, s, 0u64);
+                let state: u32 = requests[index].slot;
+                let existing: u64 = find_slot_index(slots, slot_count, state, 0u64);
                 match existing < slot_count {
-                    true -> collect_unique_slots(requests, request_count, idx + 1u64, slot_count, slots),
+                    true -> collect_unique_slots(requests, request_count, index + 1u64, slot_count, slots),
                     false -> {
-                        slots[slot_count] = s;
-                        collect_unique_slots(requests, request_count, idx + 1u64, slot_count + 1u64, slots)
+                        slots[slot_count] = state;
+                        collect_unique_slots(requests, request_count, index + 1u64, slot_count + 1u64, slots)
                     }
                 }
             }
@@ -153,15 +153,15 @@ public machine minimum_spill_traffic_with_scratch(
     machine clear_states(
         table: @mutable [StateEntry],
         state_count: u64,
-        idx: u64
+        index: u64
     )
-        requires state_count <= table.length && idx <= state_count
-        terminates by state_count - idx {
-        transition idx < state_count {
+        requires state_count <= table.length && index <= state_count
+        terminates by state_count - index {
+        transition index < state_count {
             false -> {},
             true -> {
-                table[idx] = empty_entry();
-                clear_states(table, state_count, idx + 1u64)
+                table[index] = empty_entry();
+                clear_states(table, state_count, index + 1u64)
             }
         }
     }
@@ -173,16 +173,16 @@ public machine minimum_spill_traffic_with_scratch(
         cand_reloads: u64
     )
         requires state_idx < table.length && cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 {
-        let cur: StateEntry = table[state_idx];
-        let clamped_cur_s: u64 = match cur.stores <= 1048576u64 {
-            true -> cur.stores,
+        let current: StateEntry = table[state_idx];
+        let clamped_cur_s: u64 = match current.stores <= 1048576u64 {
+            true -> current.stores,
             false -> 1048576u64
         };
-        let clamped_cur_r: u64 = match cur.reloads <= 1048576u64 {
-            true -> cur.reloads,
+        let clamped_cur_r: u64 = match current.reloads <= 1048576u64 {
+            true -> current.reloads,
             false -> 1048576u64
         };
-        match !cur.valid || traffic_better(cand_stores, cand_reloads, clamped_cur_s, clamped_cur_r) {
+        match !current.valid || traffic_better(cand_stores, cand_reloads, clamped_cur_s, clamped_cur_r) {
             true -> {
                 table[state_idx] = StateEntry { valid: true, stores: cand_stores, reloads: cand_reloads };
             },

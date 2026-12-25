@@ -196,12 +196,12 @@ machine push_inst(
     insts: @mutable [ViewEmittedInst],
     inst: ViewEmittedInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> VLW_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             VLW_OK
         }
     }
@@ -212,12 +212,12 @@ machine push_fp(
     fps: @mutable [ViewEmittedFootprint],
     fp: ViewEmittedFootprint
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    transition idx >= fps.length {
+    let index: u64 = st.fp_len;
+    transition index >= fps.length {
         true -> VLW_ERR_CAPACITY,
         false -> {
-            fps[idx] = fp;
-            st.fp_len = idx + 1u64;
+            fps[index] = fp;
+            st.fp_len = index + 1u64;
             VLW_OK
         }
     }
@@ -225,19 +225,19 @@ machine push_fp(
 
 machine find_pointer_loop(
     ptrs: @[ViewPlacePointer],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     place: u64
 ) -> ViewVregResult
-    requires len <= ptrs.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= ptrs.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
-            let p: ViewPlacePointer = ptrs[idx];
-            transition p.place == place {
-                true -> ViewVregResult { status: VLW_OK, vreg: p.vreg },
-                false -> find_pointer_loop(ptrs, len, idx + 1u64, place)
+            let place_id: ViewPlacePointer = ptrs[index];
+            transition place_id.place == place {
+                true -> ViewVregResult { status: VLW_OK, vreg: place_id.vreg },
+                false -> find_pointer_loop(ptrs, byte_length, index + 1u64, place)
             }
         }
     }
@@ -245,31 +245,31 @@ machine find_pointer_loop(
 
 public machine lookup_place_pointer(
     ptrs: @[ViewPlacePointer],
-    len: u64,
+    byte_length: u64,
     place: u64
 ) -> ViewVregResult {
-    transition len > ptrs.length {
+    transition byte_length > ptrs.length {
         true -> ViewVregResult { status: VLW_ERR_CAPACITY, vreg: 0u32 },
-        false -> find_pointer_loop(ptrs, len, 0u64, place)
+        false -> find_pointer_loop(ptrs, byte_length, 0u64, place)
     }
 }
 
 machine find_offset_cache_loop(
     cache: @[OffsetAddressCacheEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     base_vreg: u32,
     byte_offset: u32
 ) -> ViewVregResult
-    requires len <= cache.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= cache.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
-            let e: OffsetAddressCacheEntry = cache[idx];
-            transition e.base_vreg == base_vreg && e.byte_offset == byte_offset {
-                true -> ViewVregResult { status: VLW_OK, vreg: e.address_vreg },
-                false -> find_offset_cache_loop(cache, len, idx + 1u64, base_vreg, byte_offset)
+            let entry: OffsetAddressCacheEntry = cache[index];
+            transition entry.base_vreg == base_vreg && entry.byte_offset == byte_offset {
+                true -> ViewVregResult { status: VLW_OK, vreg: entry.address_vreg },
+                false -> find_offset_cache_loop(cache, byte_length, index + 1u64, base_vreg, byte_offset)
             }
         }
     }
@@ -285,7 +285,7 @@ machine emit_materialize_i64(
     transition vr.status != VLW_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 ViewEmittedInst {
@@ -302,8 +302,8 @@ machine emit_materialize_i64(
                     op4: 0u32
                 }
             );
-            transition p != VLW_OK {
-                true -> ViewVregResult { status: p, vreg: 0u32 },
+            transition position != VLW_OK {
+                true -> ViewVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -321,7 +321,7 @@ machine emit_address_offset(
     transition vr.status != VLW_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 ViewEmittedInst {
@@ -338,8 +338,8 @@ machine emit_address_offset(
                     op4: 0u32
                 }
             );
-            transition p != VLW_OK {
-                true -> ViewVregResult { status: p, vreg: 0u32 },
+            transition position != VLW_OK {
+                true -> ViewVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -357,7 +357,7 @@ machine emit_byte_view_address(
     transition vr.status != VLW_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 ViewEmittedInst {
@@ -374,8 +374,8 @@ machine emit_byte_view_address(
                     op4: 0u32
                 }
             );
-            transition p != VLW_OK {
-                true -> ViewVregResult { status: p, vreg: 0u32 },
+            transition position != VLW_OK {
+                true -> ViewVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -424,7 +424,7 @@ machine emit_load64(
             transition vr.status != VLW_OK {
                 true -> vr,
                 false -> {
-                    let p: u8 = push_inst(
+                    let position: u8 = push_inst(
                         st,
                         insts,
                         ViewEmittedInst {
@@ -441,8 +441,8 @@ machine emit_load64(
                             op4: 0u32
                         }
                     );
-                    transition p != VLW_OK {
-                        true -> ViewVregResult { status: p, vreg: 0u32 },
+                    transition position != VLW_OK {
+                        true -> ViewVregResult { status: position, vreg: 0u32 },
                         false -> vr
                     }
                 }
@@ -453,9 +453,9 @@ machine emit_load64(
 
 // Power-of-two shift helper for stride scaling.
 machine pow2_shift_u64(
-    v: u64
+    value: u64
 ) -> u8 {
-    match v {
+    match value {
         1u64 -> 0u8,
         2u64 -> 1u8,
         4u64 -> 2u8,
@@ -1312,9 +1312,9 @@ public machine emit_byte_sequence_store(
                 true -> VLW_ERR_INVALID,
                 false -> {
                     let dst_ptr: ViewVregResult = emit_address_offset(st, insts, root.vreg, byte_offset);
-                    let cur: ViewVregResult = alloc_vreg(st);
+                    let current: ViewVregResult = alloc_vreg(st);
                     let byt: ViewVregResult = alloc_vreg(st);
-                    transition dst_ptr.status != VLW_OK || cur.status != VLW_OK || byt.status != VLW_OK {
+                    transition dst_ptr.status != VLW_OK || current.status != VLW_OK || byt.status != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> {
                             let fp_r: u8 = push_fp(
@@ -1360,7 +1360,7 @@ public machine emit_byte_sequence_store(
                                     op0: src_ptr.vreg,
                                     op1: dst_ptr.vreg,
                                     op2: spec.count_vreg,
-                                    op3: cur.vreg,
+                                    op3: current.vreg,
                                     op4: byt.vreg
                                 }
                             );
@@ -1711,7 +1711,7 @@ machine emit_one_copy_chunk(
             transition src_p.status != VLW_OK {
                 true -> src_p.status,
                 false -> {
-                    let val: ViewVregResult = alloc_vreg(st);
+                    let value: ViewVregResult = alloc_vreg(st);
                     let fp_r: u8 = push_fp(
                         st,
                         fps,
@@ -1727,7 +1727,7 @@ machine emit_one_copy_chunk(
                             accepted_fact: 0u64
                         }
                     );
-                    transition val.status != VLW_OK || fp_r != VLW_OK {
+                    transition value.status != VLW_OK || fp_r != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> {
                             let is_wide: bool8 = has_vec_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
@@ -1793,7 +1793,7 @@ machine emit_one_copy_chunk(
                                             imm_u8: width as u8,
                                             op_count: 2u8,
                                             op0: src_p.pointer_vreg,
-                                            op1: val.vreg,
+                                            op1: value.vreg,
                                             op2: 0u32,
                                             op3: 0u32,
                                             op4: 0u32
@@ -1861,7 +1861,7 @@ machine emit_one_copy_chunk(
                                                     imm_u8: width as u8,
                                                     op_count: 2u8,
                                                     op0: dst_p.pointer_vreg,
-                                                    op1: val.vreg,
+                                                    op1: value.vreg,
                                                     op2: 0u32,
                                                     op3: 0u32,
                                                     op4: 0u32
@@ -1899,13 +1899,13 @@ machine byte_copy_chunks_loop(
     transition cursor >= byte_size {
         true -> VLW_OK,
         false -> {
-            let rem: u32 = byte_size - cursor;
-            let w: u32 = next_copy_chunk_width(rem, max_width);
-            transition w == 0u32 || w > rem || cursor > byte_size - w {
+            let remaining: u32 = byte_size - cursor;
+            let width: u32 = next_copy_chunk_width(remaining, max_width);
+            transition width == 0u32 || width > remaining || cursor > byte_size - width {
                 true -> VLW_ERR_CUSTODY,
                 false -> {
-                    let next_cursor: u32 = cursor + w;
-                    let cs: u8 = emit_one_copy_chunk(st, insts, fps, cache, from, to, cursor, w, use_zmm, has_vec_wide, has_vec_128, can_reuse_cache);
+                    let next_cursor: u32 = cursor + width;
+                    let cs: u8 = emit_one_copy_chunk(st, insts, fps, cache, from, to, cursor, width, use_zmm, has_vec_wide, has_vec_128, can_reuse_cache);
                     transition cs != VLW_OK || next_cursor > byte_size {
                         true -> cs,
                         false -> {

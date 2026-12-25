@@ -342,14 +342,14 @@ public machine insert_schema_key_slice(
     machine unique(
         previous: @[SchemaKey],
         key: SchemaKey,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= previous.length
-        terminates by previous.length - i {
+        requires index <= previous.length
+        terminates by previous.length - index {
         transition {
-            i == previous.length -> true,
-            previous[i].declaration == key.declaration && previous[i].application == key.application -> false,
-            _ -> unique(previous, key, i + 1)
+            index == previous.length -> true,
+            previous[index].declaration == key.declaration && previous[index].application == key.application -> false,
+            _ -> unique(previous, key, index + 1)
         }
     }
 }
@@ -388,8 +388,8 @@ public machine write_slice(
             transition rows.ok {
                 false -> bad,
                 true -> {
-                    let n: |bytes|::WriteResult = |bytes|::write_u32(output, rows.next_pos, entry_count as u32);
-                    let end: |bytes|::WriteResult = write_entries(output, n, text, entries, schema_keys, machines, 0);
+                    let total_count: |bytes|::WriteResult = |bytes|::write_u32(output, rows.next_pos, entry_count as u32);
+                    let end: |bytes|::WriteResult = write_entries(output, total_count, text, entries, schema_keys, machines, 0);
                     transition end.ok {
                         false -> bad,
                         true -> {
@@ -450,21 +450,21 @@ machine write_schemas(
     keys: @[SchemaKey],
     names: @mutable [|wire|::ByteSpan],
     indices: @mutable [u32],
-    i: u64
+    index: u64
 ) -> |bytes|::WriteResult
-    requires i <= rows.length && keys.length == rows.length
-    terminates by rows.length - i {
+    requires index <= rows.length && keys.length == rows.length
+    terminates by rows.length - index {
     transition {
-        !cursor.ok || i == rows.length -> cursor,
+        !cursor.ok || index == rows.length -> cursor,
         _ -> {
             let wrote: |method|::Written = |schema|::encode_surface(
                 output,
                 cursor.next_pos,
                 text,
-                rows[i].surface,
-                rows[i].application,
-                keys[i].declaration,
-                keys[i].application,
+                rows[index].surface,
+                rows[index].application,
+                keys[index].declaration,
+                keys[index].application,
                 names,
                 indices
             );
@@ -472,7 +472,7 @@ machine write_schemas(
                 ok: wrote.status == |codec|::CODEC_OK,
                 next_pos: wrote.offset
             };
-            write_schemas(output, next, text, rows, keys, names, indices, i + 1)
+            write_schemas(output, next, text, rows, keys, names, indices, index + 1)
         }
     }
 }
@@ -484,18 +484,18 @@ machine write_entries(
     entries: @[EntryContract],
     keys: @[SchemaKey],
     machines: u64,
-    i: u64
+    index: u64
 ) -> |bytes|::WriteResult
-    requires i <= entries.length
-    terminates by entries.length - i {
+    requires index <= entries.length
+    terminates by entries.length - index {
     transition {
-        !cursor.ok || i == entries.length -> cursor,
+        !cursor.ok || index == entries.length -> cursor,
         _ -> {
-            let row: EntryContract = entries[i];
+            let row: EntryContract = entries[index];
             let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
             transition {
                 row.schema_index >= keys.length || row.machine_id == 0 || row.machine_id > machines -> bad,
-                !valid_span(row.target, text.length) || !unique_target(text, row.target, @entries[..i], 0) -> bad,
+                !valid_span(row.target, text.length) || !unique_target(text, row.target, @entries[..index], 0) -> bad,
                 !|publication|::digest_is_nonzero(@row.physical_source_digest) -> bad,
                 _ -> {
                     let key: SchemaKey = keys[row.schema_index];
@@ -508,7 +508,7 @@ machine write_entries(
                     };
                     let wrote: |wire|::WireCursor = |contract|::encode(output, cursor.next_pos, text, @entry);
                     let next: |bytes|::WriteResult = |bytes|::WriteResult { ok: wrote.code == |wire|::OK, next_pos: wrote.offset };
-                    write_entries(output, next, text, entries, keys, machines, i + 1)
+                    write_entries(output, next, text, entries, keys, machines, index + 1)
                 }
             }
         }
@@ -518,14 +518,15 @@ machine write_entries(
         text: @[u8],
         target: |wire|::ByteSpan,
         previous: @[EntryContract],
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= previous.length
-        terminates by previous.length - j {
+        requires inner_index <= previous.length
+        terminates by previous.length - inner_index {
         transition {
-            j == previous.length -> true,
-            previous[j].target.len == target.len && |wire|::spans_equal_loop(text, previous[j].target.start, target.start, target.len) -> false,
-            _ -> unique_target(text, target, previous, j + 1)
+            inner_index == previous.length -> true,
+            previous[inner_index].target.len == target.len && |wire|::spans_equal_loop(text, previous[inner_index].target.start, target.start, target.len) ->
+                false,
+            _ -> unique_target(text, target, previous, inner_index + 1)
         }
     }
 }
@@ -606,15 +607,15 @@ public machine write_owners(
             package != |publication|::digest_is_nonzero(@owner.package_digest) -> false,
             count > metadata.calling_custody.length || count > metadata.entry_custody.length -> false,
             _ -> {
-                let i: u64 = match calling {
+                let index: u64 = match calling {
                     true -> lookup(@metadata.calling_custody[..count], declaration, 0),
                     false -> lookup(@metadata.entry_custody[..count], declaration, 0)
                 };
-                transition i < count {
+                transition index < count {
                     true -> {
                         let prior: |publication|::DeclarationCustody = match calling {
-                            true -> metadata.calling_custody[i].custody,
-                            false -> metadata.entry_custody[i].custody
+                            true -> metadata.calling_custody[index].custody,
+                            false -> metadata.entry_custody[index].custody
                         };
                         prior.kind == owner.kind && same_digest(@prior.package_digest, @owner.package_digest, 0)
                     },
@@ -638,27 +639,27 @@ public machine write_owners(
     machine lookup(
         rows: @[|publication|::DeclarationOwnerRow],
         declaration: u32,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            i == rows.length || rows[i].declaration == declaration -> i,
-            _ -> lookup(rows, declaration, i + 1)
+            index == rows.length || rows[index].declaration == declaration -> index,
+            _ -> lookup(rows, declaration, index + 1)
         }
     }
 
     machine same_digest(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        right_slice: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32
-        terminates by 32 - i {
+        requires index <= 32
+        terminates by 32 - index {
         transition {
-            i == 32 -> true,
-            a[i] != b[i] -> false,
-            _ -> same_digest(a, b, i + 1)
+            index == 32 -> true,
+            left_slice[index] != right_slice[index] -> false,
+            _ -> same_digest(left_slice, right_slice, index + 1)
         }
     }
 }

@@ -239,30 +239,30 @@ machine bytes_to_bit_pos(
 }
 
 machine add_u64_to_bit_pos(
-    pos: |ov|::BitPos,
+    position: |ov|::BitPos,
     delta_bits: u64
 ) -> |ov|::BitPos {
-    let lo: u64 = pos.lo +% delta_bits;
-    let carry: u64 = match lo < pos.lo {
+    let lo: u64 = position.lo +% delta_bits;
+    let carry: u64 = match lo < position.lo {
         true -> 1u64,
         false -> 0u64
     };
-    |ov|::bit_pos(pos.hi +% carry, lo)
+    |ov|::bit_pos(position.hi +% carry, lo)
 }
 
 machine init_key_index_loop(
     schema: @[RecordSchemaField],
-    idx: u64,
+    entry_index: u64,
     out: @mutable [KeyIndex]
 )
-    requires schema.length <= out.length && idx <= schema.length
+    requires schema.length <= out.length && entry_index <= schema.length
     reaches none
-    terminates by schema.length - idx {
-    match idx == schema.length {
+    terminates by schema.length - entry_index {
+    match entry_index == schema.length {
         true -> {},
         false -> {
-            out[idx] = KeyIndex { key: schema[idx].key, index: idx };
-            init_key_index_loop(schema, idx + 1u64, out)
+            out[entry_index] = KeyIndex { key: schema[entry_index].key, index: entry_index };
+            init_key_index_loop(schema, entry_index + 1u64, out)
         }
     }
 }
@@ -366,12 +366,12 @@ machine sort_key_index_heapsort(
 }
 
 machine lookup_schema_key(
-    arr: @[KeyIndex],
+    array: @[KeyIndex],
     lo: u64,
     span: u64,
     target: u64
 ) -> LookupIndex
-    requires lo <= arr.length && span <= arr.length - lo
+    requires lo <= array.length && span <= array.length - lo
     reaches none
     terminates by span {
     match span == 0u64 {
@@ -379,17 +379,17 @@ machine lookup_schema_key(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < arr.length - lo {
+            match half <= span_m1 && half < array.length - lo {
                 false -> LookupIndex { found: false, index: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let mid_key: u64 = arr[mid].key;
+                    let mid_key: u64 = array[mid].key;
                     match mid_key == target {
-                        true -> LookupIndex { found: true, index: arr[mid].index },
+                        true -> LookupIndex { found: true, index: array[mid].index },
                         false ->
                             match mid_key < target {
-                                true -> lookup_schema_key(arr, mid + 1u64, span_m1 - half, target),
-                                false -> lookup_schema_key(arr, lo, half, target)
+                                true -> lookup_schema_key(array, mid + 1u64, span_m1 - half, target),
+                                false -> lookup_schema_key(array, lo, half, target)
                             }
                     }
                 }
@@ -400,18 +400,18 @@ machine lookup_schema_key(
 
 machine field_entry_lt(
     source_order: bool8,
-    a: FieldEntryRow,
-    b: FieldEntryRow
+    left: FieldEntryRow,
+    right: FieldEntryRow
 ) -> bool8 {
     transition {
-        a.field_index != b.field_index -> a.field_index < b.field_index,
-        a.entry.kind != b.entry.kind -> a.entry.kind < b.entry.kind,
-        source_order && a.entry.source_lsb != b.entry.source_lsb -> a.entry.source_lsb < b.entry.source_lsb,
-        a.entry.offset_or_container != b.entry.offset_or_container -> a.entry.offset_or_container < b.entry.offset_or_container,
-        a.entry.container_width != b.entry.container_width -> a.entry.container_width < b.entry.container_width,
-        a.entry.destination_lsb != b.entry.destination_lsb -> a.entry.destination_lsb < b.entry.destination_lsb,
-        a.entry.source_lsb != b.entry.source_lsb -> a.entry.source_lsb < b.entry.source_lsb,
-        _ -> a.entry.width < b.entry.width
+        left.field_index != right.field_index -> left.field_index < right.field_index,
+        left.entry.kind != right.entry.kind -> left.entry.kind < right.entry.kind,
+        source_order && left.entry.source_lsb != right.entry.source_lsb -> left.entry.source_lsb < right.entry.source_lsb,
+        left.entry.offset_or_container != right.entry.offset_or_container -> left.entry.offset_or_container < right.entry.offset_or_container,
+        left.entry.container_width != right.entry.container_width -> left.entry.container_width < right.entry.container_width,
+        left.entry.destination_lsb != right.entry.destination_lsb -> left.entry.destination_lsb < right.entry.destination_lsb,
+        left.entry.source_lsb != right.entry.source_lsb -> left.entry.source_lsb < right.entry.source_lsb,
+        _ -> left.entry.width < right.entry.width
     }
 }
 
@@ -512,7 +512,7 @@ machine sort_field_entries_heapsort(
 machine partition_entries_loop(
     entries: @[ReturnedRecordEntry],
     entry_count: u64,
-    idx: u64,
+    entry_index: u64,
     key_index: @[KeyIndex],
     schema_len: u64,
     has_group: @mutable [bool8],
@@ -521,52 +521,53 @@ machine partition_entries_loop(
     fe_count: u64
 ) -> PartitionOutcome
     requires entry_count <= entries.length
-        && idx <= entry_count
+        && entry_index <= entry_count
         && schema_len <= key_index.length
         && schema_len <= has_group.length
         && schema_len <= groups.length
         && fe_count <= field_entries.length
     ensures result.entry_count <= field_entries.length
     reaches none
-    terminates by entry_count - idx {
-    match idx == entry_count {
+    terminates by entry_count - entry_index {
+    match entry_index == entry_count {
         true -> PartitionOutcome {
                 error: VAL_ERR_NONE,
                 offending_key: 0u64,
                 entry_count: fe_count
             },
         false -> {
-            let e: ReturnedRecordEntry = entries[idx];
-            let found: LookupIndex = lookup_schema_key(key_index, 0u64, schema_len, e.key);
+            let current_entry: ReturnedRecordEntry = entries[entry_index];
+            let found: LookupIndex = lookup_schema_key(key_index, 0u64, schema_len, current_entry.key);
             match !found.found {
                 true -> PartitionOutcome {
                         error: VAL_ERR_UNKNOWN_FIELD_KEY,
-                        offending_key: e.key,
+                        offending_key: current_entry.key,
                         entry_count: fe_count
                     },
                 false ->
                     match found.index < schema_len {
                         false -> PartitionOutcome {
                                 error: VAL_ERR_CAPACITY,
-                                offending_key: e.key,
+                                offending_key: current_entry.key,
                                 entry_count: fe_count
                             },
                         true ->
-                            match e.kind {
+                            match current_entry.kind {
                                 2u8 ->
                                     match has_group[found.index] {
-                                        true -> PartitionOutcome {
+                                        true ->
+                                            PartitionOutcome {
                                                 error: VAL_ERR_REPEATED_OVERLAY_GROUP,
-                                                offending_key: e.key,
+                                                offending_key: current_entry.key,
                                                 entry_count: fe_count
                                             },
                                         false -> {
                                             has_group[found.index] = true;
-                                            groups[found.index] = e.overlay_group;
+                                            groups[found.index] = current_entry.overlay_group;
                                             partition_entries_loop(
                                                 entries,
                                                 entry_count,
-                                                idx + 1u64,
+                                                entry_index + 1u64,
                                                 key_index,
                                                 schema_len,
                                                 has_group,
@@ -580,15 +581,15 @@ machine partition_entries_loop(
                                     match fe_count < field_entries.length {
                                         false -> PartitionOutcome {
                                                 error: VAL_ERR_CAPACITY,
-                                                offending_key: e.key,
+                                                offending_key: current_entry.key,
                                                 entry_count: fe_count
                                             },
                                         true -> {
-                                            field_entries[fe_count] = FieldEntryRow { field_index: found.index, entry: e };
+                                            field_entries[fe_count] = FieldEntryRow { field_index: found.index, entry: current_entry };
                                             partition_entries_loop(
                                                 entries,
                                                 entry_count,
-                                                idx + 1u64,
+                                                entry_index + 1u64,
                                                 key_index,
                                                 schema_len,
                                                 has_group,
@@ -602,15 +603,15 @@ machine partition_entries_loop(
                                     match fe_count < field_entries.length {
                                         false -> PartitionOutcome {
                                                 error: VAL_ERR_CAPACITY,
-                                                offending_key: e.key,
+                                                offending_key: current_entry.key,
                                                 entry_count: fe_count
                                             },
                                         true -> {
-                                            field_entries[fe_count] = FieldEntryRow { field_index: found.index, entry: e };
+                                            field_entries[fe_count] = FieldEntryRow { field_index: found.index, entry: current_entry };
                                             partition_entries_loop(
                                                 entries,
                                                 entry_count,
-                                                idx + 1u64,
+                                                entry_index + 1u64,
                                                 key_index,
                                                 schema_len,
                                                 has_group,
@@ -622,7 +623,7 @@ machine partition_entries_loop(
                                     },
                                 _ -> PartitionOutcome {
                                         error: VAL_ERR_INVALID_REPRESENTATION,
-                                        offending_key: e.key,
+                                        offending_key: current_entry.key,
                                         entry_count: fe_count
                                     }
                             }
@@ -720,7 +721,7 @@ machine emit_be_fragment_bytes_loop(
 // a host-width mask or scratch proportional to the width of the field.
 machine validate_fragments_loop(
     field_entries: @[FieldEntryRow],
-    idx: u64,
+    index: u64,
     end: u64,
     record_size: u64,
     numeric_bit_width: u64,
@@ -732,34 +733,34 @@ machine validate_fragments_loop(
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
 ) -> FragCheckOutcome
-    requires end <= field_entries.length && idx <= end && span_count <= spans.length
+    requires end <= field_entries.length && index <= end && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
-    terminates by end - idx {
+    terminates by end - index {
     transition {
-        idx == end && next_source != numeric_bit_width -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
-        idx == end -> FragCheckOutcome { error: VAL_ERR_NONE, span_count: span_count },
+        index == end && next_source != numeric_bit_width -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
+        index == end -> FragCheckOutcome { error: VAL_ERR_NONE, span_count: span_count },
         _ -> {
-            let e: ReturnedRecordEntry = field_entries[idx].entry;
-            let bytes: u64 = e.container_width / 8u64;
-            let dest: |geom|::CheckedU64 = |geom|::checked_add_u64(e.destination_lsb, e.width);
-            let source: |geom|::CheckedU64 = |geom|::checked_add_u64(e.source_lsb, e.width);
-            let limit: |geom|::CheckedU64 = |geom|::checked_add_u64(e.offset_or_container, bytes);
+            let current_entry: ReturnedRecordEntry = field_entries[index].entry;
+            let bytes: u64 = current_entry.container_width / 8u64;
+            let dest: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.destination_lsb, current_entry.width);
+            let source: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.source_lsb, current_entry.width);
+            let limit: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.offset_or_container, bytes);
             transition {
-                e.kind != ENTRY_BITS -> FragCheckOutcome {
+                current_entry.kind != ENTRY_BITS -> FragCheckOutcome {
                         error: VAL_ERR_MIXED_OR_MULTIPLE_STORAGE,
                         span_count: span_count
                     },
-                bytes == 0 || e.container_width % 8u64 != 0 || e.width == 0 || !limit.ok || limit.value > record_size ->
+                bytes == 0 || current_entry.container_width % 8u64 != 0 || current_entry.width == 0 || !limit.ok || limit.value > record_size ->
                     FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
-                !dest.ok || dest.value > e.container_width || !source.ok || source.value > numeric_bit_width || e.source_lsb < next_source ->
+                !dest.ok || dest.value > current_entry.container_width || !source.ok || source.value > numeric_bit_width || current_entry.source_lsb < next_source ->
                     FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
-                e.source_lsb > next_source -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
+                current_entry.source_lsb > next_source -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
                 span_count == spans.length -> FragCheckOutcome { error: VAL_ERR_CAPACITY, span_count: span_count },
                 little_endian -> {
-                    let base: |ov|::BitPos = bytes_to_bit_pos(e.offset_or_container);
+                    let base: |ov|::BitPos = bytes_to_bit_pos(current_entry.offset_or_container);
                     spans[span_count] = |ov|::FieldBits {
-                        start: add_u64_to_bit_pos(base, e.destination_lsb),
+                        start: add_u64_to_bit_pos(base, current_entry.destination_lsb),
                         end: add_u64_to_bit_pos(base, dest.value),
                         field: field_key,
                         has_group: field_has_group,
@@ -767,7 +768,7 @@ machine validate_fragments_loop(
                     };
                     validate_fragments_loop(
                         field_entries,
-                        idx + 1,
+                        index + 1,
                         end,
                         record_size,
                         numeric_bit_width,
@@ -780,12 +781,12 @@ machine validate_fragments_loop(
                         span_count + 1
                     )
                 },
-                e.destination_lsb > dest.value -> FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
+                current_entry.destination_lsb > dest.value -> FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
                 _ -> {
                     let emitted: ByteEmitOutcome = emit_be_fragment_bytes_loop(
-                        e.offset_or_container,
+                        current_entry.offset_or_container,
                         bytes,
-                        e.destination_lsb,
+                        current_entry.destination_lsb,
                         dest.value,
                         field_key,
                         field_has_group,
@@ -798,7 +799,7 @@ machine validate_fragments_loop(
                         true ->
                             validate_fragments_loop(
                                 field_entries,
-                                idx + 1,
+                                index + 1,
                                 end,
                                 record_size,
                                 numeric_bit_width,
@@ -829,7 +830,7 @@ machine increment_bounded(
 
 machine sweep_schema_fields_loop(
     schema: @[RecordSchemaField],
-    idx: u64,
+    index: u64,
     record_size: u64,
     record_align: u64,
     little_endian: bool8,
@@ -843,18 +844,18 @@ machine sweep_schema_fields_loop(
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
 ) -> SweepOutcome
-    requires idx <= schema.length
+    requires index <= schema.length
         && schema.length <= has_group.length
         && schema.length <= groups.length
         && schema.length <= out_offsets.length
         && fe_count <= field_entries.length
         && fe_cursor <= fe_count
-        && direct_count <= idx
+        && direct_count <= index
         && span_count <= spans.length
     ensures result.direct_count <= schema.length && result.span_count <= spans.length
     reaches none
-    terminates by schema.length - idx {
-    match idx == schema.length {
+    terminates by schema.length - index {
+    match index == schema.length {
         true -> SweepOutcome {
                 error: VAL_ERR_NONE,
                 first_key: 0u64,
@@ -862,15 +863,15 @@ machine sweep_schema_fields_loop(
                 span_count: span_count
             },
         false -> {
-            let f: RecordSchemaField = schema[idx];
-            let fg_has: bool8 = has_group[idx];
-            let fg_val: u64 = groups[idx];
-            let end_cur: u64 = count_field_entries_loop(field_entries, fe_count, fe_cursor, idx);
+            let field_entry: RecordSchemaField = schema[index];
+            let fg_has: bool8 = has_group[index];
+            let fg_val: u64 = groups[index];
+            let end_cur: u64 = count_field_entries_loop(field_entries, fe_count, fe_cursor, index);
             let f_entry_count: u64 = end_cur - fe_cursor;
             match fe_cursor < end_cur && fe_cursor < field_entries.length {
                 false -> SweepOutcome {
                         error: VAL_ERR_MISSING_FIELD_STORAGE,
-                        first_key: f.key,
+                        first_key: field_entry.key,
                         direct_count: direct_count,
                         span_count: span_count
                     },
@@ -882,41 +883,40 @@ machine sweep_schema_fields_loop(
                                 true ->
                                     SweepOutcome {
                                         error: VAL_ERR_MIXED_OR_MULTIPLE_STORAGE,
-                                        first_key: f.key,
+                                        first_key: field_entry.key,
                                         direct_count: direct_count,
                                         span_count: span_count
                                     },
                                 false -> {
-                                    let off: u64 = first_e.offset_or_container;
-                                    let align_ok: bool8 = |geom|::is_power_of_two_u64(f.byte_alignment) && f.byte_alignment <= record_align && |geom|::is_aligned_pow2(
-                                        off,
-                                        f.byte_alignment
-                                    );
+                                    let offset: u64 = first_e.offset_or_container;
+                                    let align_ok: bool8 = |geom|::is_power_of_two_u64(field_entry.byte_alignment) && field_entry.byte_alignment <= record_align
+                                        && |geom|::is_aligned_pow2(offset, field_entry.byte_alignment);
                                     match !align_ok {
-                                        true -> SweepOutcome {
+                                        true ->
+                                            SweepOutcome {
                                                 error: VAL_ERR_ALIGNMENT,
-                                                first_key: f.key,
+                                                first_key: field_entry.key,
                                                 direct_count: direct_count,
                                                 span_count: span_count
                                             },
                                         false -> {
-                                            let end_b: |geom|::CheckedU64 = |geom|::checked_add_u64(off, f.byte_size);
+                                            let end_b: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, field_entry.byte_size);
                                             match !end_b.ok || end_b.value > record_size {
                                                 true ->
                                                     SweepOutcome {
                                                         error: VAL_ERR_EXTENT,
-                                                        first_key: f.key,
+                                                        first_key: field_entry.key,
                                                         direct_count: direct_count,
                                                         span_count: span_count
                                                     },
                                                 false -> {
-                                                    out_offsets[idx] = off;
+                                                    out_offsets[index] = offset;
                                                     let next_direct: u64 = increment_bounded(direct_count, schema.length);
-                                                    match f.byte_size == 0u64 {
+                                                    match field_entry.byte_size == 0u64 {
                                                         true ->
                                                             sweep_schema_fields_loop(
                                                                 schema,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 record_size,
                                                                 record_align,
                                                                 little_endian,
@@ -935,21 +935,21 @@ machine sweep_schema_fields_loop(
                                                                 false ->
                                                                     SweepOutcome {
                                                                         error: VAL_ERR_CAPACITY,
-                                                                        first_key: f.key,
+                                                                        first_key: field_entry.key,
                                                                         direct_count: direct_count,
                                                                         span_count: span_count
                                                                     },
                                                                 true -> {
                                                                     spans[span_count] = |ov|::FieldBits {
-                                                                        start: bytes_to_bit_pos(off),
+                                                                        start: bytes_to_bit_pos(offset),
                                                                         end: bytes_to_bit_pos(end_b.value),
-                                                                        field: f.key,
+                                                                        field: field_entry.key,
                                                                         has_group: fg_has,
                                                                         group: fg_val
                                                                     };
                                                                     sweep_schema_fields_loop(
                                                                         schema,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         record_size,
                                                                         record_align,
                                                                         little_endian,
@@ -973,11 +973,11 @@ machine sweep_schema_fields_loop(
                                 }
                             },
                         false ->
-                            match !f.is_numeric_primitive || f.numeric_bit_width < 1u64 {
+                            match !field_entry.is_numeric_primitive || field_entry.numeric_bit_width < 1u64 {
                                 true ->
                                     SweepOutcome {
                                         error: VAL_ERR_NON_NUMERIC_FRAGMENTS,
-                                        first_key: f.key,
+                                        first_key: field_entry.key,
                                         direct_count: direct_count,
                                         span_count: span_count
                                     },
@@ -987,9 +987,9 @@ machine sweep_schema_fields_loop(
                                         fe_cursor,
                                         end_cur,
                                         record_size,
-                                        f.numeric_bit_width,
+                                        field_entry.numeric_bit_width,
                                         little_endian,
-                                        f.key,
+                                        field_entry.key,
                                         fg_has,
                                         fg_val,
                                         0u64,
@@ -1000,14 +1000,14 @@ machine sweep_schema_fields_loop(
                                         true ->
                                             SweepOutcome {
                                                 error: checked.error,
-                                                first_key: f.key,
+                                                first_key: field_entry.key,
                                                 direct_count: direct_count,
                                                 span_count: checked.span_count
                                             },
                                         false -> {
                                             sweep_schema_fields_loop(
                                                 schema,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 record_size,
                                                 record_align,
                                                 little_endian,
@@ -1036,12 +1036,12 @@ machine collect_overlay_members_loop(
     schema: @[RecordSchemaField],
     has_group: @[bool8],
     groups: @[u64],
-    idx: u64,
+    index: u64,
     out_keys: @mutable [u64],
     out_groups: @mutable [u64],
     written: u64
 ) -> u64
-    requires idx <= schema.length
+    requires index <= schema.length
         && schema.length <= has_group.length
         && schema.length <= groups.length
         && schema.length <= out_keys.length
@@ -1049,18 +1049,18 @@ machine collect_overlay_members_loop(
         && written <= schema.length
     ensures result <= schema.length
     reaches none
-    terminates by schema.length - idx {
-    match idx == schema.length {
+    terminates by schema.length - index {
+    match index == schema.length {
         true -> written,
         false ->
-            match has_group[idx] {
-                false -> collect_overlay_members_loop(schema, has_group, groups, idx + 1u64, out_keys, out_groups, written),
+            match has_group[index] {
+                false -> collect_overlay_members_loop(schema, has_group, groups, index + 1u64, out_keys, out_groups, written),
                 true ->
                     match written < schema.length {
                         true -> {
-                            out_keys[written] = schema[idx].key;
-                            out_groups[written] = groups[idx];
-                            collect_overlay_members_loop(schema, has_group, groups, idx + 1u64, out_keys, out_groups, written + 1u64)
+                            out_keys[written] = schema[index].key;
+                            out_groups[written] = groups[index];
+                            collect_overlay_members_loop(schema, has_group, groups, index + 1u64, out_keys, out_groups, written + 1u64)
                         },
                         false -> written
                     }
@@ -1072,17 +1072,17 @@ machine clear_overlay_scratch_loop(
     has_group: @mutable [bool8],
     groups: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= has_group.length && count <= groups.length && idx <= count
+    requires count <= has_group.length && count <= groups.length && index <= count
     reaches none
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            has_group[idx] = false;
-            groups[idx] = 0u64;
-            clear_overlay_scratch_loop(has_group, groups, count, idx + 1u64)
+            has_group[index] = false;
+            groups[index] = 0u64;
+            clear_overlay_scratch_loop(has_group, groups, count, index + 1u64)
         }
     }
 }

@@ -49,18 +49,18 @@ public data WitnessCheckResult [copy] {
 
 machine machine_has_opening_witness_loop(
     openings: @[OpeningWitnessRow],
-    idx: u64,
+    index: u64,
     machine_id: u64,
     witness: u64
 ) -> bool8
-    requires idx <= openings.length
-    terminates by openings.length - idx {
-    transition idx < openings.length {
+    requires index <= openings.length
+    terminates by openings.length - index {
+    transition index < openings.length {
         true -> {
-            let row: OpeningWitnessRow = openings[idx];
+            let row: OpeningWitnessRow = openings[index];
             transition row.machine_id == machine_id && row.witness_type == witness {
                 true -> true,
-                false -> machine_has_opening_witness_loop(openings, idx + 1u64, machine_id, witness)
+                false -> machine_has_opening_witness_loop(openings, index + 1u64, machine_id, witness)
             }
         },
         false -> false
@@ -70,25 +70,25 @@ machine machine_has_opening_witness_loop(
 machine check_witnesses_loop(
     witnesses: @[u64],
     witness_resolved: @[bool8],
-    idx: u64,
+    index: u64,
     abstract_types: @[u64],
     openings: @[OpeningWitnessRow],
     machine_id: u64,
     repacked_count: u64
 ) -> WitnessCheckResult
     requires witnesses.length == witness_resolved.length
-    requires idx <= witnesses.length
-    requires repacked_count <= idx
-    terminates by witnesses.length - idx {
-    transition idx < witnesses.length {
+    requires index <= witnesses.length
+    requires repacked_count <= index
+    terminates by witnesses.length - index {
+    transition index < witnesses.length {
         true -> {
-            transition witness_resolved[idx] {
+            transition witness_resolved[index] {
                 false -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
                 true -> {
-                    let actual: u64 = witnesses[idx];
+                    let actual: u64 = witnesses[index];
                     let is_abstract: bool8 = abstract_types.length > 0u64 && |slice_ordering|::binary_search_u64(abstract_types, actual);
                     transition is_abstract {
-                        false -> check_witnesses_loop(witnesses, witness_resolved, idx + 1u64, abstract_types, openings, machine_id, repacked_count),
+                        false -> check_witnesses_loop(witnesses, witness_resolved, index + 1u64, abstract_types, openings, machine_id, repacked_count),
                         true -> {
                             transition machine_has_opening_witness_loop(openings, 0u64, machine_id, actual) {
                                 false -> WitnessCheckResult {
@@ -96,7 +96,7 @@ machine check_witnesses_loop(
                                         repacked_count: 0u64
                                     },
                                 true ->
-                                    check_witnesses_loop(witnesses, witness_resolved, idx + 1u64, abstract_types, openings, machine_id, repacked_count + 1u64)
+                                    check_witnesses_loop(witnesses, witness_resolved, index + 1u64, abstract_types, openings, machine_id, repacked_count + 1u64)
                             }
                         }
                     }
@@ -133,19 +133,19 @@ public machine validate_witness_tuple(
 
 machine next_non_erased_decl_loop(
     decls: @[DeclaredFieldRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= decls.length
+    requires index <= decls.length
     ensures result <= decls.length
-    terminates by decls.length - idx {
-    transition idx < decls.length {
+    terminates by decls.length - index {
+    transition index < decls.length {
         true -> {
-            transition decls[idx].is_erased {
-                true -> next_non_erased_decl_loop(decls, idx + 1u64),
-                false -> idx
+            transition decls[index].is_erased {
+                true -> next_non_erased_decl_loop(decls, index + 1u64),
+                false -> index
             }
         },
-        false -> idx
+        false -> index
     }
 }
 

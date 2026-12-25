@@ -26,10 +26,10 @@ public machine pkg_sel_project_installed_contract(
 // 2. generated_files_mount.omg
 public machine pkg_sel_compare_spans(
     pool: @[u8],
-    a: |gen|::TextSpan,
-    b: |gen|::TextSpan
+    left: |gen|::TextSpan,
+    right: |gen|::TextSpan
 ) -> u8 {
-    |gen|::compare_spans(pool, a, b)
+    |gen|::compare_spans(pool, left, right)
 }
 
 // 3. installed_contracts.omg

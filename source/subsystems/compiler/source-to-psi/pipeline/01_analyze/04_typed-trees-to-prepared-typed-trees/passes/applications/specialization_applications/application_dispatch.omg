@@ -644,13 +644,13 @@ machine probe_app_buckets_loop(
                                 step + 1u64
                             ),
                         true -> {
-                            let e: StoredAppKey = entries[entry_idx];
+                            let entry: StoredAppKey = entries[entry_idx];
                             let req_match: bool8 = match has_req {
-                                false -> !e.has_requirement,
-                                true -> e.has_requirement && e.req_slot == req_slot && e.req_gen == req_gen
+                                false -> !entry.has_requirement,
+                                true -> entry.has_requirement && entry.req_slot == req_slot && entry.req_gen == req_gen
                             };
-                            let header_match: bool8 = e.hash == query_hash && e.template_slot == template_slot && e.template_gen == template_gen
-                                && req_match && (e.args_len as u64) == query_args.length;
+                            let header_match: bool8 = entry.hash == query_hash && entry.template_slot == template_slot && entry.template_gen == template_gen
+                                && req_match && (entry.args_len as u64) == query_args.length;
                             transition header_match {
                                 false ->
                                     probe_app_buckets_loop(
@@ -668,7 +668,7 @@ machine probe_app_buckets_loop(
                                         step + 1u64
                                     ),
                                 true -> {
-                                    let start: u64 = e.args_start as u64;
+                                    let start: u64 = entry.args_start as u64;
                                     transition start <= stored_args.length && query_args.length <= stored_args.length - start {
                                         false ->
                                             probe_app_buckets_loop(

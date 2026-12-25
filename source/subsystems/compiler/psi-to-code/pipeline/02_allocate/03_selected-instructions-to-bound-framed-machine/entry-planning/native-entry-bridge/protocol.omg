@@ -208,10 +208,10 @@ public machine is_borrowed_class(
 public machine is_pow2_u16(
     value: u16
 ) -> bool8 {
-    let v: u64 = value as u64;
-    match v == 0u64 {
+    let entry_value: u64 = value as u64;
+    match entry_value == 0u64 {
         true -> false,
-        false -> (v & (v - 1u64)) == 0u64
+        false -> (entry_value & (entry_value - 1u64)) == 0u64
     }
 }
 
@@ -219,11 +219,11 @@ public machine checked_add_u32(
     lhs: u32,
     rhs: u32
 ) -> CheckedU32 {
-    let l: u64 = lhs as u64;
-    let r: u64 = rhs as u64;
-    match r > MAX_U32_U64 - l {
+    let length: u64 = lhs as u64;
+    let range_value: u64 = rhs as u64;
+    match range_value > MAX_U32_U64 - length {
         true -> CheckedU32 { ok: false, value: 0u32 },
-        false -> CheckedU32 { ok: true, value: (l + r) as u32 }
+        false -> CheckedU32 { ok: true, value: (length + range_value) as u32 }
     }
 }
 
@@ -235,9 +235,9 @@ public machine state_contains_all(
 }
 
 public machine saved_gpr_hw_id(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx {
+    match index {
         0u64 -> 0u64,
         1u64 -> 1u64,
         2u64 -> 2u64,
@@ -444,12 +444,12 @@ machine is_power_of_two_u16(
 }
 
 public machine validate_value_transport(
-    src: ValuePlacementSpec,
-    dst: ValuePlacementSpec,
+    source: ValuePlacementSpec,
+    destination: ValuePlacementSpec,
     scalar_codec: u64
 ) -> TransportValidationResult {
-    let valid_specs: bool8 = src.class_kind <= CLASS_BORROWED_SCALAR && dst.class_kind <= CLASS_BORROWED_SCALAR && is_power_of_two_u16(src.alignment)
-        && is_power_of_two_u16(dst.alignment);
+    let valid_specs: bool8 = source.class_kind <= CLASS_BORROWED_SCALAR && destination.class_kind <= CLASS_BORROWED_SCALAR && is_power_of_two_u16(source.alignment)
+        && is_power_of_two_u16(destination.alignment);
     match valid_specs {
         false -> TransportValidationResult {
                 status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
@@ -457,9 +457,9 @@ public machine validate_value_transport(
                 alignment: 0u16
             },
         true ->
-            match dst.class_kind == CLASS_BORROWED {
+            match destination.class_kind == CLASS_BORROWED {
                 true -> {
-                    match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec == 0u64 {
+                    match source.class_kind == CLASS_INTEGER && source.byte_size == 8u32 && source.alignment == 8u16 && scalar_codec == 0u64 {
                         true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
                         false -> TransportValidationResult {
                                 status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
@@ -469,9 +469,9 @@ public machine validate_value_transport(
                     }
                 },
                 false -> {
-                    match dst.class_kind == CLASS_BORROWED_SCALAR {
+                    match destination.class_kind == CLASS_BORROWED_SCALAR {
                         true -> {
-                            match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec != 0u64 {
+                            match source.class_kind == CLASS_INTEGER && source.byte_size == 8u32 && source.alignment == 8u16 && scalar_codec != 0u64 {
                                 true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
                                 false -> TransportValidationResult {
                                         status: NEB_MISSING_SCALAR_CODEC,
@@ -481,11 +481,12 @@ public machine validate_value_transport(
                             }
                         },
                         false -> {
-                            match !is_borrowed_class(src.class_kind) && src.byte_size == dst.byte_size && src.alignment == dst.alignment && scalar_codec == 0u64 {
+                            match !is_borrowed_class(source.class_kind) && source.byte_size == destination.byte_size && source.alignment == destination.alignment
+                                    && scalar_codec == 0u64 {
                                 true -> TransportValidationResult {
                                         status: NEB_OK,
-                                        byte_size: src.byte_size,
-                                        alignment: dst.alignment
+                                        byte_size: source.byte_size,
+                                        alignment: destination.alignment
                                     },
                                 false -> TransportValidationResult {
                                         status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
@@ -516,11 +517,11 @@ machine scratch_candidate_count(
 
 machine scratch_candidate_at(
     arch: u64,
-    idx: u64
+    index: u64
 ) -> u64 {
     match arch == ARCH_X86_64 {
         true -> {
-            match idx {
+            match index {
                 0u64 -> REG_X86_R10,
                 1u64 -> REG_X86_R11,
                 2u64 -> REG_X86_RAX,
@@ -539,7 +540,7 @@ machine scratch_candidate_at(
             }
         },
         false -> {
-            match idx {
+            match index {
                 0u64 -> 16u64,
                 1u64 -> 17u64,
                 2u64 -> 9u64,
@@ -565,9 +566,9 @@ machine select_scratch_step(
     volatile_mask: u64,
     need_distinct: bool8,
     has_v0: bool8,
-    v0: u64,
+    first_value: u64,
     has_v1: bool8,
-    v1: u64,
+    second_value: u64,
     has_nv0: bool8,
     nv0: u64,
     has_nv1: bool8,
@@ -580,7 +581,7 @@ machine select_scratch_step(
         true -> {
             let has_first: bool8 = has_v0 || has_nv0;
             let first: u64 = match has_v0 {
-                true -> v0,
+                true -> first_value,
                 false -> nv0
             };
             match !has_first {
@@ -590,10 +591,14 @@ machine select_scratch_step(
                         true -> ScratchPairResult { ok: true, scratch: first, address_scratch: first },
                         false -> {
                             match has_v0 && has_v1 {
-                                true -> ScratchPairResult { ok: true, scratch: v0, address_scratch: v1 },
+                                true -> ScratchPairResult {
+                                        ok: true,
+                                        scratch: first_value,
+                                        address_scratch: second_value
+                                    },
                                 false -> {
                                     match has_v0 && has_nv0 {
-                                        true -> ScratchPairResult { ok: true, scratch: v0, address_scratch: nv0 },
+                                        true -> ScratchPairResult { ok: true, scratch: first_value, address_scratch: nv0 },
                                         false -> {
                                             match !has_v0 && has_nv0 && has_nv1 {
                                                 true -> ScratchPairResult { ok: true, scratch: nv0, address_scratch: nv1 },
@@ -609,8 +614,8 @@ machine select_scratch_step(
             }
         },
         false -> {
-            let reg: u64 = scratch_candidate_at(arch, cursor);
-            let bit: u64 = reg_bit(reg);
+            let register: u64 = scratch_candidate_at(arch, cursor);
+            let bit: u64 = reg_bit(register);
             match (occupied_mask & bit) != 0u64 {
                 true ->
                     select_scratch_step(
@@ -621,9 +626,9 @@ machine select_scratch_step(
                         volatile_mask,
                         need_distinct,
                         has_v0,
-                        v0,
+                        first_value,
                         has_v1,
-                        v1,
+                        second_value,
                         has_nv0,
                         nv0,
                         has_nv1,
@@ -642,9 +647,9 @@ machine select_scratch_step(
                                         volatile_mask,
                                         need_distinct,
                                         true,
-                                        reg,
+                                        register,
                                         has_v1,
-                                        v1,
+                                        second_value,
                                         has_nv0,
                                         nv0,
                                         has_nv1,
@@ -659,9 +664,9 @@ machine select_scratch_step(
                                         volatile_mask,
                                         need_distinct,
                                         has_v0,
-                                        v0,
+                                        first_value,
                                         true,
-                                        reg,
+                                        register,
                                         has_nv0,
                                         nv0,
                                         has_nv1,
@@ -680,11 +685,11 @@ machine select_scratch_step(
                                         volatile_mask,
                                         need_distinct,
                                         has_v0,
-                                        v0,
+                                        first_value,
                                         has_v1,
-                                        v1,
+                                        second_value,
                                         true,
-                                        reg,
+                                        register,
                                         has_nv1,
                                         nv1
                                     ),
@@ -699,13 +704,13 @@ machine select_scratch_step(
                                                 volatile_mask,
                                                 need_distinct,
                                                 has_v0,
-                                                v0,
+                                                first_value,
                                                 has_v1,
-                                                v1,
+                                                second_value,
                                                 has_nv0,
                                                 nv0,
                                                 true,
-                                                reg
+                                                register
                                             ),
                                         false ->
                                             select_scratch_step(
@@ -716,9 +721,9 @@ machine select_scratch_step(
                                                 volatile_mask,
                                                 need_distinct,
                                                 has_v0,
-                                                v0,
+                                                first_value,
                                                 has_v1,
-                                                v1,
+                                                second_value,
                                                 has_nv0,
                                                 nv0,
                                                 has_nv1,

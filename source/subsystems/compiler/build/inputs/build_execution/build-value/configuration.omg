@@ -301,28 +301,28 @@ machine empty_build_value_admission(
 
 machine span_in_bounds(
     start: u64,
-    len: u64,
+    length: u64,
     pool_len: u64
 ) -> bool8 {
     match start <= pool_len {
         false -> false,
-        true -> len <= pool_len - start
+        true -> length <= pool_len - start
     }
 }
 
 machine span_eq_bytes(
     pool: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     expected: @[u8]
 ) -> bool8 {
     match start <= pool.length {
         false -> false,
         true -> {
             let tail: @[u8] = @pool[start..pool.length];
-            match len <= tail.length {
+            match byte_length <= tail.length {
                 false -> false,
-                true -> |tp|::bytes_eq(@tail[0u64..len], expected)
+                true -> |tp|::bytes_eq(@tail[0u64..byte_length], expected)
             }
         }
     }
@@ -331,19 +331,19 @@ machine span_eq_bytes(
 machine validate_field_spans_loop(
     fields: @[BuildActivationFieldSummary],
     pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < fields.length {
         false -> true,
         true -> {
-            let field: BuildActivationFieldSummary = fields[idx];
+            let field: BuildActivationFieldSummary = fields[index];
             let name_ok: bool8 = span_in_bounds(field.name_start, field.name_len, pool_len);
             let type_ok: bool8 = !field.has_exact_toolchain_type || span_in_bounds(field.exact_type_start, field.exact_type_len, pool_len);
             match name_ok && type_ok {
                 false -> false,
-                true -> validate_field_spans_loop(fields, pool_len, idx + 1u64)
+                true -> validate_field_spans_loop(fields, pool_len, index + 1u64)
             }
         }
     }
@@ -352,17 +352,17 @@ machine validate_field_spans_loop(
 machine validate_facet_spans_loop(
     facets: @[BuildActivationTextSpan],
     pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= facets.length
-    terminates by facets.length - idx {
-    match idx < facets.length {
+    requires index <= facets.length
+    terminates by facets.length - index {
+    match index < facets.length {
         false -> true,
         true -> {
-            let span: BuildActivationTextSpan = facets[idx];
+            let span: BuildActivationTextSpan = facets[index];
             match span_in_bounds(span.start, span.len, pool_len) {
                 false -> false,
-                true -> validate_facet_spans_loop(facets, pool_len, idx + 1u64)
+                true -> validate_facet_spans_loop(facets, pool_len, index + 1u64)
             }
         }
     }
@@ -383,13 +383,13 @@ machine require_activation_field(
         target_name: @[u8],
         target_type: @[u8],
         need_lifetime: bool8,
-        idx: u64,
+        index: u64,
         matches_found: u64,
         first_exact: bool8
     ) -> u8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false ->
                 match matches_found == 1u64 {
                     false -> ACTIVATION_ERR_FIELD_CARDINALITY,
@@ -400,16 +400,16 @@ machine require_activation_field(
                         }
                 },
             true -> {
-                let row: BuildActivationFieldSummary = rows[idx];
+                let row: BuildActivationFieldSummary = rows[index];
                 transition span_eq_bytes(pool, row.name_start, row.name_len, target_name) {
-                    false -> scan(rows, pool, target_name, target_type, need_lifetime, idx + 1u64, matches_found, first_exact),
+                    false -> scan(rows, pool, target_name, target_type, need_lifetime, index + 1u64, matches_found, first_exact),
                     true -> {
                         transition matches_found > 0u64 {
                             true -> ACTIVATION_ERR_FIELD_CARDINALITY,
                             false -> {
                                 let exact: bool8 = row.has_exact_toolchain_type && span_eq_bytes(pool, row.exact_type_start, row.exact_type_len, target_type)
                                     && (!need_lifetime || row.matches_storage_lifetime);
-                                scan(rows, pool, target_name, target_type, need_lifetime, idx + 1u64, 1u64, exact)
+                                scan(rows, pool, target_name, target_type, need_lifetime, index + 1u64, 1u64, exact)
                             }
                         }
                     }
@@ -423,17 +423,17 @@ machine has_activation_facet_loop(
     facets: @[BuildActivationTextSpan],
     name_pool: @[u8],
     target: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= facets.length
-    terminates by facets.length - idx {
-    match idx < facets.length {
+    requires index <= facets.length
+    terminates by facets.length - index {
+    match index < facets.length {
         false -> false,
         true -> {
-            let span: BuildActivationTextSpan = facets[idx];
+            let span: BuildActivationTextSpan = facets[index];
             match span_eq_bytes(name_pool, span.start, span.len, target) {
                 true -> true,
-                false -> has_activation_facet_loop(facets, name_pool, target, idx + 1u64)
+                false -> has_activation_facet_loop(facets, name_pool, target, index + 1u64)
             }
         }
     }

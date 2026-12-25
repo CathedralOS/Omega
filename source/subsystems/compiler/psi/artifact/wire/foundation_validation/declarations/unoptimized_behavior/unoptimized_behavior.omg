@@ -43,16 +43,16 @@ public data UnoptimizedBody [copy] {
 machine contains_u64(
     items: @[u64],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> false,
         false ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> contains_u64(items, needle, idx + 1u64)
+                false -> contains_u64(items, needle, index + 1u64)
             }
     }
 }
@@ -60,16 +60,16 @@ machine contains_u64(
 machine bodies_contain_machine(
     bodies: @[UnoptimizedBody],
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bodies.length
-    terminates by bodies.length - idx {
-    match idx >= bodies.length {
+    requires index <= bodies.length
+    terminates by bodies.length - index {
+    match index >= bodies.length {
         true -> false,
         false ->
-            match bodies[idx].machine_id == machine_id {
+            match bodies[index].machine_id == machine_id {
                 true -> true,
-                false -> bodies_contain_machine(bodies, machine_id, idx + 1u64)
+                false -> bodies_contain_machine(bodies, machine_id, index + 1u64)
             }
     }
 }
@@ -87,18 +87,18 @@ machine is_known_machine(
 
 machine bodies_strictly_increasing(
     bodies: @[UnoptimizedBody],
-    idx: u64,
+    index: u64,
     prev_id: u64
 ) -> bool8
-    requires idx <= bodies.length
-    terminates by bodies.length - idx {
-    match idx >= bodies.length {
+    requires index <= bodies.length
+    terminates by bodies.length - index {
+    match index >= bodies.length {
         true -> true,
         false -> {
-            let id: u64 = bodies[idx].machine_id;
+            let id: u64 = bodies[index].machine_id;
             match id <= prev_id {
                 true -> false,
-                false -> bodies_strictly_increasing(bodies, idx + 1u64, id)
+                false -> bodies_strictly_increasing(bodies, index + 1u64, id)
             }
         }
     }
@@ -117,11 +117,11 @@ public machine same_contribution(
 machine retained_has_contribution(
     retained_ops: @[UnoptimizedOp],
     start: u64,
-    rem: u64,
+    remaining: u64,
     current: UnoptimizedOp
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> false,
         false ->
             match start >= retained_ops.length {
@@ -129,7 +129,7 @@ machine retained_has_contribution(
                 false ->
                     match same_contribution(retained_ops[start], current) {
                         true -> true,
-                        false -> retained_has_contribution(retained_ops, start +% 1u64, rem - 1u64, current)
+                        false -> retained_has_contribution(retained_ops, start +% 1u64, remaining - 1u64, current)
                     }
             }
     }
@@ -159,57 +159,57 @@ machine check_captured_contributions(
 }
 
 machine validate_op(
-    op: UnoptimizedOp,
+    operation: UnoptimizedOp,
     bodies: @[UnoptimizedBody],
     known_machines: @[u64],
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32 {
-    match op.site_role > SITE_CLEANUP {
+    match operation.site_role > SITE_CLEANUP {
         true -> ERR_INVALID_OP_OR_SITE,
         false ->
-            match op.kind == OP_INVOCATION {
+            match operation.kind == OP_INVOCATION {
                 true ->
-                    match op.site_role == SITE_EXTERNAL_COMPLETION {
+                    match operation.site_role == SITE_EXTERNAL_COMPLETION {
                         true -> ERR_INVOCATION_CALLEE_OR_SITE,
                         false ->
-                            match is_known_machine(known_machines, bodies, op.target_id) {
+                            match is_known_machine(known_machines, bodies, operation.target_id) {
                                 false -> ERR_INVOCATION_CALLEE_OR_SITE,
                                 true -> OK
                             }
                     },
                 false ->
-                    match op.kind == OP_NOMINAL_CLEANUP {
+                    match operation.kind == OP_NOMINAL_CLEANUP {
                         true ->
-                            match is_known_machine(known_machines, bodies, op.target_id) {
+                            match is_known_machine(known_machines, bodies, operation.target_id) {
                                 false -> ERR_CLEANUP_CALLEE,
                                 true -> OK
                             },
                         false ->
-                            match op.kind == OP_BOUNDARY_INVOCATION {
+                            match operation.kind == OP_BOUNDARY_INVOCATION {
                                 true -> {
-                                    let bad_site: bool8 = match op.site_role == SITE_INVOKE_NO_NORMAL {
+                                    let bad_site: bool8 = match operation.site_role == SITE_INVOKE_NO_NORMAL {
                                         true -> true,
-                                        false -> op.site_role == SITE_CLEANUP
+                                        false -> operation.site_role == SITE_CLEANUP
                                     };
                                     match bad_site {
                                         true -> ERR_BOUNDARY_DECL_OR_SITE,
                                         false ->
-                                            match contains_u64(known_boundaries, op.target_id, 0u64) {
+                                            match contains_u64(known_boundaries, operation.target_id, 0u64) {
                                                 false -> ERR_BOUNDARY_DECL_OR_SITE,
                                                 true -> OK
                                             }
                                     }
                                 },
                                 false ->
-                                    match op.kind == OP_INSTRUCTION_SERVICE {
+                                    match operation.kind == OP_INSTRUCTION_SERVICE {
                                         true ->
-                                            match contains_u64(known_services, op.target_id, 0u64) {
+                                            match contains_u64(known_services, operation.target_id, 0u64) {
                                                 false -> ERR_UNKNOWN_SERVICE,
                                                 true -> OK
                                             },
                                         false ->
-                                            match op.kind == OP_CRASH {
+                                            match operation.kind == OP_CRASH {
                                                 true -> OK,
                                                 false -> ERR_INVALID_OP_OR_SITE
                                             }
@@ -224,13 +224,13 @@ machine validate_body_ops(
     bodies: @[UnoptimizedBody],
     retained_ops: @[UnoptimizedOp],
     start: u64,
-    rem: u64,
+    remaining: u64,
     known_machines: @[u64],
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= retained_ops.length {
@@ -239,7 +239,7 @@ machine validate_body_ops(
                     let code: u32 = validate_op(retained_ops[start], bodies, known_machines, known_boundaries, known_services);
                     match code == OK {
                         false -> code,
-                        true -> validate_body_ops(bodies, retained_ops, start +% 1u64, rem - 1u64, known_machines, known_boundaries, known_services)
+                        true -> validate_body_ops(bodies, retained_ops, start +% 1u64, remaining - 1u64, known_machines, known_boundaries, known_services)
                     }
                 }
             }
@@ -253,20 +253,20 @@ machine validate_bodies_loop(
     known_machines: @[u64],
     known_boundaries: @[u64],
     known_services: @[u64],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= bodies.length
-    terminates by bodies.length - idx {
-    match idx >= bodies.length {
+    requires index <= bodies.length
+    terminates by bodies.length - index {
+    match index >= bodies.length {
         true -> OK,
         false -> {
-            let body: UnoptimizedBody = bodies[idx];
+            let body: UnoptimizedBody = bodies[index];
             let ops_code: u32 = validate_body_ops(bodies, retained_ops, body.op_start, body.op_count, known_machines, known_boundaries, known_services);
             match ops_code == OK {
                 false -> ops_code,
                 true ->
                     match body.has_machine {
-                        false -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, idx + 1u64),
+                        false -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, index + 1u64),
                         true -> {
                             let cap_code: u32 = check_captured_contributions(
                                 retained_ops,
@@ -278,7 +278,7 @@ machine validate_bodies_loop(
                             );
                             match cap_code == OK {
                                 false -> cap_code,
-                                true -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, idx + 1u64)
+                                true -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, index + 1u64)
                             }
                         }
                     }

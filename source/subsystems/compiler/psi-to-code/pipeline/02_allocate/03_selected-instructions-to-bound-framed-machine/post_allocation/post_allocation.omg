@@ -395,17 +395,17 @@ public machine find_declared_form(
     machine walk(
         optimization: u16,
         alternatives: @[AlternativeFormDesc],
-        idx: u64
+        index: u64
     ) -> DeclaredFormLookup
-        requires idx <= alternatives.length
-        terminates by alternatives.length - idx {
-        transition idx < alternatives.length {
+        requires index <= alternatives.length
+        terminates by alternatives.length - index {
+        transition index < alternatives.length {
             false -> DeclaredFormLookup { found: false, .. },
             true -> {
-                let candidate: AlternativeFormDesc = alternatives[idx];
+                let candidate: AlternativeFormDesc = alternatives[index];
                 match candidate.applicability == APPL_OPTIMIZATION_SELECTED && candidate.optimization == optimization {
                     true -> DeclaredFormLookup { found: true, form: candidate },
-                    false -> walk(optimization, alternatives, idx + 1u64)
+                    false -> walk(optimization, alternatives, index + 1u64)
                 }
             }
         }
@@ -413,17 +413,17 @@ public machine find_declared_form(
 }
 
 machine copy_post_alloc_instructions_loop(
-    src: @[PostAllocationInstruction],
-    dst: @mutable [PostAllocationInstruction],
-    len: u64,
-    idx: u64
+    source: @[PostAllocationInstruction],
+    destination: @mutable [PostAllocationInstruction],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length && len <= dst.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            dst[idx] = src[idx];
-            copy_post_alloc_instructions_loop(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_post_alloc_instructions_loop(source, destination, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -434,44 +434,48 @@ machine pack_block_inst_descs_loop(
     src_start: u64,
     dst_start: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     descs_out: @mutable [|unit_liveness|::InstUnitDesc]
 )
     requires src_start <= instructions.length
         && count <= instructions.length - src_start
         && dst_start <= descs_out.length
         && count <= descs_out.length - dst_start
-        && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+        && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let inst: PostAllocationInstruction = instructions[src_start + idx];
-            descs_out[dst_start + idx] = |unit_liveness|::InstUnitDesc {
+            let inst: PostAllocationInstruction = instructions[src_start + index];
+            descs_out[dst_start + index] = |unit_liveness|::InstUnitDesc {
                 unit_uses_mask: inst.unit_uses_mask | inst.implicit_unit_uses_mask,
                 unit_defs_mask: inst.unit_defs_mask | inst.implicit_unit_defs_mask,
                 unit_clobbers_mask: inst.unit_clobbers_mask | inst.implicit_unit_clobbers_mask,
                 may_preserve_clobbers: may_preserve_clobbers_family(inst.alternative_family)
             };
-            pack_block_inst_descs_loop(instructions, src_start, dst_start, count, idx + 1u64, descs_out)
+            pack_block_inst_descs_loop(instructions, src_start, dst_start, count, index + 1u64, descs_out)
         },
         false -> {}
     }
 }
 
 machine copy_u32_range_loop(
-    src: @[u32],
+    source: @[u32],
     src_start: u64,
-    dst: @mutable [u32],
+    destination: @mutable [u32],
     dst_start: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst.length && count <= dst.length - dst_start && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires src_start <= source.length
+        && count <= source.length - src_start
+        && dst_start <= destination.length
+        && count <= destination.length - dst_start
+        && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_u32_range_loop(src, src_start, dst, dst_start, count, idx + 1u64)
+            destination[dst_start + index] = source[src_start + index];
+            copy_u32_range_loop(source, src_start, destination, dst_start, count, index + 1u64)
         },
         false -> {}
     }
@@ -514,17 +518,17 @@ machine pack_function_csr_loop(
             PackCsrOutcome { inst_count: inst_cursor, edge_count: edge_cursor, ok: true }
         },
         true -> {
-            let blk: PostAllocationBlock = blocks[block_start + block_index];
+            let block: PostAllocationBlock = blocks[block_start + block_index];
             block_inst_offsets_scratch[block_index] = inst_cursor as u32;
             succ_offsets_scratch[block_index] = edge_cursor as u32;
-            match blk.inst_start <= instructions.length && blk.inst_count <= instructions.length - blk.inst_start && blk.inst_count <= inst_descs_scratch.length - inst_cursor
-                    && blk.inst_count <= suffix_effects_len - inst_cursor && blk.inst_count <= 4294967295u64 - inst_cursor && blk.succ_start <= succ_targets.length
-                    && blk.succ_count <= succ_targets.length - blk.succ_start && blk.succ_count <= succ_targets_scratch.length - edge_cursor && blk.succ_count <= pred_blocks_len - edge_cursor
-                    && blk.succ_count <= 4294967295u64 - edge_cursor {
+            match block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start && block.inst_count <= inst_descs_scratch.length - inst_cursor
+                    && block.inst_count <= suffix_effects_len - inst_cursor && block.inst_count <= 4294967295u64 - inst_cursor && block.succ_start <= succ_targets.length
+                    && block.succ_count <= succ_targets.length - block.succ_start && block.succ_count <= succ_targets_scratch.length - edge_cursor
+                    && block.succ_count <= pred_blocks_len - edge_cursor && block.succ_count <= 4294967295u64 - edge_cursor {
                 false -> PackCsrOutcome { inst_count: 0u64, edge_count: 0u64, ok: false },
                 true -> {
-                    pack_block_inst_descs_loop(instructions, blk.inst_start, inst_cursor, blk.inst_count, 0u64, inst_descs_scratch);
-                    copy_u32_range_loop(succ_targets, blk.succ_start, succ_targets_scratch, edge_cursor, blk.succ_count, 0u64);
+                    pack_block_inst_descs_loop(instructions, block.inst_start, inst_cursor, block.inst_count, 0u64, inst_descs_scratch);
+                    copy_u32_range_loop(succ_targets, block.succ_start, succ_targets_scratch, edge_cursor, block.succ_count, 0u64);
                     pack_function_csr_loop(
                         blocks,
                         block_start,
@@ -532,8 +536,8 @@ machine pack_function_csr_loop(
                         block_index + 1u64,
                         instructions,
                         succ_targets,
-                        inst_cursor + blk.inst_count,
-                        edge_cursor + blk.succ_count,
+                        inst_cursor + block.inst_count,
+                        edge_cursor + block.succ_count,
                         inst_descs_scratch,
                         block_inst_offsets_scratch,
                         suffix_effects_len,
@@ -672,19 +676,20 @@ machine validate_function_blocks_loop(
     transition block_index < block_count {
         false -> block_count,
         true -> {
-            let blk: PostAllocationBlock = blocks[block_start + block_index];
+            let block: PostAllocationBlock = blocks[block_start + block_index];
             let eff_blk: BlockEffectsRow = effect_blocks[eff_block_start + block_index];
-            match blk.block_id == eff_blk.block_id && blk.inst_count == eff_blk.inst_count && blk.inst_start <= instructions.length && blk.inst_count <= instructions.length - blk.inst_start
-                    && blk.succ_start <= succ_targets.length && blk.succ_count <= succ_targets.length - blk.succ_start && eff_blk.inst_start <= effect_instructions.length
-                    && blk.inst_count <= effect_instructions.length - eff_blk.inst_start {
+            match block.block_id == eff_blk.block_id && block.inst_count == eff_blk.inst_count && block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start
+                    && block.succ_start <= succ_targets.length && block.succ_count <= succ_targets.length - block.succ_start && eff_blk.inst_start <= effect_instructions.length
+                    && block.inst_count <= effect_instructions.length - eff_blk.inst_start {
                 false -> block_index,
                 true ->
-                    match |unit_liveness|::valid_successors(block_count, @succ_targets[blk.succ_start..blk.succ_start + blk.succ_count]) && validate_block_instruction_ids_loop(
+                    match |unit_liveness|::valid_successors(block_count, @succ_targets[block.succ_start..block.succ_start + block.succ_count])
+                            && validate_block_instruction_ids_loop(
                             instructions,
-                            blk.inst_start,
+                            block.inst_start,
                             effect_instructions,
                             eff_blk.inst_start,
-                            blk.inst_count,
+                            block.inst_count,
                             0u64
                         ) {
                         false -> block_index,
@@ -1119,10 +1124,10 @@ machine rewrite_function_blocks_loop(
                 liveness_table_builds: liveness_table_builds
             },
         true -> {
-            let blk: PostAllocationBlock = blocks[block_start + block_index];
+            let block: PostAllocationBlock = blocks[block_start + block_index];
             let eff_blk: BlockEffectsRow = effect_blocks[eff_block_start + block_index];
-            match blk.block_id == eff_blk.block_id && blk.inst_count == eff_blk.inst_count && blk.inst_start <= instructions.length && blk.inst_count <= instructions.length - blk.inst_start
-                    && eff_blk.inst_start <= effect_instructions.length && blk.inst_count <= effect_instructions.length - eff_blk.inst_start {
+            match block.block_id == eff_blk.block_id && block.inst_count == eff_blk.inst_count && block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start
+                    && eff_blk.inst_start <= effect_instructions.length && block.inst_count <= effect_instructions.length - eff_blk.inst_start {
                 false ->
                     BlockLoopOutcome {
                         status: OPT_ERR_ROSTER_MISMATCH,
@@ -1140,9 +1145,9 @@ machine rewrite_function_blocks_loop(
                         block_start,
                         block_count,
                         block_index,
-                        blk.inst_start,
+                        block.inst_start,
                         eff_blk.inst_start,
-                        blk.inst_count,
+                        block.inst_count,
                         0u64,
                         blocks,
                         instructions,

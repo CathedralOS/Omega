@@ -41,16 +41,16 @@ public data ContentProjectionReport [copy] {
 }
 
 public machine content_hash_algebra(
-    h: @mutable |fnv|::Fnv1a,
+    handle: @mutable |fnv|::Fnv1a,
     algebra_kind: u8,
     parameter: @[u8]
 ) {
-    |fnv|::fnv1a_byte(h, algebra_kind);
-    |fnv|::fnv1a_bytes_framed(h, parameter);
+    |fnv|::fnv1a_byte(handle, algebra_kind);
+    |fnv|::fnv1a_bytes_framed(handle, parameter);
 }
 
 public machine content_hash_projection_term(
-    h: @mutable |fnv|::Fnv1a,
+    handle: @mutable |fnv|::Fnv1a,
     proj: ContentProjectionReport,
     segments: @[ContentPlaceSegmentView],
     names: @[u8]
@@ -58,36 +58,36 @@ public machine content_hash_projection_term(
     match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
         false -> false,
         true -> {
-            |fnv|::fnv1a_byte(h, 1u8); // ContentTerm::Projection tag
-            |fnv|::fnv1a_u32(h, proj.domain_id);
-            |fnv|::fnv1a_u64(h, proj.projection_fingerprint);
-            |fnv|::fnv1a_byte(h, proj.version);
-            hash_place_kind(h, proj);
-            |fnv|::fnv1a_u64(h, segments.length);
-            hash_segments(h, segments, names, 0u64)
+            |fnv|::fnv1a_byte(handle, 1u8); // ContentTerm::Projection tag
+            |fnv|::fnv1a_u32(handle, proj.domain_id);
+            |fnv|::fnv1a_u64(handle, proj.projection_fingerprint);
+            |fnv|::fnv1a_byte(handle, proj.version);
+            hash_place_kind(handle, proj);
+            |fnv|::fnv1a_u64(handle, segments.length);
+            hash_segments(handle, segments, names, 0u64)
         }
     }
 
     machine hash_place_kind(
-        h: @mutable |fnv|::Fnv1a,
+        handle: @mutable |fnv|::Fnv1a,
         proj: ContentProjectionReport
     ) {
         match proj.place_kind {
             1u8 -> {
-                |fnv|::fnv1a_byte(h, 1u8);
-                |fnv|::fnv1a_u32(h, proj.param_position);
+                |fnv|::fnv1a_byte(handle, 1u8);
+                |fnv|::fnv1a_u32(handle, proj.param_position);
             },
-            3u8 -> |fnv|::fnv1a_byte(h, 3u8),
+            3u8 -> |fnv|::fnv1a_byte(handle, 3u8),
             _ -> {
-                |fnv|::fnv1a_byte(h, 4u8);
-                |fnv|::fnv1a_u64(h, proj.producer_id);
-                |fnv|::fnv1a_u64(h, proj.structural_type_id);
+                |fnv|::fnv1a_byte(handle, 4u8);
+                |fnv|::fnv1a_u64(handle, proj.producer_id);
+                |fnv|::fnv1a_u64(handle, proj.structural_type_id);
             }
         };
     }
 
     machine hash_segments(
-        h: @mutable |fnv|::Fnv1a,
+        handle: @mutable |fnv|::Fnv1a,
         segments: @[ContentPlaceSegmentView],
         names: @[u8],
         segment_index: u64
@@ -102,23 +102,23 @@ public machine content_hash_projection_term(
                         match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
                             false -> false,
                             true -> {
-                                |fnv|::fnv1a_byte(h, 1u8);
-                                |fnv|::fnv1a_bytes_framed(h, @names[seg.name_start..(seg.name_start + seg.name_len)]);
-                                hash_segments(h, segments, names, segment_index + 1u64)
+                                |fnv|::fnv1a_byte(handle, 1u8);
+                                |fnv|::fnv1a_bytes_framed(handle, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                                hash_segments(handle, segments, names, segment_index + 1u64)
                             }
                         },
                     2u8 -> {
-                        |fnv|::fnv1a_byte(h, 2u8);
-                        |fnv|::fnv1a_u64(h, seg.fixed_index);
-                        hash_segments(h, segments, names, segment_index + 1u64)
+                        |fnv|::fnv1a_byte(handle, 2u8);
+                        |fnv|::fnv1a_u64(handle, seg.fixed_index);
+                        hash_segments(handle, segments, names, segment_index + 1u64)
                     },
                     3u8 ->
                         match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
                             false -> false,
                             true -> {
-                                |fnv|::fnv1a_byte(h, 3u8);
-                                |fnv|::fnv1a_bytes_framed(h, @names[seg.name_start..(seg.name_start + seg.name_len)]);
-                                hash_segments(h, segments, names, segment_index + 1u64)
+                                |fnv|::fnv1a_byte(handle, 3u8);
+                                |fnv|::fnv1a_bytes_framed(handle, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                                hash_segments(handle, segments, names, segment_index + 1u64)
                             }
                         },
                     _ -> false
@@ -144,16 +144,16 @@ public machine content_conservation_fingerprint_pair(
     right_segs: @[ContentPlaceSegmentView],
     names: @[u8]
 ) -> OptFingerprint {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable h, @DOMAIN_CONTENT_CONSERVATION[..]);
-    content_hash_algebra(@mutable h, algebra_kind, algebra_parameter);
-    let ok_l: bool8 = content_hash_projection_term(@mutable h, left, left_segs, names);
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable handle, @DOMAIN_CONTENT_CONSERVATION[..]);
+    content_hash_algebra(@mutable handle, algebra_kind, algebra_parameter);
+    let ok_l: bool8 = content_hash_projection_term(@mutable handle, left, left_segs, names);
     let ok_r: bool8 = match ok_l {
-        true -> content_hash_projection_term(@mutable h, right, right_segs, names),
+        true -> content_hash_projection_term(@mutable handle, right, right_segs, names),
         false -> false
     };
     match ok_r {
-        true -> OptFingerprint { some: true, fingerprint: |fnv|::fnv1a_finish(h) },
+        true -> OptFingerprint { some: true, fingerprint: |fnv|::fnv1a_finish(handle) },
         false -> OptFingerprint { some: false, fingerprint: 0u64 }
     }
 }

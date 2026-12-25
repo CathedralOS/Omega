@@ -43,23 +43,23 @@ machine write_structural_types(
         transition offset == count {
             true -> |decl_err|::CODEC_OK,
             _ -> {
-                let idx: u64 = first + offset;
-                let f: |canon|::PublishedStructuralField = input.structural_fields[idx];
-                let fid: u32 = scratch.structural_field_id_idx[idx];
-                let erased_tid: u32 = scratch.structural_field_erased_type_id_idx[idx];
-                let resolved_type: |sfield|::FieldType = match f.field_type {
+                let index: u64 = first + offset;
+                let field: |canon|::PublishedStructuralField = input.structural_fields[index];
+                let fid: u32 = scratch.structural_field_id_idx[index];
+                let erased_tid: u32 = scratch.structural_field_erased_type_id_idx[index];
+                let resolved_type: |sfield|::FieldType = match field.field_type {
                     |sfield|::FieldType::Erased { .. } -> |sfield|::FieldType::Erased { identity: erased_tid },
                     |sfield|::FieldType::ErasedScalar { value,.. } -> |sfield|::FieldType::ErasedScalar { identity: erased_tid, value: value },
-                    _ -> f.field_type
+                    _ -> field.field_type
                 };
                 let decl: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
                     header: |sfield|::StructuralFieldHeader {
-                        field_id: f.id,
+                        field_id: field.id,
                         identity: fid,
                         declaration_identity: fid,
-                        relevance: f.relevance,
-                        has_inline_carrier: f.inline_carrier != 0u64,
-                        inline_carrier: f.inline_carrier
+                        relevance: field.relevance,
+                        has_inline_carrier: field.inline_carrier != 0u64,
+                        inline_carrier: field.inline_carrier
                     },
                     field_type: resolved_type,
                     end: 0u64
@@ -87,15 +87,15 @@ machine write_structural_types(
         transition offset == count {
             true -> |decl_err|::CODEC_OK,
             _ -> {
-                let idx: u64 = first + offset;
-                let c: |canon|::PublishedStructuralCase = input.structural_cases[idx];
-                let ff: u64 = c.first_field;
-                let fc: u64 = c.field_count;
+                let index: u64 = first + offset;
+                let third: |canon|::PublishedStructuralCase = input.structural_cases[index];
+                let ff: u64 = third.first_field;
+                let fc: u64 = third.field_count;
                 transition ff <= input.structural_field_count && fc <= input.structural_field_count - ff {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
-                        let cid: u32 = scratch.structural_case_id_idx[idx];
-                        let s0: u8 = |stype|::encode_case_header(writer, semantic_out, cid, c.id, cid, fc);
+                        let cid: u32 = scratch.structural_case_id_idx[index];
+                        let s0: u8 = |stype|::encode_case_header(writer, semantic_out, cid, third.id, cid, fc);
                         let s1: u8 = match s0 == |decl_err|::CODEC_OK {
                             true -> write_fields(input, scratch, semantic_out, writer, ff, fc, 0u64),
                             false -> s0
@@ -221,14 +221,14 @@ machine write_structural_types(
                                             true -> |stype|::TAG_SUM_WITH_REQUIRES,
                                             false -> |stype|::TAG_SUM
                                         };
-                                        let r0: u8 = |decl_wire|::write_u8(writer, semantic_out, tag);
-                                        let r1: u8 = match r0 == |decl_err|::CODEC_OK {
+                                        let first_value: u8 = |decl_wire|::write_u8(writer, semantic_out, tag);
+                                        let second_value: u8 = match first_value == |decl_err|::CODEC_OK {
                                             true -> |decl_wire|::write_len(writer, semantic_out, spec.case_count),
-                                            false -> r0
+                                            false -> first_value
                                         };
-                                        match r1 == |decl_err|::CODEC_OK {
+                                        match second_value == |decl_err|::CODEC_OK {
                                             true -> write_cases(input, scratch, semantic_out, writer, spec.first_case, spec.case_count, 0u64),
-                                            false -> r1
+                                            false -> second_value
                                         }
                                     }
                                 },
@@ -293,10 +293,10 @@ machine write_structural_referents(
             _ -> {
                 let spec: |canon|::PublishedStructuralReferentSpec = input.structural_referents[ref_index];
                 let rid: u32 = scratch.structural_referent_id_idx[ref_index];
-                let s: u8 = |sreach|::encode_structural_referent(writer, semantic_out, spec.id, rid, spec.foreign_descriptor, spec.abstract_opaque);
-                match s == |decl_err|::CODEC_OK {
+                let state: u8 = |sreach|::encode_structural_referent(writer, semantic_out, spec.id, rid, spec.foreign_descriptor, spec.abstract_opaque);
+                match state == |decl_err|::CODEC_OK {
                     true -> walk_referents(input, scratch, semantic_out, writer, ref_index + 1u64),
-                    false -> s
+                    false -> state
                 }
             }
         }
@@ -340,11 +340,11 @@ machine write_structural_domains(
         transition offset == count {
             true -> {},
             _ -> {
-                let idx: u64 = first + offset;
+                let index: u64 = first + offset;
                 out[offset] = |sdomain|::EstablishmentRouteWire {
-                    tag: input.domain_routes[idx].tag,
-                    declaration_identity: scratch.domain_route_decl_idx[idx],
-                    target_identity: scratch.domain_route_target_idx[idx]
+                    tag: input.domain_routes[index].tag,
+                    declaration_identity: scratch.domain_route_decl_idx[index],
+                    target_identity: scratch.domain_route_target_idx[index]
                 };
                 collect_domain_routes(input, scratch, first, count, offset + 1u64, out)
             }
@@ -446,10 +446,10 @@ machine write_native_layouts(
         transition offset == count {
             true -> {},
             _ -> {
-                let idx: u64 = first + offset;
+                let index: u64 = first + offset;
                 out[offset] = |layout|::NativeNominalField {
-                    field_id: input.structural_fields[idx].id,
-                    declaration_identity: scratch.structural_field_id_idx[idx]
+                    field_id: input.structural_fields[index].id,
+                    declaration_identity: scratch.structural_field_id_idx[index]
                 };
                 collect_record_fields(input, scratch, first, count, offset + 1u64, out)
             }

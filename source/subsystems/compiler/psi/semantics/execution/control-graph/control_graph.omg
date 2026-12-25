@@ -10,10 +10,10 @@ use {omega}/language/core/numeric/integer.omg;
 const MAX_BLOCKS: u64 = 64u64;
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         false -> 0u64
     }
 }
@@ -167,19 +167,19 @@ public machine validate_control_graph(
     machine has_unknown_target(
         succ_masks: @[u64],
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires count <= MAX_BLOCKS && count <= succ_masks.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= MAX_BLOCKS && count <= succ_masks.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
                 let valid_mask: u64 = match count == 64u64 {
                     true -> 18446744073709551615u64,
                     false -> (1u64 << count) - 1u64
                 };
-                match (succ_masks[i] & ~valid_mask) != 0u64 {
+                match (succ_masks[index] & ~valid_mask) != 0u64 {
                     true -> true,
-                    false -> has_unknown_target(succ_masks, count, i + 1u64)
+                    false -> has_unknown_target(succ_masks, count, index + 1u64)
                 }
             },
             false -> false
@@ -575,15 +575,15 @@ public machine csr_validate_control_graph(
     machine has_duplicate_or_unsorted(
         ids: @[u64],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= ids.length && idx >= 1u64 && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= ids.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match ids[idx - 1u64] >= ids[idx] {
+                match ids[index - 1u64] >= ids[index] {
                     true -> true,
-                    false -> has_duplicate_or_unsorted(ids, count, idx + 1u64)
+                    false -> has_duplicate_or_unsorted(ids, count, index + 1u64)
                 },
             false -> false
         }
@@ -594,11 +594,11 @@ public machine csr_validate_control_graph(
         target_id: u64,
         low: u64,
         high: u64,
-        rem: u64
+        remaining: u64
     ) -> u64
         requires low <= high && high <= ids.length
-        terminates by rem {
-        transition rem == 0u64 || low >= high {
+        terminates by remaining {
+        transition remaining == 0u64 || low >= high {
             true -> ids.length,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
@@ -610,8 +610,8 @@ public machine csr_validate_control_graph(
                             true -> mid,
                             false -> {
                                 transition mid_id < target_id {
-                                    true -> find_sorted_id(ids, target_id, mid + 1u64, high, rem - 1u64),
-                                    false -> find_sorted_id(ids, target_id, low, mid, rem - 1u64)
+                                    true -> find_sorted_id(ids, target_id, mid + 1u64, high, remaining - 1u64),
+                                    false -> find_sorted_id(ids, target_id, low, mid, remaining - 1u64)
                                 }
                             }
                         }
@@ -626,16 +626,16 @@ machine csr_offsets_valid(
     offsets: @[u64],
     edge_len: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count < offsets.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count < offsets.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> offsets[count] <= edge_len,
         true ->
-            match offsets[idx] > offsets[idx + 1u64] || offsets[idx + 1u64] > edge_len {
+            match offsets[index] > offsets[index + 1u64] || offsets[index + 1u64] > edge_len {
                 true -> false,
-                false -> csr_offsets_valid(offsets, edge_len, count, idx + 1u64)
+                false -> csr_offsets_valid(offsets, edge_len, count, index + 1u64)
             }
     }
 }
@@ -909,14 +909,14 @@ public machine block_index_pool_init(
     machine fill_unset(
         ranges: @mutable [MachineBlockIndexRange],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires count <= ranges.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= ranges.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                ranges[i] = MachineBlockIndexRange { start: BLOCK_INDEX_UNSET_U32, end: BLOCK_INDEX_UNSET_U32 };
-                fill_unset(ranges, count, i + 1u64)
+                ranges[index] = MachineBlockIndexRange { start: BLOCK_INDEX_UNSET_U32, end: BLOCK_INDEX_UNSET_U32 };
+                fill_unset(ranges, count, index + 1u64)
             },
             false -> {}
         }
@@ -949,52 +949,52 @@ public machine block_index_pool_register(
     }
 
     machine entry_less(
-        a: MachineBlockIndexEntry,
-        b: MachineBlockIndexEntry
+        left: MachineBlockIndexEntry,
+        block: MachineBlockIndexEntry
     ) -> bool8 {
-        a.block_id < b.block_id || (a.block_id == b.block_id && a.block_slot < b.block_slot)
+        left.block_id < block.block_id || (left.block_id == block.block_id && left.block_slot < block.block_slot)
     }
 
     machine fill_entries(
-        dst: @mutable [MachineBlockIndexEntry],
+        destination: @mutable [MachineBlockIndexEntry],
         block_ids: @[u64],
         block_count: u64,
         slot: u64
     )
-        requires block_count <= dst.length && block_count <= block_ids.length && block_count <= 4294967295u64 && slot <= block_count
+        requires block_count <= destination.length && block_count <= block_ids.length && block_count <= 4294967295u64 && slot <= block_count
         terminates by block_count - slot {
         transition slot < block_count {
             false -> {},
             true -> {
-                dst[slot] = MachineBlockIndexEntry { block_id: block_ids[slot], block_slot: slot as u32 };
-                fill_entries(dst, block_ids, block_count, slot + 1u64)
+                destination[slot] = MachineBlockIndexEntry { block_id: block_ids[slot], block_slot: slot as u32 };
+                fill_entries(destination, block_ids, block_count, slot + 1u64)
             }
         }
     }
 
     machine is_entries_sorted(
-        arr: @[MachineBlockIndexEntry],
+        array: @[MachineBlockIndexEntry],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= arr.length && idx >= 1u64 && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= array.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match entry_less(arr[idx], arr[idx - 1u64]) {
+                match entry_less(array[index], array[index - 1u64]) {
                     true -> false,
-                    false -> is_entries_sorted(arr, count, idx + 1u64)
+                    false -> is_entries_sorted(array, count, index + 1u64)
                 }
         }
     }
 
     machine sift_down_entries(
-        arr: @mutable [MachineBlockIndexEntry],
+        array: @mutable [MachineBlockIndexEntry],
         heap_len: u64,
         root: u64
     )
-        requires heap_len <= arr.length && root < heap_len
+        requires heap_len <= array.length && root < heap_len
         terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
@@ -1004,19 +1004,19 @@ public machine block_index_pool_register(
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right: u64 = heap_len - (rem_after_left - 1u64);
-                        match entry_less(arr[left], arr[right]) {
+                        match entry_less(array[left], array[right]) {
                             true -> right,
                             false -> left
                         }
                     },
                     false -> left
                 };
-                match best > root && heap_len - best < heap_len - root && entry_less(arr[root], arr[best]) {
+                match best > root && heap_len - best < heap_len - root && entry_less(array[root], array[best]) {
                     true -> {
-                        let tmp: MachineBlockIndexEntry = arr[root];
-                        arr[root] = arr[best];
-                        arr[best] = tmp;
-                        sift_down_entries(arr, heap_len, best)
+                        let temporary: MachineBlockIndexEntry = array[root];
+                        array[root] = array[best];
+                        array[best] = temporary;
+                        sift_down_entries(array, heap_len, best)
                     },
                     false -> {}
                 }
@@ -1026,51 +1026,51 @@ public machine block_index_pool_register(
     }
 
     machine heapify_entries(
-        arr: @mutable [MachineBlockIndexEntry],
-        len: u64,
+        array: @mutable [MachineBlockIndexEntry],
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= arr.length && remaining <= len
+        requires byte_length <= array.length && remaining <= byte_length
         terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_entries(arr, len, root);
-                heapify_entries(arr, len, root)
+                sift_down_entries(array, byte_length, root);
+                heapify_entries(array, byte_length, root)
             }
         }
     }
 
     machine extract_entries(
-        arr: @mutable [MachineBlockIndexEntry],
+        array: @mutable [MachineBlockIndexEntry],
         heap_len: u64
     )
-        requires heap_len <= arr.length
+        requires heap_len <= array.length
         terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
-                let tmp: MachineBlockIndexEntry = arr[0u64];
-                arr[0u64] = arr[last];
-                arr[last] = tmp;
-                sift_down_entries(arr, last, 0u64);
-                extract_entries(arr, last)
+                let temporary: MachineBlockIndexEntry = array[0u64];
+                array[0u64] = array[last];
+                array[last] = temporary;
+                sift_down_entries(array, last, 0u64);
+                extract_entries(array, last)
             }
         }
     }
 
     machine heapsort_entries(
-        arr: @mutable [MachineBlockIndexEntry],
-        len: u64
+        array: @mutable [MachineBlockIndexEntry],
+        byte_length: u64
     )
-        requires len <= arr.length {
-        transition len > 1u64 {
+        requires byte_length <= array.length {
+        transition byte_length > 1u64 {
             false -> {},
             true -> {
-                heapify_entries(arr, len, len / 2u64);
-                extract_entries(arr, len)
+                heapify_entries(array, byte_length, byte_length / 2u64);
+                extract_entries(array, byte_length)
             }
         }
     }
@@ -1087,12 +1087,12 @@ public machine block_index_pool_lookup(
     transition machine_slot < ranges.length {
         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
         true -> {
-            let r: MachineBlockIndexRange = ranges[machine_slot];
-            transition r.start == BLOCK_INDEX_UNSET_U32 && r.end == BLOCK_INDEX_UNSET_U32 {
+            let range_value: MachineBlockIndexRange = ranges[machine_slot];
+            transition range_value.start == BLOCK_INDEX_UNSET_U32 && range_value.end == BLOCK_INDEX_UNSET_U32 {
                 true -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
                 false -> {
-                    let lo: u64 = r.start as u64;
-                    let hi: u64 = r.end as u64;
+                    let lo: u64 = range_value.start as u64;
+                    let hi: u64 = range_value.end as u64;
                     transition lo <= hi && hi <= pool_len {
                         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
                         true -> bsearch(entries, lo, hi, target_block_id)

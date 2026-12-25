@@ -85,19 +85,19 @@ public machine realized_permissions_strictly_sorted(
 
 machine check_strict_order_loop(
     rows: @[RealizedPermissionRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index >= 1u64
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> true,
         true -> {
-            let prev: RealizedPermissionRow = rows[idx - 1u64];
-            let cur: RealizedPermissionRow = rows[idx];
-            match perm_key_cmp(prev.schema_tag, prev.requirement_tag, cur.schema_tag, cur.requirement_tag) == CMP_LESS {
+            let prev: RealizedPermissionRow = rows[index - 1u64];
+            let current: RealizedPermissionRow = rows[index];
+            match perm_key_cmp(prev.schema_tag, prev.requirement_tag, current.schema_tag, current.requirement_tag) == CMP_LESS {
                 false -> false,
-                true -> check_strict_order_loop(rows, idx + 1u64)
+                true -> check_strict_order_loop(rows, index + 1u64)
             }
         }
     }
@@ -118,21 +118,21 @@ machine lookup_realized_permission_range(
     schema_tag: u64,
     requirement_tag: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> OptDisposition
     requires lo <= rows.length
-    requires len <= rows.length - lo
-    terminates by len {
-    match len > 0u64 {
+    requires byte_length <= rows.length - lo
+    terminates by byte_length {
+    match byte_length > 0u64 {
         false -> OptDisposition { found: false, disposition: 0u8 },
         true -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= rows.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= rows.length - lo {
                 false -> OptDisposition { found: false, disposition: 0u8 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = len - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = byte_length - half;
+                    match remaining >= 1u64 {
                         false -> OptDisposition { found: false, disposition: 0u8 },
                         true -> {
                             let row: RealizedPermissionRow = rows[mid];
@@ -141,7 +141,7 @@ machine lookup_realized_permission_range(
                                 true -> OptDisposition { found: true, disposition: row.disposition },
                                 false ->
                                     match ord == CMP_LESS {
-                                        true -> lookup_realized_permission_range(rows, schema_tag, requirement_tag, mid + 1u64, rem - 1u64),
+                                        true -> lookup_realized_permission_range(rows, schema_tag, requirement_tag, mid + 1u64, remaining - 1u64),
                                         false -> lookup_realized_permission_range(rows, schema_tag, requirement_tag, lo, half)
                                     }
                             }
@@ -160,8 +160,8 @@ public machine record_assumption_binding(
     digest_hi: u64,
     digest_lo: u64
 ) -> bool8 {
-    let n: u64 = slots.length;
-    record_assumption_binding_range(slots, digest_hi, digest_lo, 0u64, n)
+    let count: u64 = slots.length;
+    record_assumption_binding_range(slots, digest_hi, digest_lo, 0u64, count)
 }
 
 machine record_assumption_binding_range(
@@ -169,41 +169,41 @@ machine record_assumption_binding_range(
     digest_hi: u64,
     digest_lo: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     requires lo <= slots.length
-    requires len <= slots.length - lo
-    terminates by len {
-    match len > 0u64 {
+    requires byte_length <= slots.length - lo
+    terminates by byte_length {
+    match byte_length > 0u64 {
         false -> false,
         true -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= slots.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= slots.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = len - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = byte_length - half;
+                    match remaining >= 1u64 {
                         false -> false,
                         true -> {
-                            let cur: AssumptionBindingSlot = slots[mid];
-                            let ord: i8 = digest_pair_cmp(cur.digest_hi, cur.digest_lo, digest_hi, digest_lo);
+                            let current: AssumptionBindingSlot = slots[mid];
+                            let ord: i8 = digest_pair_cmp(current.digest_hi, current.digest_lo, digest_hi, digest_lo);
                             match ord == CMP_EQUAL {
                                 true ->
-                                    match cur.bound_count < 4294967295u32 {
+                                    match current.bound_count < 4294967295u32 {
                                         false -> false,
                                         true -> {
                                             slots[mid] = AssumptionBindingSlot {
-                                                digest_hi: cur.digest_hi,
-                                                digest_lo: cur.digest_lo,
-                                                bound_count: cur.bound_count + 1u32
+                                                digest_hi: current.digest_hi,
+                                                digest_lo: current.digest_lo,
+                                                bound_count: current.bound_count + 1u32
                                             };
                                             true
                                         }
                                     },
                                 false ->
                                     match ord == CMP_LESS {
-                                        true -> record_assumption_binding_range(slots, digest_hi, digest_lo, mid + 1u64, rem - 1u64),
+                                        true -> record_assumption_binding_range(slots, digest_hi, digest_lo, mid + 1u64, remaining - 1u64),
                                         false -> record_assumption_binding_range(slots, digest_hi, digest_lo, lo, half)
                                     }
                             }
@@ -224,16 +224,16 @@ public machine all_assumptions_have_bound_rows(
 
 machine all_assumptions_bound_loop(
     slots: @[AssumptionBindingSlot],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> true,
         true ->
-            match slots[idx].bound_count == 0u32 {
+            match slots[index].bound_count == 0u32 {
                 true -> false,
-                false -> all_assumptions_bound_loop(slots, idx + 1u64)
+                false -> all_assumptions_bound_loop(slots, index + 1u64)
             }
     }
 }

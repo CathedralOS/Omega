@@ -198,19 +198,19 @@ machine scan_trait_reqs_for_name(
     trait_sym: u32,
     target_name_hash: u64,
     cursor: u64,
-    acc: ReqMatchAccum
+    accumulator: ReqMatchAccum
 ) -> ReqMatchAccum
     requires cursor <= requirements.length
     terminates by requirements.length - cursor {
     transition cursor == requirements.length {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let row: TraitRequirementRow = requirements[cursor];
             let matches: bool8 = (row.trait_symbol == trait_sym) && (row.name_hash == target_name_hash);
             transition matches {
-                false -> scan_trait_reqs_for_name(requirements, trait_sym, target_name_hash, cursor + 1u64, acc),
+                false -> scan_trait_reqs_for_name(requirements, trait_sym, target_name_hash, cursor + 1u64, accumulator),
                 true -> {
-                    transition acc.has_match {
+                    transition accumulator.has_match {
                         true -> ReqMatchAccum {
                                 ambiguous: true,
                                 has_match: true,
@@ -288,19 +288,19 @@ machine walk_conformance_traits(
     visited: @mutable [u32],
     read_cursor: u64,
     visited_count: u64,
-    acc: ReqMatchAccum
+    accumulator: ReqMatchAccum
 ) -> UniqueRequirementResult
     requires read_cursor <= visited_count
     requires visited_count <= visited.length
     terminates by visited.length - read_cursor {
     transition read_cursor == visited_count {
         true -> {
-            let ok: bool8 = acc.has_match && !acc.ambiguous && (acc.ret_type != RESULT_ABSENT);
+            let ok: bool8 = accumulator.has_match && !accumulator.ambiguous && (accumulator.ret_type != RESULT_ABSENT);
             transition ok {
                 true -> UniqueRequirementResult {
                         found_unique: true,
-                        requirement_symbol: acc.req_symbol,
-                        return_type: acc.ret_type
+                        requirement_symbol: accumulator.req_symbol,
+                        return_type: accumulator.ret_type
                     },
                 false -> UniqueRequirementResult {
                         found_unique: false,
@@ -311,7 +311,7 @@ machine walk_conformance_traits(
         },
         false -> {
             let current_trait: u32 = visited[read_cursor];
-            let next_acc: ReqMatchAccum = scan_trait_reqs_for_name(requirements, current_trait, target_name_hash, 0u64, acc);
+            let next_acc: ReqMatchAccum = scan_trait_reqs_for_name(requirements, current_trait, target_name_hash, 0u64, accumulator);
             transition next_acc.ambiguous {
                 true -> UniqueRequirementResult {
                         found_unique: false,
@@ -437,18 +437,18 @@ machine pair_already_seen(
     seen_len: u64,
     formal: u32,
     concrete: u32,
-    idx: u64
+    index: u64
 ) -> bool8
     requires seen_len <= seen_formal.length
     requires seen_len <= seen_concrete.length
-    requires idx <= seen_len
-    terminates by seen_len - idx {
-    transition idx == seen_len {
+    requires index <= seen_len
+    terminates by seen_len - index {
+    transition index == seen_len {
         true -> false,
         false -> {
-            transition seen_formal[idx] == formal && seen_concrete[idx] == concrete {
+            transition seen_formal[index] == formal && seen_concrete[index] == concrete {
                 true -> true,
-                false -> pair_already_seen(seen_formal, seen_concrete, seen_len, formal, concrete, idx + 1u64)
+                false -> pair_already_seen(seen_formal, seen_concrete, seen_len, formal, concrete, index + 1u64)
             }
         }
     }

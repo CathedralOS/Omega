@@ -459,19 +459,19 @@ machine common_prefix_len_loop(
     a_start: u64,
     b_start: u64,
     min_len: u64,
-    off: u64
+    offset: u64
 ) -> u64
-    requires off <= min_len
+    requires offset <= min_len
     ensures result <= min_len
-    terminates by min_len - off {
-    match off == min_len {
+    terminates by min_len - offset {
+    match offset == min_len {
         true -> min_len,
         false -> {
-            let ai: u64 = a_start +% off;
-            let bi: u64 = b_start +% off;
+            let ai: u64 = a_start +% offset;
+            let bi: u64 = b_start +% offset;
             match ai < segs.length && bi < segs.length && segs[ai].kind == segs[bi].kind && segs[ai].value == segs[bi].value {
-                false -> off,
-                true -> common_prefix_len_loop(segs, a_start, b_start, min_len, off + 1u64)
+                false -> offset,
+                true -> common_prefix_len_loop(segs, a_start, b_start, min_len, offset + 1u64)
             }
         }
     }
@@ -686,15 +686,15 @@ machine visited_call_input_next_slot(
 
 machine visited_call_input_clear_slots_u64(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index == slots.length {
         true -> {},
         false -> {
-            slots[idx] = 0u64;
-            visited_call_input_clear_slots_u64(slots, idx + 1u64)
+            slots[index] = 0u64;
+            visited_call_input_clear_slots_u64(slots, index + 1u64)
         }
     }
 }

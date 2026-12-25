@@ -57,16 +57,16 @@ public machine unwrap_referent_type(
 
 machine strictly_increasing_loop(
     values: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
     requires values.length >= 1u64
-    requires idx <= values.length - 1u64
-    terminates by values.length - idx {
-    match idx >= values.length - 1u64 {
+    requires index <= values.length - 1u64
+    terminates by values.length - index {
+    match index >= values.length - 1u64 {
         true -> true,
         false ->
-            match values[idx] < values[idx + 1u64] {
-                true -> strictly_increasing_loop(values, idx + 1u64),
+            match values[index] < values[index + 1u64] {
+                true -> strictly_increasing_loop(values, index + 1u64),
                 false -> false
             }
     }
@@ -83,23 +83,23 @@ public machine is_strictly_increasing(
 
 machine find_counterpart_loop(
     entries: @[GuardPlacementEntry],
-    idx: u64,
+    index: u64,
     target_placement: u64,
     found_count: u64,
     found_idx: u64
 ) -> CounterpartResult
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx >= entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index >= entries.length {
         true -> CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
         false ->
-            match entries[idx].placement_index == target_placement {
+            match entries[index].placement_index == target_placement {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_counterpart_loop(entries, idx + 1u64, target_placement, 1u64, idx),
+                        true -> find_counterpart_loop(entries, index + 1u64, target_placement, 1u64, index),
                         false -> CounterpartResult { found: false, entry_index: 0u64 }
                     },
-                false -> find_counterpart_loop(entries, idx + 1u64, target_placement, found_count, found_idx)
+                false -> find_counterpart_loop(entries, index + 1u64, target_placement, found_count, found_idx)
             }
     }
 }
@@ -129,11 +129,11 @@ machine binary_search_loop(
                 false -> false,
                 true -> {
                     let middle_index: u64 = low_index + half;
-                    let v: u64 = sorted[middle_index];
-                    match v == target {
+                    let value: u64 = sorted[middle_index];
+                    match value == target {
                         true -> true,
                         false ->
-                            match v < target {
+                            match value < target {
                                 true -> binary_search_loop(sorted, middle_index + 1u64, span_m1 - half, target),
                                 false -> binary_search_loop(sorted, low_index, half, target)
                             }

@@ -320,14 +320,14 @@ machine encode_terminator(
                                             },
                                         false -> {
                                             // `BT reg, bit_idx` (5 bytes: REX.W 0x0F 0xBA /4 imm8) + `JC`/`JNC` (2B rel8 backward or 6B rel32 forward)
-                                            let reg: u8 = term.condition_preg;
+                                            let register: u8 = term.condition_preg;
                                             let rex: u8 = 72u8 | (
-                                                match reg >= 8u8 {
+                                                match register >= 8u8 {
                                                     true -> 1u8,
                                                     false -> 0u8
                                                 }
                                             );
-                                            let bt_seq: [u8; 5] = [rex, 15u8, 186u8, 224u8 | (reg & 7u8), bit_idx];
+                                            let bt_seq: [u8; 5] = [rex, 15u8, 186u8, 224u8 | (register & 7u8), bit_idx];
                                             let after_bt: u64 = |text|::append_text_slice(@bt_seq[..], 5u64, cursor.text_len, text_store);
                                             let jcc_op: u8 = match is_tbnz {
                                                 true -> 130u8, // 0x82 JC (CF == 1)
@@ -603,14 +603,14 @@ machine encode_terminator(
                                         false -> {
                                             let after_test: u64 = match !is_fused {
                                                 true -> {
-                                                    let reg: u8 = term.condition_preg;
+                                                    let register_id: u8 = term.condition_preg;
                                                     let rex: u8 = 72u8 | (
-                                                        match reg >= 8u8 {
+                                                        match register_id >= 8u8 {
                                                             true -> 5u8,
                                                             false -> 0u8
                                                         }
                                                     );
-                                                    let modrm: u8 = 192u8 | ((reg & 7u8) << 3u8) | (reg & 7u8);
+                                                    let modrm: u8 = 192u8 | ((register_id & 7u8) << 3u8) | (register_id & 7u8);
                                                     let tseq: [u8; 3] = [rex, 133u8, modrm];
                                                     |text|::append_text_slice(@tseq[..], 3u64, cursor.text_len, text_store)
                                                 },

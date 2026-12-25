@@ -74,26 +74,26 @@ public const OP_CHANGE_FILE_OWNER: u16 = 49;
 public const OP_ERRNO: u16 = 50;
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> scan(a, b, 0),
+    match left_slice.length == bytes.length {
+        true -> scan(left_slice, bytes, 0),
         false -> false
     }
 
     machine scan(
-        x: @[u8],
-        y: @[u8],
+        first_value: @[u8],
+        second_value: @[u8],
         byte_index: u64
     ) -> bool8
-        requires x.length == y.length
-        requires byte_index <= x.length
-        terminates by x.length - byte_index {
-        transition byte_index < x.length {
+        requires first_value.length == second_value.length
+        requires byte_index <= first_value.length
+        terminates by first_value.length - byte_index {
+        transition byte_index < first_value.length {
             true ->
-                match x[byte_index] == y[byte_index] {
-                    true -> scan(x, y, byte_index + 1),
+                match first_value[byte_index] == second_value[byte_index] {
+                    true -> scan(first_value, second_value, byte_index + 1),
                     false -> false
                 },
             false -> true
@@ -148,22 +148,22 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len4(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 4] = "open";
         let o2: [u8; 4] = "read";
         let o3: [u8; 4] = "seek";
         let o4: [u8; 4] = "sync";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_OPEN,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_READ,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_SEEK,
                             false ->
-                                match bytes_eq(s, @o4[..]) {
+                                match bytes_eq(slice, @o4[..]) {
                                     true -> OP_SYNC,
                                     false -> OP_UNKNOWN
                                 }
@@ -173,18 +173,18 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len5(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 5] = "write";
         let o2: [u8; 5] = "close";
         let o3: [u8; 5] = "errno";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_WRITE,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_CLOSE,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_ERRNO,
                             false -> OP_UNKNOWN
                         }
@@ -193,18 +193,18 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len6(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 6] = "create";
         let o2: [u8; 6] = "remove";
         let o3: [u8; 6] = "rename";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CREATE,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_REMOVE,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_RENAME,
                             false -> OP_UNKNOWN
                         }
@@ -213,22 +213,22 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len7(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 7] = "read_at";
         let o2: [u8; 7] = "open_at";
         let o3: [u8; 7] = "symlink";
         let o4: [u8; 7] = "set_len";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_READ_AT,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_OPEN_AT,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_SYMLINK,
                             false ->
-                                match bytes_eq(s, @o4[..]) {
+                                match bytes_eq(slice, @o4[..]) {
                                     true -> OP_SET_LEN,
                                     false -> OP_UNKNOWN
                                 }
@@ -238,14 +238,14 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len8(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 8] = "write_at";
         let o2: [u8; 8] = "read_dir";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_WRITE_AT,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_READ_DIR,
                     false -> OP_UNKNOWN
                 }
@@ -253,7 +253,7 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len9(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 9] = "unlink_at";
         let o2: [u8; 9] = "hard_link";
@@ -262,25 +262,25 @@ public machine operation_from_canonical_name(
         let o5: [u8; 9] = "sync_data";
         let o6: [u8; 9] = "duplicate";
         let o7: [u8; 9] = "lock_file";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_UNLINK_AT,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_HARD_LINK,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_READ_LINK,
                             false ->
-                                match bytes_eq(s, @o4[..]) {
+                                match bytes_eq(slice, @o4[..]) {
                                     true -> OP_FIND_NEXT,
                                     false ->
-                                        match bytes_eq(s, @o5[..]) {
+                                        match bytes_eq(slice, @o5[..]) {
                                             true -> OP_SYNC_DATA,
                                             false ->
-                                                match bytes_eq(s, @o6[..]) {
+                                                match bytes_eq(slice, @o6[..]) {
                                                     true -> OP_DUPLICATE,
                                                     false ->
-                                                        match bytes_eq(s, @o7[..]) {
+                                                        match bytes_eq(slice, @o7[..]) {
                                                             true -> OP_LOCK_FILE,
                                                             false -> OP_UNKNOWN
                                                         }
@@ -293,22 +293,22 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len10(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 10] = "create_dir";
         let o2: [u8; 10] = "remove_dir";
         let o3: [u8; 10] = "find_first";
         let o4: [u8; 10] = "find_close";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CREATE_DIR,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_REMOVE_DIR,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_FIND_FIRST,
                             false ->
-                                match bytes_eq(s, @o4[..]) {
+                                match bytes_eq(slice, @o4[..]) {
                                     true -> OP_FIND_CLOSE,
                                     false -> OP_UNKNOWN
                                 }
@@ -318,18 +318,18 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len11(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 11] = "open_create";
         let o2: [u8; 11] = "unlock_file";
         let o3: [u8; 11] = "remove_name";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_OPEN_CREATE,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_UNLOCK_FILE,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_REMOVE_NAME,
                             false -> OP_UNKNOWN
                         }
@@ -338,22 +338,22 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len12(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 12] = "canonicalize";
         let o2: [u8; 12] = "close_handle";
         let o3: [u8; 12] = "lock_file_ex";
         let o4: [u8; 12] = "change_owner";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CANONICALIZE,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_CLOSE_HANDLE,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_LOCK_FILE_EX,
                             false ->
-                                match bytes_eq(s, @o4[..]) {
+                                match bytes_eq(slice, @o4[..]) {
                                     true -> OP_CHANGE_OWNER,
                                     false -> OP_UNKNOWN
                                 }
@@ -363,18 +363,18 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len13(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 13] = "get_osfhandle";
         let o2: [u8; 13] = "set_file_time";
         let o3: [u8; 13] = "read_metadata";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_GET_OSF_HANDLE,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_SET_FILE_TIME,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_READ_METADATA,
                             false -> OP_UNKNOWN
                         }
@@ -383,14 +383,14 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len14(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 14] = "get_last_error";
         let o2: [u8; 14] = "set_file_times";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_GET_LAST_ERROR,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_SET_FILE_TIMES,
                     false -> OP_UNKNOWN
                 }
@@ -398,18 +398,18 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len15(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 15] = "create_dir_name";
         let o2: [u8; 15] = "set_permissions";
         let o3: [u8; 15] = "remove_dir_name";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CREATE_DIR_NAME,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_SET_PERMISSIONS,
                     false ->
-                        match bytes_eq(s, @o3[..]) {
+                        match bytes_eq(slice, @o3[..]) {
                             true -> OP_REMOVE_DIR_NAME,
                             false -> OP_UNKNOWN
                         }
@@ -418,14 +418,14 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len16(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 16] = "create_hard_link";
         let o2: [u8; 16] = "open_path_handle";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CREATE_HARD_LINK,
             false ->
-                match bytes_eq(s, @o2[..]) {
+                match bytes_eq(slice, @o2[..]) {
                     true -> OP_OPEN_PATH_HANDLE,
                     false -> OP_UNKNOWN
                 }
@@ -433,60 +433,60 @@ public machine operation_from_canonical_name(
     }
 
     machine match_len17(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 17] = "change_file_owner";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CHANGE_FILE_OWNER,
             false -> OP_UNKNOWN
         }
     }
 
     machine match_len18(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 18] = "read_file_metadata";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_READ_FILE_METADATA,
             false -> OP_UNKNOWN
         }
     }
 
     machine match_len20(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 20] = "set_file_permissions";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_SET_FILE_PERMISSIONS,
             false -> OP_UNKNOWN
         }
     }
 
     machine match_len21(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 21] = "read_symlink_metadata";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_READ_SYMLINK_METADATA,
             false -> OP_UNKNOWN
         }
     }
 
     machine match_len22(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 22] = "change_owner_no_follow";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_CHANGE_OWNER_NO_FOLLOW,
             false -> OP_UNKNOWN
         }
     }
 
     machine match_len25(
-        s: @[u8]
+        slice: @[u8]
     ) -> u16 {
         let o1: [u8; 25] = "final_path_name_by_handle";
-        match bytes_eq(s, @o1[..]) {
+        match bytes_eq(slice, @o1[..]) {
             true -> OP_FINAL_PATH_NAME_BY_HANDLE,
             false -> OP_UNKNOWN
         }
@@ -496,13 +496,13 @@ public machine operation_from_canonical_name(
 // Mirrors `observation_codec::push_framed`.
 public machine push_framed(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     bytes: @[u8]
 ) -> |cb|::WriteResult {
-    match pos <= out.length && 8 <= out.length - pos && bytes.length <= out.length - pos - 8 {
-        false -> |cb|::WriteResult { ok: false, next_pos: pos },
+    match position <= out.length && 8 <= out.length - position && bytes.length <= out.length - position - 8 {
+        false -> |cb|::WriteResult { ok: false, next_pos: position },
         true -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
+            let w1: |cb|::WriteResult = |cb|::write_u64(out, position, bytes.length);
             match w1.ok {
                 true -> |cb|::write_bytes(out, w1.next_pos, bytes),
                 false -> w1

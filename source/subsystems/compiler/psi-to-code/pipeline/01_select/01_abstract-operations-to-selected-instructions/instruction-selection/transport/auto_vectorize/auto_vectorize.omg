@@ -593,16 +593,16 @@ public machine build_unique_predecessors(
         transition block_index < blocks.length {
             false -> {},
             true -> {
-                let blk: CfgBlockSummary = blocks[block_index];
-                match blk.term_kind == TERM_JUMP {
+                let block: CfgBlockSummary = blocks[block_index];
+                match block.term_kind == TERM_JUMP {
                     true -> {
-                        record_predecessor_edge(preds, block_index, blk.succ0);
+                        record_predecessor_edge(preds, block_index, block.succ0);
                     },
                     false ->
-                        match blk.term_kind == TERM_BRANCH_U64_LT || blk.term_kind == TERM_BRANCH_U64_GE || blk.term_kind == TERM_BRANCH_U64_GT {
+                        match block.term_kind == TERM_BRANCH_U64_LT || block.term_kind == TERM_BRANCH_U64_GE || block.term_kind == TERM_BRANCH_U64_GT {
                             true -> {
-                                record_predecessor_edge(preds, block_index, blk.succ0);
-                                record_predecessor_edge(preds, block_index, blk.succ1);
+                                record_predecessor_edge(preds, block_index, block.succ0);
+                                record_predecessor_edge(preds, block_index, block.succ1);
                             },
                             false -> {}
                         }
@@ -660,14 +660,14 @@ public machine trace_linear_loop_chain_slice(
                     false -> LoopChainResult { ok: false, block_count: 0u64 },
                     true -> {
                         let pred: BlockPredEntry = preds[cur_block];
-                        let blk: CfgBlockSummary = blocks[cur_block];
+                        let block: CfgBlockSummary = blocks[cur_block];
                         let valid_step: bool8 = !chain_contains(@chain[..], count, cur_block, 0u64) && pred.state == PRED_SINGLE && pred.pred_block == prev_block
-                            && blk.term_kind == TERM_JUMP;
+                            && block.term_kind == TERM_JUMP;
                         match valid_step {
                             false -> LoopChainResult { ok: false, block_count: 0u64 },
                             true -> {
                                 chain[count] = cur_block;
-                                walk(blocks, preds, header, blk.succ0, cur_block, chain, count + 1u64)
+                                walk(blocks, preds, header, block.succ0, cur_block, chain, count + 1u64)
                             }
                         }
                     }
@@ -718,18 +718,20 @@ public machine admit_vectorizable_loop_policy(
     }
 
     machine contains_reg(
-        regs: @[u32],
+        registers: @[u32],
         target: u32,
         reg_index: u64
     ) -> bool8
-        requires reg_index <= regs.length
-        terminates by regs.length - reg_index {
-        transition reg_index < regs.length {
+        requires reg_index <=
+        registers.length
+        terminates by
+        registers.length - reg_index {
+        transition reg_index < registers.length {
             false -> false,
             true ->
-                match regs[reg_index] == target {
+                match registers[reg_index] == target {
                     true -> true,
-                    false -> contains_reg(regs, target, reg_index + 1u64)
+                    false -> contains_reg(registers, target, reg_index + 1u64)
                 }
         }
     }
@@ -800,19 +802,19 @@ machine shift_small_map_right_loop(
 machine small_map_strictly_sorted(
     entries: @[SmallMapEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> small_map_strictly_sorted(entries, entry_count, 1u64),
                 false ->
-                    match entries[idx - 1u64].key < entries[idx].key {
+                    match entries[index - 1u64].key < entries[index].key {
                         false -> false,
-                        true -> small_map_strictly_sorted(entries, entry_count, idx + 1u64)
+                        true -> small_map_strictly_sorted(entries, entry_count, index + 1u64)
                     }
             }
     }
@@ -821,19 +823,19 @@ machine small_map_strictly_sorted(
 machine slots_non_decreasing(
     slots: @[u64],
     slot_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires slot_count <= slots.length && idx <= slot_count
-    terminates by slot_count - idx {
-    transition idx < slot_count {
+    requires slot_count <= slots.length && index <= slot_count
+    terminates by slot_count - index {
+    transition index < slot_count {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> slots_non_decreasing(slots, slot_count, 1u64),
                 false ->
-                    match slots[idx - 1u64] <= slots[idx] {
+                    match slots[index - 1u64] <= slots[index] {
                         false -> false,
-                        true -> slots_non_decreasing(slots, slot_count, idx + 1u64)
+                        true -> slots_non_decreasing(slots, slot_count, index + 1u64)
                     }
             }
     }

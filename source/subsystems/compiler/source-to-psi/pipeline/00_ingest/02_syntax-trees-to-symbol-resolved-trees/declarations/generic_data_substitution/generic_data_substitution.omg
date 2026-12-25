@@ -14,9 +14,9 @@ use substitution/synthesis_and_arguments.omg as gdsa;
 
 // 1. const_fact_and_initializer_fold.omg
 public machine gds_is_integer_carrier(
-    c: |gdc|::ConstCarrier
+    count: |gdc|::ConstCarrier
 ) -> bool8 {
-    |gdc|::is_integer_carrier(c)
+    |gdc|::is_integer_carrier(count)
 }
 
 // 2. constructor_and_pattern_uses.omg

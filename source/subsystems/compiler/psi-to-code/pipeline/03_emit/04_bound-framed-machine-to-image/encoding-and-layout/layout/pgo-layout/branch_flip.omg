@@ -384,9 +384,9 @@ public machine sort_control_overrides(
                 };
                 transition heap_len - largest_child < heap_len - root_index && entries[largest_child].instruction_id > entries[root_index].instruction_id {
                     true -> {
-                        let tmp: ControlOverrideEntry = entries[root_index];
+                        let temporary: ControlOverrideEntry = entries[root_index];
                         entries[root_index] = entries[largest_child];
-                        entries[largest_child] = tmp;
+                        entries[largest_child] = temporary;
                         sift_down_overrides(entries, largest_child, heap_len)
                     },
                     false -> {}
@@ -405,9 +405,9 @@ public machine sort_control_overrides(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down_overrides(entries, idx, count);
-                heapify_overrides(entries, count, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down_overrides(entries, index, count);
+                heapify_overrides(entries, count, index)
             },
             false -> {}
         }
@@ -568,18 +568,18 @@ public machine extend_backedge_overrides(
     }
 
     machine append_backedges(
-        dst: @mutable [ControlOverrideEntry],
+        destination: @mutable [ControlOverrideEntry],
         dst_offset: u64,
-        src: @[ControlOverrideEntry],
+        source: @[ControlOverrideEntry],
         count: u64,
         index: u64
     )
-        requires dst_offset <= dst.length && count <= dst.length - dst_offset && count <= src.length && index <= count
+        requires dst_offset <= destination.length && count <= destination.length - dst_offset && count <= source.length && index <= count
         terminates by count - index {
         transition index < count {
             true -> {
-                dst[dst_offset + index] = src[index];
-                append_backedges(dst, dst_offset, src, count, index + 1u64)
+                destination[dst_offset + index] = source[index];
+                append_backedges(destination, dst_offset, source, count, index + 1u64)
             },
             false -> {}
         }
@@ -597,8 +597,8 @@ public machine extend_backedge_overrides(
                 transition index > 0u64 {
                     true -> {
                         let prev: ControlOverrideEntry = entries[index - 1u64];
-                        let cur: ControlOverrideEntry = entries[index];
-                        transition prev.instruction_id < cur.instruction_id {
+                        let current: ControlOverrideEntry = entries[index];
+                        transition prev.instruction_id < current.instruction_id {
                             true -> has_strictly_increasing_override_ids(entries, count, index + 1u64),
                             false -> false
                         }
@@ -683,14 +683,14 @@ public machine record_fallthrough_guard_sorted(
                 },
                 last_id == instruction_id -> OptOverrideCount { ok: true, count: guard_count },
                 _ -> {
-                    let pos: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
-                    transition pos < guard_count && guards[pos] == instruction_id {
+                    let position: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
+                    transition position < guard_count && guards[position] == instruction_id {
                         true -> OptOverrideCount { ok: true, count: guard_count },
                         false -> {
-                            transition guard_count < guards.length && pos <= guard_count {
+                            transition guard_count < guards.length && position <= guard_count {
                                 true -> {
-                                    shift_guards_right(guards, pos, guard_count);
-                                    guards[pos] = instruction_id;
+                                    shift_guards_right(guards, position, guard_count);
+                                    guards[position] = instruction_id;
                                     OptOverrideCount { ok: true, count: guard_count + 1u64 }
                                 },
                                 false -> OptOverrideCount { ok: false, count: guard_count }
@@ -703,17 +703,17 @@ public machine record_fallthrough_guard_sorted(
     }
 
     machine shift_guards_right(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         stop_pos: u64,
         cursor: u64
     )
-        requires stop_pos <= cursor && cursor < buf.length
+        requires stop_pos <= cursor && cursor < buffer.length
         terminates by cursor - stop_pos {
         transition cursor > stop_pos {
             true -> {
                 let prev: u64 = cursor - 1u64;
-                buf[cursor] = buf[prev];
-                shift_guards_right(buf, stop_pos, prev)
+                buffer[cursor] = buffer[prev];
+                shift_guards_right(buffer, stop_pos, prev)
             },
             false -> {}
         }
@@ -730,8 +730,8 @@ public machine is_fallthrough_guard_sorted(
     requires guard_count <= guards.length {
     transition guard_count > 0u64 {
         true -> {
-            let pos: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
-            pos < guard_count && guards[pos] == instruction_id
+            let position: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
+            position < guard_count && guards[position] == instruction_id
         },
         false -> false
     }

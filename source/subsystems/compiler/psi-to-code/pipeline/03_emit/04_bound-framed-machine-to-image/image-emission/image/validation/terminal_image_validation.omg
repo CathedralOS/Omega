@@ -167,38 +167,38 @@ public data TerminalImageValidationResult [copy] {
 
 machine count_import_symbols_loop(
     symbol_kinds: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= symbol_kinds.length && acc <= idx
-    terminates by symbol_kinds.length - idx {
-    transition idx < symbol_kinds.length {
-        false -> acc,
+    requires index <= symbol_kinds.length && accumulator <= index
+    terminates by symbol_kinds.length - index {
+    transition index < symbol_kinds.length {
+        false -> accumulator,
         true -> {
-            let next_acc: u64 = match symbol_kinds[idx] == |fit|::SYMBOL_IMPORT {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match symbol_kinds[index] == |fit|::SYMBOL_IMPORT {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_import_symbols_loop(symbol_kinds, idx + 1u64, next_acc)
+            count_import_symbols_loop(symbol_kinds, index + 1u64, next_acc)
         }
     }
 }
 
 machine count_compiler_regions_loop(
     regions: @[PlacedExecutableRegionRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= regions.length && acc <= idx
-    terminates by regions.length - idx {
-    transition idx < regions.length {
-        false -> acc,
+    requires index <= regions.length && accumulator <= index
+    terminates by regions.length - index {
+    transition index < regions.length {
+        false -> accumulator,
         true -> {
-            let next_acc: u64 = match regions[idx].origin_kind == REGION_ORIGIN_COMPILER_FUNCTION {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match regions[index].origin_kind == REGION_ORIGIN_COMPILER_FUNCTION {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_compiler_regions_loop(regions, idx + 1u64, next_acc)
+            count_compiler_regions_loop(regions, index + 1u64, next_acc)
         }
     }
 }
@@ -208,22 +208,22 @@ machine count_matching_compiler_region_loop(
     symbol_id: u64,
     section_offset: u64,
     byte_count: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= regions.length && acc <= idx
-    terminates by regions.length - idx {
-    transition idx < regions.length {
-        false -> acc,
+    requires index <= regions.length && accumulator <= index
+    terminates by regions.length - index {
+    transition index < regions.length {
+        false -> accumulator,
         true -> {
-            let r: PlacedExecutableRegionRow = regions[idx];
-            let hit: bool8 = r.origin_kind == REGION_ORIGIN_COMPILER_FUNCTION && r.symbol_id == symbol_id && r.section_offset == section_offset
-                && r.byte_count == byte_count;
+            let row: PlacedExecutableRegionRow = regions[index];
+            let hit: bool8 = row.origin_kind == REGION_ORIGIN_COMPILER_FUNCTION && row.symbol_id == symbol_id && row.section_offset == section_offset
+                && row.byte_count == byte_count;
             let next_acc: u64 = match hit {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_matching_compiler_region_loop(regions, symbol_id, section_offset, byte_count, idx + 1u64, next_acc)
+            count_matching_compiler_region_loop(regions, symbol_id, section_offset, byte_count, index + 1u64, next_acc)
         }
     }
 }
@@ -235,26 +235,26 @@ data ExpectedRegionCountRes [copy] {
 
 machine sum_private_expected_regions_loop(
     privates: @[PrivateFunctionValidationRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> ExpectedRegionCountRes
-    requires idx <= privates.length
-    terminates by privates.length - idx {
-    transition idx < privates.length {
-        false -> ExpectedRegionCountRes { ok: true, count: acc },
+    requires index <= privates.length
+    terminates by privates.length - index {
+    transition index < privates.length {
+        false -> ExpectedRegionCountRes { ok: true, count: accumulator },
         true -> {
-            let p: PrivateFunctionValidationRow = privates[idx];
-            let bridge_inc: u64 = match p.has_entry_bridge {
+            let position: PrivateFunctionValidationRow = privates[index];
+            let bridge_inc: u64 = match position.has_entry_bridge {
                 true -> 1u64,
                 false -> 0u64
             };
-            match p.body_function_count <= U64_MAX - bridge_inc {
+            match position.body_function_count <= U64_MAX - bridge_inc {
                 false -> ExpectedRegionCountRes { ok: false, count: 0u64 },
                 true -> {
-                    let add: u64 = p.body_function_count + bridge_inc;
-                    match acc <= U64_MAX - add {
+                    let add: u64 = position.body_function_count + bridge_inc;
+                    match accumulator <= U64_MAX - add {
                         false -> ExpectedRegionCountRes { ok: false, count: 0u64 },
-                        true -> sum_private_expected_regions_loop(privates, idx + 1u64, acc + add)
+                        true -> sum_private_expected_regions_loop(privates, index + 1u64, accumulator + add)
                     }
                 }
             }
@@ -265,18 +265,18 @@ machine sum_private_expected_regions_loop(
 machine validate_root_function_regions_loop(
     root_functions: @[|fit|::ObjectFunctionRow],
     regions: @[PlacedExecutableRegionRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= root_functions.length
-    terminates by root_functions.length - idx {
-    transition idx < root_functions.length {
+    requires index <= root_functions.length
+    terminates by root_functions.length - index {
+    transition index < root_functions.length {
         false -> TIV_OK,
         true -> {
-            let f: |fit|::ObjectFunctionRow = root_functions[idx];
-            let matching: u64 = count_matching_compiler_region_loop(regions, f.symbol_handle, f.text_offset, f.byte_count, 0u64, 0u64);
+            let function: |fit|::ObjectFunctionRow = root_functions[index];
+            let matching: u64 = count_matching_compiler_region_loop(regions, function.symbol_handle, function.text_offset, function.byte_count, 0u64, 0u64);
             match matching != 1u64 {
                 true -> TIV_ERR_ROOT_FUNCTION_REGION,
-                false -> validate_root_function_regions_loop(root_functions, regions, idx + 1u64)
+                false -> validate_root_function_regions_loop(root_functions, regions, index + 1u64)
             }
         }
     }
@@ -297,20 +297,27 @@ machine validate_private_helpers_loop(
     transition slot < count {
         false -> TIV_OK,
         true -> {
-            let h: PrivateHelperRow = helpers[start + slot];
-            let should_check: bool8 = h.machine_id != body_entry_machine || has_entry_bridge;
+            let handle: PrivateHelperRow = helpers[start + slot];
+            let should_check: bool8 = handle.machine_id != body_entry_machine || has_entry_bridge;
             match !should_check {
                 true -> validate_private_helpers_loop(helpers, regions, private_text_offset, body_entry_machine, has_entry_bridge, start, slot + 1u64, count),
                 false ->
-                    match !h.has_remapped_symbol {
+                    match !handle.has_remapped_symbol {
                         true -> TIV_ERR_PRIVATE_HELPER_REMAP,
                         false ->
-                            match private_text_offset <= U64_MAX - h.text_offset {
+                            match private_text_offset <= U64_MAX - handle.text_offset {
                                 false -> TIV_ERR_PRIVATE_HELPER_OVERFLOW,
                                 true -> {
-                                    let off: u64 = private_text_offset + h.text_offset;
-                                    let m: u64 = count_matching_compiler_region_loop(regions, h.remapped_symbol_id, off, h.byte_count, 0u64, 0u64);
-                                    match m != 1u64 {
+                                    let offset: u64 = private_text_offset + handle.text_offset;
+                                    let mask: u64 = count_matching_compiler_region_loop(
+                                        regions,
+                                        handle.remapped_symbol_id,
+                                        offset,
+                                        handle.byte_count,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match mask != 1u64 {
                                         true -> TIV_ERR_PRIVATE_HELPER_REGION,
                                         false ->
                                             validate_private_helpers_loop(
@@ -333,22 +340,22 @@ machine validate_private_helpers_loop(
 }
 
 machine validate_single_private_helpers(
-    p: PrivateFunctionValidationRow,
+    position: PrivateFunctionValidationRow,
     helpers: @[PrivateHelperRow],
     regions: @[PlacedExecutableRegionRow]
 ) -> u8 {
-    match p.helper_start <= helpers.length && p.helper_count <= helpers.length - p.helper_start {
+    match position.helper_start <= helpers.length && position.helper_count <= helpers.length - position.helper_start {
         false -> TIV_ERR_PRIVATE_HELPER_REGION,
         true ->
             validate_private_helpers_loop(
                 helpers,
                 regions,
-                p.private_text_offset,
-                p.body_entry_machine,
-                p.has_entry_bridge,
-                p.helper_start,
+                position.private_text_offset,
+                position.body_entry_machine,
+                position.has_entry_bridge,
+                position.helper_start,
                 0u64,
-                p.helper_count
+                position.helper_count
             )
     }
 }
@@ -357,28 +364,36 @@ machine validate_private_functions_loop(
     privates: @[PrivateFunctionValidationRow],
     helpers: @[PrivateHelperRow],
     regions: @[PlacedExecutableRegionRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= privates.length
-    terminates by privates.length - idx {
-    transition idx < privates.length {
+    requires index <= privates.length
+    terminates by privates.length - index {
+    transition index < privates.length {
         false -> TIV_OK,
         true -> {
-            let p: PrivateFunctionValidationRow = privates[idx];
-            match !p.has_object_symbol_binding {
+            let position: PrivateFunctionValidationRow = privates[index];
+            match !position.has_object_symbol_binding {
                 true -> TIV_ERR_PRIVATE_IDENTITY_BINDING,
                 false ->
-                    match p.object_symbol_handle != p.fn_symbol_handle || p.object_symbol_offset != p.fn_text_offset || p.object_symbol_size != p.fn_byte_count {
+                    match position.object_symbol_handle != position.fn_symbol_handle || position.object_symbol_offset != position.fn_text_offset
+                            || position.object_symbol_size != position.fn_byte_count {
                         true -> TIV_ERR_PRIVATE_SPAN_DRIFT,
                         false -> {
-                            let m: u64 = count_matching_compiler_region_loop(regions, p.object_symbol_id, p.fn_text_offset, p.fn_byte_count, 0u64, 0u64);
-                            match m != 1u64 {
+                            let mask: u64 = count_matching_compiler_region_loop(
+                                regions,
+                                position.object_symbol_id,
+                                position.fn_text_offset,
+                                position.fn_byte_count,
+                                0u64,
+                                0u64
+                            );
+                            match mask != 1u64 {
                                 true -> TIV_ERR_PRIVATE_FUNCTION_REGION,
                                 false -> {
-                                    let hst: u8 = validate_single_private_helpers(p, helpers, regions);
+                                    let hst: u8 = validate_single_private_helpers(position, helpers, regions);
                                     match hst != TIV_OK {
                                         true -> hst,
-                                        false -> validate_private_functions_loop(privates, helpers, regions, idx + 1u64)
+                                        false -> validate_private_functions_loop(privates, helpers, regions, index + 1u64)
                                     }
                                 }
                             }
@@ -569,14 +584,14 @@ machine validate_namespaces_loop(
     text_address: u64,
     exec_text_address: u64,
     data_address: u64,
-    idx: u64
+    index: u64
 ) -> TargetCheckStatus
-    requires idx <= namespaces.length
-    terminates by namespaces.length - idx {
-    transition idx < namespaces.length {
+    requires index <= namespaces.length
+    terminates by namespaces.length - index {
+    transition index < namespaces.length {
         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         true -> {
-            let ns: NamespaceTargetsSlice = namespaces[idx];
+            let ns: NamespaceTargetsSlice = namespaces[index];
             let s1: TargetCheckStatus = check_ns_code_descriptors(ns, cd_addrs, cd_descs, cd_cells, all_fns, text_address, data_address, final_text, final_data);
             match s1.status != TIV_OK {
                 true -> s1,
@@ -623,7 +638,7 @@ machine validate_namespaces_loop(
                                                 text_address,
                                                 exec_text_address,
                                                 data_address,
-                                                idx + 1u64
+                                                index + 1u64
                                             )
                                     }
                                 }

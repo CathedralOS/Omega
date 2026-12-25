@@ -56,15 +56,15 @@ public data ExpandFrame [copy] {
 
 machine find_unique_obs_step(
     incoming: @[ScalarObsRow],
-    idx: u64,
+    index: u64,
     path_key: u64,
     found_count: u64,
     found_idx: u64
 ) -> u64
-    requires idx <= incoming.length
-    terminates by incoming.length - idx {
+    requires index <= incoming.length
+    terminates by incoming.length - index {
     // Returns unique index in `0..incoming.length`, or `incoming.length` if 0 or >=2 matches.
-    transition idx == incoming.length {
+    transition index == incoming.length {
         true -> {
             transition found_count == 1u64 {
                 true -> found_idx,
@@ -72,12 +72,12 @@ machine find_unique_obs_step(
             }
         },
         false -> {
-            transition incoming[idx].path_key == path_key {
-                false -> find_unique_obs_step(incoming, idx + 1u64, path_key, found_count, found_idx),
+            transition incoming[index].path_key == path_key {
+                false -> find_unique_obs_step(incoming, index + 1u64, path_key, found_count, found_idx),
                 true -> {
                     transition found_count >= 1u64 {
                         true -> incoming.length,
-                        false -> find_unique_obs_step(incoming, idx + 1u64, path_key, 1u64, idx)
+                        false -> find_unique_obs_step(incoming, index + 1u64, path_key, 1u64, index)
                     }
                 }
             }
@@ -101,11 +101,11 @@ machine intersect_obs_step(
         true -> IntersectResult { changed: changed, kept_len: write_idx },
         false -> {
             let obs: ScalarObsRow = retained[read_idx];
-            let pos: u64 = find_unique_obs_step(incoming, 0u64, obs.path_key, 0u64, 0u64);
-            transition pos < incoming.length {
+            let position: u64 = find_unique_obs_step(incoming, 0u64, obs.path_key, 0u64, 0u64);
+            transition position < incoming.length {
                 false -> intersect_obs_step(retained, ret_len, read_idx + 1u64, write_idx, incoming, true),
                 true -> {
-                    let inc: ScalarObsRow = incoming[pos];
+                    let inc: ScalarObsRow = incoming[position];
                     let val_same: bool8 = obs.has_value == inc.has_value && (!obs.has_value || obs.value_key == inc.value_key);
                     let drop_val: bool8 = !val_same && obs.has_value;
                     let next_has_val: bool8 = obs.has_value && val_same;
@@ -157,17 +157,17 @@ public machine intersect_scalar_observations(
 
 machine quals_contains_step(
     quals: @[u32],
-    idx: u64,
+    index: u64,
     target: u32
 ) -> bool8
-    requires idx <= quals.length
-    terminates by quals.length - idx {
-    transition idx == quals.length {
+    requires index <= quals.length
+    terminates by quals.length - index {
+    transition index == quals.length {
         true -> false,
         false -> {
-            transition quals[idx] == target {
+            transition quals[index] == target {
                 true -> true,
-                false -> quals_contains_step(quals, idx + 1u64, target)
+                false -> quals_contains_step(quals, index + 1u64, target)
             }
         }
     }
@@ -175,16 +175,16 @@ machine quals_contains_step(
 
 machine quals_unsorted_step(
     quals: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx < quals.length
-    terminates by quals.length - idx {
-    transition idx + 1u64 == quals.length {
+    requires index < quals.length
+    terminates by quals.length - index {
+    transition index + 1u64 == quals.length {
         true -> false,
         false -> {
-            transition quals[idx] >= quals[idx + 1u64] {
+            transition quals[index] >= quals[index + 1u64] {
                 true -> true,
-                false -> quals_unsorted_step(quals, idx + 1u64)
+                false -> quals_unsorted_step(quals, index + 1u64)
             }
         }
     }
@@ -193,23 +193,20 @@ machine quals_unsorted_step(
 machine has_new_domain_step(
     quals: @[u32],
     domains: @[DomainCandidateRow],
-    idx: u64,
+    index: u64,
     carrier: u32
 ) -> bool8
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    transition idx == domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    transition index == domains.length {
         true -> false,
         false -> {
-            let d: DomainCandidateRow = domains[idx];
-            let eligible: bool8 = d.carrier == carrier && !d.has_content_projection && !d.has_establishment_routes && d.has_intro_predicate && !quals_contains_step(
-                quals,
-                0u64,
-                d.domain_id
-            );
+            let depth: DomainCandidateRow = domains[index];
+            let eligible: bool8 = depth.carrier == carrier && !depth.has_content_projection && !depth.has_establishment_routes && depth.has_intro_predicate
+                && !quals_contains_step(quals, 0u64, depth.domain_id);
             transition eligible {
                 true -> true,
-                false -> has_new_domain_step(quals, domains, idx + 1u64, carrier)
+                false -> has_new_domain_step(quals, domains, index + 1u64, carrier)
             }
         }
     }
@@ -234,12 +231,12 @@ public machine closure_may_change(
 
 machine intro_clauses_step(
     rows: @[MissingReqRow],
-    idx: u64,
+    index: u64,
     kept: u64
 ) -> u8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> {
             transition kept == 0u64 {
                 true -> INTRO_TRUTH,
@@ -252,17 +249,17 @@ machine intro_clauses_step(
             }
         },
         false -> {
-            let r: MissingReqRow = rows[idx];
-            let ok: bool8 = !r.has_content_projection && !r.has_establishment_routes && r.has_predicate && r.predicate_closed;
+            let row: MissingReqRow = rows[index];
+            let ok: bool8 = !row.has_content_projection && !row.has_establishment_routes && row.has_predicate && row.predicate_closed;
             transition ok {
                 false -> INTRO_NONE,
                 true -> {
-                    transition r.is_truth {
-                        true -> intro_clauses_step(rows, idx + 1u64, kept),
+                    transition row.is_truth {
+                        true -> intro_clauses_step(rows, index + 1u64, kept),
                         false -> {
                             transition kept < 2u64 {
-                                true -> intro_clauses_step(rows, idx + 1u64, kept + 1u64),
-                                false -> intro_clauses_step(rows, idx + 1u64, kept)
+                                true -> intro_clauses_step(rows, index + 1u64, kept + 1u64),
+                                false -> intro_clauses_step(rows, index + 1u64, kept)
                             }
                         }
                     }
@@ -306,19 +303,19 @@ machine expand_expr_loop(
                             transition fr.node_idx < nodes.length {
                                 false -> false,
                                 true -> {
-                                    let n: ExprExpandNode = nodes[fr.node_idx];
-                                    transition n.kind {
+                                    let count: ExprExpandNode = nodes[fr.node_idx];
+                                    transition count.kind {
                                         1u8 -> {
-                                            transition n.actual_type == n.scalar_type {
+                                            transition count.actual_type == count.scalar_type {
                                                 false -> false,
                                                 true -> {
-                                                    transition n.has_denotation {
+                                                    transition count.has_denotation {
                                                         false -> expand_expr_loop(nodes, stack, top, remaining - 1u64, max_depth),
                                                         true -> {
                                                             transition fr.depth < max_depth {
                                                                 false -> false,
                                                                 true -> {
-                                                                    stack[top] = ExpandFrame { node_idx: n.denotation_idx, depth: fr.depth + 1u64 };
+                                                                    stack[top] = ExpandFrame { node_idx: count.denotation_idx, depth: fr.depth + 1u64 };
                                                                     expand_expr_loop(nodes, stack, sp, remaining - 1u64, max_depth)
                                                                 }
                                                             }
@@ -331,7 +328,7 @@ machine expand_expr_loop(
                                             transition fr.depth < max_depth {
                                                 false -> false,
                                                 true -> {
-                                                    stack[top] = ExpandFrame { node_idx: n.left_idx, depth: fr.depth + 1u64 };
+                                                    stack[top] = ExpandFrame { node_idx: count.left_idx, depth: fr.depth + 1u64 };
                                                     expand_expr_loop(nodes, stack, sp, remaining - 1u64, max_depth)
                                                 }
                                             }
@@ -343,8 +340,8 @@ machine expand_expr_loop(
                                                     transition sp < stack.length {
                                                         false -> false,
                                                         true -> {
-                                                            stack[top] = ExpandFrame { node_idx: n.left_idx, depth: fr.depth + 1u64 };
-                                                            stack[sp] = ExpandFrame { node_idx: n.right_idx, depth: fr.depth + 1u64 };
+                                                            stack[top] = ExpandFrame { node_idx: count.left_idx, depth: fr.depth + 1u64 };
+                                                            stack[sp] = ExpandFrame { node_idx: count.right_idx, depth: fr.depth + 1u64 };
                                                             expand_expr_loop(nodes, stack, sp + 1u64, remaining - 1u64, max_depth)
                                                         }
                                                     }

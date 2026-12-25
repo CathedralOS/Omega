@@ -40,15 +40,15 @@ public machine select_unique_domain_occurrence(
     machine walk(
         occurrences: @[u32],
         selections: @[SelectionRow],
-        idx: u64,
+        index: u64,
         found_count: u8,
         first_occ: u32
     ) -> SingleDomainOccurrenceResult
-        requires idx <= occurrences.length
-        terminates by occurrences.length - idx {
-        transition idx < occurrences.length {
+        requires index <= occurrences.length
+        terminates by occurrences.length - index {
+        transition index < occurrences.length {
             true -> {
-                let occ: u32 = occurrences[idx];
+                let occ: u32 = occurrences[index];
                 let oidx: u64 = occ as u64;
                 let matches: bool8 = match oidx < selections.length {
                     true -> selections[oidx].kind == SEL_KIND_DOMAIN_MEMBERSHIP,
@@ -58,9 +58,9 @@ public machine select_unique_domain_occurrence(
                     true ->
                         match found_count >= 1u8 {
                             true -> SingleDomainOccurrenceResult { status: CUSTODY_ERR_MULTI_MATCHES, occurrence: 0u32 },
-                            _ -> walk(occurrences, selections, idx + 1u64, 1u8, occ)
+                            _ -> walk(occurrences, selections, index + 1u64, 1u8, occ)
                         },
-                    _ -> walk(occurrences, selections, idx + 1u64, found_count, first_occ)
+                    _ -> walk(occurrences, selections, index + 1u64, found_count, first_occ)
                 }
             },
             _ ->
@@ -114,19 +114,19 @@ public machine finalize_domain_selections_in_place(
     machine walk(
         updates: @[DomainSelectionUpdate],
         selections: @mutable [SelectionRow],
-        idx: u64,
+        index: u64,
         fin: u64,
         existing: u64
     ) -> FinalizeDomainsResult
-        requires idx <= updates.length
-        terminates by updates.length - idx {
-        transition idx < updates.length {
+        requires index <= updates.length
+        terminates by updates.length - index {
+        transition index < updates.length {
             true -> {
-                let u: DomainSelectionUpdate = updates[idx];
-                match !u.domain_valid {
-                    true -> walk(updates, selections, idx + 1u64, fin, existing),
+                let unit_value: DomainSelectionUpdate = updates[index];
+                match !unit_value.domain_valid {
+                    true -> walk(updates, selections, index + 1u64, fin, existing),
                     _ -> {
-                        let oidx: u64 = u.occurrence as u64;
+                        let oidx: u64 = unit_value.occurrence as u64;
                         match oidx >= selections.length {
                             true ->
                                 FinalizeDomainsResult {
@@ -138,7 +138,7 @@ public machine finalize_domain_selections_in_place(
                                 let row: SelectionRow = selections[oidx];
                                 match row.state == SEL_STATE_RESOLVED {
                                     true ->
-                                        match row.resolved_symbol != u.domain_symbol {
+                                        match row.resolved_symbol != unit_value.domain_symbol {
                                             true ->
                                                 FinalizeDomainsResult {
                                                     status: CUSTODY_ERR_CHANGED_TARGET,
@@ -150,7 +150,7 @@ public machine finalize_domain_selections_in_place(
                                                     true -> existing + 1u64,
                                                     _ -> existing
                                                 };
-                                                walk(updates, selections, idx + 1u64, fin, ne)
+                                                walk(updates, selections, index + 1u64, fin, ne)
                                             }
                                         },
                                     _ ->
@@ -159,14 +159,14 @@ public machine finalize_domain_selections_in_place(
                                                 selections[oidx] = SelectionRow {
                                                     kind: row.kind,
                                                     state: SEL_STATE_RESOLVED,
-                                                    resolved_symbol: u.domain_symbol,
+                                                    resolved_symbol: unit_value.domain_symbol,
                                                     has_nonempty_span: row.has_nonempty_span
                                                 };
                                                 let nf: u64 = match fin < 4294967295u64 {
                                                     true -> fin + 1u64,
                                                     _ -> fin
                                                 };
-                                                walk(updates, selections, idx + 1u64, nf, existing)
+                                                walk(updates, selections, index + 1u64, nf, existing)
                                             },
                                             _ ->
                                                 FinalizeDomainsResult {
@@ -208,26 +208,26 @@ public machine check_membership_holder_carriers(
 
     machine walk(
         holders: @[HolderCarrierRow],
-        idx: u64,
+        index: u64,
         has_first: bool8,
         first_id: u32,
         missing: bool8
     ) -> u8
-        requires idx <= holders.length
-        terminates by holders.length - idx {
-        transition idx < holders.length {
+        requires index <= holders.length
+        terminates by holders.length - index {
+        transition index < holders.length {
             true -> {
-                let h: HolderCarrierRow = holders[idx];
-                match !h.has_carrier {
-                    true -> walk(holders, idx + 1u64, has_first, first_id, true),
+                let handle: HolderCarrierRow = holders[index];
+                match !handle.has_carrier {
+                    true -> walk(holders, index + 1u64, has_first, first_id, true),
                     _ ->
                         match has_first {
                             true ->
-                                match h.plain_identity != first_id {
+                                match handle.plain_identity != first_id {
                                     true -> CARRIER_CHECK_CONFLICT,
-                                    _ -> walk(holders, idx + 1u64, true, first_id, missing)
+                                    _ -> walk(holders, index + 1u64, true, first_id, missing)
                                 },
-                            _ -> walk(holders, idx + 1u64, true, h.plain_identity, missing)
+                            _ -> walk(holders, index + 1u64, true, handle.plain_identity, missing)
                         }
                 }
             },

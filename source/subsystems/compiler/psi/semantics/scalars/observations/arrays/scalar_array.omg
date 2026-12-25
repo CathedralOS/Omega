@@ -72,29 +72,29 @@ public machine is_plain_packed_type(
 
 machine find_sa_type_step(
     types: @[ScalarArrayTypeRow],
-    idx: u64,
+    index: u64,
     type_id: u32
 ) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition idx == types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index == types.length {
         true -> types.length,
         false -> {
-            transition types[idx].type_id == type_id {
-                true -> idx,
-                false -> find_sa_type_step(types, idx + 1u64, type_id)
+            transition types[index].type_id == type_id {
+                true -> index,
+                false -> find_sa_type_step(types, index + 1u64, type_id)
             }
         }
     }
 }
 
 public machine packed_op_lane_spec(
-    op: u16,
+    operation: u16,
     role: u8
 ) -> LaneSpec {
     let is_first_or_second: bool8 = role == ROLE_INPUT || role == ROLE_RIGHT_INPUT;
     let is_third_or_result: bool8 = role == ROLE_THIRD_INPUT || role == ROLE_RESULT;
-    transition op {
+    transition operation {
         0u16 -> {
             transition role == ROLE_THIRD_INPUT {
                 true -> LaneSpec {
@@ -349,10 +349,10 @@ public machine packed_op_lane_spec(
 public machine validate_packed_array_role(
     types: @[ScalarArrayTypeRow],
     root: u32,
-    op: u16,
+    operation: u16,
     role: u8
 ) -> bool8 {
-    let spec: LaneSpec = packed_op_lane_spec(op, role);
+    let spec: LaneSpec = packed_op_lane_spec(operation, role);
     transition !spec.valid {
         true -> false,
         false -> {
@@ -360,11 +360,11 @@ public machine validate_packed_array_role(
             transition arr_pos < types.length {
                 false -> false,
                 true -> {
-                    let arr: ScalarArrayTypeRow = types[arr_pos];
-                    transition arr.shape != SA_SHAPE_FIXED_ARRAY || !arr.has_literal_len || arr.literal_len != spec.lanes || !is_plain_packed_type(arr) {
+                    let array: ScalarArrayTypeRow = types[arr_pos];
+                    transition array.shape != SA_SHAPE_FIXED_ARRAY || !array.has_literal_len || array.literal_len != spec.lanes || !is_plain_packed_type(array) {
                         true -> false,
                         false -> {
-                            let leaf_pos: u64 = find_sa_type_step(types, 0u64, arr.element_type);
+                            let leaf_pos: u64 = find_sa_type_step(types, 0u64, array.element_type);
                             transition leaf_pos < types.length {
                                 false -> false,
                                 true -> {
@@ -402,11 +402,11 @@ machine collect_dims_step(
     transition steps_left == 0u64 {
         true -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
         false -> {
-            let pos: u64 = find_sa_type_step(types, 0u64, current);
-            transition pos < types.length {
+            let position: u64 = find_sa_type_step(types, 0u64, current);
+            transition position < types.length {
                 false -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
                 true -> {
-                    let row: ScalarArrayTypeRow = types[pos];
+                    let row: ScalarArrayTypeRow = types[position];
                     transition row.shape == SA_SHAPE_FIXED_ARRAY && row.has_literal_len {
                         true -> {
                             transition depth < dims.length {
@@ -500,11 +500,11 @@ machine count_dims_depth_step(
     transition steps_left == 0u64 {
         true -> 0u64,
         false -> {
-            let pos: u64 = find_sa_type_step(types, 0u64, current);
-            transition pos < types.length {
+            let position: u64 = find_sa_type_step(types, 0u64, current);
+            transition position < types.length {
                 false -> 0u64,
                 true -> {
-                    let row: ScalarArrayTypeRow = types[pos];
+                    let row: ScalarArrayTypeRow = types[position];
                     transition row.shape == SA_SHAPE_FIXED_ARRAY && row.has_literal_len && depth < 16u64 {
                         true -> count_dims_depth_step(types, row.element_type, steps_left - 1u64, depth + 1u64),
                         false -> {
@@ -522,23 +522,23 @@ machine count_dims_depth_step(
 
 machine decompose_ordinal_step(
     dims: @[u64],
-    pos: u64,
+    position: u64,
     rem_ordinal: u64,
     out_indices: @mutable [u64]
 ) -> bool8
-    requires pos <= dims.length
+    requires position <= dims.length
     requires dims.length <= out_indices.length
-    terminates by pos {
-    transition pos == 0u64 {
+    terminates by position {
+    transition position == 0u64 {
         true -> true,
         false -> {
-            let idx: u64 = pos - 1u64;
-            let dim_len: u64 = dims[idx];
+            let index: u64 = position - 1u64;
+            let dim_len: u64 = dims[index];
             transition dim_len == 0u64 {
                 true -> false,
                 false -> {
-                    out_indices[idx] = rem_ordinal % dim_len;
-                    decompose_ordinal_step(dims, idx, rem_ordinal / dim_len, out_indices)
+                    out_indices[index] = rem_ordinal % dim_len;
+                    decompose_ordinal_step(dims, index, rem_ordinal / dim_len, out_indices)
                 }
             }
         }

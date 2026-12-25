@@ -48,27 +48,27 @@ public data ViewIndexRequest [copy] {
 }
 
 machine fail_stream(
-    s: |am|::EmitStreamResult
+    text: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    ensures !result.ok && result.count == s.count {
-    |am|::EmitStreamResult { ok: false, count: s.count }
+    ensures !result.ok && result.count == text.count {
+    |am|::EmitStreamResult { ok: false, count: text.count }
 }
 
 machine push_op(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
-    op: |am|::WasmOp
+    text: |am|::EmitStreamResult,
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    transition !s.ok {
-        true -> s,
+    transition !text.ok {
+        true -> text,
         false -> {
-            transition s.count < out_ops.length {
-                false -> fail_stream(s),
+            transition text.count < out_ops.length {
+                false -> fail_stream(text),
                 true -> {
-                    out_ops[s.count] = op;
-                    |am|::EmitStreamResult { ok: true, count: s.count + 1u64 }
+                    out_ops[text.count] = operation;
+                    |am|::EmitStreamResult { ok: true, count: text.count + 1u64 }
                 }
             }
         }
@@ -77,81 +77,81 @@ machine push_op(
 
 machine emit_addr_const(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     value: u64,
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
     transition is_memory64 {
-        true -> push_op(out_ops, s, |am|::wasm_op_i64(|am|::OP_I64_CONST, value)),
-        false -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32))
+        true -> push_op(out_ops, text, |am|::wasm_op_i64(|am|::OP_I64_CONST, value)),
+        false -> push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32))
     }
 }
 
 machine emit_addr_add(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
     let op_k: u8 = match is_memory64 {
         true -> |am|::OP_I64_ADD,
         false -> |am|::OP_I32_ADD
     };
-    push_op(out_ops, s, |am|::wasm_op_simple(op_k))
+    push_op(out_ops, text, |am|::wasm_op_simple(op_k))
 }
 
 machine emit_addr_load(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     offset: u64,
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
     let op_k: u8 = match is_memory64 {
         true -> |am|::OP_I64_LOAD,
         false -> |am|::OP_I32_LOAD
     };
-    push_op(out_ops, s, |am|::wasm_op_mem(op_k, 0u32, offset))
+    push_op(out_ops, text, |am|::wasm_op_mem(op_k, 0u32, offset))
 }
 
 machine emit_addr_store(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult,
+    text: |am|::EmitStreamResult,
     offset: u64,
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
     let op_k: u8 = match is_memory64 {
         true -> |am|::OP_I64_STORE,
         false -> |am|::OP_I32_STORE
     };
-    push_op(out_ops, s, |am|::wasm_op_mem(op_k, 0u32, offset))
+    push_op(out_ops, text, |am|::wasm_op_mem(op_k, 0u32, offset))
 }
 
 machine emit_trap_if_true(
     out_ops: @mutable [|am|::WasmOp],
-    s: |am|::EmitStreamResult
+    text: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    requires s.count <= out_ops.length
+    requires text.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+    let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
     push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_END))
 }
 
 machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v > 0u64 && (v & (v - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 machine trailing_zeros_u64(
-    v: u64,
+    value: u64,
     remaining: u64
 ) -> u64
     requires remaining <= 64u64
@@ -159,9 +159,9 @@ machine trailing_zeros_u64(
     transition remaining == 0u64 {
         true -> 64u64,
         false -> {
-            transition (v & 1u64) != 0u64 {
+            transition (value & 1u64) != 0u64 {
                 true -> 64u64 - remaining,
-                false -> trailing_zeros_u64(v >> 1u64, remaining - 1u64)
+                false -> trailing_zeros_u64(value >> 1u64, remaining - 1u64)
             }
         }
     }
@@ -433,8 +433,8 @@ public machine emit_establish_reference_direct(
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     let s1: |am|::EmitStreamResult = match src_offset > 0u64 {
         true -> {
-            let a1: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, src_offset, is_memory64);
-            emit_addr_add(out_ops, a1, is_memory64)
+            let second_arg: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, src_offset, is_memory64);
+            emit_addr_add(out_ops, second_arg, is_memory64)
         },
         false -> s0
     };

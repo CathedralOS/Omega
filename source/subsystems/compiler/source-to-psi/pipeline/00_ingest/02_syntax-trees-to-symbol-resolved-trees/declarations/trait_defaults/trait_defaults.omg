@@ -70,14 +70,14 @@ public data TypeParamRoleKind [copy] {
 
 machine needs_synthesis_step(
     items: @[RootItemSynthesisKind],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> false,
         false -> {
-            let kind: RootItemSynthesisKind = items[idx];
+            let kind: RootItemSynthesisKind = items[index];
             let relevant: bool8 = match kind {
                 RootItemSynthesisKind::Conformance -> true,
                 RootItemSynthesisKind::TraitWithRefinementContracts -> true,
@@ -85,7 +85,7 @@ machine needs_synthesis_step(
             };
             match relevant {
                 true -> true,
-                false -> needs_synthesis_step(items, idx + 1u64)
+                false -> needs_synthesis_step(items, index + 1u64)
             }
         }
     }
@@ -132,17 +132,17 @@ machine sub_lower_bound_step(
 
 machine shift_sub_right_step(
     rows: @mutable [SubstitutionEntry],
-    pos: u64,
+    position: u64,
     cursor: u64
 ) -> u64
-    requires pos <= cursor && cursor < rows.length
-    terminates by cursor - pos {
-    match cursor <= pos {
-        true -> pos,
+    requires position <= cursor && cursor < rows.length
+    terminates by cursor - position {
+    match cursor <= position {
+        true -> position,
         false -> {
             let prev: u64 = cursor - 1u64;
             rows[cursor] = rows[prev];
-            shift_sub_right_step(rows, pos, prev)
+            shift_sub_right_step(rows, position, prev)
         }
     }
 }
@@ -152,53 +152,53 @@ machine shift_sub_right_step(
 */
 public machine upsert_substitution_entry(
     rows: @mutable [SubstitutionEntry],
-    len: u64,
+    byte_length: u64,
     param_hash: u64,
     arg_handle: u32
 ) -> u64
-    requires len <= rows.length
+    requires byte_length <= rows.length
     ensures result <= rows.length {
-    let is_tail_asc: bool8 = match len == 0u64 {
+    let is_tail_asc: bool8 = match byte_length == 0u64 {
         true -> true,
-        false -> rows[len - 1u64].param_hash < param_hash
+        false -> rows[byte_length - 1u64].param_hash < param_hash
     };
     transition is_tail_asc {
         true ->
-            match len < rows.length {
-                false -> len,
+            match byte_length < rows.length {
+                false -> byte_length,
                 true -> {
-                    rows[len] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
-                    len + 1u64
+                    rows[byte_length] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                    byte_length + 1u64
                 }
             },
         false -> {
-            let pos: u64 = sub_lower_bound_step(rows, param_hash, len, 0u64, len);
-            match pos < len {
+            let position: u64 = sub_lower_bound_step(rows, param_hash, byte_length, 0u64, byte_length);
+            match position < byte_length {
                 true -> {
-                    let existing: SubstitutionEntry = rows[pos];
+                    let existing: SubstitutionEntry = rows[position];
                     match existing.param_hash == param_hash {
                         true -> {
-                            rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
-                            len
+                            rows[position] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                            byte_length
                         },
                         false -> {
-                            match len < rows.length {
-                                false -> len,
+                            match byte_length < rows.length {
+                                false -> byte_length,
                                 true -> {
-                                    let _: u64 = shift_sub_right_step(rows, pos, len);
-                                    rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
-                                    len + 1u64
+                                    let _: u64 = shift_sub_right_step(rows, position, byte_length);
+                                    rows[position] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                                    byte_length + 1u64
                                 }
                             }
                         }
                     }
                 },
                 false -> {
-                    match len < rows.length {
-                        false -> len,
+                    match byte_length < rows.length {
+                        false -> byte_length,
                         true -> {
-                            rows[len] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
-                            len + 1u64
+                            rows[byte_length] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                            byte_length + 1u64
                         }
                     }
                 }
@@ -208,26 +208,26 @@ public machine upsert_substitution_entry(
 }
 
 machine req_key_less(
-    a: RequirementKey,
-    b: RequirementKey
+    left: RequirementKey,
+    right: RequirementKey
 ) -> bool8 {
-    match a.trait_id < b.trait_id {
+    match left.trait_id < right.trait_id {
         true -> true,
         false -> {
-            match a.trait_id > b.trait_id {
+            match left.trait_id > right.trait_id {
                 true -> false,
-                false -> a.ordinal < b.ordinal
+                false -> left.ordinal < right.ordinal
             }
         }
     }
 }
 
 machine req_key_equal(
-    a: RequirementKey,
-    b: RequirementKey
+    left: RequirementKey,
+    right: RequirementKey
 ) -> bool8 {
-    match a.trait_id == b.trait_id {
-        true -> a.ordinal == b.ordinal,
+    match left.trait_id == right.trait_id {
+        true -> left.ordinal == right.ordinal,
         false -> false
     }
 }
@@ -330,14 +330,14 @@ machine dedup_sorted_req_keys(
     transition read_idx < end_idx {
         false -> write_idx,
         true -> {
-            let cur: RequirementKey = keys[read_idx];
+            let current: RequirementKey = keys[read_idx];
             let is_new: bool8 = match write_idx == 0u64 {
                 true -> true,
-                false -> !req_key_equal(keys[write_idx - 1u64], cur)
+                false -> !req_key_equal(keys[write_idx - 1u64], current)
             };
             match is_new {
                 true -> {
-                    keys[write_idx] = cur;
+                    keys[write_idx] = current;
                     dedup_sorted_req_keys(keys, read_idx + 1u64, end_idx, write_idx + 1u64)
                 },
                 false -> dedup_sorted_req_keys(keys, read_idx + 1u64, end_idx, write_idx)
@@ -348,15 +348,15 @@ machine dedup_sorted_req_keys(
 
 machine clear_closure_visited_step(
     visited: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= visited.length
-    terminates by visited.length - idx {
-    transition idx < visited.length {
+    requires index <= visited.length
+    terminates by visited.length - index {
+    transition index < visited.length {
         false -> {},
         true -> {
-            visited[idx] = false;
-            clear_closure_visited_step(visited, idx + 1u64)
+            visited[index] = false;
+            clear_closure_visited_step(visited, index + 1u64)
         }
     }
 }
@@ -598,13 +598,13 @@ public machine collect_requirement_closure(
 machine find_unique_req_step(
     signature_name_hashes: @[u64],
     target_hash: u64,
-    idx: u64,
+    index: u64,
     match_count: u64,
     matched_ordinal: u32
 ) -> RefinementSelectResult
-    requires idx <= signature_name_hashes.length
-    terminates by signature_name_hashes.length - idx {
-    match idx >= signature_name_hashes.length {
+    requires index <= signature_name_hashes.length
+    terminates by signature_name_hashes.length - index {
+    match index >= signature_name_hashes.length {
         true -> {
             match match_count == 1u64 {
                 true -> RefinementSelectResult {
@@ -618,8 +618,8 @@ machine find_unique_req_step(
             }
         },
         false -> {
-            match signature_name_hashes[idx] == target_hash {
-                false -> find_unique_req_step(signature_name_hashes, target_hash, idx + 1u64, match_count, matched_ordinal),
+            match signature_name_hashes[index] == target_hash {
+                false -> find_unique_req_step(signature_name_hashes, target_hash, index + 1u64, match_count, matched_ordinal),
                 true -> {
                     match match_count >= 1u64 {
                         true -> RefinementSelectResult {
@@ -627,11 +627,11 @@ machine find_unique_req_step(
                                 matched_ordinal: 0u32
                             },
                         false -> {
-                            let ord32: u32 = match idx <= 4294967295u64 {
-                                true -> idx as u32,
+                            let ord32: u32 = match index <= 4294967295u64 {
+                                true -> index as u32,
                                 false -> 4294967295u32
                             };
-                            find_unique_req_step(signature_name_hashes, target_hash, idx + 1u64, 1u64, ord32)
+                            find_unique_req_step(signature_name_hashes, target_hash, index + 1u64, 1u64, ord32)
                         }
                     }
                 }
@@ -707,21 +707,21 @@ public machine classify_equality_synthesis(
 
 machine has_impl_param_step(
     roles: @[TypeParamRoleKind],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= roles.length
-    terminates by roles.length - idx {
-    match idx >= roles.length {
+    requires index <= roles.length
+    terminates by roles.length - index {
+    match index >= roles.length {
         true -> false,
         false -> {
-            let role: TypeParamRoleKind = roles[idx];
+            let role: TypeParamRoleKind = roles[index];
             let is_impl: bool8 = match role {
                 TypeParamRoleKind::ImplementationParam -> true,
                 _ -> false
             };
             match is_impl {
                 true -> true,
-                false -> has_impl_param_step(roles, idx + 1u64)
+                false -> has_impl_param_step(roles, index + 1u64)
             }
         }
     }

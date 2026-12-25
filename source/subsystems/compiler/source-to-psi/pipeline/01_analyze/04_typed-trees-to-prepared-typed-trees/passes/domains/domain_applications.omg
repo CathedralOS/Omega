@@ -250,16 +250,16 @@ machine find_domain_decl(
     machine scan(
         rows: @[DomainDecl],
         wanted: u32,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
+        requires position <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - pos {
-        transition pos < rows.length {
+        terminates by rows.length - position {
+        transition position < rows.length {
             true ->
-                match rows[pos].symbol == wanted {
-                    true -> pos,
-                    false -> scan(rows, wanted, pos + 1u64)
+                match rows[position].symbol == wanted {
+                    true -> position,
+                    false -> scan(rows, wanted, position + 1u64)
                 },
             false -> rows.length
         }

@@ -6,16 +6,16 @@ use flow.omg;
 
 public machine activation_storage_claim_shape(
     types: @[|activation_storage|::ActivationTypeDecl],
-    op: |activation_storage|::EstablishClaimOp
+    operation: |activation_storage|::EstablishClaimOp
 ) -> |activation_storage|::ActivationClaimShapeResult {
-    |activation_storage|::activation_claim_shape(types, op)
+    |activation_storage|::activation_claim_shape(types, operation)
 }
 
 public machine activation_storage_places_equal(
-    a: |flow|::ActivationPlace,
-    b: |flow|::ActivationPlace
+    left: |flow|::ActivationPlace,
+    right: |flow|::ActivationPlace
 ) -> bool8 {
-    |flow|::places_equal(a, b)
+    |flow|::places_equal(left, right)
 }
 
 public machine activation_storage_place_under(

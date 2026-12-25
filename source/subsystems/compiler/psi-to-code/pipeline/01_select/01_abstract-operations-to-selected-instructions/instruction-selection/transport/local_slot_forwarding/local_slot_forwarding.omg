@@ -253,14 +253,14 @@ public machine lookup_forwardable_local_value(
         false -> ForwardLookupResult { .. },
         true -> {
             let entry: TrackedLocalValue = tracked[index];
-            let reg: u64 = entry.value_register as u64;
-            let known: u32 = match reg < known_zero_ext_bytes.length {
-                true -> known_zero_ext_bytes[reg] as u32,
+            let register: u64 = entry.value_register as u64;
+            let known: u32 = match register < known_zero_ext_bytes.length {
+                true -> known_zero_ext_bytes[register] as u32,
                 false -> 8
             };
             let width_ok: bool8 = entry.from_exact_load || load_size == 8 || (known > 0 && known <= load_size);
-            let return_ok: bool8 = !needs_return_fixed || (reg < can_take_return_fixed.length && reg < fixed_use_assigned.length && can_take_return_fixed[reg]
-                && !fixed_use_assigned[reg]);
+            let return_ok: bool8 = !needs_return_fixed || (register < can_take_return_fixed.length && register < fixed_use_assigned.length && can_take_return_fixed[register]
+                && !fixed_use_assigned[register]);
             transition width_ok && return_ok {
                 true -> ForwardLookupResult { found: true, value_register: entry.value_register },
                 false -> ForwardLookupResult { .. }
@@ -285,27 +285,27 @@ public machine is_range_covered_into(
     }
 
     machine interval_less(
-        a: ClippedInterval,
-        b: ClippedInterval
+        left: ClippedInterval,
+        right: ClippedInterval
     ) -> bool8 {
-        a.start_offset < b.start_offset || (a.start_offset == b.start_offset && a.end_offset < b.end_offset)
+        left.start_offset < right.start_offset || (left.start_offset == right.start_offset && left.end_offset < right.end_offset)
     }
 
     machine intervals_is_sorted(
         intervals: @[ClippedInterval],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= intervals.length && idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires count <= intervals.length && index <= count
+        terminates by count - index {
+        match index < count {
             false -> true,
             true -> {
-                let next: u64 = idx + 1u64;
+                let next: u64 = index + 1u64;
                 match next < count {
                     false -> true,
                     true ->
-                        match interval_less(intervals[next], intervals[idx]) {
+                        match interval_less(intervals[next], intervals[index]) {
                             true -> false,
                             false -> intervals_is_sorted(intervals, count, next)
                         }
@@ -340,9 +340,9 @@ public machine is_range_covered_into(
                 match interval_less(intervals[root], intervals[best]) && best < heap_len && heap_len - best < heap_len - root {
                     false -> {},
                     true -> {
-                        let tmp: ClippedInterval = intervals[root];
+                        let temporary: ClippedInterval = intervals[root];
                         intervals[root] = intervals[best];
-                        intervals[best] = tmp;
+                        intervals[best] = temporary;
                         sift_down_interval(intervals, heap_len, best)
                     }
                 }
@@ -453,17 +453,17 @@ public machine is_range_covered_into(
                 sweep_covered(@clipped[..], clipped_count, 0u64, start_off, end_off)
             },
             true -> {
-                let w: WrittenByteRange = written[write_index];
-                let overlaps: bool8 = w.slot_id == slot_id && w.start_offset < w.end_offset && w.end_offset > start_off && w.start_offset < end_off;
+                let width: WrittenByteRange = written[write_index];
+                let overlaps: bool8 = width.slot_id == slot_id && width.start_offset < width.end_offset && width.end_offset > start_off && width.start_offset < end_off;
                 match overlaps {
                     false -> collect_and_check(written, slot_id, start_off, end_off, write_index + 1u64, clipped, clipped_count),
                     true -> {
-                        let c_start: u32 = match w.start_offset > start_off {
-                            true -> w.start_offset,
+                        let c_start: u32 = match width.start_offset > start_off {
+                            true -> width.start_offset,
                             false -> start_off
                         };
-                        let c_end: u32 = match w.end_offset < end_off {
-                            true -> w.end_offset,
+                        let c_end: u32 = match width.end_offset < end_off {
+                            true -> width.end_offset,
                             false -> end_off
                         };
                         match c_start == start_off && c_end == end_off {
@@ -553,16 +553,16 @@ public machine build_non_escaping_slot_read_csr(
 
     machine zero_offsets(
         offsets: @mutable [u64],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= offsets.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= offsets.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                offsets[idx] = 0u64;
-                zero_offsets(offsets, len, idx + 1u64)
+                offsets[index] = 0u64;
+                zero_offsets(offsets, byte_length, index + 1u64)
             }
         }
     }
@@ -583,14 +583,14 @@ public machine build_non_escaping_slot_read_csr(
         transition read_index < raw_read_count {
             false -> kept_acc,
             true -> {
-                let rec: SlotReadRecord = raw_reads[read_index];
-                let kept: u64 = match rec.slot_index < slot_count && !escaped[rec.slot_index] {
+                let record: SlotReadRecord = raw_reads[read_index];
+                let kept: u64 = match record.slot_index < slot_count && !escaped[record.slot_index] {
                     false -> 0u64,
                     true -> {
-                        let cur: u64 = offsets[rec.slot_index + 1u64];
-                        match cur < 16384u64 {
+                        let current: u64 = offsets[record.slot_index + 1u64];
+                        match current < 16384u64 {
                             true -> {
-                                offsets[rec.slot_index + 1u64] = cur + 1u64;
+                                offsets[record.slot_index + 1u64] = current + 1u64;
                             },
                             false -> {}
                         };
@@ -644,14 +644,17 @@ public machine build_non_escaping_slot_read_csr(
         transition read_index < raw_read_count {
             false -> {},
             true -> {
-                let rec: SlotReadRecord = raw_reads[read_index];
-                match rec.slot_index < slot_count && !escaped[rec.slot_index] {
+                let record: SlotReadRecord = raw_reads[read_index];
+                match record.slot_index < slot_count && !escaped[record.slot_index] {
                     true -> {
-                        let pos: u64 = write_cursor[rec.slot_index];
-                        match pos < read_ranges_out.length && pos < 16384u64 {
+                        let position: u64 = write_cursor[record.slot_index];
+                        match position < read_ranges_out.length && position < 16384u64 {
                             true -> {
-                                read_ranges_out[pos] = ClippedInterval { start_offset: rec.start_offset, end_offset: rec.end_offset };
-                                write_cursor[rec.slot_index] = pos + 1u64;
+                                read_ranges_out[position] = ClippedInterval {
+                                    start_offset: record.start_offset,
+                                    end_offset: record.end_offset
+                                };
+                                write_cursor[record.slot_index] = position + 1u64;
                             },
                             false -> {}
                         };
@@ -698,8 +701,8 @@ public machine has_overlapping_slot_read_csr(
         transition cursor < end_idx {
             false -> false,
             true -> {
-                let r: ClippedInterval = read_ranges[cursor];
-                match r.start_offset < r.end_offset && r.start_offset < write_end && write_start < r.end_offset {
+                let range_value: ClippedInterval = read_ranges[cursor];
+                match range_value.start_offset < range_value.end_offset && range_value.start_offset < write_end && write_start < range_value.end_offset {
                     true -> true,
                     false -> scan_range(read_ranges, cursor + 1u64, end_idx, write_start, write_end)
                 }

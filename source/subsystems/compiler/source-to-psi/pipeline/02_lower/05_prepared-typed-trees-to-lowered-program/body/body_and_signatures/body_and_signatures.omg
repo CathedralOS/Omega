@@ -22,18 +22,18 @@ public machine domain_set_contains(
 
 public machine domain_set_slice_with(
     keys: @mutable [|b|::DomainKey],
-    len: u64,
+    length: u64,
     key: |b|::DomainKey
 ) -> |b|::DomainSetSliceUpdate {
-    |b|::domain_set_slice_with(keys, len, key)
+    |b|::domain_set_slice_with(keys, length, key)
 }
 
 public machine domain_set_slice_contains(
     keys: @[|b|::DomainKey],
-    len: u64,
+    length: u64,
     target: |b|::DomainKey
 ) -> bool8 {
-    |b|::domain_set_slice_contains(keys, len, target)
+    |b|::domain_set_slice_contains(keys, length, target)
 }
 
 public machine domain_set_slice_is_subset_of(
@@ -47,10 +47,10 @@ public machine domain_set_slice_is_subset_of(
 
 public machine domain_set_slice_without(
     keys: @mutable [|b|::DomainKey],
-    len: u64,
+    length: u64,
     key: |b|::DomainKey
 ) -> |b|::DomainSetSliceUpdate {
-    |b|::domain_set_slice_without(keys, len, key)
+    |b|::domain_set_slice_without(keys, length, key)
 }
 
 public machine shape_length_op(

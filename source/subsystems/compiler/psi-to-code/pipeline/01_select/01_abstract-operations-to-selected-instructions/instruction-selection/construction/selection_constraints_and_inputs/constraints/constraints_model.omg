@@ -25,17 +25,17 @@ public machine fixed_register_view(
     machine find(
         views: @[RegViewBinding],
         register: u64,
-        i: u64,
+        index: u64,
         result: u64
     ) -> u64
-        requires i <= views.length
-        terminates by views.length - i
+        requires index <= views.length
+        terminates by views.length - index
         reaches none {
         transition {
-            i == views.length -> result,
-            views[i].register_id != register -> find(views, register, i + 1, result),
-            result != NO_VIEW || views[i].fixed_view == NO_VIEW -> NO_VIEW,
-            _ -> find(views, register, i + 1, views[i].fixed_view)
+            index == views.length -> result,
+            views[index].register_id != register -> find(views, register, index + 1, result),
+            result != NO_VIEW || views[index].fixed_view == NO_VIEW -> NO_VIEW,
+            _ -> find(views, register, index + 1, views[index].fixed_view)
         }
     }
 }
@@ -84,34 +84,34 @@ public machine build_validation_receipt(
 
 machine catalog_contains_key_loop(
     catalog_keys: @[u64],
-    idx: u64,
+    index: u64,
     key: u64
 ) -> bool8
-    requires idx <= catalog_keys.length
-    terminates by catalog_keys.length - idx {
-    match idx >= catalog_keys.length {
+    requires index <= catalog_keys.length
+    terminates by catalog_keys.length - index {
+    match index >= catalog_keys.length {
         true -> false,
         false ->
-            match catalog_keys[idx] == key {
+            match catalog_keys[index] == key {
                 true -> true,
-                false -> catalog_contains_key_loop(catalog_keys, idx + 1u64, key)
+                false -> catalog_contains_key_loop(catalog_keys, index + 1u64, key)
             }
     }
 }
 
 machine validate_keys_loop(
     required_keys: @[u64],
-    idx: u64,
+    index: u64,
     catalog_keys: @[u64]
 ) -> bool8
-    requires idx <= required_keys.length
-    terminates by required_keys.length - idx {
-    match idx >= required_keys.length {
+    requires index <= required_keys.length
+    terminates by required_keys.length - index {
+    match index >= required_keys.length {
         true -> true,
         false ->
-            match catalog_contains_key_loop(catalog_keys, 0u64, required_keys[idx]) {
+            match catalog_contains_key_loop(catalog_keys, 0u64, required_keys[index]) {
                 false -> false,
-                true -> validate_keys_loop(required_keys, idx + 1u64, catalog_keys)
+                true -> validate_keys_loop(required_keys, index + 1u64, catalog_keys)
             }
     }
 }
@@ -125,39 +125,40 @@ public machine require_key_rows(
 
 machine bind_operands_loop(
     specs: @[ConstraintOperandSpec],
-    regs: @[u64],
-    idx: u64,
+    registers: @[u64],
+    index: u64,
     out: @mutable [BoundOperandRow]
 )
-    requires specs.length == regs.length && specs.length <= out.length && idx <= specs.length
-    terminates by specs.length - idx {
-    match idx >= specs.length {
+    requires specs.length ==
+    registers.length && specs.length <= out.length && index <= specs.length
+    terminates by specs.length - index {
+    match index >= specs.length {
         true -> {},
         false -> {
-            let s: ConstraintOperandSpec = specs[idx];
-            out[idx] = BoundOperandRow {
-                operand: s.operand,
-                vreg: regs[idx],
-                access: s.access,
-                class_id: s.class_id,
-                fixed_view: s.fixed_view,
-                has_tied: s.has_tied,
-                early_clobber: s.early_clobber
+            let text: ConstraintOperandSpec = specs[index];
+            out[index] = BoundOperandRow {
+                operand: text.operand,
+                vreg: registers[index],
+                access: text.access,
+                class_id: text.class_id,
+                fixed_view: text.fixed_view,
+                has_tied: text.has_tied,
+                early_clobber: text.early_clobber
             };
-            bind_operands_loop(specs, regs, idx + 1u64, out)
+            bind_operands_loop(specs, registers, index + 1u64, out)
         }
     }
 }
 
 public machine build_instruction_operands(
     specs: @[ConstraintOperandSpec],
-    regs: @[u64],
+    registers: @[u64],
     out: @mutable [BoundOperandRow]
 ) -> bool8 {
-    match specs.length == regs.length && specs.length <= out.length {
+    match specs.length == registers.length && specs.length <= out.length {
         false -> false,
         true -> {
-            bind_operands_loop(specs, regs, 0u64, out);
+            bind_operands_loop(specs, registers, 0u64, out);
             true
         }
     }

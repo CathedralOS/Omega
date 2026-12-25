@@ -43,17 +43,17 @@ data Known [copy] {
 machine lookup(
     visits: @[PairVisit],
     pair: Pair,
-    i: u64
+    index: u64
 ) -> Known
-    requires i <= visits.length
-    terminates by visits.length - i {
+    requires index <= visits.length
+    terminates by visits.length - index {
     transition {
-        i == visits.length -> Known::New,
-        visits[i].pair.left != pair.left || visits[i].pair.right != pair.right -> lookup(visits, pair, i + 1),
+        index == visits.length -> Known::New,
+        visits[index].pair.left != pair.left || visits[index].pair.right != pair.right -> lookup(visits, pair, index + 1),
         // A back edge remains a cycle even when it traverses a binder.
-        !visits[i].complete -> Known::Active,
-        visits[i].pair.depth == pair.depth -> Known::Complete,
-        _ -> lookup(visits, pair, i + 1)
+        !visits[index].complete -> Known::Active,
+        visits[index].pair.depth == pair.depth -> Known::Complete,
+        _ -> lookup(visits, pair, index + 1)
     }
 }
 
@@ -61,25 +61,25 @@ machine lookup(
 // arguments. Independent applications need not share arena handles.
 public machine constants_equal(
     nodes: @[|lv|::LevelNode],
-    len: u32,
+    length: u32,
     left: |tw|::TermNode,
     right: |tw|::TermNode,
     visits: @mutable [|lv|::LevelVisit],
     params: @mutable [|lv|::NormalParameter]
 ) -> bool8 {
-    let a: |lv|::Arguments = |tw|::constant_arguments(left);
-    let b: |lv|::Arguments = |tw|::constant_arguments(right);
+    let left_value: |lv|::Arguments = |tw|::constant_arguments(left);
+    let second: |lv|::Arguments = |tw|::constant_arguments(right);
     transition {
-        left.payload != right.payload || a.count != b.count -> false,
-        !|lv|::valid_arguments(a, len) || !|lv|::valid_arguments(b, len) -> false,
-        _ -> same(nodes, len, a.first, b.first, a.count, visits, params)
+        left.payload != right.payload || left_value.count != second.count -> false,
+        !|lv|::valid_arguments(left_value, length) || !|lv|::valid_arguments(second, length) -> false,
+        _ -> same(nodes, length, left_value.first, second.first, left_value.count, visits, params)
     }
 
     machine same(
         nodes: @[|lv|::LevelNode],
-        len: u32,
-        a: u32,
-        b: u32,
+        length: u32,
+        left: u32,
+        right: u32,
         remaining: u32,
         visits: @mutable [|lv|::LevelVisit],
         params: @mutable [|lv|::NormalParameter]
@@ -87,9 +87,9 @@ public machine constants_equal(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            a >= len || b >= len -> false,
-            !|lv|::compare_levels(nodes, len, a, b, |lv|::Relation::Equal, visits, params).holds -> false,
-            _ -> same(nodes, len, a + 1, b + 1, remaining - 1, visits, params)
+            left >= length || right >= length -> false,
+            !|lv|::compare_levels(nodes, length, left, right, |lv|::Relation::Equal, visits, params).holds -> false,
+            _ -> same(nodes, length, left + 1, right + 1, remaining - 1, visits, params)
         }
     }
 }
@@ -163,13 +163,13 @@ machine enter(
     level_visits: @mutable [|lv|::LevelVisit],
     normal_params: @mutable [|lv|::NormalParameter]
 ) -> Walk {
-    let l: u64 = pair.left as u64;
-    let r: u64 = pair.right as u64;
+    let left_bound: u64 = pair.left as u64;
+    let range_value: u64 = pair.right as u64;
     let rejected: Walk = Walk { failed: true, .. };
     transition {
-        l >= terms.length || r >= terms.length || walk.used > visits.length -> rejected,
-        mode in Comparison::CheckedDag && l == r -> {
-            let node: |tw|::TermNode = terms[l];
+        left_bound >= terms.length || range_value >= terms.length || walk.used > visits.length -> rejected,
+        mode in Comparison::CheckedDag && left_bound == range_value -> {
+            let node: |tw|::TermNode = terms[left_bound];
             match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (node.tag == |tw|::TERM_SORT && node.payload > 1) {
                 true -> rejected,
                 false -> walk
@@ -182,7 +182,7 @@ machine enter(
                 Known::New -> {
                     let row: u64 = walk.used;
                     transition {
-                        row >= visits.length || !within_input(mode, pair.left, terms[l], levels, level_visits) || !payloads_equal(levels, level_len, terms[l], terms[r], pair.depth, inserted, level_visits, normal_params) ->
+                        row >= visits.length || !within_input(mode, pair.left, terms[left_bound], levels, level_visits) || !payloads_equal(levels, level_len, terms[left_bound], terms[range_value], pair.depth, inserted, level_visits, normal_params) ->
                             rejected,
                         _ -> {
                             visits[row] = PairVisit {
@@ -224,13 +224,13 @@ public machine structurally_equal(
         Comparison::Shifted { inserted } -> inserted,
         _ -> 0
     };
-    let n: u64 = term_len as u64;
+    let count: u64 = term_len as u64;
     transition {
-        n > terms.length || max_steps == 0 -> false,
+        count > terms.length || max_steps == 0 -> false,
         _ -> {
             let root: Pair = Pair { left: left, right: right, depth: 0 };
-            let start: Walk = enter(@terms[..n], levels, level_len, mode, shift, visits, Walk { .. }, root, level_visits, normal_params);
-            traverse(@terms[..n], levels, level_len, mode, shift, visits, start, max_steps - 1, level_visits, normal_params)
+            let start: Walk = enter(@terms[..count], levels, level_len, mode, shift, visits, Walk { .. }, root, level_visits, normal_params);
+            traverse(@terms[..count], levels, level_len, mode, shift, visits, start, max_steps - 1, level_visits, normal_params)
         }
     }
 
@@ -252,14 +252,14 @@ public machine structurally_equal(
             walk.current == 0 -> true,
             remaining == 0 -> false,
             _ -> {
-                let i: u64 = walk.current - 1;
-                let row: PairVisit = visits[i];
-                let l: u64 = row.pair.left as u64;
-                let r: u64 = row.pair.right as u64;
+                let index: u64 = walk.current - 1;
+                let row: PairVisit = visits[index];
+                let left_bound: u64 = row.pair.left as u64;
+                let range_value: u64 = row.pair.right as u64;
                 transition {
-                    l >= terms.length || r >= terms.length -> false,
-                    row.next_child >= |tw|::term_child_count(terms[l].tag) -> {
-                        visits[i].complete = true;
+                    left_bound >= terms.length || range_value >= terms.length -> false,
+                    row.next_child >= |tw|::term_child_count(terms[left_bound].tag) -> {
+                        visits[index].complete = true;
                         let up: Walk = Walk { current: row.parent, used: walk.used, failed: false };
                         traverse(terms, levels, level_len, mode, inserted, visits, up, remaining - 1, level_visits, normal_params)
                     },
@@ -267,15 +267,15 @@ public machine structurally_equal(
                         let slot: u64 = row.next_child;
                         let binders: u32 = match inserted == 0 {
                             true -> 0,
-                            false -> |tw|::term_child_binders(terms[l].tag, slot)
+                            false -> |tw|::term_child_binders(terms[left_bound].tag, slot)
                         };
                         transition {
                             binders > |lv|::U32_MAX - row.pair.depth || slot >= 4 -> false,
                             _ -> {
-                                visits[i].next_child = slot + 1;
+                                visits[index].next_child = slot + 1;
                                 let child: Pair = Pair {
-                                    left: |tw|::term_child_at(terms[l], slot),
-                                    right: |tw|::term_child_at(terms[r], slot),
+                                    left: |tw|::term_child_at(terms[left_bound], slot),
+                                    right: |tw|::term_child_at(terms[range_value], slot),
                                     depth: row.pair.depth + binders
                                 };
                                 let down: Walk = enter(terms, levels, level_len, mode, inserted, visits, walk, child, level_visits, normal_params);

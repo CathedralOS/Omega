@@ -90,8 +90,8 @@ machine scan_field_queries(
                     }
             },
         false -> {
-            let m: MachineVocabEntry = machines[cursor];
-            let matched: bool8 = m.is_reflect_field_vocab && m.has_source_file && m.source_file_id == target_file_id;
+            let machine_entry: MachineVocabEntry = machines[cursor];
+            let matched: bool8 = machine_entry.is_reflect_field_vocab && machine_entry.has_source_file && machine_entry.source_file_id == target_file_id;
             transition matched {
                 false -> scan_field_queries(machines, target_file_id, cursor + 1u64, match_count, found_machine, found_entry),
                 true -> {
@@ -101,7 +101,7 @@ machine scan_field_queries(
                                 machine_symbol: 0u32,
                                 entry_symbol: 0u32
                             },
-                        false -> scan_field_queries(machines, target_file_id, cursor + 1u64, 1u64, m.machine_symbol, m.entry_symbol)
+                        false -> scan_field_queries(machines, target_file_id, cursor + 1u64, 1u64, machine_entry.machine_symbol, machine_entry.entry_symbol)
                     }
                 }
             }
@@ -208,13 +208,13 @@ machine emit_replacement_stmts(
                         new_reloc_count: reloc_count
                     },
                 true -> {
-                    let r: ReplacementStmtSpec = replacement[cursor];
+                    let range_value: ReplacementStmtSpec = replacement[cursor];
                     out[out_len] = SplicedStmtEntry {
-                        stmt_id: r.stmt_id,
-                        relocate_captures_from_original: r.shares_original_operands,
+                        stmt_id: range_value.stmt_id,
+                        relocate_captures_from_original: range_value.shares_original_operands,
                         source_stmt_id: site_stmt_id
                     };
-                    let next_reloc: u64 = match r.shares_original_operands {
+                    let next_reloc: u64 = match range_value.shares_original_operands {
                         true -> reloc_count + 1u64,
                         false -> reloc_count
                     };

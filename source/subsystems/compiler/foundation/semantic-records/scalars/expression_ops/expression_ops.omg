@@ -78,13 +78,13 @@ public machine scalar_term_rank(
 }
 
 public machine clamp_u64(
-    v: u64,
-    cap: u64
+    value: u64,
+    capacity: u64
 ) -> u64
-    ensures result <= cap {
-    match v <= cap {
-        true -> v,
-        false -> cap
+    ensures result <= capacity {
+    match value <= capacity {
+        true -> value,
+        false -> capacity
     }
 }
 
@@ -139,16 +139,16 @@ public machine scalar_term_arity_slice(
         projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         position: u64,
         end: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires position <= end && acc <= position && end <= projections.length
+        requires position <= end && accumulator <= position && end <= projections.length
         terminates by end - position {
         match position < end {
-            false -> acc,
+            false -> accumulator,
             true ->
                 match projections[position].kind == |scalar_terms|::PROJ_INDEX {
-                    true -> scan(projections, position + 1u64, end, acc + 1u64),
-                    false -> scan(projections, position + 1u64, end, acc)
+                    true -> scan(projections, position + 1u64, end, accumulator + 1u64),
+                    false -> scan(projections, position + 1u64, end, accumulator)
                 }
         }
     }
@@ -470,7 +470,7 @@ public machine hash_path_slice_range_slice(
     }
 
     machine scan(
-        acc: u64,
+        accumulator: u64,
         segments: @[|scalar_terms|::CanonicalPathSegment],
         position: u64,
         end: u64
@@ -478,8 +478,8 @@ public machine hash_path_slice_range_slice(
         requires position <= end && end <= segments.length
         terminates by end - position {
         match position < end {
-            false -> acc,
-            true -> scan(hash_canonical_segment(acc, segments[position]), segments, position + 1u64, end)
+            false -> accumulator,
+            true -> scan(hash_canonical_segment(accumulator, segments[position]), segments, position + 1u64, end)
         }
     }
 }

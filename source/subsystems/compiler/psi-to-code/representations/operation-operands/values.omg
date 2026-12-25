@@ -77,11 +77,11 @@ public machine func_result_unit(
 }
 
 public machine func_result_scalar(
-    res: AbstractResult
+    outcome: AbstractResult
 ) -> AbstractFunctionResult {
     AbstractFunctionResult {
         kind: FUNC_RESULT_SCALAR,
-        scalar: res,
+        scalar: outcome,
         structural_type: 0u64,
         structural_multiplicity: 0u8
     }
@@ -100,16 +100,16 @@ public machine func_result_structural(
 }
 
 public machine func_result_get_scalar(
-    res: AbstractFunctionResult
+    outcome: AbstractFunctionResult
 ) -> OptAbstractResult {
-    match res.kind == FUNC_RESULT_SCALAR {
-        true -> OptAbstractResult { some: true, value: res.scalar },
+    match outcome.kind == FUNC_RESULT_SCALAR {
+        true -> OptAbstractResult { some: true, value: outcome.scalar },
         _ -> OptAbstractResult { some: false, value: abstract_result_empty() }
     }
 }
 
 public machine func_result_is_structural(
-    res: AbstractFunctionResult
+    outcome: AbstractFunctionResult
 ) -> bool8 {
-    res.kind == FUNC_RESULT_STRUCTURAL
+    outcome.kind == FUNC_RESULT_STRUCTURAL
 }

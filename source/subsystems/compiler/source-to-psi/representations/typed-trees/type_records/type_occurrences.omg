@@ -102,32 +102,32 @@ machine to_lower_bound_slice(
 
 public machine to_set_contains_slice(
     items: @[u32],
-    len: u64,
+    byte_length: u64,
     target: u32
 ) -> bool8
     reaches none {
-    match len <= items.length {
+    match byte_length <= items.length {
         false -> false,
         true -> {
-            let pos: u64 = to_lower_bound_slice(items, 0u64, len, target);
-            pos < len && items[pos] == target
+            let position: u64 = to_lower_bound_slice(items, 0u64, byte_length, target);
+            position < byte_length && items[position] == target
         }
     }
 }
 
 machine to_shift_right_slice(
     items: @mutable [u32],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < items.length
+    requires position <= current && current < items.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         false -> {},
         true -> {
-            items[cur] = items[cur - 1u64];
-            to_shift_right_slice(items, pos, cur - 1u64)
+            items[current] = items[current - 1u64];
+            to_shift_right_slice(items, position, current - 1u64)
         }
     }
 }
@@ -135,49 +135,49 @@ machine to_shift_right_slice(
 // Returns 0 = already present, 1 = inserted, 2 = overflow.
 public machine to_set_insert_slice(
     items: @mutable [u32],
-    len: @mutable u64,
+    byte_length: @mutable u64,
     key: u32
 ) -> u8
     reaches none {
-    let n: u64 = $len;
-    match n <= items.length {
+    let count: u64 = $byte_length;
+    match count <= items.length {
         false -> 2u8,
         true ->
-            match n == 0u64 {
+            match count == 0u64 {
                 true ->
                     match items.length == 0u64 {
                         true -> 2u8,
                         false -> {
                             items[0u64] = key;
-                            $len = 1u64;
+                            $byte_length = 1u64;
                             1u8
                         }
                     },
                 false -> {
-                    let last: u32 = items[n - 1u64];
+                    let last: u32 = items[count - 1u64];
                     match last == key {
                         true -> 0u8,
                         false ->
                             match last < key {
                                 true ->
-                                    match n < items.length {
+                                    match count < items.length {
                                         true -> {
-                                            items[n] = key;
-                                            $len = n + 1u64;
+                                            items[count] = key;
+                                            $byte_length = count + 1u64;
                                             1u8
                                         },
                                         false -> 2u8
                                     },
                                 false -> {
-                                    let pos: u64 = to_lower_bound_slice(@items[..], 0u64, n, key);
-                                    match pos < n && items[pos] == key {
+                                    let position: u64 = to_lower_bound_slice(@items[..], 0u64, count, key);
+                                    match position < count && items[position] == key {
                                         true -> 0u8,
                                         false ->
-                                            match n < items.length && pos <= n {
+                                            match count < items.length && position <= count {
                                                 true -> {
-                                                    to_shift_right_slice(items, pos, n);
-                                                    items[pos] = key;
-                                                    $len = n + 1u64;
+                                                    to_shift_right_slice(items, position, count);
+                                                    items[position] = key;
+                                                    $byte_length = count + 1u64;
                                                     1u8
                                                 },
                                                 false -> 2u8
@@ -194,18 +194,18 @@ public machine to_set_insert_slice(
 machine to_find_symbol_slot_slice(
     symbols: @[SymbolRow],
     symbol: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= symbols.length
+    requires index <= symbols.length
     ensures result <= symbols.length
     reaches none
-    terminates by symbols.length - idx {
-    transition idx < symbols.length {
+    terminates by symbols.length - index {
+    transition index < symbols.length {
         false -> symbols.length,
         true ->
-            match symbols[idx].symbol == symbol {
-                true -> idx,
-                false -> to_find_symbol_slot_slice(symbols, symbol, idx + 1u64)
+            match symbols[index].symbol == symbol {
+                true -> index,
+                false -> to_find_symbol_slot_slice(symbols, symbol, index + 1u64)
             }
     }
 }
@@ -213,18 +213,18 @@ machine to_find_symbol_slot_slice(
 machine to_scope_contains_slice(
     scope_scratch: @[u32],
     scope_len: u64,
-    idx: u64,
+    index: u64,
     symbol: u32
 ) -> bool8
-    requires idx <= scope_len && scope_len <= scope_scratch.length
+    requires index <= scope_len && scope_len <= scope_scratch.length
     reaches none
-    terminates by scope_len - idx {
-    transition idx < scope_len {
+    terminates by scope_len - index {
+    transition index < scope_len {
         false -> false,
         true ->
-            match scope_scratch[idx] == symbol {
+            match scope_scratch[index] == symbol {
                 true -> true,
-                false -> to_scope_contains_slice(scope_scratch, scope_len, idx + 1u64, symbol)
+                false -> to_scope_contains_slice(scope_scratch, scope_len, index + 1u64, symbol)
             }
     }
 }
@@ -239,8 +239,8 @@ machine to_collect_scope_slice(
     ensures result <= scope_scratch.length
     reaches none
     terminates by scope_scratch.length - scope_len {
-    let cap: u64 = scope_scratch.length;
-    transition current == TO_INVALID_SYM || scope_len >= cap {
+    let capacity: u64 = scope_scratch.length;
+    transition current == TO_INVALID_SYM || scope_len >= capacity {
         true -> scope_len,
         false ->
             match to_scope_contains_slice(@scope_scratch[..], scope_len, 0u64, current) {
@@ -261,18 +261,18 @@ machine to_scan_current_copy_slice(
     copies: @[DeclarationCopyRow],
     symbol: u32,
     kind: u8,
-    idx: u64
+    index: u64
 ) -> HeaderLookup
-    requires idx <= copies.length
+    requires index <= copies.length
     reaches none
-    terminates by copies.length - idx {
-    transition idx < copies.length {
+    terminates by copies.length - index {
+    transition index < copies.length {
         false -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 },
         true -> {
-            let row: DeclarationCopyRow = copies[idx];
+            let row: DeclarationCopyRow = copies[index];
             match row.symbol == symbol && row.kind == kind && row.is_current {
                 true -> HeaderLookup { status: TO_HDR_FOUND, desc_id: row.desc_id },
-                false -> to_scan_current_copy_slice(copies, symbol, kind, idx + 1u64)
+                false -> to_scan_current_copy_slice(copies, symbol, kind, index + 1u64)
             }
         }
     }
@@ -282,32 +282,32 @@ machine to_scan_consistent_copies_slice(
     copies: @[DeclarationCopyRow],
     symbol: u32,
     kind: u8,
-    idx: u64,
+    index: u64,
     has_first: bool8,
     first_sig: u64,
     first_desc: u32
 ) -> HeaderLookup
-    requires idx <= copies.length
+    requires index <= copies.length
     reaches none
-    terminates by copies.length - idx {
-    transition idx < copies.length {
+    terminates by copies.length - index {
+    transition index < copies.length {
         false ->
             match has_first {
                 true -> HeaderLookup { status: TO_HDR_FOUND, desc_id: first_desc },
                 false -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 }
             },
         true -> {
-            let row: DeclarationCopyRow = copies[idx];
+            let row: DeclarationCopyRow = copies[index];
             match row.symbol == symbol && row.kind == kind {
-                false -> to_scan_consistent_copies_slice(copies, symbol, kind, idx + 1u64, has_first, first_sig, first_desc),
+                false -> to_scan_consistent_copies_slice(copies, symbol, kind, index + 1u64, has_first, first_sig, first_desc),
                 true ->
                     match has_first {
                         true ->
                             match row.header_sig == first_sig {
-                                true -> to_scan_consistent_copies_slice(copies, symbol, kind, idx + 1u64, true, first_sig, first_desc),
+                                true -> to_scan_consistent_copies_slice(copies, symbol, kind, index + 1u64, true, first_sig, first_desc),
                                 false -> HeaderLookup { status: TO_HDR_AMBIGUOUS, desc_id: 0u32 }
                             },
-                        false -> to_scan_consistent_copies_slice(copies, symbol, kind, idx + 1u64, true, row.header_sig, row.desc_id)
+                        false -> to_scan_consistent_copies_slice(copies, symbol, kind, index + 1u64, true, row.header_sig, row.desc_id)
                     }
             }
         }
@@ -328,9 +328,9 @@ public machine to_lexical_description_slices(
             match kind == TO_KIND_OTHER {
                 true -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 },
                 false -> {
-                    let cur: HeaderLookup = to_scan_current_copy_slice(copies, symbol, kind, 0u64);
-                    match cur.status == TO_HDR_FOUND {
-                        true -> cur,
+                    let current: HeaderLookup = to_scan_current_copy_slice(copies, symbol, kind, 0u64);
+                    match current.status == TO_HDR_FOUND {
+                        true -> current,
                         false -> to_scan_consistent_copies_slice(copies, symbol, kind, 0u64, false, 0u64, 0u32)
                     }
                 }
@@ -343,23 +343,23 @@ machine to_select_scope_description_slices(
     symbols: @[SymbolRow],
     copies: @[DeclarationCopyRow],
     scope_scratch: @[u32],
-    idx: u64,
+    index: u64,
     scope_len: u64
 ) -> ScopeDescriptionResult
-    requires idx <= scope_len && scope_len <= scope_scratch.length
+    requires index <= scope_len && scope_len <= scope_scratch.length
     reaches none
-    terminates by scope_len - idx {
-    transition idx < scope_len {
+    terminates by scope_len - index {
+    transition index < scope_len {
         false -> ScopeDescriptionResult {
                 status: TO_HDR_NONE,
                 owner_symbol: TO_INVALID_SYM,
                 desc_id: 0u32
             },
         true -> {
-            let anc: u32 = scope_scratch[idx];
+            let anc: u32 = scope_scratch[index];
             let hdr: HeaderLookup = to_lexical_description_slices(symbols, copies, anc);
             match hdr.status == TO_HDR_NONE {
-                true -> to_select_scope_description_slices(symbols, copies, scope_scratch, idx + 1u64, scope_len),
+                true -> to_select_scope_description_slices(symbols, copies, scope_scratch, index + 1u64, scope_len),
                 false -> ScopeDescriptionResult { status: hdr.status, owner_symbol: anc, desc_id: hdr.desc_id }
             }
         }
@@ -370,20 +370,20 @@ machine to_extend_ancestors_slice(
     ancestors_out: @mutable [u32],
     ancestors_len: @mutable u64,
     scope_scratch: @[u32],
-    idx: u64,
+    index: u64,
     scope_len: u64
 ) -> u8
-    requires idx <= scope_len && scope_len <= scope_scratch.length
+    requires index <= scope_len && scope_len <= scope_scratch.length
     reaches none
-    terminates by scope_len - idx {
-    transition idx < scope_len {
+    terminates by scope_len - index {
+    transition index < scope_len {
         false -> TO_OK,
         true -> {
-            let sym: u32 = scope_scratch[idx];
+            let sym: u32 = scope_scratch[index];
             let ins: u8 = to_set_insert_slice(ancestors_out, ancestors_len, sym);
             match ins == 2u8 {
                 true -> TO_ERR_OVERFLOW,
-                false -> to_extend_ancestors_slice(ancestors_out, ancestors_len, scope_scratch, idx + 1u64, scope_len)
+                false -> to_extend_ancestors_slice(ancestors_out, ancestors_len, scope_scratch, index + 1u64, scope_len)
             }
         }
     }
@@ -433,7 +433,7 @@ public machine to_plan_authored_occurrences_slices(
         symbols: @[SymbolRow],
         copies: @[DeclarationCopyRow],
         owners: @[u32],
-        idx: u64,
+        index: u64,
         requested_out: @mutable [u32],
         req_len: @mutable u64,
         ancestors_out: @mutable [u32],
@@ -444,20 +444,20 @@ public machine to_plan_authored_occurrences_slices(
         desc_len: @mutable u64,
         scope_scratch: @mutable [u32]
     ) -> u8
-        requires idx <= owners.length
+        requires index <= owners.length
         reaches none
-        terminates by owners.length - idx {
-        transition idx < owners.length {
+        terminates by owners.length - index {
+        transition index < owners.length {
             false -> TO_OK,
             true -> {
-                let owner: u32 = owners[idx];
+                let owner: u32 = owners[index];
                 match owner == TO_INVALID_SYM || to_set_contains_slice(@requested_out[..], $req_len, owner) {
                     true ->
                         plan_loop(
                             symbols,
                             copies,
                             owners,
-                            idx + 1u64,
+                            index + 1u64,
                             requested_out,
                             req_len,
                             ancestors_out,
@@ -477,7 +477,7 @@ public machine to_plan_authored_occurrences_slices(
                                     symbols,
                                     copies,
                                     owners,
-                                    idx + 1u64,
+                                    index + 1u64,
                                     requested_out,
                                     req_len,
                                     ancestors_out,
@@ -503,7 +503,7 @@ public machine to_plan_authored_occurrences_slices(
                                                             symbols,
                                                             copies,
                                                             owners,
-                                                            idx + 1u64,
+                                                            index + 1u64,
                                                             requested_out,
                                                             req_len,
                                                             ancestors_out,
@@ -525,7 +525,7 @@ public machine to_plan_authored_occurrences_slices(
                                                                             symbols,
                                                                             copies,
                                                                             owners,
-                                                                            idx + 1u64,
+                                                                            index + 1u64,
                                                                             requested_out,
                                                                             req_len,
                                                                             ancestors_out,
@@ -547,7 +547,7 @@ public machine to_plan_authored_occurrences_slices(
                                                                                     symbols,
                                                                                     copies,
                                                                                     owners,
-                                                                                    idx + 1u64,
+                                                                                    index + 1u64,
                                                                                     requested_out,
                                                                                     req_len,
                                                                                     ancestors_out,
@@ -593,25 +593,25 @@ public machine to_filter_occurrences_for_requested_slices(
         requested: @[u32],
         requested_len: u64,
         occurrences: @[TypeOccurrenceRow],
-        idx: u64,
+        index: u64,
         out_ids: @mutable [u32],
         out_len: u64
     ) -> FilterOccurrencesOutcome
-        requires idx <= occurrences.length && out_len <= out_ids.length
+        requires index <= occurrences.length && out_len <= out_ids.length
         reaches none
-        terminates by occurrences.length - idx {
-        transition idx < occurrences.length {
+        terminates by occurrences.length - index {
+        transition index < occurrences.length {
             false -> FilterOccurrencesOutcome { status: TO_OK, len: out_len },
             true -> {
-                let row: TypeOccurrenceRow = occurrences[idx];
+                let row: TypeOccurrenceRow = occurrences[index];
                 match to_set_contains_slice(requested, requested_len, row.lexical_owner) {
-                    false -> filter_loop(requested, requested_len, occurrences, idx + 1u64, out_ids, out_len),
+                    false -> filter_loop(requested, requested_len, occurrences, index + 1u64, out_ids, out_len),
                     true ->
                         match out_len < out_ids.length {
                             false -> FilterOccurrencesOutcome { status: TO_ERR_OVERFLOW, len: out_len },
                             true -> {
                                 out_ids[out_len] = row.occurrence_id;
-                                filter_loop(requested, requested_len, occurrences, idx + 1u64, out_ids, out_len + 1u64)
+                                filter_loop(requested, requested_len, occurrences, index + 1u64, out_ids, out_len + 1u64)
                             }
                         }
                 }

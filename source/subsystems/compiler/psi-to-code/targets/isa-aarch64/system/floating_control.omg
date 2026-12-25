@@ -15,28 +15,35 @@ const LDR_X9: u32 = 4181721097u32; // 0xf940_0009
 
 machine append_stack_access_bytes(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     access: u32,
     address: u8,
     byte_offset: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && address < 32u8 && (byte_offset % 8u32) == 0u32
+    requires position <= out.length && address < 32u8 && (byte_offset % 8u32) == 0u32
     ensures result.next_len <= out.length {
     let scaled: u32 = byte_offset / 8u32;
     transition scaled <= 4095u32 {
         true -> {
             let word: u32 = access | ((scaled & 4095u32) << 10u32) | 992u32; // (31 << 5)
-            |io|::append_word(out, pos, word)
+            |io|::append_word(out, position, word)
         },
         _ -> {
-            let r1: |io|::AppendBytesResult = |io|::append_page_step_bytes(out, pos, |io|::ADD_IMMEDIATE, address, 31u8, (byte_offset >> 12u32) as u64);
-            transition r1.ok {
+            let second_value: |io|::AppendBytesResult = |io|::append_page_step_bytes(
+                out,
+                position,
+                |io|::ADD_IMMEDIATE,
+                address,
+                31u8,
+                (byte_offset >> 12u32) as u64
+            );
+            transition second_value.ok {
                 true -> {
                     let rem_scaled: u32 = ((byte_offset & 4095u32) >> 3u32) & 511u32;
                     let word: u32 = access | (rem_scaled << 10u32) | ((address as u32) << 5u32);
-                    |io|::append_word(out, r1.next_len, word)
+                    |io|::append_word(out, second_value.next_len, word)
                 },
-                _ -> r1
+                _ -> second_value
             }
         }
     }
@@ -49,10 +56,10 @@ public machine encode_save_fpcr_to_sp_displacement(
     ensures result.next_len <= out.length {
     transition (byte_offset % 8u32) == 0u32 {
         true -> {
-            let r0: |io|::AppendBytesResult = |io|::append_word(out, 0u64, MRS_FPCR_X9);
-            transition r0.ok {
-                true -> append_stack_access_bytes(out, r0.next_len, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset),
-                _ -> r0
+            let first_value: |io|::AppendBytesResult = |io|::append_word(out, 0u64, MRS_FPCR_X9);
+            transition first_value.ok {
+                true -> append_stack_access_bytes(out, first_value.next_len, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset),
+                _ -> first_value
             }
         },
         _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
@@ -66,13 +73,13 @@ public machine encode_restore_fpcr_from_sp_displacement(
     ensures result.next_len <= out.length {
     transition (byte_offset % 8u32) == 0u32 {
         true -> {
-            let r0: |io|::AppendBytesResult = append_stack_access_bytes(out, 0u64, LDR_X9, SCRATCH_REGISTER, byte_offset);
-            transition r0.ok {
+            let first_value: |io|::AppendBytesResult = append_stack_access_bytes(out, 0u64, LDR_X9, SCRATCH_REGISTER, byte_offset);
+            transition first_value.ok {
                 true -> {
-                    let r1: |io|::AppendBytesResult = |io|::append_word(out, r0.next_len, MRS_FPCR_X16);
-                    transition r1.ok {
+                    let second_value: |io|::AppendBytesResult = |io|::append_word(out, first_value.next_len, MRS_FPCR_X16);
+                    transition second_value.ok {
                         true -> {
-                            let r2: |io|::AppendBytesResult = |io|::append_word(out, r1.next_len, EOR_X16_X16_X9);
+                            let r2: |io|::AppendBytesResult = |io|::append_word(out, second_value.next_len, EOR_X16_X16_X9);
                             transition r2.ok {
                                 true -> {
                                     let r3: |io|::AppendBytesResult = |io|::append_word(out, r2.next_len, CBZ_X16_SKIP_MSR);
@@ -84,10 +91,10 @@ public machine encode_restore_fpcr_from_sp_displacement(
                                 _ -> r2
                             }
                         },
-                        _ -> r1
+                        _ -> second_value
                     }
                 },
-                _ -> r0
+                _ -> first_value
             }
         },
         _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }

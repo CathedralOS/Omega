@@ -48,14 +48,14 @@ public machine is_store(
 }
 
 public machine valid_width(
-    op: InstOp
+    operation: InstOp
 ) -> bool8 {
     transition {
-        op.kind == OP_LOAD64 || op.kind == OP_STORE64 -> op.access_bytes == 8,
-        op.kind == OP_PACKED_LOAD128 || op.kind == OP_PACKED_STORE128 -> op.access_bytes == 16,
-        op.kind == OP_PACKED_LOAD256 || op.kind == OP_PACKED_STORE256 -> op.access_bytes == 32,
-        op.kind == OP_SCALAR_CLOBBER -> op.access_bytes != 0,
-        _ -> op.access_bytes == 0
+        operation.kind == OP_LOAD64 || operation.kind == OP_STORE64 -> operation.access_bytes == 8,
+        operation.kind == OP_PACKED_LOAD128 || operation.kind == OP_PACKED_STORE128 -> operation.access_bytes == 16,
+        operation.kind == OP_PACKED_LOAD256 || operation.kind == OP_PACKED_STORE256 -> operation.access_bytes == 32,
+        operation.kind == OP_SCALAR_CLOBBER -> operation.access_bytes != 0,
+        _ -> operation.access_bytes == 0
     }
 }
 
@@ -70,14 +70,14 @@ public data ChunkDesc [copy] {
 }
 
 machine low_bits_u64(
-    n: u64
+    count: u64
 ) -> u64 {
-    match n >= 32u64 {
+    match count >= 32u64 {
         true -> 4294967295u64,
         false -> {
-            let b: u64 = 1u64 << n;
-            match b > 0u64 {
-                true -> b - 1u64,
+            let right: u64 = 1u64 << count;
+            match right > 0u64 {
+                true -> right - 1u64,
                 false -> 0u64
             }
         }
@@ -120,37 +120,37 @@ public machine overlap_mask_32(
 machine prepare_slots(
     specs: @[SlotSpec],
     slots: @mutable [|sa|::Slot],
-    i: u64
+    index: u64
 )
-    requires i <= specs.length && specs.length <= slots.length
-    terminates by specs.length - i {
-    transition i < specs.length {
+    requires index <= specs.length && specs.length <= slots.length
+    terminates by specs.length - index {
+    transition index < specs.length {
         false -> {},
         true -> {
-            let spec: SlotSpec = specs[i];
+            let spec: SlotSpec = specs[index];
             let size: u64 = spec.size_bytes as u64;
-            slots[i] = |sa|::Slot {
+            slots[index] = |sa|::Slot {
                 slot_id: spec.slot_id as u64,
                 size_bytes: size,
                 escaped: spec.is_foreign_result_home || !|sa|::is_candidate_local_slot(spec.kind, size, true),
                 ..
             };
-            prepare_slots(specs, slots, i + 1)
+            prepare_slots(specs, slots, index + 1)
         }
     }
 }
 
 machine reset_origins(
     origins: @mutable [|sa|::PtrOriginEntry],
-    i: u64
+    index: u64
 )
-    requires i <= origins.length
-    terminates by origins.length - i {
-    transition i < origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    transition index < origins.length {
         false -> {},
         true -> {
-            origins[i] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0 };
-            reset_origins(origins, i + 1)
+            origins[index] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0 };
+            reset_origins(origins, index + 1)
         }
     }
 }
@@ -161,34 +161,37 @@ machine pointer_edges(
     origins: @mutable [|sa|::PtrOriginEntry],
     multi: @[bool8],
     edges: @mutable [|sa|::PtrDeriveInst],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> u64
-    requires i <= insts.length && n <= i
-    terminates by insts.length - i {
-    transition i < insts.length {
-        false -> n,
+    requires index <= insts.length && count <= index
+    terminates by insts.length - index {
+    transition index < insts.length {
+        false -> count,
         true -> {
-            let op: InstOp = insts[i];
+            let operation: InstOp = insts[index];
             transition {
-                op.kind == OP_LOCAL_ADDR -> {
-                    let root: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: op.slot_id as u64, offset: op.offset as u64 };
-                    _ = |sa|::record_origin(slots, origins, multi, op.dst as u64, root);
-                    pointer_edges(insts, slots, origins, multi, edges, i + 1, n)
+                operation.kind == OP_LOCAL_ADDR -> {
+                    let root: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry {
+                        slot: operation.slot_id as u64,
+                        offset: operation.offset as u64
+                    };
+                    _ = |sa|::record_origin(slots, origins, multi, operation.dst as u64, root);
+                    pointer_edges(insts, slots, origins, multi, edges, index + 1, count)
                 },
-                op.kind != OP_COPY && op.kind != OP_ADDR_OFFSET -> pointer_edges(insts, slots, origins, multi, edges, i + 1, n),
-                n >= edges.length -> n + 1,
+                operation.kind != OP_COPY && operation.kind != OP_ADDR_OFFSET -> pointer_edges(insts, slots, origins, multi, edges, index + 1, count),
+                count >= edges.length -> count + 1,
                 _ -> {
-                    let offset: u64 = match op.kind == OP_ADDR_OFFSET {
-                        true -> op.offset as u64,
+                    let offset: u64 = match operation.kind == OP_ADDR_OFFSET {
+                        true -> operation.offset as u64,
                         false -> 0
                     };
-                    edges[n] = |sa|::PtrDeriveInst {
-                        src_vreg: op.src0 as u64,
-                        dst_vreg: op.dst as u64,
+                    edges[count] = |sa|::PtrDeriveInst {
+                        src_vreg: operation.src0 as u64,
+                        dst_vreg: operation.dst as u64,
                         add_offset: offset
                     };
-                    pointer_edges(insts, slots, origins, multi, edges, i + 1, n + 1)
+                    pointer_edges(insts, slots, origins, multi, edges, index + 1, count + 1)
                 }
             }
         }
@@ -198,9 +201,9 @@ machine pointer_edges(
 machine escape_register(
     slots: @mutable [|sa|::Slot],
     origins: @[|sa|::PtrOriginEntry],
-    reg: u32
+    register: u32
 ) {
-    let index: u64 = reg as u64;
+    let index: u64 = register as u64;
     transition index < origins.length {
         true -> |sa|::escape_slot(slots, origins[index].slot),
         false -> {}
@@ -211,31 +214,31 @@ machine collect_escape_uses(
     insts: @[InstOp],
     slots: @mutable [|sa|::Slot],
     origins: @[|sa|::PtrOriginEntry],
-    i: u64
+    index: u64
 )
-    requires i <= insts.length
-    terminates by insts.length - i {
-    transition i < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    transition index < insts.length {
         false -> {},
         true -> {
-            let op: InstOp = insts[i];
-            let src: u64 = op.src0 as u64;
-            let load: bool8 = is_load(op.kind);
-            let store: bool8 = is_store(op.kind);
-            match (load || store || op.kind == OP_SCALAR_CLOBBER) && src < origins.length {
-                true -> |sa|::observe_access(slots, origins[src], op.slot_id as u64, op.offset as u64, op.access_bytes as u64),
+            let operation: InstOp = insts[index];
+            let source: u64 = operation.src0 as u64;
+            let load: bool8 = is_load(operation.kind);
+            let store: bool8 = is_store(operation.kind);
+            match (load || store || operation.kind == OP_SCALAR_CLOBBER) && source < origins.length {
+                true -> |sa|::observe_access(slots, origins[source], operation.slot_id as u64, operation.offset as u64, operation.access_bytes as u64),
                 false -> {}
             };
-            let unknown: bool8 = op.kind > OP_PACKED_STORE128;
-            match unknown || op.kind == OP_ESCAPE_USE {
-                true -> escape_register(slots, origins, op.src0),
+            let unknown: bool8 = operation.kind > OP_PACKED_STORE128;
+            match unknown || operation.kind == OP_ESCAPE_USE {
+                true -> escape_register(slots, origins, operation.src0),
                 false -> {}
             };
             match unknown || store {
-                true -> escape_register(slots, origins, op.src1),
+                true -> escape_register(slots, origins, operation.src1),
                 false -> {}
             };
-            collect_escape_uses(insts, slots, origins, i + 1)
+            collect_escape_uses(insts, slots, origins, index + 1)
         }
     }
 }
@@ -261,10 +264,10 @@ public machine analyze_vec256_slots(
             transition |sa|::slots_ordered(slots) {
                 false -> false,
                 true -> {
-                    let n: u64 = pointer_edges(insts, slots, origins, multi, edges, 0, 0);
+                    let count: u64 = pointer_edges(insts, slots, origins, multi, edges, 0, 0);
                     transition {
-                        n > edges.length -> false,
-                        !|sa|::propagate_local_ptrs(@edges[0..n], slots, multi, origins, queue, heads, links) -> false,
+                        count > edges.length -> false,
+                        !|sa|::propagate_local_ptrs(@edges[0..count], slots, multi, origins, queue, heads, links) -> false,
                         _ -> {
                             collect_escape_uses(insts, slots, origins, 0);
                             true
@@ -302,16 +305,16 @@ machine slot_vector_key_less(
 machine slot_vectors_strictly_sorted_loop(
     entries: @[SortedSlotVectorEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx >= 1u64 && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires entry_count <= entries.length && index >= 1u64 && index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true ->
-            match slot_vector_key_less(entries[idx - 1u64], entries[idx].slot_id, entries[idx].chunk_offset) {
+            match slot_vector_key_less(entries[index - 1u64], entries[index].slot_id, entries[index].chunk_offset) {
                 false -> false,
-                true -> slot_vectors_strictly_sorted_loop(entries, entry_count, idx + 1u64)
+                true -> slot_vectors_strictly_sorted_loop(entries, entry_count, index + 1u64)
             }
     }
 }

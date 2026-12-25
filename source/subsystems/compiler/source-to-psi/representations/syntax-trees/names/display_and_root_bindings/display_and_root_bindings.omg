@@ -14,23 +14,23 @@ use root_binding_rules.omg as rbr;
 // --- operator_display.omg ---
 
 public machine binary_operator_len(
-    op: u8
+    operation: u8
 ) -> u64 {
-    |opd|::binary_operator_len(op)
+    |opd|::binary_operator_len(operation)
 }
 
 public machine write_binary_operator(
-    op: u8,
+    operation: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |opd|::WriteResult {
-    |opd|::write_binary_operator(op, out, pos)
+    |opd|::write_binary_operator(operation, out, position)
 }
 
 public machine unary_operator_byte(
-    op: u8
+    operation: u8
 ) -> u8 {
-    |opd|::unary_operator_byte(op)
+    |opd|::unary_operator_byte(operation)
 }
 
 public machine match_list_framing_mode(
@@ -48,12 +48,12 @@ public machine classify_range_shape(
 }
 
 public machine write_joined_path(
-    buf: @[u8],
+    buffer: @[u8],
     starts: @[u64],
     lens: @[u64],
     out: @mutable [u8]
 ) -> |opd|::WriteResult {
-    |opd|::write_joined_path(buf, starts, lens, out)
+    |opd|::write_joined_path(buffer, starts, lens, out)
 }
 
 // --- root_binding_rules.omg ---

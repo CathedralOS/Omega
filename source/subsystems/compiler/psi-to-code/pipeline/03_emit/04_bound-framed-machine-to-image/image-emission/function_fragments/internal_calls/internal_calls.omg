@@ -134,8 +134,8 @@ public machine lookup_unique_instruction(
                 byte_count: 0u64
             },
         true -> {
-            let pos: u64 = partition_point_loop(sorted_entries, instruction_id, 0u64, sorted_entries.length);
-            match pos >= sorted_entries.length {
+            let position: u64 = partition_point_loop(sorted_entries, instruction_id, 0u64, sorted_entries.length);
+            match position >= sorted_entries.length {
                 true -> LookupResult {
                         status: ERR_MISSING_SPAN,
                         row_index: 0u64,
@@ -143,7 +143,7 @@ public machine lookup_unique_instruction(
                         byte_count: 0u64
                     },
                 false -> {
-                    let found: InstructionSpanEntry = sorted_entries[pos];
+                    let found: InstructionSpanEntry = sorted_entries[position];
                     match found.instruction_id != instruction_id {
                         true -> LookupResult {
                                 status: ERR_MISSING_SPAN,
@@ -152,7 +152,7 @@ public machine lookup_unique_instruction(
                                 byte_count: 0u64
                             },
                         false -> {
-                            let next_pos: u64 = pos + 1u64;
+                            let next_pos: u64 = position + 1u64;
                             let is_dup: bool8 = match next_pos < sorted_entries.length {
                                 true -> sorted_entries[next_pos].instruction_id == instruction_id,
                                 false -> false
@@ -220,10 +220,10 @@ machine gather_extents_loop(
 }
 
 machine byte_span_lt(
-    a: ByteSpan,
-    b: ByteSpan
+    left: ByteSpan,
+    buffer: ByteSpan
 ) -> bool8 {
-    a.offset < b.offset || (a.offset == b.offset && a.size < b.size)
+    left.offset < buffer.offset || (left.offset == buffer.offset && left.size < buffer.size)
 }
 
 machine sift_down_spans(
@@ -621,11 +621,11 @@ machine next_data_reloc_loop(
 }
 
 machine data_reloc_eq(
-    a: DataRelocationRow,
-    b: DataRelocationRow
+    left: DataRelocationRow,
+    right: DataRelocationRow
 ) -> bool8 {
-    a.origin_symbol == b.origin_symbol && a.offset == b.offset && a.byte_width == b.byte_width && a.target_symbol == b.target_symbol && a.addend == b.addend
-        && a.kind == b.kind
+    left.origin_symbol == right.origin_symbol && left.offset == right.offset && left.byte_width == right.byte_width && left.target_symbol == right.target_symbol
+        && left.addend == right.addend && left.kind == right.kind
 }
 
 machine compare_data_relocs_loop(
@@ -789,10 +789,10 @@ machine row_index_lower_bound(
 }
 
 machine site_entry_le(
-    a: SiteRowEntry,
-    b: SiteRowEntry
+    left: SiteRowEntry,
+    right: SiteRowEntry
 ) -> bool8 {
-    a.site_id < b.site_id || (a.site_id == b.site_id && a.row_index <= b.row_index)
+    left.site_id < right.site_id || (left.site_id == right.site_id && left.row_index <= right.row_index)
 }
 
 machine site_entries_sorted_loop(

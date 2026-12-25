@@ -48,18 +48,18 @@ public data OptFloatMeaning [copy] {
 }
 
 public machine tri_from_bool(
-    v: bool8
+    value: bool8
 ) -> u8 {
-    match v {
+    match value {
         true -> TRI_TRUE,
         false -> TRI_FALSE
     }
 }
 
 public machine scalar_ieee_format(
-    s: |bud|::ScalarNode
+    state: |bud|::ScalarNode
 ) -> u8 {
-    match s.type_kind {
+    match state.type_kind {
         4u8 -> IEEE_FMT_BINARY32,
         5u8 -> IEEE_FMT_BINARY64,
         _ -> IEEE_FMT_NONE
@@ -83,10 +83,10 @@ public machine observed_meaning(
     let scalar_index: u64 = id as u64;
     transition scalar_index < scalars.length {
         true -> {
-            let s: |bud|::ScalarNode = scalars[scalar_index];
-            let fmt: u8 = scalar_ieee_format(s);
-            transition s.kind == |bud|::SCALAR_IEEE_FLOAT && fmt != IEEE_FMT_NONE {
-                true -> OptFloatMeaning { some: true, value: meaning_from_bits(fmt, s.val_lo) },
+            let state: |bud|::ScalarNode = scalars[scalar_index];
+            let fmt: u8 = scalar_ieee_format(state);
+            transition state.kind == |bud|::SCALAR_IEEE_FLOAT && fmt != IEEE_FMT_NONE {
+                true -> OptFloatMeaning { some: true, value: meaning_from_bits(fmt, state.val_lo) },
                 false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
             }
         },
@@ -97,15 +97,15 @@ public machine observed_meaning(
 // Structural equality of mathematical float meanings: retains signed zero
 // (`-0.0 != +0.0`) and erases NaN payloads (`NaN == NaN`).
 public machine meaning_structural_eq(
-    a: |bn|::ExactFloat,
-    b: |bn|::ExactFloat
+    left: |bn|::ExactFloat,
+    right: |bn|::ExactFloat
 ) -> bool8 {
-    match a.kind == b.kind {
+    match left.kind == right.kind {
         true ->
-            match a.kind {
+            match left.kind {
                 2u8 -> true, // NaN == NaN (payload erased)
-                1u8 -> a.neg == b.neg, // Infinity sign match
-                _ -> a.val.neg_zero == b.val.neg_zero && |bn|::br_eq(a.val, b.val)
+                1u8 -> left.neg == right.neg, // Infinity sign match
+                _ -> left.val.neg_zero == right.val.neg_zero && |bn|::br_eq(left.val, right.val)
             },
         false -> false
     }
@@ -201,9 +201,9 @@ machine round_meaning_to_format(
 }
 
 machine expected_float_op_arity(
-    op: u8
+    operation: u8
 ) -> u8 {
-    match op {
+    match operation {
         1u8 -> 1u8,
         2u8 -> 1u8,
         3u8 -> 2u8,
@@ -219,27 +219,27 @@ machine expected_float_op_arity(
 const FLOAT_OP_ARITY_INVALID: u8 = 0u8;
 
 machine eval_float_op(
-    op: u8,
+    operation: u8,
     format: u8,
-    a: |bn|::ExactFloat,
-    b: |bn|::ExactFloat,
-    c: |bn|::ExactFloat
+    left: |bn|::ExactFloat,
+    right: |bn|::ExactFloat,
+    count: |bn|::ExactFloat
 ) -> |bn|::ExactFloat {
-    match op {
-        1u8 -> |bn|::ef_negate(a),
+    match operation {
+        1u8 -> |bn|::ef_negate(left),
         2u8 ->
-            match |bn|::ef_is_neg(a) {
-                true -> |bn|::ef_negate(a),
-                false -> a
+            match |bn|::ef_is_neg(left) {
+                true -> |bn|::ef_negate(left),
+                false -> left
             },
-        3u8 -> round_meaning_to_format(|bn|::ef_add(a, b, |bn|::IEEE_RNE), format),
-        4u8 -> round_meaning_to_format(|bn|::ef_sub(a, b, |bn|::IEEE_RNE), format),
-        5u8 -> round_meaning_to_format(|bn|::ef_mul(a, b), format),
-        6u8 -> round_meaning_to_format(|bn|::ef_div(a, b), format),
-        7u8 -> round_meaning_to_format(|bn|::ef_add(|bn|::ef_mul(a, b), c, |bn|::IEEE_RNE), format),
+        3u8 -> round_meaning_to_format(|bn|::ef_add(left, right, |bn|::IEEE_RNE), format),
+        4u8 -> round_meaning_to_format(|bn|::ef_sub(left, right, |bn|::IEEE_RNE), format),
+        5u8 -> round_meaning_to_format(|bn|::ef_mul(left, right), format),
+        6u8 -> round_meaning_to_format(|bn|::ef_div(left, right), format),
+        7u8 -> round_meaning_to_format(|bn|::ef_add(|bn|::ef_mul(left, right), count, |bn|::IEEE_RNE), format),
         8u8 -> {
-            let prod: |bn|::ExactFloat = round_meaning_to_format(|bn|::ef_mul(a, b), format);
-            round_meaning_to_format(|bn|::ef_add(prod, c, |bn|::IEEE_RNE), format)
+            let prod: |bn|::ExactFloat = round_meaning_to_format(|bn|::ef_mul(left, right), format);
+            round_meaning_to_format(|bn|::ef_add(prod, count, |bn|::IEEE_RNE), format)
         },
         _ -> |bn|::ef_nan()
     }

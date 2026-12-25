@@ -152,12 +152,12 @@ public machine inst_jump_label(
 
 public machine inst_reg1(
     kind: u8,
-    dst: AlphaReg
+    destination: AlphaReg
 ) -> AlphaInst {
     AlphaInst {
         kind: kind,
         label_kind: LABEL_NONE,
-        dst: dst,
+        dst: destination,
         src: reg_fixed(0u8),
         imm: 0u64
     }
@@ -165,13 +165,13 @@ public machine inst_reg1(
 
 public machine inst_reg_imm(
     kind: u8,
-    dst: AlphaReg,
+    destination: AlphaReg,
     imm: u64
 ) -> AlphaInst {
     AlphaInst {
         kind: kind,
         label_kind: LABEL_NONE,
-        dst: dst,
+        dst: destination,
         src: reg_fixed(0u8),
         imm: imm
     }
@@ -179,29 +179,29 @@ public machine inst_reg_imm(
 
 public machine inst_reg2(
     kind: u8,
-    dst: AlphaReg,
-    src: AlphaReg
+    destination: AlphaReg,
+    source: AlphaReg
 ) -> AlphaInst {
     AlphaInst {
         kind: kind,
         label_kind: LABEL_NONE,
-        dst: dst,
-        src: src,
+        dst: destination,
+        src: source,
         imm: 0u64
     }
 }
 
 public machine inst_reg2_imm(
     kind: u8,
-    dst: AlphaReg,
-    src: AlphaReg,
+    destination: AlphaReg,
+    source: AlphaReg,
     imm: u64
 ) -> AlphaInst {
     AlphaInst {
         kind: kind,
         label_kind: LABEL_NONE,
-        dst: dst,
-        src: src,
+        dst: destination,
+        src: source,
         imm: imm
     }
 }
@@ -228,19 +228,19 @@ machine check_frame_offset(
 machine validate_saved_registers(
     saved: @[SavedRegEntry],
     frame_size_bytes: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= saved.length
-    terminates by saved.length - idx {
-    match idx == saved.length {
+    requires index <= saved.length
+    terminates by saved.length - index {
+    match index == saved.length {
         true -> BIND_OK,
         false ->
-            match !is_callee_saved_alpha_reg(saved[idx].reg_num) {
+            match !is_callee_saved_alpha_reg(saved[index].reg_num) {
                 true -> BIND_ERR_INVALID_SAVED_REG,
                 false ->
-                    match !check_frame_offset(frame_size_bytes, saved[idx].offset) {
+                    match !check_frame_offset(frame_size_bytes, saved[index].offset) {
                         true -> BIND_ERR_INVALID_FRAME_OFFSET,
-                        false -> validate_saved_registers(saved, frame_size_bytes, idx + 1u64)
+                        false -> validate_saved_registers(saved, frame_size_bytes, index + 1u64)
                     }
             }
     }
@@ -250,31 +250,31 @@ machine validate_homes(
     homes: @[AlphaHome],
     spill_offsets: @[u64],
     frame_size_bytes: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= homes.length
-    terminates by homes.length - idx {
-    match idx == homes.length {
+    requires index <= homes.length
+    terminates by homes.length - index {
+    match index == homes.length {
         true -> BIND_OK,
         false -> {
-            let order_bad: bool8 = idx > 0u64 && homes[idx - 1u64].value_id >= homes[idx].value_id;
+            let order_bad: bool8 = index > 0u64 && homes[index - 1u64].value_id >= homes[index].value_id;
             match order_bad {
                 true -> BIND_ERR_UNSORTED_OR_DUPLICATE_HOMES,
                 false -> {
-                    let h: AlphaHome = homes[idx];
-                    match h.is_spill {
+                    let handle: AlphaHome = homes[index];
+                    match handle.is_spill {
                         false ->
-                            match !is_allocatable_alpha_reg(h.phys_reg) {
+                            match !is_allocatable_alpha_reg(handle.phys_reg) {
                                 true -> BIND_ERR_RESERVED_REG,
-                                false -> validate_homes(homes, spill_offsets, frame_size_bytes, idx + 1u64)
+                                false -> validate_homes(homes, spill_offsets, frame_size_bytes, index + 1u64)
                             },
                         true ->
-                            match h.spill_slot >= spill_offsets.length {
+                            match handle.spill_slot >= spill_offsets.length {
                                 true -> BIND_ERR_MISSING_SPILL_SLOT,
                                 false ->
-                                    match !check_frame_offset(frame_size_bytes, spill_offsets[h.spill_slot]) {
+                                    match !check_frame_offset(frame_size_bytes, spill_offsets[handle.spill_slot]) {
                                         true -> BIND_ERR_INVALID_FRAME_OFFSET,
-                                        false -> validate_homes(homes, spill_offsets, frame_size_bytes, idx + 1u64)
+                                        false -> validate_homes(homes, spill_offsets, frame_size_bytes, index + 1u64)
                                     }
                             }
                     }
@@ -332,16 +332,16 @@ machine lookup_home_bsearch(
 machine resolve_location(
     homes: @[AlphaHome],
     spill_offsets: @[u64],
-    reg: AlphaReg
+    register: AlphaReg
 ) -> ResolvedLocation {
-    match !reg.is_value {
+    match !register.is_value {
         true -> ResolvedLocation {
                 found: true,
                 is_slot: false,
-                phys_reg: reg.reg_num,
+                phys_reg: register.reg_num,
                 offset: 0u64
             },
-        false -> lookup_home_bsearch(homes, spill_offsets, reg.value_id, 0u64, homes.length, 64u64)
+        false -> lookup_home_bsearch(homes, spill_offsets, register.value_id, 0u64, homes.length, 64u64)
     }
 }
 
@@ -402,15 +402,15 @@ machine emit_save_all(
     cursor: EmitCursor,
     frame_size_bytes: u64,
     saved: @[SavedRegEntry],
-    idx: u64
+    index: u64
 ) -> EmitCursor
-    requires idx <= saved.length
-    terminates by saved.length - idx {
-    match idx == saved.length || cursor.status != BIND_OK {
+    requires index <= saved.length
+    terminates by saved.length - index {
+    match index == saved.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
-            let next: EmitCursor = emit_store(out, cursor, frame_size_bytes, saved[idx].offset, saved[idx].reg_num);
-            emit_save_all(out, next, frame_size_bytes, saved, idx + 1u64)
+            let next: EmitCursor = emit_store(out, cursor, frame_size_bytes, saved[index].offset, saved[index].reg_num);
+            emit_save_all(out, next, frame_size_bytes, saved, index + 1u64)
         }
     }
 }
@@ -427,9 +427,9 @@ machine emit_restore_all_rev(
     match remaining == 0u64 || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let next: EmitCursor = emit_load(out, cursor, frame_size_bytes, saved[idx].reg_num, saved[idx].offset);
-            emit_restore_all_rev(out, next, frame_size_bytes, saved, idx)
+            let index: u64 = remaining - 1u64;
+            let next: EmitCursor = emit_load(out, cursor, frame_size_bytes, saved[index].reg_num, saved[index].offset);
+            emit_restore_all_rev(out, next, frame_size_bytes, saved, index)
         }
     }
 }
@@ -445,10 +445,10 @@ machine emit_read_reg(
     homes: @[AlphaHome],
     spill_offsets: @[u64],
     frame_size_bytes: u64,
-    reg: AlphaReg,
+    register: AlphaReg,
     temporary: u8
 ) -> ReadRegResult {
-    let loc: ResolvedLocation = resolve_location(homes, spill_offsets, reg);
+    let loc: ResolvedLocation = resolve_location(homes, spill_offsets, register);
     match !loc.found {
         true -> ReadRegResult {
                 cursor: EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
@@ -475,9 +475,9 @@ machine lower_instruction(
     out: @mutable [AlphaInst],
     cursor: EmitCursor
 ) -> EmitCursor {
-    let k: u8 = inst.kind;
+    let key: u8 = inst.kind;
     transition {
-        k == INST_ENTER_FRAME -> {
+        key == INST_ENTER_FRAME -> {
             let c1: EmitCursor = match frame_size_bytes != 0u64 {
                 true -> {
                     let c0: EmitCursor = emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(ADDRESS_REG), frame_size_bytes));
@@ -487,7 +487,7 @@ machine lower_instruction(
             };
             emit_save_all(out, c1, frame_size_bytes, saved, 0u64)
         },
-        k == INST_LEAVE_FRAME -> {
+        key == INST_LEAVE_FRAME -> {
             let c1: EmitCursor = emit_restore_all_rev(out, cursor, frame_size_bytes, saved, saved.length);
             match frame_size_bytes != 0u64 {
                 true -> {
@@ -497,27 +497,27 @@ machine lower_instruction(
                 false -> c1
             }
         },
-        k == INST_LOCAL_ADDRESS -> {
+        key == INST_LOCAL_ADDRESS -> {
             match inst.imm >= local_offsets.length {
                 true -> EmitCursor { status: BIND_ERR_MISSING_LOCAL_SLOT, written: cursor.written },
                 false -> {
-                    let off: u64 = local_offsets[inst.imm];
-                    match !check_frame_offset(frame_size_bytes, off) {
+                    let byte_offset: u64 = local_offsets[inst.imm];
+                    match !check_frame_offset(frame_size_bytes, byte_offset) {
                         true -> EmitCursor {
                                 status: BIND_ERR_INVALID_FRAME_OFFSET,
                                 written: cursor.written
                             },
-                        false -> emit_address(out, cursor, frame_size_bytes, SCRATCH_REG, off)
+                        false -> emit_address(out, cursor, frame_size_bytes, SCRATCH_REG, byte_offset)
                     }
                 }
             }
         },
-        k == INST_INCOMING_STACK_ADDRESS -> {
+        key == INST_INCOMING_STACK_ADDRESS -> {
             let displacement: u64 = ((0u64 -% frame_size_bytes) -% WORD_BYTES) -% inst.imm;
             let c1: EmitCursor = emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(SCRATCH_REG), displacement));
             emit_inst(out, c1, inst_reg2(INST_ADD, reg_fixed(SCRATCH_REG), reg_fixed(|alpha|::FRAME)))
         },
-        k == INST_IMM -> {
+        key == INST_IMM -> {
             let loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
             match !loc.found {
                 true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
@@ -531,7 +531,7 @@ machine lower_instruction(
                     }
             }
         },
-        k == INST_MOV -> {
+        key == INST_MOV -> {
             let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
             let src_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.src);
             match !dst_loc.found || !src_loc.found {
@@ -553,7 +553,7 @@ machine lower_instruction(
                 }
             }
         },
-        k == INST_ADD || k == INST_SUB || k == INST_MUL || k == INST_DIV || k == INST_MOD -> {
+        key == INST_ADD || key == INST_SUB || key == INST_MUL || key == INST_DIV || key == INST_MOD -> {
             let left: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
             match left.cursor.status != BIND_OK {
                 true -> left.cursor,
@@ -562,7 +562,7 @@ machine lower_instruction(
                     match right.cursor.status != BIND_OK {
                         true -> right.cursor,
                         false -> {
-                            let c1: EmitCursor = emit_inst(out, right.cursor, inst_reg2(k, reg_fixed(left.phys_reg), reg_fixed(right.phys_reg)));
+                            let c1: EmitCursor = emit_inst(out, right.cursor, inst_reg2(key, reg_fixed(left.phys_reg), reg_fixed(right.phys_reg)));
                             let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
                             match dst_loc.found && dst_loc.is_slot {
                                 true -> emit_store(out, c1, frame_size_bytes, dst_loc.offset, left.phys_reg),
@@ -573,7 +573,7 @@ machine lower_instruction(
                 }
             }
         },
-        k == INST_LOAD_BYTE || k == INST_LOAD -> {
+        key == INST_LOAD_BYTE || key == INST_LOAD -> {
             let addr: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
             match addr.cursor.status != BIND_OK {
                 true -> addr.cursor,
@@ -583,9 +583,9 @@ machine lower_instruction(
                         true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: addr.cursor.written },
                         false ->
                             match dst_loc.is_slot {
-                                false -> emit_inst(out, addr.cursor, inst_reg2(k, reg_fixed(dst_loc.phys_reg), reg_fixed(addr.phys_reg))),
+                                false -> emit_inst(out, addr.cursor, inst_reg2(key, reg_fixed(dst_loc.phys_reg), reg_fixed(addr.phys_reg))),
                                 true -> {
-                                    let c1: EmitCursor = emit_inst(out, addr.cursor, inst_reg2(k, reg_fixed(LEFT_REG), reg_fixed(addr.phys_reg)));
+                                    let c1: EmitCursor = emit_inst(out, addr.cursor, inst_reg2(key, reg_fixed(LEFT_REG), reg_fixed(addr.phys_reg)));
                                     emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
                                 }
                             }
@@ -593,20 +593,20 @@ machine lower_instruction(
                 }
             }
         },
-        k == INST_STORE_BYTE || k == INST_STORE -> {
+        key == INST_STORE_BYTE || key == INST_STORE -> {
             let addr: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
             match addr.cursor.status != BIND_OK {
                 true -> addr.cursor,
                 false -> {
-                    let src: ReadRegResult = emit_read_reg(out, addr.cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
-                    match src.cursor.status != BIND_OK {
-                        true -> src.cursor,
-                        false -> emit_inst(out, src.cursor, inst_reg2(k, reg_fixed(addr.phys_reg), reg_fixed(src.phys_reg)))
+                    let source: ReadRegResult = emit_read_reg(out, addr.cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
+                    match source.cursor.status != BIND_OK {
+                        true -> source.cursor,
+                        false -> emit_inst(out, source.cursor, inst_reg2(key, reg_fixed(addr.phys_reg), reg_fixed(source.phys_reg)))
                     }
                 }
             }
         },
-        k == INST_JUMP_ZERO -> {
+        key == INST_JUMP_ZERO -> {
             let cond: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
             match cond.cursor.status != BIND_OK {
                 true -> cond.cursor,
@@ -624,7 +624,7 @@ machine lower_instruction(
                     )
             }
         },
-        k == INST_JUMP_LESS || k == INST_JUMP_EQUAL -> {
+        key == INST_JUMP_LESS || key == INST_JUMP_EQUAL -> {
             let left: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
             match left.cursor.status != BIND_OK {
                 true -> left.cursor,
@@ -637,7 +637,7 @@ machine lower_instruction(
                                 out,
                                 right.cursor,
                                 AlphaInst {
-                                    kind: k,
+                                    kind: key,
                                     label_kind: inst.label_kind,
                                     dst: reg_fixed(left.phys_reg),
                                     src: reg_fixed(right.phys_reg),
@@ -648,7 +648,7 @@ machine lower_instruction(
                 }
             }
         },
-        k == INST_READ -> {
+        key == INST_READ -> {
             let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
             match !dst_loc.found {
                 true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
@@ -662,14 +662,14 @@ machine lower_instruction(
                     }
             }
         },
-        k == INST_WRITE || k == INST_HALT -> {
-            let src: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
-            match src.cursor.status != BIND_OK {
-                true -> src.cursor,
-                false -> emit_inst(out, src.cursor, inst_reg1(k, reg_fixed(src.phys_reg)))
+        key == INST_WRITE || key == INST_HALT -> {
+            let source_value: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
+            match source_value.cursor.status != BIND_OK {
+                true -> source_value.cursor,
+                false -> emit_inst(out, source_value.cursor, inst_reg1(key, reg_fixed(source_value.phys_reg)))
             }
         },
-        k == INST_LABEL || k == INST_CALL || k == INST_JUMP || k == INST_RETURN || k == INST_TRAP -> emit_inst(out, cursor, inst),
+        key == INST_LABEL || key == INST_CALL || key == INST_JUMP || key == INST_RETURN || key == INST_TRAP -> emit_inst(out, cursor, inst),
         _ -> EmitCursor {
                 status: BIND_ERR_UNKNOWN_INSTRUCTION,
                 written: cursor.written
@@ -685,16 +685,16 @@ machine lower_all(
     saved: @[SavedRegEntry],
     frame_size_bytes: u64,
     out: @mutable [AlphaInst],
-    idx: u64,
+    index: u64,
     cursor: EmitCursor
 ) -> EmitCursor
-    requires idx <= code.length
-    terminates by code.length - idx {
-    match idx == code.length || cursor.status != BIND_OK {
+    requires index <= code.length
+    terminates by code.length - index {
+    match index == code.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
-            let next: EmitCursor = lower_instruction(code[idx], homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, cursor);
-            lower_all(code, homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, idx + 1u64, next)
+            let next: EmitCursor = lower_instruction(code[index], homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, cursor);
+            lower_all(code, homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, index + 1u64, next)
         }
     }
 }

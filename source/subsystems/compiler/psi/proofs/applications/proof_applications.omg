@@ -1605,23 +1605,23 @@ public data WalkStateHeader [copy] {
 }
 
 machine clear_u8_slice(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     count: u64
 )
-    requires count <= dst.length {
-    loop_clear(dst, count, 0u64)
+    requires count <= destination.length {
+    loop_clear(destination, count, 0u64)
 
     machine loop_clear(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= dst.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= destination.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                dst[idx] = 0u8;
-                loop_clear(dst, count, idx + 1u64)
+                destination[index] = 0u8;
+                loop_clear(destination, count, index + 1u64)
             },
             false -> {}
         }
@@ -1638,14 +1638,14 @@ machine clear_seen_machine_flags(
     machine loop_clear(
         visited_flags: @mutable [u8],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= visited_flags.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= visited_flags.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                visited_flags[idx] = visited_flags[idx] & FLAG_VISITED_EMPTY;
-                loop_clear(visited_flags, count, idx + 1u64)
+                visited_flags[index] = visited_flags[index] & FLAG_VISITED_EMPTY;
+                loop_clear(visited_flags, count, index + 1u64)
             },
             false -> {}
         }
@@ -1662,14 +1662,14 @@ machine fill_bound_heads_slice(
     machine loop_fill(
         visited_bound_head: @mutable [u32],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= visited_bound_head.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= visited_bound_head.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                visited_bound_head[idx] = NO_VISITED_NODE;
-                loop_fill(visited_bound_head, count, idx + 1u64)
+                visited_bound_head[index] = NO_VISITED_NODE;
+                loop_fill(visited_bound_head, count, index + 1u64)
             },
             false -> {}
         }

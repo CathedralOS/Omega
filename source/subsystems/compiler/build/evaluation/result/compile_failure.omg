@@ -77,16 +77,16 @@ public machine has_source_completion_accounting(
 }
 
 machine saturating_add_receipts(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= MAX_RECEIPTS {
+    match left >= MAX_RECEIPTS {
         true -> MAX_RECEIPTS,
         false -> {
-            let rem: u64 = MAX_RECEIPTS - a;
-            match b > rem {
+            let remaining: u64 = MAX_RECEIPTS - left;
+            match right > remaining {
                 true -> MAX_RECEIPTS,
-                false -> a + b
+                false -> left + right
             }
         }
     }

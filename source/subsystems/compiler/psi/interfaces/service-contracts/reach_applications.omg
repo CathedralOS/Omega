@@ -45,18 +45,18 @@ public machine resolve_reach_parameter_slot(
 }
 
 public machine reach_arg_same_identity(
-    a: ClosedReachArg,
-    b: ClosedReachArg
+    left: ClosedReachArg,
+    right: ClosedReachArg
 ) -> bool8 {
-    match a.kind != b.kind || a.kind > ARG_CONFORMANCE || a.identity == 0u32 || b.identity == 0u32 {
+    match left.kind != right.kind || left.kind > ARG_CONFORMANCE || left.identity == 0u32 || right.identity == 0u32 {
         true -> false,
         false ->
-            match a.kind == ARG_MACHINE {
-                true -> a.contract_lo == b.contract_lo && a.contract_hi == b.contract_hi && a.identity == b.identity,
+            match left.kind == ARG_MACHINE {
+                true -> left.contract_lo == right.contract_lo && left.contract_hi == right.contract_hi && left.identity == right.identity,
                 false ->
-                    match a.kind == ARG_CONFORMANCE {
-                        true -> a.identity == b.identity && a.value_identity != 0u32 && a.value_identity == b.value_identity,
-                        false -> a.identity == b.identity
+                    match left.kind == ARG_CONFORMANCE {
+                        true -> left.identity == right.identity && left.value_identity != 0u32 && left.value_identity == right.value_identity,
+                        false -> left.identity == right.identity
                     }
             }
     }

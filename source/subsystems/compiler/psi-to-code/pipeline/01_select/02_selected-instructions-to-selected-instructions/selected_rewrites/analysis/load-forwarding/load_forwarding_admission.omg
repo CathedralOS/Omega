@@ -257,14 +257,14 @@ machine single_def_loop(
     ops: @[LfOperand],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     found_count: u32,
     first_vreg: u32,
     first_bad: bool8
 ) -> SingleDefResult
-    requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= ops.length
+    terminates by end - index {
+    transition index >= end {
         true -> {
             transition found_count == 0u32 {
                 true -> SingleDefResult { status: LF_ERR_UNSUPPORTED_INSTRUCTION, vreg: 0u32 },
@@ -277,14 +277,14 @@ machine single_def_loop(
             }
         },
         false -> {
-            let op: LfOperand = ops[idx];
-            transition op.access != ACCESS_DEF {
-                true -> single_def_loop(ops, start, end, idx + 1u64, found_count, first_vreg, first_bad),
+            let operation: LfOperand = ops[index];
+            transition operation.access != ACCESS_DEF {
+                true -> single_def_loop(ops, start, end, index + 1u64, found_count, first_vreg, first_bad),
                 false -> {
                     transition found_count == 0u32 {
                         true -> {
-                            let bad: bool8 = op.has_fixed_view || op.has_tied_to || op.early_clobber;
-                            single_def_loop(ops, start, end, idx + 1u64, 1u32, op.vreg, bad)
+                            let bad: bool8 = operation.has_fixed_view || operation.has_tied_to || operation.early_clobber;
+                            single_def_loop(ops, start, end, index + 1u64, 1u32, operation.vreg, bad)
                         },
                         false -> SingleDefResult { status: LF_ERR_UNSUPPORTED_USE, vreg: 0u32 }
                     }
@@ -298,11 +298,11 @@ public machine single_def(
     inst: LfInstruction,
     ops: @[LfOperand]
 ) -> SingleDefResult {
-    let s: u64 = inst.ops_start as u64;
-    let l: u64 = inst.ops_len as u64;
-    transition s > ops.length || l > ops.length - s {
+    let state: u64 = inst.ops_start as u64;
+    let left_bound: u64 = inst.ops_len as u64;
+    transition state > ops.length || left_bound > ops.length - state {
         true -> SingleDefResult { status: LF_ERR_UNSUPPORTED_INSTRUCTION, vreg: 0u32 },
-        false -> single_def_loop(ops, s, s + l, s, 0u32, 0u32, false)
+        false -> single_def_loop(ops, state, state + left_bound, state, 0u32, 0u32, false)
     }
 }
 
@@ -310,18 +310,18 @@ public machine single_def(
 machine local_slot_scan(
     places: @[StructuralPlaceDecl],
     place: u64,
-    op: u64,
-    idx: u64
+    operation: u64,
+    index: u64
 ) -> bool8
-    requires idx <= places.length
-    terminates by places.length - idx {
-    transition idx >= places.length {
+    requires index <= places.length
+    terminates by places.length - index {
+    transition index >= places.length {
         true -> false,
         false -> {
-            let row: StructuralPlaceDecl = places[idx];
-            transition row.place_id == place && row.is_op_result && row.producer_op == op {
+            let row: StructuralPlaceDecl = places[index];
+            transition row.place_id == place && row.is_op_result && row.producer_op == operation {
                 true -> true,
-                false -> local_slot_scan(places, place, op, idx + 1u64)
+                false -> local_slot_scan(places, place, operation, index + 1u64)
             }
         }
     }
@@ -365,13 +365,13 @@ public machine extent_intersects(
     acc_offset: u32,
     acc_count: u32
 ) -> bool8 {
-    let off: u64 = byte_offset as u64;
-    let cnt: u64 = byte_count as u64;
+    let offset: u64 = byte_offset as u64;
+    let count: u64 = byte_count as u64;
     let ao: u64 = acc_offset as u64;
     let ac: u64 = acc_count as u64;
     transition dynamic_reach {
-        true -> off < ao + ac,
-        false -> ao < off + cnt && off < ao + ac
+        true -> offset < ao + ac,
+        false -> ao < offset + count && offset < ao + ac
     }
 }
 
@@ -381,30 +381,41 @@ machine fold_indexed_rows_loop(
     sorted_rows: @[|fi|::InstAccessEntry],
     span_start: u64,
     span_end: u64,
-    idx: u64,
+    index: u64,
     all_accesses: @[LfMemoryAccess],
     carriers: @[|fi|::ConstantCarrier],
     carrier_count: u64,
     landed: u64
 ) -> |cb|::OptU64
-    requires span_start <= idx && idx <= span_end && span_end <= sorted_rows.length
+    requires span_start <= index && index <= span_end && span_end <= sorted_rows.length
     requires carrier_count <= carriers.length
-    terminates by span_end - idx {
-    transition idx >= span_end {
+    terminates by span_end - index {
+    transition index >= span_end {
         true -> |cb|::OptU64 { some: true, value: landed },
         false -> {
-            let pos: u64 = sorted_rows[idx].row_position;
-            transition pos >= all_accesses.length {
+            let position: u64 = sorted_rows[index].row_position;
+            transition position >= all_accesses.length {
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
                 false -> {
-                    let elem: LfMemoryAccess = all_accesses[pos];
+                    let elem: LfMemoryAccess = all_accesses[position];
                     let is_idx_role: bool8 = elem.role == ROLE_WRITE_INDEXED_PRIMITIVE || elem.role == ROLE_WRITE_INDEXED_STRUCTURAL;
                     transition elem.origin == origin && elem.place == place && is_idx_role {
                         false ->
-                            fold_indexed_rows_loop(origin, place, sorted_rows, span_start, span_end, idx + 1u64, all_accesses, carriers, carrier_count, landed),
+                            fold_indexed_rows_loop(
+                                origin,
+                                place,
+                                sorted_rows,
+                                span_start,
+                                span_end,
+                                index + 1u64,
+                                all_accesses,
+                                carriers,
+                                carrier_count,
+                                landed
+                            ),
                         true -> {
-                            let c: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, elem.index_value_id);
-                            transition !c.some {
+                            let count: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, elem.index_value_id);
+                            transition !count.some {
                                 true -> |cb|::OptU64 { some: false, value: 0u64 },
                                 false -> {
                                     let stride: u64 = elem.stride as u64;
@@ -416,17 +427,17 @@ machine fold_indexed_rows_loop(
                                                 sorted_rows,
                                                 span_start,
                                                 span_end,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 all_accesses,
                                                 carriers,
                                                 carrier_count,
                                                 landed
                                             ),
                                         false -> {
-                                            transition c.value <= U32_MAX_U64 {
+                                            transition count.value <= U32_MAX_U64 {
                                                 false -> |cb|::OptU64 { some: false, value: 0u64 },
                                                 true -> {
-                                                    let delta: u64 = c.value * stride;
+                                                    let delta: u64 = count.value * stride;
                                                     transition delta <= U64_MAX - landed {
                                                         true ->
                                                             fold_indexed_rows_loop(
@@ -435,7 +446,7 @@ machine fold_indexed_rows_loop(
                                                                 sorted_rows,
                                                                 span_start,
                                                                 span_end,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 all_accesses,
                                                                 carriers,
                                                                 carrier_count,
@@ -471,11 +482,11 @@ public machine extent_reached_by(
         true -> true,
         false -> {
             let base: u64 = access.byte_offset as u64;
-            let pos: |cb|::OptU64 = match access.role == ROLE_WRITE_BYTE_SEQUENCE {
+            let position: |cb|::OptU64 = match access.role == ROLE_WRITE_BYTE_SEQUENCE {
                 true -> {
-                    let c: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, access.index_value_id);
-                    match c.some && c.value <= U64_MAX - base {
-                        true -> |cb|::OptU64 { some: true, value: base + c.value },
+                    let count: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, access.index_value_id);
+                    match count.some && count.value <= U64_MAX - base {
+                        true -> |cb|::OptU64 { some: true, value: base + count.value },
                         false -> |cb|::OptU64 { some: false, value: 0u64 }
                     }
                 },
@@ -498,18 +509,18 @@ public machine extent_reached_by(
                     }
             };
             let start: u64 = fwd.byte_offset as u64;
-            let cnt: u64 = fwd.byte_count as u64;
-            transition pos.some {
+            let item_count: u64 = fwd.byte_count as u64;
+            transition position.some {
                 true -> {
                     transition fwd.has_sequence_index {
-                        true -> pos.value >= start,
-                        false -> pos.value >= start && pos.value < start + cnt
+                        true -> position.value >= start,
+                        false -> position.value >= start && position.value < start + item_count
                     }
                 },
                 false -> {
                     transition fwd.has_sequence_index {
                         true -> true,
-                        false -> (access.byte_offset as u64) < start + cnt
+                        false -> (access.byte_offset as u64) < start + item_count
                     }
                 }
             }
@@ -610,16 +621,16 @@ public machine interferes(
 machine find_constraint_row_loop(
     rows: @[LfConstraintRow],
     key: u32,
-    idx: u64
+    index: u64
 ) -> OptU32
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index >= rows.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
-            transition rows[idx].key == key && idx <= U32_MAX_U64 {
-                true -> OptU32 { some: true, value: idx as u32 },
-                false -> find_constraint_row_loop(rows, key, idx + 1u64)
+            transition rows[index].key == key && index <= U32_MAX_U64 {
+                true -> OptU32 { some: true, value: index as u32 },
+                false -> find_constraint_row_loop(rows, key, index + 1u64)
             }
         }
     }
@@ -629,15 +640,15 @@ machine find_constraint_row_loop(
 machine constraint_declares_pair(
     row: LfConstraintRow,
     row_ops: @[LfConstraintOp],
-    a0: u8,
-    a1: u8
+    first_arg: u8,
+    second_arg: u8
 ) -> bool8 {
-    let s: u64 = row.ops_start as u64;
-    let l: u64 = row.ops_len as u64;
-    let s1: u64 = s + 1u64;
-    transition l != 2u64 || s >= row_ops.length || s1 >= row_ops.length {
+    let state: u64 = row.ops_start as u64;
+    let left_bound: u64 = row.ops_len as u64;
+    let s1: u64 = state + 1u64;
+    transition left_bound != 2u64 || state >= row_ops.length || s1 >= row_ops.length {
         true -> false,
-        false -> row_ops[s].operand == 0u16 && row_ops[s].access == a0 && row_ops[s1].operand == 1u16 && row_ops[s1].access == a1
+        false -> row_ops[state].operand == 0u16 && row_ops[state].access == first_arg && row_ops[s1].operand == 1u16 && row_ops[s1].access == second_arg
     }
 }
 
@@ -646,15 +657,15 @@ machine collect_two_uses_loop(
     ops: @[LfOperand],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     count: u32,
     op0_idx: u16,
     op1_idx: u16,
     op1_vreg: u32
 ) -> SourceResult
-    requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= ops.length
+    terminates by end - index {
+    transition index >= end {
         true -> {
             transition count == 2u32 && op0_idx == 0u16 && op1_idx == 1u16 {
                 true -> SourceResult { status: LF_OK, vreg: op1_vreg },
@@ -662,15 +673,15 @@ machine collect_two_uses_loop(
             }
         },
         false -> {
-            let op: LfOperand = ops[idx];
-            transition op.access != ACCESS_USE {
-                true -> collect_two_uses_loop(ops, start, end, idx + 1u64, count, op0_idx, op1_idx, op1_vreg),
+            let operation: LfOperand = ops[index];
+            transition operation.access != ACCESS_USE {
+                true -> collect_two_uses_loop(ops, start, end, index + 1u64, count, op0_idx, op1_idx, op1_vreg),
                 false -> {
                     transition count == 0u32 {
-                        true -> collect_two_uses_loop(ops, start, end, idx + 1u64, 1u32, op.operand, op1_idx, op1_vreg),
+                        true -> collect_two_uses_loop(ops, start, end, index + 1u64, 1u32, operation.operand, op1_idx, op1_vreg),
                         false -> {
                             transition count == 1u32 {
-                                true -> collect_two_uses_loop(ops, start, end, idx + 1u64, 2u32, op0_idx, op.operand, op.vreg),
+                                true -> collect_two_uses_loop(ops, start, end, index + 1u64, 2u32, op0_idx, operation.operand, operation.vreg),
                                 false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
                             }
                         }
@@ -695,11 +706,11 @@ public machine place_store_value(
             transition !constraint_declares_pair(constraint_rows[ci], constraint_ops, ACCESS_USE, ACCESS_USE) {
                 true -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
                 false -> {
-                    let s: u64 = inst.ops_start as u64;
-                    let l: u64 = inst.ops_len as u64;
-                    transition s > ops.length || l > ops.length - s {
+                    let state: u64 = inst.ops_start as u64;
+                    let left_bound: u64 = inst.ops_len as u64;
+                    transition state > ops.length || left_bound > ops.length - state {
                         true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                        false -> collect_two_uses_loop(ops, s, s + l, s, 0u32, 0u16, 0u16, 0u32)
+                        false -> collect_two_uses_loop(ops, state, state + left_bound, state, 0u32, 0u16, 0u16, 0u32)
                     }
                 }
             }
@@ -752,21 +763,21 @@ machine check_single_use0_constraint_loop(
     cops: @[LfConstraintOp],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     count: u32,
     ok0: bool8
 ) -> bool8
-    requires start <= idx && idx <= end && end <= cops.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= cops.length
+    terminates by end - index {
+    transition index >= end {
         true -> count == 1u32 && ok0,
         false -> {
-            let op: LfConstraintOp = cops[idx];
-            transition op.access != ACCESS_USE {
-                true -> check_single_use0_constraint_loop(cops, start, end, idx + 1u64, count, ok0),
+            let operation: LfConstraintOp = cops[index];
+            transition operation.access != ACCESS_USE {
+                true -> check_single_use0_constraint_loop(cops, start, end, index + 1u64, count, ok0),
                 false -> {
                     transition count == 0u32 {
-                        true -> check_single_use0_constraint_loop(cops, start, end, idx + 1u64, 1u32, op.operand == 0u16),
+                        true -> check_single_use0_constraint_loop(cops, start, end, index + 1u64, 1u32, operation.operand == 0u16),
                         false -> false
                     }
                 }
@@ -779,14 +790,14 @@ machine collect_single_use0_inst_loop(
     ops: @[LfOperand],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     count: u32,
     op_idx: u16,
     vreg: u32
 ) -> SourceResult
-    requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= ops.length
+    terminates by end - index {
+    transition index >= end {
         true -> {
             transition count == 1u32 && op_idx == 0u16 {
                 true -> SourceResult { status: LF_OK, vreg: vreg },
@@ -794,12 +805,12 @@ machine collect_single_use0_inst_loop(
             }
         },
         false -> {
-            let op: LfOperand = ops[idx];
-            transition op.access != ACCESS_USE {
-                true -> collect_single_use0_inst_loop(ops, start, end, idx + 1u64, count, op_idx, vreg),
+            let operation: LfOperand = ops[index];
+            transition operation.access != ACCESS_USE {
+                true -> collect_single_use0_inst_loop(ops, start, end, index + 1u64, count, op_idx, vreg),
                 false -> {
                     transition count == 0u32 {
-                        true -> collect_single_use0_inst_loop(ops, start, end, idx + 1u64, 1u32, op.operand, op.vreg),
+                        true -> collect_single_use0_inst_loop(ops, start, end, index + 1u64, 1u32, operation.operand, operation.vreg),
                         false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
                     }
                 }
@@ -936,9 +947,9 @@ public machine load_reuse_source(
                             match fwd.has_sequence_index {
                                 true -> row.index_value_id == fwd.sequence_index && row.byte_offset == fwd.byte_offset,
                                 false -> {
-                                    let c: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, row.index_value_id);
+                                    let count: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, row.index_value_id);
                                     let rb: u64 = row.byte_offset as u64;
-                                    c.some && c.value <= U64_MAX - rb && rb + c.value <= U32_MAX_U64 && rb + c.value == (fwd.byte_offset as u64)
+                                    count.some && count.value <= U64_MAX - rb && rb + count.value <= U32_MAX_U64 && rb + count.value == (fwd.byte_offset as u64)
                                 }
                             }
                     },
@@ -962,8 +973,8 @@ public machine load_reuse_source(
                     transition sd.status != LF_OK || vi >= vregs.length {
                         true -> OptU32 { some: false, value: 0u32 },
                         false -> {
-                            let reg: LfVreg = vregs[vi];
-                            transition reg.id != sd.vreg || reg.origin_kind != ORIGIN_INST_RESULT || reg.origin_id != inst.id {
+                            let register: LfVreg = vregs[vi];
+                            transition register.id != sd.vreg || register.origin_kind != ORIGIN_INST_RESULT || register.origin_id != inst.id {
                                 true -> OptU32 { some: false, value: 0u32 },
                                 false -> {
                                     let crow: OptU32 = find_constraint_row_loop(constraint_rows, inst.constraint_key, 0u64);
@@ -991,21 +1002,21 @@ machine registers_untouched_loop(
     ops: @[LfOperand],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     has_carried: bool8,
     carried: u32,
     output: u32
 ) -> u8
-    requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= ops.length
+    terminates by end - index {
+    transition index >= end {
         true -> LF_OK,
         false -> {
-            let op: LfOperand = ops[idx];
-            let touches: bool8 = op.access != ACCESS_USE && ((has_carried && op.vreg == carried) || op.vreg == output);
+            let operation: LfOperand = ops[index];
+            let touches: bool8 = operation.access != ACCESS_USE && ((has_carried && operation.vreg == carried) || operation.vreg == output);
             transition touches {
                 true -> LF_ERR_UNSUPPORTED_USE,
-                false -> registers_untouched_loop(ops, start, end, idx + 1u64, has_carried, carried, output)
+                false -> registers_untouched_loop(ops, start, end, index + 1u64, has_carried, carried, output)
             }
         }
     }
@@ -1018,11 +1029,11 @@ public machine registers_untouched(
     carried: u32,
     output: u32
 ) -> u8 {
-    let s: u64 = inst.ops_start as u64;
-    let l: u64 = inst.ops_len as u64;
-    transition s > ops.length || l > ops.length - s {
+    let state: u64 = inst.ops_start as u64;
+    let left_bound: u64 = inst.ops_len as u64;
+    transition state > ops.length || left_bound > ops.length - state {
         true -> LF_ERR_UNSUPPORTED_USE,
-        false -> registers_untouched_loop(ops, s, s + l, s, has_carried, carried, output)
+        false -> registers_untouched_loop(ops, state, state + left_bound, state, has_carried, carried, output)
     }
 }
 
@@ -1031,30 +1042,30 @@ machine edge_bindings_preserve_loop(
     bindings: @[LfEdgeBinding],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     has_carried: bool8,
     carried: u32,
     has_defined: bool8,
     defined: u32,
     output: u32
 ) -> u8
-    requires start <= idx && idx <= end && end <= bindings.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= bindings.length
+    terminates by end - index {
+    transition index >= end {
         true -> LF_OK,
         false -> {
-            let b: LfEdgeBinding = bindings[idx];
-            transition has_defined && b.parameter == defined {
+            let right: LfEdgeBinding = bindings[index];
+            transition has_defined && right.parameter == defined {
                 true -> {
-                    transition !has_carried || b.argument != carried {
+                    transition !has_carried || right.argument != carried {
                         true -> LF_ERR_UNSUPPORTED_USE,
-                        false -> edge_bindings_preserve_loop(bindings, start, end, idx + 1u64, has_carried, carried, has_defined, defined, output)
+                        false -> edge_bindings_preserve_loop(bindings, start, end, index + 1u64, has_carried, carried, has_defined, defined, output)
                     }
                 },
                 false -> {
-                    transition (has_carried && b.parameter == carried) || b.parameter == output {
+                    transition (has_carried && right.parameter == carried) || right.parameter == output {
                         true -> LF_ERR_UNSUPPORTED_USE,
-                        false -> edge_bindings_preserve_loop(bindings, start, end, idx + 1u64, has_carried, carried, has_defined, defined, output)
+                        false -> edge_bindings_preserve_loop(bindings, start, end, index + 1u64, has_carried, carried, has_defined, defined, output)
                     }
                 }
             }
@@ -1066,23 +1077,23 @@ machine edge_payloads_preserve_loop(
     payload_params: @[u32],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     has_carried: bool8,
     carried: u32,
     has_defined: bool8,
     defined: u32,
     output: u32
 ) -> u8
-    requires start <= idx && idx <= end && end <= payload_params.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= payload_params.length
+    terminates by end - index {
+    transition index >= end {
         true -> LF_OK,
         false -> {
-            let p: u32 = payload_params[idx];
-            let collides: bool8 = (has_carried && p == carried) || (has_defined && p == defined) || p == output;
+            let position: u32 = payload_params[index];
+            let collides: bool8 = (has_carried && position == carried) || (has_defined && position == defined) || position == output;
             transition collides {
                 true -> LF_ERR_UNSUPPORTED_USE,
-                false -> edge_payloads_preserve_loop(payload_params, start, end, idx + 1u64, has_carried, carried, has_defined, defined, output)
+                false -> edge_payloads_preserve_loop(payload_params, start, end, index + 1u64, has_carried, carried, has_defined, defined, output)
             }
         }
     }
@@ -1124,23 +1135,23 @@ machine edge_binds_param_uniquely_loop(
     bindings: @[LfEdgeBinding],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     param_id: u32,
     expected_arg: u32,
     found_count: u32,
     arg_matches: bool8
 ) -> bool8
-    requires start <= idx && idx <= end && end <= bindings.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= bindings.length
+    terminates by end - index {
+    transition index >= end {
         true -> found_count == 1u32 && arg_matches,
         false -> {
-            let b: LfEdgeBinding = bindings[idx];
-            transition b.parameter != param_id {
-                true -> edge_binds_param_uniquely_loop(bindings, start, end, idx + 1u64, param_id, expected_arg, found_count, arg_matches),
+            let right: LfEdgeBinding = bindings[index];
+            transition right.parameter != param_id {
+                true -> edge_binds_param_uniquely_loop(bindings, start, end, index + 1u64, param_id, expected_arg, found_count, arg_matches),
                 false -> {
                     transition found_count == 0u32 {
-                        true -> edge_binds_param_uniquely_loop(bindings, start, end, idx + 1u64, param_id, expected_arg, 1u32, b.argument == expected_arg),
+                        true -> edge_binds_param_uniquely_loop(bindings, start, end, index + 1u64, param_id, expected_arg, 1u32, right.argument == expected_arg),
                         false -> false
                     }
                 }
@@ -1154,28 +1165,28 @@ machine pred_edges_bind_param_loop(
     edge_bindings: @[LfEdgeBinding],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     target_block_id: u32,
     param_id: u32,
     expected_arg: u32
 ) -> bool8
-    requires start <= idx && idx <= end && end <= edges.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= edges.length
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         false -> {
-            let e: LfSuccessorEdge = edges[idx];
-            transition e.to_block_id != target_block_id {
-                true -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, idx + 1u64, target_block_id, param_id, expected_arg),
+            let edge: LfSuccessorEdge = edges[index];
+            transition edge.to_block_id != target_block_id {
+                true -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, index + 1u64, target_block_id, param_id, expected_arg),
                 false -> {
-                    let bs: u64 = e.bindings_start as u64;
-                    let bl: u64 = e.bindings_len as u64;
+                    let bs: u64 = edge.bindings_start as u64;
+                    let bl: u64 = edge.bindings_len as u64;
                     transition bs > edge_bindings.length || bl > edge_bindings.length - bs {
                         true -> false,
                         false -> {
                             transition !edge_binds_param_uniquely_loop(edge_bindings, bs, bs + bl, bs, param_id, expected_arg, 0u32, false) {
                                 true -> false,
-                                false -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, idx + 1u64, target_block_id, param_id, expected_arg)
+                                false -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, index + 1u64, target_block_id, param_id, expected_arg)
                             }
                         }
                     }
@@ -1189,7 +1200,7 @@ machine all_preds_bind_param_loop(
     csr_preds: @[u64],
     pred_start: u64,
     pred_end: u64,
-    idx: u64,
+    index: u64,
     blocks: @[LfBlock],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
@@ -1197,31 +1208,40 @@ machine all_preds_bind_param_loop(
     target_block_id: u32,
     param_id: u32
 ) -> bool8
-    requires pred_start <= idx && idx <= pred_end && pred_end <= csr_preds.length
+    requires pred_start <= index && index <= pred_end && pred_end <= csr_preds.length
     requires
     blocks.length <= facts.length
-    terminates by pred_end - idx {
-    transition idx >= pred_end {
+    terminates by pred_end - index {
+    transition index >= pred_end {
         true -> true,
         false -> {
-            let pred: u64 = csr_preds[idx];
+            let pred: u64 = csr_preds[index];
             transition pred >= blocks.length || !facts[pred].resolved.some {
                 true -> false,
                 false -> {
                     let pb: LfBlock = blocks[pred];
                     let es: u64 = pb.edges_start as u64;
-                    let el: u64 = pb.edges_len as u64;
-                    transition es > edges.length || el > edges.length - es {
+                    let element: u64 = pb.edges_len as u64;
+                    transition es > edges.length || element > edges.length - es {
                         true -> false,
                         false -> {
-                            transition !pred_edges_bind_param_loop(edges, edge_bindings, es, es + el, es, target_block_id, param_id, facts[pred].resolved.value) {
+                            transition !pred_edges_bind_param_loop(
+                                    edges,
+                                    edge_bindings,
+                                    es,
+                                    es + element,
+                                    es,
+                                    target_block_id,
+                                    param_id,
+                                    facts[pred].resolved.value
+                                ) {
                                 true -> false,
                                 false ->
                                     all_preds_bind_param_loop(
                                         csr_preds,
                                         pred_start,
                                         pred_end,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         blocks,
                                         edges,
                                         edge_bindings,
@@ -1258,8 +1278,8 @@ machine merged_parameter_loop(
     transition vidx >= vregs.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
-            let r: LfVreg = vregs[vidx];
-            transition r.origin_kind == ORIGIN_BLOCK_PARAM && r.origin_id == target_block_id {
+            let register: LfVreg = vregs[vidx];
+            transition register.origin_kind == ORIGIN_BLOCK_PARAM && register.origin_id == target_block_id {
                 false -> merged_parameter_loop(vregs, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts),
                 true -> {
                     transition all_preds_bind_param_loop(
@@ -1272,9 +1292,9 @@ machine merged_parameter_loop(
                             edge_bindings,
                             facts,
                             target_block_id,
-                            r.id
+                            register.id
                         ) {
-                        true -> OptU32 { some: true, value: r.id },
+                        true -> OptU32 { some: true, value: register.id },
                         false ->
                             merged_parameter_loop(vregs, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts)
                     }
@@ -1306,7 +1326,7 @@ machine candidate_accesses_loop(
     fwd: ForwardedTarget,
     sorted_rows: @[|fi|::InstAccessEntry],
     span: |fi|::RowSpan,
-    idx: u64,
+    index: u64,
     span_end: u64,
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
@@ -1319,9 +1339,9 @@ machine candidate_accesses_loop(
     single_pos: u64,
     interfered: bool8
 ) -> CandidateAccessesResult
-    requires idx <= span_end && span_end <= sorted_rows.length
-    terminates by span_end - idx {
-    transition idx >= span_end {
+    requires index <= span_end && span_end <= sorted_rows.length
+    terminates by span_end - index {
+    transition index >= span_end {
         true -> CandidateAccessesResult {
                 has_row: has_row,
                 has_single: has_single,
@@ -1329,8 +1349,8 @@ machine candidate_accesses_loop(
                 interfered: interfered
             },
         false -> {
-            let pos: u64 = sorted_rows[idx].row_position;
-            transition pos >= all_accesses.length {
+            let position: u64 = sorted_rows[index].row_position;
+            transition position >= all_accesses.length {
                 true -> CandidateAccessesResult {
                         has_row: true,
                         has_single: false,
@@ -1338,15 +1358,15 @@ machine candidate_accesses_loop(
                         interfered: true
                     },
                 false -> {
-                    let acc: LfMemoryAccess = all_accesses[pos];
+                    let accumulator: LfMemoryAccess = all_accesses[position];
                     let next_single: bool8 = !has_row;
                     let next_pos: u64 = match !has_row {
-                        true -> pos,
+                        true -> position,
                         false -> 0u64
                     };
                     let hit: bool8 = interferes(
                         fwd,
-                        acc,
+                        accumulator,
                         structural_places,
                         sorted_rows,
                         span,
@@ -1360,7 +1380,7 @@ machine candidate_accesses_loop(
                         fwd,
                         sorted_rows,
                         span,
-                        idx + 1u64,
+                        index + 1u64,
                         span_end,
                         all_accesses,
                         structural_places,
@@ -1469,11 +1489,11 @@ machine scan_block_backwards_loop(
     inlined_count: u64,
     fwd: ForwardedTarget,
     block_insts_start: u64,
-    rem: u64
+    remaining: u64
 ) -> BlockBackScanResult
-    requires block_insts_start <= insts.length && rem <= insts.length - block_insts_start
-    terminates by rem {
-    transition rem == 0u64 {
+    requires block_insts_start <= insts.length && remaining <= insts.length - block_insts_start
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> BlockBackScanResult {
                 status: LF_OK,
                 found: false,
@@ -1481,7 +1501,7 @@ machine scan_block_backwards_loop(
                 between_start: 0u32
             },
         false -> {
-            let local_idx: u64 = rem - 1u64;
+            let local_idx: u64 = remaining - 1u64;
             let inst_pos: u64 = block_insts_start + local_idx;
             transition inst_pos >= insts.length {
                 true -> BlockBackScanResult {
@@ -1523,7 +1543,7 @@ machine scan_block_backwards_loop(
                                                 between_start: 0u32
                                             },
                                         false -> {
-                                            let src: SourceResult = forwarding_source(
+                                            let source: SourceResult = forwarding_source(
                                                 cand,
                                                 ops,
                                                 all_accesses[accs.single_pos],
@@ -1538,9 +1558,9 @@ machine scan_block_backwards_loop(
                                                 inlined_ops,
                                                 inlined_count
                                             );
-                                            transition src.status != LF_OK {
+                                            transition source.status != LF_OK {
                                                 true -> BlockBackScanResult {
-                                                        status: src.status,
+                                                        status: source.status,
                                                         found: false,
                                                         value_vreg: 0u32,
                                                         between_start: 0u32
@@ -1549,7 +1569,7 @@ machine scan_block_backwards_loop(
                                                     BlockBackScanResult {
                                                         status: LF_OK,
                                                         found: true,
-                                                        value_vreg: src.vreg,
+                                                        value_vreg: source.vreg,
                                                         between_start: (local_idx + 1u64) as u32
                                                     }
                                             }
@@ -1645,15 +1665,15 @@ machine audit_head_tail_loop(
     inlined_count: u64,
     fwd: ForwardedTarget,
     expected_val: u32,
-    idx: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires idx <= end && end <= insts.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= insts.length
+    terminates by end - index {
+    transition index >= end {
         true -> LF_OK,
         false -> {
-            let cand: LfInstruction = insts[idx];
+            let cand: LfInstruction = insts[index];
             let bar_st: u8 = reject_barrier(cand);
             transition bar_st != LF_OK {
                 true -> bar_st,
@@ -1675,7 +1695,7 @@ machine audit_head_tail_loop(
                             transition !accs.has_single || accs.single_pos >= all_accesses.length {
                                 true -> LF_ERR_ALIASING_WRITE,
                                 false -> {
-                                    let src: SourceResult = forwarding_source(
+                                    let source: SourceResult = forwarding_source(
                                         cand,
                                         ops,
                                         all_accesses[accs.single_pos],
@@ -1690,7 +1710,7 @@ machine audit_head_tail_loop(
                                         inlined_ops,
                                         inlined_count
                                     );
-                                    transition src.status != LF_OK || src.vreg != expected_val {
+                                    transition source.status != LF_OK || source.vreg != expected_val {
                                         true -> LF_ERR_ALIASING_WRITE,
                                         false ->
                                             audit_head_tail_loop(
@@ -1710,7 +1730,7 @@ machine audit_head_tail_loop(
                                                 inlined_count,
                                                 fwd,
                                                 expected_val,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 end
                                             )
                                     }
@@ -1742,7 +1762,7 @@ machine audit_head_tail_loop(
                                         inlined_count,
                                         fwd,
                                         expected_val,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         end
                                     )
                             }
@@ -1778,25 +1798,26 @@ machine load_constraint_shape_ok(
     cops: @[LfConstraintOp],
     out_class: u16
 ) -> bool8 {
-    let s: u64 = row.ops_start as u64;
-    let l: u64 = row.ops_len as u64;
+    let state: u64 = row.ops_start as u64;
+    let left_bound: u64 = row.ops_len as u64;
     transition indexed {
         true -> {
-            let s1: u64 = s + 1u64;
-            let s2: u64 = s + 2u64;
-            transition l != 3u64 || s >= cops.length || s1 >= cops.length || s2 >= cops.length {
+            let s1: u64 = state + 1u64;
+            let s2: u64 = state + 2u64;
+            transition left_bound != 3u64 || state >= cops.length || s1 >= cops.length || s2 >= cops.length {
                 true -> false,
                 false ->
-                    cops[s].operand == 0u16 && cops[s].access == ACCESS_USE && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_USE && cops[s2].operand == 2u16
-                        && cops[s2].access == ACCESS_DEF && cops[s2].reg_class == out_class
+                    cops[state].operand == 0u16 && cops[state].access == ACCESS_USE && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_USE
+                        && cops[s2].operand == 2u16 && cops[s2].access == ACCESS_DEF && cops[s2].reg_class == out_class
             }
         },
         false -> {
-            let s1: u64 = s + 1u64;
-            transition l != 2u64 || s >= cops.length || s1 >= cops.length {
+            let s1: u64 = state + 1u64;
+            transition left_bound != 2u64 || state >= cops.length || s1 >= cops.length {
                 true -> false,
                 false ->
-                    cops[s].operand == 0u16 && cops[s].access == ACCESS_USE && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_DEF && cops[s1].reg_class == out_class
+                    cops[state].operand == 0u16 && cops[state].access == ACCESS_USE && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_DEF
+                        && cops[s1].reg_class == out_class
             }
         }
     }
@@ -1809,14 +1830,14 @@ machine copy_row_ok(
     val_class: u16,
     out_class: u16
 ) -> bool8 {
-    let s: u64 = row.ops_start as u64;
-    let l: u64 = row.ops_len as u64;
-    let s1: u64 = s + 1u64;
-    transition l != 2u64 || s >= cops.length || s1 >= cops.length {
+    let state: u64 = row.ops_start as u64;
+    let left_bound: u64 = row.ops_len as u64;
+    let s1: u64 = state + 1u64;
+    transition left_bound != 2u64 || state >= cops.length || s1 >= cops.length {
         true -> false,
         false ->
-            cops[s].operand == 0u16 && cops[s].access == ACCESS_USE && cops[s].reg_class == val_class && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_DEF
-                && cops[s1].reg_class == out_class
+            cops[state].operand == 0u16 && cops[state].access == ACCESS_USE && cops[state].reg_class == val_class && cops[s1].operand == 1u16
+                && cops[s1].access == ACCESS_DEF && cops[s1].reg_class == out_class
     }
 }
 
@@ -1833,16 +1854,16 @@ machine scan_pred_consensus_loop(
     csr_preds: @[u64],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     facts: @[BlockFacts],
     all_res: bool8,
     any_conf: bool8,
     has_cand: bool8,
     cand: u32
 ) -> PredConsensus
-    requires start <= idx && idx <= end && end <= csr_preds.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires start <= index && index <= end && end <= csr_preds.length
+    terminates by end - index {
+    transition index >= end {
         true ->
             PredConsensus {
                 all_resolved: all_res,
@@ -1852,8 +1873,8 @@ machine scan_pred_consensus_loop(
                 candidate: cand
             },
         false -> {
-            let p: u64 = csr_preds[idx];
-            transition p >= facts.length {
+            let position: u64 = csr_preds[index];
+            transition position >= facts.length {
                 true -> PredConsensus {
                         all_resolved: false,
                         unanimous: false,
@@ -1862,9 +1883,9 @@ machine scan_pred_consensus_loop(
                         candidate: 0u32
                     },
                 false -> {
-                    let pc: bool8 = facts[p].conflicted;
-                    let pr: bool8 = facts[p].resolved.some;
-                    let pv: u32 = facts[p].resolved.value;
+                    let pc: bool8 = facts[position].conflicted;
+                    let pr: bool8 = facts[position].resolved.some;
+                    let pv: u32 = facts[position].resolved.value;
                     let next_all: bool8 = all_res && pr;
                     let next_conf: bool8 = any_conf || pc || (pr && has_cand && pv != cand);
                     let next_has: bool8 = has_cand || pr;
@@ -1872,7 +1893,7 @@ machine scan_pred_consensus_loop(
                         true -> pv,
                         false -> cand
                     };
-                    scan_pred_consensus_loop(csr_preds, start, end, idx + 1u64, facts, next_all, next_conf, next_has, next_cand)
+                    scan_pred_consensus_loop(csr_preds, start, end, index + 1u64, facts, next_all, next_conf, next_has, next_cand)
                 }
             }
         }
@@ -1883,24 +1904,24 @@ machine scan_pred_consensus_loop(
 machine phase1_sweep_loop(
     deferred_blocks: @[u64],
     def_count: u64,
-    idx: u64,
+    index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     facts: @mutable [BlockFacts],
     progressed: bool8
 ) -> bool8
-    requires def_count <= deferred_blocks.length && idx <= def_count
-    terminates by def_count - idx {
-    transition idx >= def_count {
+    requires def_count <= deferred_blocks.length && index <= def_count
+    terminates by def_count - index {
+    transition index >= def_count {
         true -> progressed,
         false -> {
-            let b: u64 = deferred_blocks[idx];
-            transition b >= facts.length || facts[b].resolved.some {
-                true -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, progressed),
+            let right: u64 = deferred_blocks[index];
+            transition right >= facts.length || facts[right].resolved.some {
+                true -> phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, progressed),
                 false -> {
-                    let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
+                    let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, right);
                     transition span.len == 0u64 || span.start > csr_preds.length || span.len > csr_preds.length - span.start {
-                        true -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, progressed),
+                        true -> phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, progressed),
                         false -> {
                             let pc: PredConsensus = scan_pred_consensus_loop(
                                 csr_preds,
@@ -1915,10 +1936,10 @@ machine phase1_sweep_loop(
                             );
                             transition pc.unanimous {
                                 true -> {
-                                    facts[b].resolved = OptU32 { some: true, value: pc.candidate };
-                                    phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, true)
+                                    facts[right].resolved = OptU32 { some: true, value: pc.candidate };
+                                    phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, true)
                                 },
-                                false -> phase1_sweep_loop(deferred_blocks, def_count, idx + 1u64, pred_offsets, csr_preds, facts, progressed)
+                                false -> phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, progressed)
                             }
                         }
                     }
@@ -1954,7 +1975,7 @@ machine phase1_fixed_point(
 // Once every predecessor resolves, disagreement can only be reconciled
 // by a block parameter with matching bindings on all incoming edges.
 machine resolve_open_block(
-    b: u64,
+    right: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     blocks: @[LfBlock],
@@ -1966,16 +1987,16 @@ machine resolve_open_block(
     requires
     blocks.length <= facts.length {
     transition {
-        b >= blocks.length || !facts[b].open || facts[b].conflicted -> false,
+        right >= blocks.length || !facts[right].open || facts[right].conflicted -> false,
         _ -> {
-            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
+            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, right);
             transition {
                 span.len == 0 || span.start > csr_preds.length || span.len > csr_preds.length - span.start -> false,
                 _ -> {
                     let pc: PredConsensus = scan_pred_consensus_loop(csr_preds, span.start, span.start + span.len, span.start, facts, true, false, false, 0);
                     let needs_parameter: bool8 = pc.all_resolved && !pc.unanimous;
                     let value: OptU32 = match needs_parameter {
-                        true -> merged_parameter(blocks[b].id, csr_preds, span.start, span.len, blocks, edges, edge_bindings, vregs, facts),
+                        true -> merged_parameter(blocks[right].id, csr_preds, span.start, span.len, blocks, edges, edge_bindings, vregs, facts),
                         false -> OptU32 {
                                 some: pc.has_candidate && !pc.any_conflict,
                                 value: pc.candidate
@@ -1985,10 +2006,10 @@ machine resolve_open_block(
                         true -> !value.some,
                         false -> pc.any_conflict
                     };
-                    let previous: OptU32 = facts[b].resolved;
-                    facts[b].resolved = value;
-                    facts[b].via_parameter = needs_parameter && value.some;
-                    facts[b].conflicted = conflict;
+                    let previous: OptU32 = facts[right].resolved;
+                    facts[right].resolved = value;
+                    facts[right].via_parameter = needs_parameter && value.some;
+                    facts[right].conflicted = conflict;
                     conflict || previous.some != value.some || (value.some && previous.value != value.value)
                 }
             }
@@ -1999,7 +2020,7 @@ machine resolve_open_block(
 machine phase2_sweep_loop(
     deferred_blocks: @[u64],
     def_count: u64,
-    idx: u64,
+    index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     blocks: @[LfBlock],
@@ -2009,14 +2030,14 @@ machine phase2_sweep_loop(
     facts: @mutable [BlockFacts],
     progressed: bool8
 ) -> bool8
-    requires def_count <= deferred_blocks.length && idx <= def_count &&
+    requires def_count <= deferred_blocks.length && index <= def_count &&
     blocks.length <= facts.length
-    terminates by def_count - idx {
-    transition idx < def_count {
+    terminates by def_count - index {
+    transition index < def_count {
         false -> progressed,
         true -> {
-            let changed: bool8 = resolve_open_block(deferred_blocks[idx], pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts);
-            phase2_sweep_loop(deferred_blocks, def_count, idx + 1, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, progressed || changed)
+            let changed: bool8 = resolve_open_block(deferred_blocks[index], pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts);
+            phase2_sweep_loop(deferred_blocks, def_count, index + 1, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, progressed || changed)
         }
     }
 }
@@ -2066,19 +2087,19 @@ machine push_matching_edges_loop(
     edges: @[LfSuccessorEdge],
     es: u64,
     ee: u64,
-    idx: u64,
+    index: u64,
     target_block_id: u32,
     crossed: @mutable [u64],
     crossed_len: u64
 ) -> PushPredEdgesResult
-    requires es <= idx && idx <= ee && ee <= edges.length
+    requires es <= index && index <= ee && ee <= edges.length
     requires crossed_len <= crossed.length
-    terminates by ee - idx {
-    transition idx >= ee {
+    terminates by ee - index {
+    transition index >= ee {
         true -> PushPredEdgesResult { status: LF_OK, crossed_len: crossed_len, pending_len: 0u64 },
         false -> {
-            transition edges[idx].to_block_id != target_block_id {
-                true -> push_matching_edges_loop(edges, es, ee, idx + 1u64, target_block_id, crossed, crossed_len),
+            transition edges[index].to_block_id != target_block_id {
+                true -> push_matching_edges_loop(edges, es, ee, index + 1u64, target_block_id, crossed, crossed_len),
                 false -> {
                     transition crossed_len >= crossed.length {
                         true -> PushPredEdgesResult {
@@ -2087,8 +2108,8 @@ machine push_matching_edges_loop(
                                 pending_len: 0u64
                             },
                         false -> {
-                            crossed[crossed_len] = idx;
-                            push_matching_edges_loop(edges, es, ee, idx + 1u64, target_block_id, crossed, crossed_len + 1u64)
+                            crossed[crossed_len] = index;
+                            push_matching_edges_loop(edges, es, ee, index + 1u64, target_block_id, crossed, crossed_len + 1u64)
                         }
                     }
                 }
@@ -2101,7 +2122,7 @@ machine walk_predecessors_loop(
     csr_preds: @[u64],
     ps: u64,
     pe: u64,
-    idx: u64,
+    index: u64,
     blocks: @[LfBlock],
     insts: @[LfInstruction],
     edges: @[LfSuccessorEdge],
@@ -2121,18 +2142,18 @@ machine walk_predecessors_loop(
     crossed: @mutable [u64],
     crossed_len: u64
 ) -> PushPredEdgesResult
-    requires ps <= idx && idx <= pe && pe <= csr_preds.length
+    requires ps <= index && index <= pe && pe <= csr_preds.length
     requires pending_len <= pending.length
     requires crossed_len <= crossed.length
-    terminates by pe - idx {
-    transition idx >= pe {
+    terminates by pe - index {
+    transition index >= pe {
         true -> PushPredEdgesResult {
                 status: LF_OK,
                 crossed_len: crossed_len,
                 pending_len: pending_len
             },
         false -> {
-            let pred: u64 = csr_preds[idx];
+            let pred: u64 = csr_preds[index];
             transition pred >= blocks.length || pred >= facts.length {
                 true -> PushPredEdgesResult {
                         status: LF_ERR_SOURCE_MISMATCH,
@@ -2143,8 +2164,8 @@ machine walk_predecessors_loop(
                     let pb: LfBlock = blocks[pred];
                     let term_idx: u64 = pb.terminator_inst_idx as u64;
                     let es: u64 = pb.edges_start as u64;
-                    let el: u64 = pb.edges_len as u64;
-                    transition term_idx >= insts.length || es > edges.length || el > edges.length - es {
+                    let element: u64 = pb.edges_len as u64;
+                    transition term_idx >= insts.length || es > edges.length || element > edges.length - es {
                         true -> PushPredEdgesResult {
                                 status: LF_ERR_SOURCE_MISMATCH,
                                 crossed_len: crossed_len,
@@ -2170,7 +2191,7 @@ machine walk_predecessors_loop(
                                         pending_len: pending_len
                                     },
                                 false -> {
-                                    let er: PushPredEdgesResult = push_matching_edges_loop(edges, es, es + el, es, target_block_id, crossed, crossed_len);
+                                    let er: PushPredEdgesResult = push_matching_edges_loop(edges, es, es + element, es, target_block_id, crossed, crossed_len);
                                     transition er.status != LF_OK || er.crossed_len > crossed.length {
                                         true -> PushPredEdgesResult {
                                                 status: er.status,
@@ -2193,7 +2214,7 @@ machine walk_predecessors_loop(
                                                                 csr_preds,
                                                                 ps,
                                                                 pe,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 blocks,
                                                                 insts,
                                                                 edges,
@@ -2221,7 +2242,7 @@ machine walk_predecessors_loop(
                                                         csr_preds,
                                                         ps,
                                                         pe,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         blocks,
                                                         insts,
                                                         edges,
@@ -2592,21 +2613,21 @@ machine walk_cfg_backward_loop(
 machine mark_open_blocks_loop(
     deferred: @[u64],
     def_count: u64,
-    idx: u64,
+    index: u64,
     facts: @mutable [BlockFacts]
 )
-    requires def_count <= deferred.length && idx <= def_count
-    terminates by def_count - idx {
-    transition idx >= def_count {
+    requires def_count <= deferred.length && index <= def_count
+    terminates by def_count - index {
+    transition index >= def_count {
         true -> {},
         false -> {
-            let b: u64 = deferred[idx];
-            transition b < facts.length {
+            let right: u64 = deferred[index];
+            transition right < facts.length {
                 true -> {
-                    facts[b].open = !facts[b].resolved.some;
-                    mark_open_blocks_loop(deferred, def_count, idx + 1u64, facts)
+                    facts[right].open = !facts[right].resolved.some;
+                    mark_open_blocks_loop(deferred, def_count, index + 1u64, facts)
                 },
-                false -> mark_open_blocks_loop(deferred, def_count, idx + 1u64, facts)
+                false -> mark_open_blocks_loop(deferred, def_count, index + 1u64, facts)
             }
         }
     }
@@ -2615,30 +2636,30 @@ machine mark_open_blocks_loop(
 machine check_crossed_edges_loop(
     crossed: @[u64],
     crossed_len: u64,
-    idx: u64,
+    index: u64,
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
     payload_params: @[u32],
     facts: @[BlockFacts],
     output: u32
 ) -> u8
-    requires crossed_len <= crossed.length && idx <= crossed_len
-    terminates by crossed_len - idx {
-    transition idx >= crossed_len {
+    requires crossed_len <= crossed.length && index <= crossed_len
+    terminates by crossed_len - index {
+    transition index >= crossed_len {
         true -> LF_OK,
         false -> {
-            let ei: u64 = crossed[idx];
+            let ei: u64 = crossed[index];
             transition ei >= edges.length {
                 true -> LF_ERR_SOURCE_MISMATCH,
                 false -> {
-                    let e: LfSuccessorEdge = edges[ei];
-                    let fb: u64 = e.from_block as u64;
-                    let tb: u64 = e.to_block as u64;
+                    let edge: LfSuccessorEdge = edges[ei];
+                    let fb: u64 = edge.from_block as u64;
+                    let tb: u64 = edge.to_block as u64;
                     transition fb >= facts.length || tb >= facts.length {
                         true -> LF_ERR_SOURCE_MISMATCH,
                         false -> {
                             let st: u8 = edge_preserves(
-                                e,
+                                edge,
                                 edge_bindings,
                                 payload_params,
                                 facts[fb].resolved.some,
@@ -2649,7 +2670,7 @@ machine check_crossed_edges_loop(
                             );
                             transition st != LF_OK {
                                 true -> st,
-                                false -> check_crossed_edges_loop(crossed, crossed_len, idx + 1u64, edges, edge_bindings, payload_params, facts, output)
+                                false -> check_crossed_edges_loop(crossed, crossed_len, index + 1u64, edges, edge_bindings, payload_params, facts, output)
                             }
                         }
                     }
@@ -2662,21 +2683,21 @@ machine check_crossed_edges_loop(
 machine check_inst_range_untouched_loop(
     insts: @[LfInstruction],
     ops: @[LfOperand],
-    idx: u64,
+    index: u64,
     end: u64,
     has_carried: bool8,
     carried: u32,
     output: u32
 ) -> u8
-    requires idx <= end && end <= insts.length
-    terminates by end - idx {
-    transition idx >= end {
+    requires index <= end && end <= insts.length
+    terminates by end - index {
+    transition index >= end {
         true -> LF_OK,
         false -> {
-            let st: u8 = registers_untouched(insts[idx], ops, has_carried, carried, output);
+            let st: u8 = registers_untouched(insts[index], ops, has_carried, carried, output);
             transition st != LF_OK {
                 true -> st,
-                false -> check_inst_range_untouched_loop(insts, ops, idx + 1u64, end, has_carried, carried, output)
+                false -> check_inst_range_untouched_loop(insts, ops, index + 1u64, end, has_carried, carried, output)
             }
         }
     }
@@ -2685,19 +2706,19 @@ machine check_inst_range_untouched_loop(
 machine check_between_ranges_loop(
     between: @[BetweenRange],
     between_len: u64,
-    idx: u64,
+    index: u64,
     blocks: @[LfBlock],
     insts: @[LfInstruction],
     ops: @[LfOperand],
     facts: @[BlockFacts],
     output: u32
 ) -> u8
-    requires between_len <= between.length && idx <= between_len
-    terminates by between_len - idx {
-    transition idx >= between_len {
+    requires between_len <= between.length && index <= between_len
+    terminates by between_len - index {
+    transition index >= between_len {
         true -> LF_OK,
         false -> {
-            let br: BetweenRange = between[idx];
+            let br: BetweenRange = between[index];
             transition br.block >= blocks.length || br.block >= facts.length {
                 true -> LF_ERR_SOURCE_MISMATCH,
                 false -> {
@@ -2722,7 +2743,7 @@ machine check_between_ranges_loop(
                                     );
                                     transition st != LF_OK {
                                         true -> st,
-                                        false -> check_between_ranges_loop(between, between_len, idx + 1u64, blocks, insts, ops, facts, output)
+                                        false -> check_between_ranges_loop(between, between_len, index + 1u64, blocks, insts, ops, facts, output)
                                     }
                                 }
                             }
@@ -2737,7 +2758,7 @@ machine check_between_ranges_loop(
 machine check_walked_terminators_loop(
     walked: @[u64],
     walked_len: u64,
-    idx: u64,
+    index: u64,
     head_block: u64,
     head_looped: bool8,
     blocks: @[LfBlock],
@@ -2746,30 +2767,30 @@ machine check_walked_terminators_loop(
     facts: @[BlockFacts],
     output: u32
 ) -> u8
-    requires walked_len <= walked.length && idx <= walked_len
-    terminates by walked_len - idx {
-    transition idx >= walked_len {
+    requires walked_len <= walked.length && index <= walked_len
+    terminates by walked_len - index {
+    transition index >= walked_len {
         true -> LF_OK,
         false -> {
-            let b: u64 = walked[idx];
-            transition b == head_block && !head_looped {
-                true -> check_walked_terminators_loop(walked, walked_len, idx + 1u64, head_block, head_looped, blocks, insts, ops, facts, output),
+            let right: u64 = walked[index];
+            transition right == head_block && !head_looped {
+                true -> check_walked_terminators_loop(walked, walked_len, index + 1u64, head_block, head_looped, blocks, insts, ops, facts, output),
                 false -> {
-                    transition b >= blocks.length || b >= facts.length {
+                    transition right >= blocks.length || right >= facts.length {
                         true -> LF_ERR_SOURCE_MISMATCH,
                         false -> {
-                            let ti: u64 = blocks[b].terminator_inst_idx as u64;
+                            let ti: u64 = blocks[right].terminator_inst_idx as u64;
                             transition ti >= insts.length {
                                 true -> LF_ERR_SOURCE_MISMATCH,
                                 false -> {
-                                    let st: u8 = registers_untouched(insts[ti], ops, facts[b].resolved.some, facts[b].resolved.value, output);
+                                    let st: u8 = registers_untouched(insts[ti], ops, facts[right].resolved.some, facts[right].resolved.value, output);
                                     transition st != LF_OK {
                                         true -> st,
                                         false ->
                                             check_walked_terminators_loop(
                                                 walked,
                                                 walked_len,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 head_block,
                                                 head_looped,
                                                 blocks,
@@ -2799,21 +2820,21 @@ machine copy_pred_slice_loop(
     src_start: u64,
     src_end: u64,
     src_idx: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_pos: u64
 ) -> CopyPredResult
     requires src_start <= src_idx && src_idx <= src_end && src_end <= csr_preds.length
-    requires dst_pos <= dst.length
-    ensures result.pos <= dst.length
+    requires dst_pos <= destination.length
+    ensures result.pos <= destination.length
     terminates by src_end - src_idx {
     transition src_idx >= src_end {
         true -> CopyPredResult { ok: true, pos: dst_pos },
         false -> {
-            transition dst_pos >= dst.length {
+            transition dst_pos >= destination.length {
                 true -> CopyPredResult { ok: false, pos: dst_pos },
                 false -> {
-                    dst[dst_pos] = csr_preds[src_idx];
-                    copy_pred_slice_loop(csr_preds, src_start, src_end, src_idx + 1u64, dst, dst_pos + 1u64)
+                    destination[dst_pos] = csr_preds[src_idx];
+                    copy_pred_slice_loop(csr_preds, src_start, src_end, src_idx + 1u64, destination, dst_pos + 1u64)
                 }
             }
         }
@@ -2823,32 +2844,32 @@ machine copy_pred_slice_loop(
 machine build_deferred_pred_csr_loop(
     deferred: @[u64],
     def_count: u64,
-    idx: u64,
+    index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     def_pred_offsets: @mutable [u64],
     def_pred_blocks: @mutable [u64],
     cursor: u64
 ) -> bool8
-    requires def_count <= deferred.length && idx <= def_count && def_count < def_pred_offsets.length
+    requires def_count <= deferred.length && index <= def_count && def_count < def_pred_offsets.length
     requires cursor <= def_pred_blocks.length
-    terminates by def_count - idx {
-    transition idx >= def_count {
+    terminates by def_count - index {
+    transition index >= def_count {
         true -> {
             def_pred_offsets[def_count] = cursor;
             true
         },
         false -> {
-            def_pred_offsets[idx] = cursor;
-            let b: u64 = deferred[idx];
-            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, b);
+            def_pred_offsets[index] = cursor;
+            let right: u64 = deferred[index];
+            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, right);
             let cpy: CopyPredResult = match span.start <= csr_preds.length && span.len <= csr_preds.length - span.start {
                 true -> copy_pred_slice_loop(csr_preds, span.start, span.start + span.len, span.start, def_pred_blocks, cursor),
                 false -> CopyPredResult { ok: true, pos: cursor }
             };
             transition !cpy.ok {
                 true -> false,
-                false -> build_deferred_pred_csr_loop(deferred, def_count, idx + 1u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, cpy.pos)
+                false -> build_deferred_pred_csr_loop(deferred, def_count, index + 1u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, cpy.pos)
             }
         }
     }
@@ -2857,15 +2878,15 @@ machine build_deferred_pred_csr_loop(
 machine clear_facts(
     facts: @mutable [BlockFacts],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= facts.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= facts.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            facts[idx] = BlockFacts { .. };
-            clear_facts(facts, count, idx + 1)
+            facts[index] = BlockFacts { .. };
+            clear_facts(facts, count, index + 1)
         }
     }
 }
@@ -3159,11 +3180,11 @@ machine load_candidate(
                 span.len == 0u64 -> LoadCandidate { status: LF_ERR_UNSUPPORTED_INSTRUCTION, .. },
                 span.len != 1u64 || span.start >= sorted_rows.length -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
                 _ -> {
-                    let pos: u64 = sorted_rows[span.start].row_position;
-                    transition pos >= all_accesses.length {
+                    let position: u64 = sorted_rows[span.start].row_position;
+                    transition position >= all_accesses.length {
                         true -> LoadCandidate { status: LF_ERR_SOURCE_MISMATCH, .. },
                         false -> {
-                            let read: LfMemoryAccess = all_accesses[pos];
+                            let read: LfMemoryAccess = all_accesses[position];
                             let compatible: bool8 = match indexed {
                                 true -> read.role == ROLE_READ_BYTE_SEQUENCE,
                                 false -> read.role == ROLE_READ_PLACE && read.byte_offset == load_inst.byte_offset
@@ -3172,7 +3193,7 @@ machine load_candidate(
                                 true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
                                 false -> {
                                     let target: ForwardedTarget = load_target(read, indexed, width, carriers);
-                                    check_output(load_inst, ops, vregs, constraint_rows, constraint_ops, indexed, pos, target)
+                                    check_output(load_inst, ops, vregs, constraint_rows, constraint_ops, indexed, position, target)
                                 }
                             }
                         }
@@ -3189,7 +3210,7 @@ machine load_candidate(
         rows: @[LfConstraintRow],
         constraints: @[LfConstraintOp],
         indexed: bool8,
-        pos: u64,
+        position: u64,
         target: ForwardedTarget
     ) -> LoadCandidate {
         let def: SingleDefResult = single_def(inst, ops);
@@ -3208,7 +3229,7 @@ machine load_candidate(
                             true -> LoadCandidate { status: LF_ERR_CONSTRAINT_MISMATCH, .. },
                             false -> LoadCandidate {
                                     status: LF_OK,
-                                    access_pos: pos,
+                                    access_pos: position,
                                     target: target,
                                     output: output
                                 }

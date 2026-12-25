@@ -200,17 +200,17 @@ public machine scalar_call_layout(
         convention_id: u8,
         count: u64,
         registers: @mutable [u8],
-        i: u64
+        entry_index: u64
     )
-        requires i <= count && count <=
+        requires entry_index <= count && count <=
         registers.length
-        terminates by count - i {
-        transition i < count {
+        terminates by count - entry_index {
+        transition entry_index < count {
             false -> {},
             true -> {
-                let reg: |arch|::MachineRegister = |call_plan|::bank_int_reg(convention_id, i);
-                registers[i] = reg.index;
-                fill(convention_id, count, registers, i + 1)
+                let register: |arch|::MachineRegister = |call_plan|::bank_int_reg(convention_id, entry_index);
+                registers[entry_index] = register.index;
+                fill(convention_id, count, registers, entry_index + 1)
             }
         }
     }
@@ -360,127 +360,127 @@ public machine continuation_admits_custody(
 }
 
 machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> false,
-        false -> (v & (v - 1u64)) == 0u64
+        false -> (value & (value - 1u64)) == 0u64
     }
 }
 
 machine div_ceil_capped_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    requires b > 0u64 {
-    let q: u64 = a / b;
-    let r: u64 = a % b;
-    match r == 0u64 {
-        true -> q,
-        false -> inc_capped_u64(q)
+    requires right > 0u64 {
+    let quotient: u64 = left / right;
+    let range_value: u64 = left % right;
+    match range_value == 0u64 {
+        true -> quotient,
+        false -> inc_capped_u64(quotient)
     }
 }
 
 machine inc_capped_u64(
-    v: u64
+    value: u64
 ) -> u64 {
-    match v < 18446744073709551615u64 {
-        true -> v + 1u64,
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
         false -> 18446744073709551615u64
     }
 }
 
 machine lookup_register_view(
-    idx: u64,
+    index: u64,
     count: u64,
     view_id: u32,
     views: @[RegisterViewInfo]
 ) -> RegLookup
-    requires idx <= count
+    requires index <= count
     requires count <= views.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> RegLookup { found: false, reg_kind: REG_KIND_NONE, reg_number: 0u8 },
         false -> {
-            let row: RegisterViewInfo = views[idx];
+            let row: RegisterViewInfo = views[index];
             match row.view_id == view_id {
                 true -> RegLookup {
                         found: true,
                         reg_kind: row.reg_kind,
                         reg_number: row.reg_number
                     },
-                false -> lookup_register_view(idx + 1u64, count, view_id, views)
+                false -> lookup_register_view(index + 1u64, count, view_id, views)
             }
         }
     }
 }
 
 machine view_id_seen_earlier(
-    j: u64,
+    inner_index: u64,
     limit: u64,
     view_id: u32,
     views: @[RegisterViewInfo]
 ) -> bool8
-    requires j <= limit
+    requires inner_index <= limit
     requires limit <= views.length
-    terminates by limit - j {
-    match j >= limit {
+    terminates by limit - inner_index {
+    match inner_index >= limit {
         true -> false,
         false ->
-            match views[j].view_id == view_id {
+            match views[inner_index].view_id == view_id {
                 true -> true,
-                false -> view_id_seen_earlier(j + 1u64, limit, view_id, views)
+                false -> view_id_seen_earlier(inner_index + 1u64, limit, view_id, views)
             }
     }
 }
 
 machine views_have_unique_ids(
-    idx: u64,
+    index: u64,
     count: u64,
     views: @[RegisterViewInfo]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= views.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match view_id_seen_earlier(0u64, idx, views[idx].view_id, views) {
+            match view_id_seen_earlier(0u64, index, views[index].view_id, views) {
                 true -> false,
-                false -> views_have_unique_ids(idx + 1u64, count, views)
+                false -> views_have_unique_ids(index + 1u64, count, views)
             }
     }
 }
 
 machine write_reversed_slots(
-    i: u64,
+    index: u64,
     count: u64,
     src_start: u64,
     dst_start: u64,
     all_restores: @[UnwindRestoreRow],
     out_slots: @mutable [PlannedFrameSlot]
 )
-    requires i <= count
+    requires index <= count
     requires src_start <= all_restores.length
     requires count <= all_restores.length - src_start
     requires dst_start <= out_slots.length
     requires count <= out_slots.length - dst_start
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            let rev_offset: u64 = (count - 1u64) - i;
+            let rev_offset: u64 = (count - 1u64) - index;
             let src_idx: u64 = src_start + rev_offset;
-            let dst_idx: u64 = dst_start + i;
+            let dst_idx: u64 = dst_start + index;
             match src_idx < all_restores.length && dst_idx < out_slots.length {
                 true -> {
-                    let r: UnwindRestoreRow = all_restores[src_idx];
+                    let row: UnwindRestoreRow = all_restores[src_idx];
                     out_slots[dst_idx] = PlannedFrameSlot {
-                        view_id: r.view_id,
-                        offset_bytes: r.frame_offset_bytes,
-                        size_bytes: r.size_bytes
+                        view_id: row.view_id,
+                        offset_bytes: row.frame_offset_bytes,
+                        size_bytes: row.size_bytes
                     };
-                    write_reversed_slots(i + 1u64, count, src_start, dst_start, all_restores, out_slots)
+                    write_reversed_slots(index + 1u64, count, src_start, dst_start, all_restores, out_slots)
                 },
                 false -> {}
             }
@@ -501,33 +501,33 @@ machine validate_x86_probe(
 }
 
 machine validate_x86_slots(
-    i: u64,
+    index: u64,
     count: u64,
     slots_start: u64,
     frame_size_bytes: u64,
     prev_end: u64,
     slots: @[PlannedFrameSlot]
 ) -> u8
-    requires i <= count
+    requires index <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires frame_size_bytes <= MAX_I32_U64
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> PROTO_OK,
         false -> {
-            let s: PlannedFrameSlot = slots[slots_start + i];
-            let off: u64 = s.offset_bytes;
-            let sz: u64 = s.size_bytes;
-            match off > 18446744073709551615u64 - sz {
+            let slot: PlannedFrameSlot = slots[slots_start + index];
+            let offset: u64 = slot.offset_bytes;
+            let size: u64 = slot.size_bytes;
+            match offset > 18446744073709551615u64 - size {
                 true -> PROTO_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
-                    let end: u64 = off + sz;
-                    let valid_size_align: bool8 = (sz == 8u64 && (off % 8u64) == 0u64) || (sz == 16u64 && (off % 16u64) == 0u64);
-                    let overlap_prev: bool8 = i != 0u64 && off < prev_end;
+                    let end: u64 = offset + size;
+                    let valid_size_align: bool8 = (size == 8u64 && (offset % 8u64) == 0u64) || (size == 16u64 && (offset % 16u64) == 0u64);
+                    let overlap_prev: bool8 = index != 0u64 && offset < prev_end;
                     match !valid_size_align || end > frame_size_bytes || overlap_prev {
                         true -> PROTO_ERR_NON_CANONICAL_SLOTS,
-                        false -> validate_x86_slots(i + 1u64, count, slots_start, frame_size_bytes, end, slots)
+                        false -> validate_x86_slots(index + 1u64, count, slots_start, frame_size_bytes, end, slots)
                     }
                 }
             }
@@ -553,33 +553,33 @@ machine validate_aarch64_probe(
 }
 
 machine validate_aarch64_slots(
-    i: u64,
+    index: u64,
     count: u64,
     slots_start: u64,
     frame_size_bytes: u64,
     prev_end: u64,
     slots: @[PlannedFrameSlot]
 ) -> u8
-    requires i <= count
+    requires index <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires frame_size_bytes <= MAX_U32_U64
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> PROTO_OK,
         false -> {
-            let s: PlannedFrameSlot = slots[slots_start + i];
-            let off: u64 = s.offset_bytes;
-            let sz: u64 = s.size_bytes;
-            match off > 18446744073709551615u64 - sz {
+            let slot: PlannedFrameSlot = slots[slots_start + index];
+            let offset: u64 = slot.offset_bytes;
+            let size: u64 = slot.size_bytes;
+            match offset > 18446744073709551615u64 - size {
                 true -> PROTO_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
-                    let end: u64 = off + sz;
-                    let bad_align: bool8 = sz != 8u64 || (off % 8u64) != 0u64;
-                    let overlap_prev: bool8 = i != 0u64 && off < prev_end;
+                    let end: u64 = offset + size;
+                    let bad_align: bool8 = size != 8u64 || (offset % 8u64) != 0u64;
+                    let overlap_prev: bool8 = index != 0u64 && offset < prev_end;
                     match bad_align || end > frame_size_bytes || overlap_prev {
                         true -> PROTO_ERR_NON_CANONICAL_SLOTS,
-                        false -> validate_aarch64_slots(i + 1u64, count, slots_start, frame_size_bytes, end, slots)
+                        false -> validate_aarch64_slots(index + 1u64, count, slots_start, frame_size_bytes, end, slots)
                     }
                 }
             }
@@ -628,27 +628,27 @@ public machine compute_aarch64_split_lower_bytes(
 }
 
 machine aarch64_all_slots_direct(
-    i: u64,
+    index: u64,
     count: u64,
     slots_start: u64,
     lower_bytes: u64,
     slots: @[PlannedFrameSlot]
 ) -> bool8
-    requires i <= count
+    requires index <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            let s: PlannedFrameSlot = slots[slots_start + i];
-            let off: u64 = s.offset_bytes;
-            match off < lower_bytes {
+            let slot: PlannedFrameSlot = slots[slots_start + index];
+            let offset: u64 = slot.offset_bytes;
+            match offset < lower_bytes {
                 true -> false,
                 false ->
-                    match ((off - lower_bytes) / 8u64) > 4095u64 {
+                    match ((offset - lower_bytes) / 8u64) > 4095u64 {
                         true -> false,
-                        false -> aarch64_all_slots_direct(i + 1u64, count, slots_start, lower_bytes, slots)
+                        false -> aarch64_all_slots_direct(index + 1u64, count, slots_start, lower_bytes, slots)
                     }
             }
         }
@@ -656,7 +656,7 @@ machine aarch64_all_slots_direct(
 }
 
 machine aarch64_scan_scratch(
-    i: u64,
+    index: u64,
     count: u64,
     slots_start: u64,
     avail_x16: bool8,
@@ -665,12 +665,12 @@ machine aarch64_scan_scratch(
     views: @[RegisterViewInfo],
     view_count: u64
 ) -> ScratchResult
-    requires i <= count
+    requires index <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires view_count <= views.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true ->
             match avail_x16 {
                 true -> ScratchResult { status: PROTO_OK, reg: 16u8 },
@@ -681,22 +681,22 @@ machine aarch64_scan_scratch(
                     }
             },
         false -> {
-            let s: PlannedFrameSlot = slots[slots_start + i];
-            let reg: RegLookup = lookup_register_view(0u64, view_count, s.view_id, views);
-            let valid_aarch64: bool8 = reg.found && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number <= 30u8) || (reg.reg_kind == REG_KIND_AARCH64_D
-                && reg.reg_number <= 31u8) || (reg.reg_kind == REG_KIND_AARCH64_Q && reg.reg_number <= 31u8));
+            let slot: PlannedFrameSlot = slots[slots_start + index];
+            let register: RegLookup = lookup_register_view(0u64, view_count, slot.view_id, views);
+            let valid_aarch64: bool8 = register.found && ((register.reg_kind == REG_KIND_AARCH64_X && register.reg_number <= 30u8) || (register.reg_kind == REG_KIND_AARCH64_D
+                && register.reg_number <= 31u8) || (register.reg_kind == REG_KIND_AARCH64_Q && register.reg_number <= 31u8));
             match !valid_aarch64 {
                 true -> ScratchResult { status: PROTO_ERR_UNKNOWN_VIEW, reg: SCRATCH_NONE },
                 false -> {
-                    let next_x16: bool8 = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 16u8 {
+                    let next_x16: bool8 = match register.reg_kind == REG_KIND_AARCH64_X && register.reg_number == 16u8 {
                         true -> false,
                         false -> avail_x16
                     };
-                    let next_x17: bool8 = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 17u8 {
+                    let next_x17: bool8 = match register.reg_kind == REG_KIND_AARCH64_X && register.reg_number == 17u8 {
                         true -> false,
                         false -> avail_x17
                     };
-                    aarch64_scan_scratch(i + 1u64, count, slots_start, next_x16, next_x17, slots, views, view_count)
+                    aarch64_scan_scratch(index + 1u64, count, slots_start, next_x16, next_x17, slots, views, view_count)
                 }
             }
         }
@@ -730,7 +730,7 @@ machine bit_for_reg(
 }
 
 machine accumulate_protocol_effects(
-    i: u64,
+    index: u64,
     count: u64,
     restores_start: u64,
     codec: u8,
@@ -744,12 +744,12 @@ machine accumulate_protocol_effects(
     views: @[RegisterViewInfo],
     view_count: u64
 ) -> EffectsResult
-    requires i <= count
+    requires index <= count
     requires restores_start <= all_restores.length
     requires count <= all_restores.length - restores_start
     requires view_count <= views.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true ->
             EffectsResult {
                 status: PROTO_OK,
@@ -767,21 +767,21 @@ machine accumulate_protocol_effects(
                 }
             },
         false -> {
-            let r: UnwindRestoreRow = all_restores[restores_start + i];
-            let reg: RegLookup = lookup_register_view(0u64, view_count, r.view_id, views);
+            let row: UnwindRestoreRow = all_restores[restores_start + index];
+            let register: RegLookup = lookup_register_view(0u64, view_count, row.view_id, views);
             let ok_reg: bool8 = match codec == CODEC_X86_64 {
                 true ->
-                    reg.found && ((reg.reg_kind == REG_KIND_X86_GPR && reg.reg_number < 16u8 && r.size_bytes == 8u64) || (reg.reg_kind == REG_KIND_X86_XMM
-                        && reg.reg_number < 16u8 && r.size_bytes == 16u64)),
+                    register.found && ((register.reg_kind == REG_KIND_X86_GPR && register.reg_number < 16u8 && row.size_bytes == 8u64) || (register.reg_kind == REG_KIND_X86_XMM
+                        && register.reg_number < 16u8 && row.size_bytes == 16u64)),
                 false ->
                     match codec == CODEC_AARCH64 {
                         true ->
-                            reg.found && r.size_bytes == 8u64 && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number < 31u8) || (reg.reg_kind == REG_KIND_AARCH64_D
-                                && reg.reg_number < 32u8)),
+                            register.found && row.size_bytes == 8u64 && ((register.reg_kind == REG_KIND_AARCH64_X && register.reg_number < 31u8)
+                                || (register.reg_kind == REG_KIND_AARCH64_D && register.reg_number < 32u8)),
                         false -> false
                     }
             };
-            let ok_bounds: bool8 = r.size_bytes <= 255u64 && r.frame_offset_bytes <= MAX_U32_U64 && mem_ops <= 4294967293u32;
+            let ok_bounds: bool8 = row.size_bytes <= 255u64 && row.frame_offset_bytes <= MAX_U32_U64 && mem_ops <= 4294967293u32;
             match !ok_reg || !ok_bounds {
                 true ->
                     EffectsResult {
@@ -797,11 +797,11 @@ machine accumulate_protocol_effects(
                         }
                     },
                 false -> {
-                    let is_gpr: bool8 = reg.reg_kind == REG_KIND_X86_GPR || reg.reg_kind == REG_KIND_AARCH64_X;
-                    let b: u64 = bit_for_reg(reg.reg_number);
+                    let is_gpr: bool8 = register.reg_kind == REG_KIND_X86_GPR || register.reg_kind == REG_KIND_AARCH64_X;
+                    let right: u64 = bit_for_reg(register.reg_number);
                     let already_saved: bool8 = match is_gpr {
-                        true -> (gpr_mask & b) != 0u64,
-                        false -> (fp_mask & b) != 0u64
+                        true -> (gpr_mask & right) != 0u64,
+                        false -> (fp_mask & right) != 0u64
                     };
                     match already_saved {
                         true ->
@@ -819,16 +819,16 @@ machine accumulate_protocol_effects(
                             },
                         false -> {
                             let next_gpr: u64 = match is_gpr {
-                                true -> gpr_mask | b,
+                                true -> gpr_mask | right,
                                 false -> gpr_mask
                             };
                             let next_fp: u64 = match is_gpr {
                                 true -> fp_mask,
-                                false -> fp_mask | b
+                                false -> fp_mask | right
                             };
                             // Each restore emits one prologue store and one epilogue load (2 memory ops).
                             accumulate_protocol_effects(
-                                i + 1u64,
+                                index + 1u64,
                                 count,
                                 restores_start,
                                 codec,
@@ -876,8 +876,8 @@ machine plan_functions_loop(
                 total_slots_written: slots_cursor
             },
         false -> {
-            let f: FunctionLayoutIn = functions[fn_idx];
-            match f.frame_size_bytes < f.red_zone_resident_bytes {
+            let function: FunctionLayoutIn = functions[fn_idx];
+            match function.frame_size_bytes < function.red_zone_resident_bytes {
                 true ->
                     FrameProtocolPlanResult {
                         status: PROTO_ERR_NON_CANONICAL_ENCODING,
@@ -886,8 +886,8 @@ machine plan_functions_loop(
                         total_slots_written: slots_cursor
                     },
                 false -> {
-                    let committed: u64 = f.frame_size_bytes - f.red_zone_resident_bytes;
-                    match !continuation_admits_custody(codec, f.return_custody_kind) {
+                    let committed: u64 = function.frame_size_bytes - function.red_zone_resident_bytes;
+                    match !continuation_admits_custody(codec, function.return_custody_kind) {
                         true ->
                             FrameProtocolPlanResult {
                                 status: PROTO_ERR_UNSUPPORTED_CUSTODY,
@@ -896,8 +896,8 @@ machine plan_functions_loop(
                                 total_slots_written: slots_cursor
                             },
                         false -> {
-                            let r_start: u64 = f.restores_start;
-                            let r_count: u64 = f.restores_count;
+                            let r_start: u64 = function.restores_start;
+                            let r_count: u64 = function.restores_count;
                             let src_ok: bool8 = match r_start <= all_restores.length {
                                 true -> r_count <= all_restores.length - r_start,
                                 false -> false
@@ -927,7 +927,7 @@ machine plan_functions_loop(
                                                 codec,
                                                 slots_cursor,
                                                 committed,
-                                                f,
+                                                function,
                                                 functions,
                                                 all_restores,
                                                 views,
@@ -951,7 +951,7 @@ machine plan_single_function_after_slots(
     codec: u8,
     slots_cursor: u64,
     committed: u64,
-    f: FunctionLayoutIn,
+    function: FunctionLayoutIn,
     functions: @[FunctionLayoutIn],
     all_restores: @[UnwindRestoreRow],
     views: @[RegisterViewInfo],
@@ -963,12 +963,12 @@ machine plan_single_function_after_slots(
     requires fn_count <= functions.length
     requires fn_count <= out_functions.length
     requires slots_cursor <= out_slots.length
-    requires f.restores_count <= out_slots.length - slots_cursor
-    requires f.restores_start <= all_restores.length
-    requires f.restores_count <= all_restores.length - f.restores_start
+    requires function.restores_count <= out_slots.length - slots_cursor
+    requires function.restores_start <= all_restores.length
+    requires function.restores_count <= all_restores.length - function.restores_start
     requires view_count <= views.length
     terminates by fn_count - fn_idx {
-    let r_count: u64 = f.restores_count;
+    let r_count: u64 = function.restores_count;
     match codec == CODEC_X86_64 {
         true -> {
             match committed > MAX_I32_U64 {
@@ -979,7 +979,7 @@ machine plan_single_function_after_slots(
                         total_slots_written: slots_cursor
                     },
                 false ->
-                    match !validate_x86_probe(committed, f.probe_interval_bytes, f.probe_touches) {
+                    match !validate_x86_probe(committed, function.probe_interval_bytes, function.probe_touches) {
                         true ->
                             FrameProtocolPlanResult {
                                 status: PROTO_ERR_NON_CANONICAL_PROBE,
@@ -988,14 +988,14 @@ machine plan_single_function_after_slots(
                                 total_slots_written: slots_cursor
                             },
                         false ->
-                            match committed == 0u64 && r_count == 0u64 && f.probe_touches == 0u32 {
+                            match committed == 0u64 && r_count == 0u64 && function.probe_touches == 0u32 {
                                 true ->
                                     emit_frameless_leaf_protocol(
                                         fn_idx,
                                         fn_count,
                                         codec,
                                         slots_cursor,
-                                        f,
+                                        function,
                                         functions,
                                         all_restores,
                                         views,
@@ -1004,7 +1004,7 @@ machine plan_single_function_after_slots(
                                         out_slots
                                     ),
                                 false -> {
-                                    write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
+                                    write_reversed_slots(0u64, r_count, function.restores_start, slots_cursor, all_restores, out_slots);
                                     let slot_err: u8 = validate_x86_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
                                     match slot_err != PROTO_OK {
                                         true ->
@@ -1023,7 +1023,7 @@ machine plan_single_function_after_slots(
                                                 committed,
                                                 0u64,
                                                 SCRATCH_NONE,
-                                                f,
+                                                function,
                                                 functions,
                                                 all_restores,
                                                 views,
@@ -1056,7 +1056,7 @@ machine plan_single_function_after_slots(
                                 total_slots_written: slots_cursor
                             },
                         false ->
-                            match !validate_aarch64_probe(committed, f.probe_interval_bytes, f.probe_touches) {
+                            match !validate_aarch64_probe(committed, function.probe_interval_bytes, function.probe_touches) {
                                 true ->
                                     FrameProtocolPlanResult {
                                         status: PROTO_ERR_NON_CANONICAL_PROBE,
@@ -1065,14 +1065,14 @@ machine plan_single_function_after_slots(
                                         total_slots_written: slots_cursor
                                     },
                                 false ->
-                                    match committed == 0u64 && r_count == 0u64 && f.probe_touches == 0u32 {
+                                    match committed == 0u64 && r_count == 0u64 && function.probe_touches == 0u32 {
                                         true ->
                                             emit_frameless_leaf_protocol(
                                                 fn_idx,
                                                 fn_count,
                                                 codec,
                                                 slots_cursor,
-                                                f,
+                                                function,
                                                 functions,
                                                 all_restores,
                                                 views,
@@ -1081,7 +1081,7 @@ machine plan_single_function_after_slots(
                                                 out_slots
                                             ),
                                         false -> {
-                                            write_reversed_slots(0u64, r_count, f.restores_start, slots_cursor, all_restores, out_slots);
+                                            write_reversed_slots(0u64, r_count, function.restores_start, slots_cursor, all_restores, out_slots);
                                             let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
                                             match slot_err != PROTO_OK {
                                                 true ->
@@ -1118,7 +1118,7 @@ machine plan_single_function_after_slots(
                                                                 committed,
                                                                 lower,
                                                                 scratch.reg,
-                                                                f,
+                                                                function,
                                                                 functions,
                                                                 all_restores,
                                                                 views,
@@ -1145,7 +1145,7 @@ machine emit_frameless_leaf_protocol(
     fn_count: u64,
     codec: u8,
     slots_cursor: u64,
-    f: FunctionLayoutIn,
+    function: FunctionLayoutIn,
     functions: @[FunctionLayoutIn],
     all_restores: @[UnwindRestoreRow],
     views: @[RegisterViewInfo],
@@ -1160,10 +1160,10 @@ machine emit_frameless_leaf_protocol(
     requires view_count <= views.length
     terminates by fn_count - fn_idx {
     out_functions[fn_idx] = PlannedFrameFunction {
-        machine_id: f.machine_id,
+        machine_id: function.machine_id,
         codec: codec,
         committed_bytes: 0u64,
-        probe_interval_bytes: f.probe_interval_bytes,
+        probe_interval_bytes: function.probe_interval_bytes,
         probe_touches: 0u32,
         slots_start: slots_cursor,
         slots_count: 0u64,
@@ -1199,7 +1199,7 @@ machine finish_function_protocol(
     committed: u64,
     split_lower: u64,
     scratch_reg: u8,
-    f: FunctionLayoutIn,
+    function: FunctionLayoutIn,
     functions: @[FunctionLayoutIn],
     all_restores: @[UnwindRestoreRow],
     views: @[RegisterViewInfo],
@@ -1211,22 +1211,22 @@ machine finish_function_protocol(
     requires fn_count <= functions.length
     requires fn_count <= out_functions.length
     requires slots_cursor <= out_slots.length
-    requires f.restores_count <= out_slots.length - slots_cursor
-    requires f.restores_start <= all_restores.length
-    requires f.restores_count <= all_restores.length - f.restores_start
+    requires function.restores_count <= out_slots.length - slots_cursor
+    requires function.restores_start <= all_restores.length
+    requires function.restores_count <= all_restores.length - function.restores_start
     requires view_count <= views.length
     requires committed <= MAX_U32_U64
     terminates by fn_count - fn_idx {
     let eff: EffectsResult = accumulate_protocol_effects(
         0u64,
-        f.restores_count,
-        f.restores_start,
+        function.restores_count,
+        function.restores_start,
         codec,
         0u64,
         0u64,
         0u32,
         committed as u32,
-        f.probe_touches,
+        function.probe_touches,
         scratch_reg,
         all_restores,
         views,
@@ -1241,13 +1241,13 @@ machine finish_function_protocol(
             },
         false -> {
             out_functions[fn_idx] = PlannedFrameFunction {
-                machine_id: f.machine_id,
+                machine_id: function.machine_id,
                 codec: codec,
                 committed_bytes: committed,
-                probe_interval_bytes: f.probe_interval_bytes,
-                probe_touches: f.probe_touches,
+                probe_interval_bytes: function.probe_interval_bytes,
+                probe_touches: function.probe_touches,
                 slots_start: slots_cursor,
-                slots_count: f.restores_count,
+                slots_count: function.restores_count,
                 split_lower_bytes: split_lower,
                 address_scratch_reg: scratch_reg,
                 effects: eff.effects
@@ -1256,7 +1256,7 @@ machine finish_function_protocol(
                 fn_idx + 1u64,
                 fn_count,
                 codec,
-                slots_cursor + f.restores_count,
+                slots_cursor + function.restores_count,
                 functions,
                 all_restores,
                 views,

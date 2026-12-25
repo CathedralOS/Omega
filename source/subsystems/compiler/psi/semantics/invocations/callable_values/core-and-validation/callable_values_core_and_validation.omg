@@ -66,20 +66,20 @@ public data LookupResult [copy] {
 
 machine value_rows_strictly_ascending(
     rows: @[ValueRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> true,
         false ->
-            match idx == 0u64 {
-                true -> value_rows_strictly_ascending(rows, len, 1u64),
+            match index == 0u64 {
+                true -> value_rows_strictly_ascending(rows, byte_length, 1u64),
                 false ->
-                    match rows[idx - 1u64].value_id < rows[idx].value_id {
+                    match rows[index - 1u64].value_id < rows[index].value_id {
                         false -> false,
-                        true -> value_rows_strictly_ascending(rows, len, idx + 1u64)
+                        true -> value_rows_strictly_ascending(rows, byte_length, index + 1u64)
                     }
             }
     }
@@ -87,24 +87,24 @@ machine value_rows_strictly_ascending(
 
 public machine lookup_value_row(
     rows: @[ValueRow],
-    len: u64,
+    byte_length: u64,
     value_id: u64
 ) -> LookupResult
-    requires len <= rows.length {
-    match value_rows_strictly_ascending(rows, len, 0u64) {
+    requires byte_length <= rows.length {
+    match value_rows_strictly_ascending(rows, byte_length, 0u64) {
         false -> LookupResult { found: false, index: 0u64 },
-        true -> lookup_value_loop(rows, len, value_id, 0u64, len)
+        true -> lookup_value_loop(rows, byte_length, value_id, 0u64, byte_length)
     }
 }
 
 machine lookup_value_loop(
     rows: @[ValueRow],
-    len: u64,
+    byte_length: u64,
     value_id: u64,
     lo: u64,
     hi: u64
 ) -> LookupResult
-    requires len <= rows.length && lo <= hi && hi <= len
+    requires byte_length <= rows.length && lo <= hi && hi <= byte_length
     terminates by hi - lo {
     match lo >= hi {
         true -> LookupResult { found: false, index: lo },
@@ -121,8 +121,8 @@ machine lookup_value_loop(
                                 true -> LookupResult { found: true, index: mid },
                                 false ->
                                     match cur_id < value_id {
-                                        true -> lookup_value_loop(rows, len, value_id, mid + 1u64, hi),
-                                        false -> lookup_value_loop(rows, len, value_id, lo, mid)
+                                        true -> lookup_value_loop(rows, byte_length, value_id, mid + 1u64, hi),
+                                        false -> lookup_value_loop(rows, byte_length, value_id, lo, mid)
                                     }
                             }
                         }
@@ -135,17 +135,17 @@ machine lookup_value_loop(
 // Mirrors `CallableValueBody::insert_value` duplicate-definition policy.
 public machine check_insert_value(
     rows: @[ValueRow],
-    len: u64,
+    byte_length: u64,
     value_id: u64,
     scalar_type_id: u64,
     entry_parameter: bool8
 ) -> u32
-    requires len <= rows.length {
-    match value_rows_strictly_ascending(rows, len, 0u64) {
+    requires byte_length <= rows.length {
+    match value_rows_strictly_ascending(rows, byte_length, 0u64) {
         false -> ERR_AMBIGUOUS_SSA,
         true -> {
-            let found: LookupResult = lookup_value_loop(rows, len, value_id, 0u64, len);
-            match found.found && found.index < len {
+            let found: LookupResult = lookup_value_loop(rows, byte_length, value_id, 0u64, byte_length);
+            match found.found && found.index < byte_length {
                 false -> ERR_OK,
                 true -> {
                     let prev: ValueRow = rows[found.index];
@@ -186,14 +186,14 @@ public machine find_primary_invocation(
 machine find_primary_loop(
     rows: @[InvocationRow],
     position: u64,
-    idx: u64,
+    index: u64,
     has_match: bool8,
     match_idx: u64,
     ambiguous: bool8
 ) -> PrimaryInvocationResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true ->
             match !has_match {
                 true -> PrimaryInvocationResult { status: ERR_MISSING_INVOCATION, row_index: 0u64 },
@@ -204,18 +204,18 @@ machine find_primary_loop(
                     }
             },
         false -> {
-            let row: InvocationRow = rows[idx];
+            let row: InvocationRow = rows[index];
             match row.position == position && row.site_kind == SITE_PRIMARY {
                 true ->
                     match row.is_err {
-                        true -> PrimaryInvocationResult { status: row.err_code, row_index: idx },
+                        true -> PrimaryInvocationResult { status: row.err_code, row_index: index },
                         false ->
                             match has_match {
-                                true -> find_primary_loop(rows, position, idx + 1u64, true, match_idx, true),
-                                false -> find_primary_loop(rows, position, idx + 1u64, true, idx, ambiguous)
+                                true -> find_primary_loop(rows, position, index + 1u64, true, match_idx, true),
+                                false -> find_primary_loop(rows, position, index + 1u64, true, index, ambiguous)
                             }
                     },
-                false -> find_primary_loop(rows, position, idx + 1u64, has_match, match_idx, ambiguous)
+                false -> find_primary_loop(rows, position, index + 1u64, has_match, match_idx, ambiguous)
             }
         }
     }
@@ -234,19 +234,19 @@ public data BoundMachineResult [copy] {
 
 machine bindings_strictly_ascending(
     bindings: @[BoundaryBinding],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> true,
         false ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> bindings_strictly_ascending(bindings, 1u64),
                 false ->
-                    match bindings[idx - 1u64].boundary_id < bindings[idx].boundary_id {
+                    match bindings[index - 1u64].boundary_id < bindings[index].boundary_id {
                         false -> false,
-                        true -> bindings_strictly_ascending(bindings, idx + 1u64)
+                        true -> bindings_strictly_ascending(bindings, index + 1u64)
                     }
             }
     }
@@ -333,19 +333,19 @@ public machine resolve_bound_machine(
 
 machine u64_strictly_ascending(
     values: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    match idx >= values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    match index >= values.length {
         true -> true,
         false ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> u64_strictly_ascending(values, 1u64),
                 false ->
-                    match values[idx - 1u64] < values[idx] {
+                    match values[index - 1u64] < values[index] {
                         false -> false,
-                        true -> u64_strictly_ascending(values, idx + 1u64)
+                        true -> u64_strictly_ascending(values, index + 1u64)
                     }
             }
     }
@@ -397,23 +397,23 @@ public machine validate_sorted_bindings(
 machine validate_sorted_bindings_loop(
     bindings: @[BoundaryBinding],
     body_ids: @[u64],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> ERR_OK,
         false -> {
-            let bad_order: bool8 = match idx > 0u64 {
-                true -> bindings[idx - 1u64].boundary_id >= bindings[idx].boundary_id,
+            let bad_order: bool8 = match index > 0u64 {
+                true -> bindings[index - 1u64].boundary_id >= bindings[index].boundary_id,
                 false -> false
             };
             match bad_order {
                 true -> ERR_COMPETING_BODIES,
                 false ->
-                    match lookup_sorted_u64_loop(body_ids, bindings[idx].machine_id, 0u64, body_ids.length) {
+                    match lookup_sorted_u64_loop(body_ids, bindings[index].machine_id, 0u64, body_ids.length) {
                         false -> ERR_MISSING_BODY,
-                        true -> validate_sorted_bindings_loop(bindings, body_ids, idx + 1u64)
+                        true -> validate_sorted_bindings_loop(bindings, body_ids, index + 1u64)
                     }
             }
         }
@@ -462,20 +462,21 @@ machine check_structural_actuals_loop(
     actuals: @[StructuralParam],
     formals: @[StructuralParam],
     stored: @[u64],
-    idx: u64
+    index: u64
 ) -> u32
     requires actuals.length == formals.length
     requires stored.length == actuals.length
-    requires idx <= actuals.length
-    terminates by actuals.length - idx {
-    match idx >= actuals.length {
+    requires index <= actuals.length
+    terminates by actuals.length - index {
+    match index >= actuals.length {
         true -> ERR_OK,
         false -> {
-            let a: StructuralParam = actuals[idx];
-            let f: StructuralParam = formals[idx];
-            let ok: bool8 = (a.type_id == f.type_id && a.access == f.access) || (stored[idx] != 0u64 && stored[idx] == a.type_id && a.access == f.access);
+            let left: StructuralParam = actuals[index];
+            let field_value: StructuralParam = formals[index];
+            let ok: bool8 = (left.type_id == field_value.type_id && left.access == field_value.access) || (stored[index] != 0u64 && stored[index] == left.type_id
+                && left.access == field_value.access);
             match ok {
-                true -> check_structural_actuals_loop(actuals, formals, stored, idx + 1u64),
+                true -> check_structural_actuals_loop(actuals, formals, stored, index + 1u64),
                 false -> ERR_ACTUALS_DISAGREE
             }
         }
@@ -485,16 +486,16 @@ machine check_structural_actuals_loop(
 machine check_scalar_actuals_loop(
     actuals: @[u64],
     formals: @[u64],
-    idx: u64
+    index: u64
 ) -> u32
     requires actuals.length == formals.length
-    requires idx <= actuals.length
-    terminates by actuals.length - idx {
-    match idx >= actuals.length {
+    requires index <= actuals.length
+    terminates by actuals.length - index {
+    match index >= actuals.length {
         true -> ERR_OK,
         false ->
-            match actuals[idx] == formals[idx] {
-                true -> check_scalar_actuals_loop(actuals, formals, idx + 1u64),
+            match actuals[index] == formals[index] {
+                true -> check_scalar_actuals_loop(actuals, formals, index + 1u64),
                 false -> ERR_SCALAR_TYPE_MISMATCH
             }
     }
@@ -532,24 +533,24 @@ public machine check_cleanup_input_overlap(
 machine check_cleanup_overlap_loop(
     actions: @[CleanupActionSpec],
     ordinal: u64,
-    idx: u64
+    index: u64
 ) -> CleanupInputResult
     requires ordinal <= actions.length
-    requires idx <= ordinal
-    terminates by ordinal - idx {
-    match idx >= ordinal {
+    requires index <= ordinal
+    terminates by ordinal - index {
+    match index >= ordinal {
         true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
         false ->
-            match actions[idx].kind > CLEANUP_INVOKE_OWNED {
+            match actions[index].kind > CLEANUP_INVOKE_OWNED {
                 true -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE },
                 false ->
-                    match actions[idx].overlaps_input {
+                    match actions[index].overlaps_input {
                         true ->
-                            match actions[idx].kind == CLEANUP_INVOKE_OWNED {
+                            match actions[index].kind == CLEANUP_INVOKE_OWNED {
                                 true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_CEILING },
                                 false -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE }
                             },
-                        false -> check_cleanup_overlap_loop(actions, ordinal, idx + 1u64)
+                        false -> check_cleanup_overlap_loop(actions, ordinal, index + 1u64)
                     }
             }
     }
@@ -579,16 +580,16 @@ public data ContractLookup [copy] {
 machine find_type_decl(
     types: @[TypeDeclSpec],
     type_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupResult
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx >= types.length {
+    requires entry_index <= types.length
+    terminates by types.length - entry_index {
+    match entry_index >= types.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
-            match types[idx].type_id == type_id {
-                true -> LookupResult { found: true, index: idx },
-                false -> find_type_decl(types, type_id, idx + 1u64)
+            match types[entry_index].type_id == type_id {
+                true -> LookupResult { found: true, index: entry_index },
+                false -> find_type_decl(types, type_id, entry_index + 1u64)
             }
     }
 }
@@ -605,15 +606,15 @@ public machine callable_storage_contract(
 machine walk_storage_contract_loop(
     types: @[TypeDeclSpec],
     segments: @[StorageSegment],
-    idx: u64,
+    entry_index: u64,
     has_current: bool8,
     current_type_id: u64,
     has_leaf: bool8,
     leaf_contract_id: u64
 ) -> ContractLookup
-    requires idx <= segments.length
-    terminates by segments.length - idx {
-    match idx >= segments.length {
+    requires entry_index <= segments.length
+    terminates by segments.length - entry_index {
+    match entry_index >= segments.length {
         true ->
             match has_leaf {
                 true -> ContractLookup {
@@ -645,34 +646,52 @@ machine walk_storage_contract_loop(
                         false -> ContractLookup { found: false, contract_id: 0u64 },
                         true -> {
                             let owner: TypeDeclSpec = types[owner_res.index];
-                            let seg: StorageSegment = segments[idx];
+                            let seg: StorageSegment = segments[entry_index];
                             match seg.kind == SEG_FIELD {
                                 true ->
                                     match owner.shape == SHAPE_RECORD && owner.field_id == seg.id_or_index && !owner.field_erased {
                                         false -> ContractLookup { found: false, contract_id: 0u64 },
                                         true ->
                                             match owner.field_is_scalar {
-                                                true -> walk_storage_contract_loop(types, segments, idx + 1u64, false, 0u64, true, owner.contract_id),
-                                                false -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64)
+                                                true -> walk_storage_contract_loop(types, segments, entry_index + 1u64, false, 0u64, true, owner.contract_id),
+                                                false -> walk_storage_contract_loop(types, segments, entry_index + 1u64, true, owner.child_type_id, false, 0u64)
                                             }
                                     },
                                 false ->
                                     match seg.kind == SEG_FIXED_INDEX {
                                         true ->
                                             match owner.shape == SHAPE_FIXED_ARRAY && seg.id_or_index < owner.array_len {
-                                                true -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64),
+                                                true -> walk_storage_contract_loop(types, segments, entry_index + 1u64, true, owner.child_type_id, false, 0u64),
                                                 false -> ContractLookup { found: false, contract_id: 0u64 }
                                             },
                                         false ->
                                             match seg.kind == SEG_ANY_ELEMENT {
                                                 true ->
                                                     match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
-                                                        true -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64),
+                                                        true ->
+                                                            walk_storage_contract_loop(
+                                                                types,
+                                                                segments,
+                                                                entry_index + 1u64,
+                                                                true,
+                                                                owner.child_type_id,
+                                                                false,
+                                                                0u64
+                                                            ),
                                                         false -> ContractLookup { found: false, contract_id: 0u64 }
                                                     },
                                                 false ->
                                                     match seg.kind == SEG_REFERENT && owner.shape == SHAPE_REFERENCE {
-                                                        true -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64),
+                                                        true ->
+                                                            walk_storage_contract_loop(
+                                                                types,
+                                                                segments,
+                                                                entry_index + 1u64,
+                                                                true,
+                                                                owner.child_type_id,
+                                                                false,
+                                                                0u64
+                                                            ),
                                                         false -> ContractLookup { found: false, contract_id: 0u64 }
                                                     }
                                             }
@@ -788,44 +807,44 @@ machine formal_rebuild_slots_slice(
 
 machine formal_linear_lookup(
     entries: @[FormalInputKey],
-    len: u64,
+    byte_length: u64,
     entry_index: u64,
     key: FormalInputKey
 ) -> LookupResult
-    requires len <= entries.length && entry_index <= len
-    terminates by len - entry_index {
-    transition entry_index < len {
-        false -> LookupResult { found: false, index: len },
+    requires byte_length <= entries.length && entry_index <= byte_length
+    terminates by byte_length - entry_index {
+    transition entry_index < byte_length {
+        false -> LookupResult { found: false, index: byte_length },
         true ->
             match formal_key_eq(entries[entry_index], key) {
                 true -> LookupResult { found: true, index: entry_index },
-                false -> formal_linear_lookup(entries, len, entry_index + 1u64, key)
+                false -> formal_linear_lookup(entries, byte_length, entry_index + 1u64, key)
             }
     }
 }
 
 machine formal_open_lookup_slice(
     entries: @[FormalInputKey],
-    len: u64,
+    byte_length: u64,
     slots: @[u64],
     slot_index: u64,
     probes_done: u64,
     key: FormalInputKey
 ) -> LookupResult
-    requires len <= entries.length
+    requires byte_length <= entries.length
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
     terminates by slots.length - probes_done {
     transition probes_done < slots.length {
-        false -> LookupResult { found: false, index: len },
+        false -> LookupResult { found: false, index: byte_length },
         true -> {
             let entry_index: u64 = slots[slot_index];
             match entry_index == FORMAL_EMPTY_SLOT {
-                true -> LookupResult { found: false, index: len },
+                true -> LookupResult { found: false, index: byte_length },
                 false ->
-                    match entry_index < len {
-                        false -> LookupResult { found: false, index: len },
+                    match entry_index < byte_length {
+                        false -> LookupResult { found: false, index: byte_length },
                         true ->
                             match formal_key_eq(entries[entry_index], key) {
                                 true -> LookupResult { found: true, index: entry_index },
@@ -834,7 +853,7 @@ machine formal_open_lookup_slice(
                                         true -> slot_index + 1u64,
                                         false -> 0u64
                                     };
-                                    formal_open_lookup_slice(entries, len, slots, next_slot, probes_done + 1u64, key)
+                                    formal_open_lookup_slice(entries, byte_length, slots, next_slot, probes_done + 1u64, key)
                                 }
                             }
                     }
@@ -850,20 +869,20 @@ public machine formal_input_lookup_slices(
     slots: @[u64],
     key: FormalInputKey
 ) -> LookupResult {
-    let len: u64 = meta.len;
-    match len <= entries.length {
+    let byte_length: u64 = meta.len;
+    match byte_length <= entries.length {
         false -> LookupResult { found: false, index: 0u64 },
         true ->
             match meta.using_open_slots {
                 true ->
                     match slots.length == 0u64 {
-                        true -> LookupResult { found: false, index: len },
+                        true -> LookupResult { found: false, index: byte_length },
                         false -> {
                             let start_slot: u64 = formal_key_hash(key) % slots.length;
-                            formal_open_lookup_slice(entries, len, slots, start_slot, 0u64, key)
+                            formal_open_lookup_slice(entries, byte_length, slots, start_slot, 0u64, key)
                         }
                     },
-                false -> formal_linear_lookup(entries, len, 0u64, key)
+                false -> formal_linear_lookup(entries, byte_length, 0u64, key)
             }
     }
 }
@@ -880,24 +899,24 @@ public machine formal_input_insert_slices(
     match hit.found {
         true -> hit,
         false -> {
-            let len: u64 = meta.len;
-            match len < entries.length && len < FORMAL_EMPTY_SLOT {
-                false -> LookupResult { found: false, index: len },
+            let byte_length: u64 = meta.len;
+            match byte_length < entries.length && byte_length < FORMAL_EMPTY_SLOT {
+                false -> LookupResult { found: false, index: byte_length },
                 true -> {
-                    entries[len] = key;
-                    let next_len: u64 = len + 1u64;
+                    entries[byte_length] = key;
+                    let next_len: u64 = byte_length + 1u64;
                     match meta.using_open_slots {
                         true ->
                             match slots.length == 0u64 {
-                                true -> LookupResult { found: false, index: len },
+                                true -> LookupResult { found: false, index: byte_length },
                                 false -> {
                                     let start_slot: u64 = formal_key_hash(key) % slots.length;
-                                    match formal_place_slot_slice(slots, start_slot, 0u64, len) {
+                                    match formal_place_slot_slice(slots, start_slot, 0u64, byte_length) {
                                         true -> {
                                             meta.len = next_len;
-                                            LookupResult { found: true, index: len }
+                                            LookupResult { found: true, index: byte_length }
                                         },
-                                        false -> LookupResult { found: false, index: len }
+                                        false -> LookupResult { found: false, index: byte_length }
                                     }
                                 }
                             },
@@ -905,22 +924,22 @@ public machine formal_input_insert_slices(
                             match next_len > FORMAL_INLINE_LIMIT {
                                 true ->
                                     match slots.length == 0u64 {
-                                        true -> LookupResult { found: false, index: len },
+                                        true -> LookupResult { found: false, index: byte_length },
                                         false -> {
                                             formal_clear_slots(slots, 0u64);
                                             match formal_rebuild_slots_slice(@entries[..], slots, 0u64, next_len) {
                                                 true -> {
                                                     meta.len = next_len;
                                                     meta.using_open_slots = true;
-                                                    LookupResult { found: true, index: len }
+                                                    LookupResult { found: true, index: byte_length }
                                                 },
-                                                false -> LookupResult { found: false, index: len }
+                                                false -> LookupResult { found: false, index: byte_length }
                                             }
                                         }
                                     },
                                 false -> {
                                     meta.len = next_len;
-                                    LookupResult { found: true, index: len }
+                                    LookupResult { found: true, index: byte_length }
                                 }
                             }
                     }

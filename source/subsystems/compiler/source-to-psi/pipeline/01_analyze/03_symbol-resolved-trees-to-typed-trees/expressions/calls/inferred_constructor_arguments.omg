@@ -139,13 +139,13 @@ machine pair_arguments(
         false -> {},
         true -> {
             let offset: u64 = (remaining - 1) as u64;
-            let p: u64 = (pattern as u64) + offset;
-            let c: u64 = (concrete as u64) + offset;
-            transition p < typed.pool.args.length && c < typed.pool.args.length && p < (typed.pool.args_count as u64) && c < (typed.pool.args_count as u64) {
+            let position: u64 = (pattern as u64) + offset;
+            let count: u64 = (concrete as u64) + offset;
+            transition position < typed.pool.args.length && count < typed.pool.args.length && position < (typed.pool.args_count as u64) && count < (typed.pool.args_count as u64) {
                 false -> {},
                 true -> {
-                    let parameter: u32 = typed.pool.args[p];
-                    let value: u32 = typed.pool.args[c];
+                    let parameter: u32 = typed.pool.args[position];
+                    let value: u32 = typed.pool.args[count];
                     match |types|::type_kind(@typed.pool, parameter) == |types|::TY_KIND_GENERIC_PARAM && |types|::argument_extent(@typed.pool, value) in |types|::FixedArrayLength::Literal {
                         true -> bind(resolved, typed, arguments, |types|::type_data_a(@typed.pool, parameter), value),
                         false -> {}
@@ -233,17 +233,17 @@ public machine finish(
         transition remaining > 0 {
             false -> {},
             true -> {
-                let i: u64 = remaining - 1;
-                rows[i] = |inference|::LocatorParamRow {
+                let index: u64 = remaining - 1;
+                rows[index] = |inference|::LocatorParamRow {
                     symbol: 0,
                     is_const_param: true,
-                    used_in_case_payload: values[i] != 0
+                    used_in_case_payload: values[index] != 0
                 };
-                slots[i] = match values[i] != 0 {
-                    true -> values[i],
+                slots[index] = match values[index] != 0 {
+                    true -> values[index],
                     false -> |inference|::CTOR_INFER_ABSENT
                 };
-                fill(values, rows, slots, i)
+                fill(values, rows, slots, index)
             }
         }
     }

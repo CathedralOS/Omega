@@ -203,9 +203,9 @@ public data TargetCarrierLayout [copy] {
 }
 
 machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v > 0u64 && (v & (v - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 public machine target_carrier_layout_valid(

@@ -534,26 +534,26 @@ machine hash_receiver_u64_slot(
 
 machine receiver_probe_insert(
     items: @[u64],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < items.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+    requires index < items.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
     reaches none {
-    let val: u64 = items[idx];
-    let start: u64 = hash_receiver_u64_slot(val, mask);
-    step(items, idx, val, slots, mask, start, 0u64);
+    let value: u64 = items[index];
+    let start: u64 = hash_receiver_u64_slot(value, mask);
+    step(items, index, value, slots, mask, start, 0u64);
 
     machine step(
         items: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < items.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        requires index < items.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
         reaches none
         terminates by slots.length - probes {
         transition probes < slots.length {
@@ -561,13 +561,13 @@ machine receiver_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && items[stored] == val {
+                        match stored < index && items[stored] == value {
                             true -> {},
-                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -579,17 +579,17 @@ machine receiver_probe_insert(
 
 machine receiver_probe_build(
     items: @[u64],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx <= items.length && items.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+    requires index <= items.length && items.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
     reaches none
-    terminates by items.length - idx {
-    transition idx < items.length {
+    terminates by items.length - index {
+    transition index < items.length {
         true -> {
-            receiver_probe_insert(items, idx, slots, mask);
-            receiver_probe_build(items, idx + 1u64, slots, mask)
+            receiver_probe_insert(items, index, slots, mask);
+            receiver_probe_build(items, index + 1u64, slots, mask)
         },
         false -> {}
     }
@@ -637,19 +637,19 @@ machine receiver_probe_contains(
 
     machine linear_contains(
         items: @[u64],
-        rem: u64,
+        remaining: u64,
         target: u64
     ) -> bool8
-        requires rem <= items.length
+        requires remaining <= items.length
         reaches none
-        terminates by rem {
-        match rem == 0u64 {
+        terminates by remaining {
+        match remaining == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = rem - 1u64;
-                match items[idx] == target {
+                let index: u64 = remaining - 1u64;
+                match items[index] == target {
                     true -> true,
-                    false -> linear_contains(items, idx, target)
+                    false -> linear_contains(items, index, target)
                 }
             }
         }
@@ -672,18 +672,18 @@ machine shares_receivers_with_slots(
         right: @[u64],
         slots: @[u16],
         mask: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
-        requires rem <= left.length && slots.length > 0u64 && mask == slots.length - 1u64
+        requires remaining <= left.length && slots.length > 0u64 && mask == slots.length - 1u64
         reaches none
-        terminates by rem {
-        match rem == 0u64 {
+        terminates by remaining {
+        match remaining == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = rem - 1u64;
-                match receiver_probe_contains(right, slots, mask, left[idx]) {
+                let index: u64 = remaining - 1u64;
+                match receiver_probe_contains(right, slots, mask, left[index]) {
                     true -> true,
-                    false -> scan_indexed(left, right, slots, mask, idx)
+                    false -> scan_indexed(left, right, slots, mask, index)
                 }
             }
         }
@@ -1072,18 +1072,21 @@ public machine validate_provider_constant_selection(
         0u8 -> CONST_PROVIDER_OK,
         1u8 ->
             match (check.has_static_arguments) {
-    true -> CONST_PROVIDER_REJECT_STATIC_ARGS,
-    false -> match (check.const_schema_id != check.expected_trait_schema_id) {
-    true -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
-    false -> match (check.forwards_to_conformance && check.forwarded_schema_id != check.expected_trait_schema_id) {
-    true -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
-    false -> match (!check.all_fields_resolve_to_machines) {
-    true -> CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER,
-    false -> CONST_PROVIDER_OK
-}
-}
-}
-},
+                true -> CONST_PROVIDER_REJECT_STATIC_ARGS,
+                false ->
+                    match (check.const_schema_id != check.expected_trait_schema_id) {
+                        true -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
+                        false ->
+                            match (check.forwards_to_conformance && check.forwarded_schema_id != check.expected_trait_schema_id) {
+                                true -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
+                                false ->
+                                    match (!check.all_fields_resolve_to_machines) {
+                                        true -> CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER,
+                                        false -> CONST_PROVIDER_OK
+                                    }
+                            }
+                    }
+            },
         _ -> CONST_PROVIDER_REJECT_NOT_PROVIDER_ITEM
     }
 }
@@ -1107,18 +1110,21 @@ public machine validate_native_access_provider_arguments(
 ) -> u8
     reaches none {
     match (!check.storage_is_layout_or_clayout) {
-    true -> NATIVE_ACCESS_ORDINARY_VALUE_STORAGE,
-    false -> match (check.storage_semantic_type_id != check.expected_semantic_type_id) {
-    true -> NATIVE_ACCESS_STORAGE_TYPE_MISMATCH,
-    false -> match (!check.placement_has_access_policy) {
-    true -> NATIVE_ACCESS_MISSING_ACCESS_POLICY,
-    false -> match (check.placement_carrier_type_id != check.expected_semantic_type_id) {
-    true -> NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH,
-    false -> NATIVE_ACCESS_OK
-}
-}
-}
-}
+        true -> NATIVE_ACCESS_ORDINARY_VALUE_STORAGE,
+        false ->
+            match (check.storage_semantic_type_id != check.expected_semantic_type_id) {
+                true -> NATIVE_ACCESS_STORAGE_TYPE_MISMATCH,
+                false ->
+                    match (!check.placement_has_access_policy) {
+                        true -> NATIVE_ACCESS_MISSING_ACCESS_POLICY,
+                        false ->
+                            match (check.placement_carrier_type_id != check.expected_semantic_type_id) {
+                                true -> NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH,
+                                false -> NATIVE_ACCESS_OK
+                            }
+                    }
+            }
+    }
 }
 
 // Mirrors `#24199` `compile_product.rs`:

@@ -336,31 +336,31 @@ public data LowerArmSharedDefsSummary [copy] {
 
 machine find_remap_slot(
     entries: @[VregRemapEntry],
-    n: u64,
+    count: u64,
     target: u32
 ) -> u64
-    requires n <= entries.length
-    ensures result <= n {
-    match n == 0u64 {
+    requires count <= entries.length
+    ensures result <= count {
+    match count == 0u64 {
         true -> 0u64,
         false -> {
             let t64: u64 = target as u64;
-            match t64 < n && entries[t64].from_vreg == target {
+            match t64 < count && entries[t64].from_vreg == target {
                 true -> t64,
                 false ->
-                    match t64 > 0u64 && t64 - 1u64 < n && entries[t64 - 1u64].from_vreg == target {
+                    match t64 > 0u64 && t64 - 1u64 < count && entries[t64 - 1u64].from_vreg == target {
                         true -> t64 - 1u64,
                         false -> {
                             let first_v: u64 = entries[0u64].from_vreg as u64;
                             match t64 >= first_v {
                                 true -> {
                                     let delta: u64 = t64 - first_v;
-                                    match delta < n && entries[delta].from_vreg == target {
+                                    match delta < count && entries[delta].from_vreg == target {
                                         true -> delta,
-                                        false -> scan(entries, n, 0u64, target)
+                                        false -> scan(entries, count, 0u64, target)
                                     }
                                 },
-                                false -> scan(entries, n, 0u64, target)
+                                false -> scan(entries, count, 0u64, target)
                             }
                         }
                     }
@@ -371,17 +371,17 @@ machine find_remap_slot(
     machine scan(
         rows: @[VregRemapEntry],
         limit: u64,
-        i: u64,
+        index: u64,
         wanted: u32
     ) -> u64
-        requires limit <= rows.length && i <= limit
+        requires limit <= rows.length && index <= limit
         ensures result <= limit
-        terminates by limit - i {
-        transition i < limit {
+        terminates by limit - index {
+        transition index < limit {
             true ->
-                match rows[i].from_vreg == wanted {
-                    true -> i,
-                    false -> scan(rows, limit, i + 1u64, wanted)
+                match rows[index].from_vreg == wanted {
+                    true -> index,
+                    false -> scan(rows, limit, index + 1u64, wanted)
                 },
             false -> limit
         }
@@ -442,16 +442,16 @@ machine sorted_u32_strictly_ascending(
     }
 
     machine walk(
-        arr: @[u32],
-        n: u64,
-        i: u64
+        array: @[u32],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= arr.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= array.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match arr[i - 1u64] < arr[i] {
-                    true -> walk(arr, n, i + 1u64),
+                match array[index - 1u64] < array[index] {
+                    true -> walk(array, count, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -468,25 +468,25 @@ machine sorted_u32_contains(
     search(values, 0u64, count, target)
 
     machine search(
-        arr: @[u32],
+        array: @[u32],
         lo: u64,
         hi: u64,
         target: u32
     ) -> bool8
-        requires hi <= arr.length && lo <= hi
+        requires hi <= array.length && lo <= hi
         terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                     true -> {
-                        let v: u32 = arr[mid];
-                        match v == target {
+                        let value: u32 = array[mid];
+                        match value == target {
                             true -> true,
                             false ->
-                                match v < target {
-                                    true -> search(arr, mid + 1u64, hi, target),
-                                    false -> search(arr, lo, mid, target)
+                                match value < target {
+                                    true -> search(array, mid + 1u64, hi, target),
+                                    false -> search(array, lo, mid, target)
                                 }
                         }
                     },
@@ -565,17 +565,17 @@ public machine lower_arm_shared_defs(
     }
 
     machine copy_all(
-        src: @[LowerArmInstruction],
-        n: u64,
-        i: u64,
-        dst: @mutable [LowerArmInstruction]
+        source: @[LowerArmInstruction],
+        count: u64,
+        index: u64,
+        destination: @mutable [LowerArmInstruction]
     )
-        requires n <= src.length && n <= dst.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= source.length && count <= destination.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                dst[i] = src[i];
-                copy_all(src, n, i + 1u64, dst)
+                destination[index] = source[index];
+                copy_all(source, count, index + 1u64, destination)
             },
             false -> {}
         }

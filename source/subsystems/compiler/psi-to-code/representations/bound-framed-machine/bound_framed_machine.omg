@@ -78,15 +78,15 @@ public machine bound_function_body_is_valid(
 
     machine check_activations(
         items: @[|ent|::BoundFixedActivationCall],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= items.length
-        terminates by items.length - i {
-        transition i < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             true -> {
-                transition !|ent|::bound_fixed_activation_is_valid(items[i]) {
+                transition !|ent|::bound_fixed_activation_is_valid(items[index]) {
                     true -> false,
-                    false -> check_activations(items, i + 1u64)
+                    false -> check_activations(items, index + 1u64)
                 }
             },
             false -> true

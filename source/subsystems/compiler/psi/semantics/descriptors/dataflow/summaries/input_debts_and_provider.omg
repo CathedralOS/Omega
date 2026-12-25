@@ -91,18 +91,18 @@ public data ProviderChainSliceResult [copy] {
 }
 
 machine copy_sites_offset_loop(
-    src: @[u64],
-    dst: @mutable [u64],
-    idx: u64
+    source: @[u64],
+    destination: @mutable [u64],
+    index: u64
 )
-    requires src.length < dst.length
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition (idx == src.length) {
+    requires source.length < destination.length
+    requires index <= source.length
+    terminates by source.length - index {
+    transition (index == source.length) {
         true -> {},
         false -> {
-            dst[idx + 1u64] = src[idx];
-            copy_sites_offset_loop(src, dst, idx + 1u64)
+            destination[index + 1u64] = source[index];
+            copy_sites_offset_loop(source, destination, index + 1u64)
         }
     }
 }
@@ -126,18 +126,18 @@ public machine substitute_provider_chain_slices(
 }
 
 machine union_dep_words_loop(
-    dst: @mutable [u64],
-    src: @[u64],
-    idx: u64
+    destination: @mutable [u64],
+    source: @[u64],
+    index: u64
 )
-    requires dst.length == src.length
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    transition (idx == dst.length) {
+    requires destination.length == source.length
+    requires index <= destination.length
+    terminates by destination.length - index {
+    transition (index == destination.length) {
         true -> {},
         false -> {
-            dst[idx] = dst[idx] | src[idx];
-            union_dep_words_loop(dst, src, idx + 1u64)
+            destination[index] = destination[index] | source[index];
+            union_dep_words_loop(destination, source, index + 1u64)
         }
     }
 }
@@ -145,13 +145,13 @@ machine union_dep_words_loop(
 // Multi-word bitset union for flattened substituted lifetime dependencies (> 64 deps).
 // Fails closed (`false`) if slice lengths disagree.
 public machine union_dep_words_slices(
-    dst: @mutable [u64],
-    src: @[u64]
+    destination: @mutable [u64],
+    source: @[u64]
 ) -> bool8 {
-    transition (dst.length != src.length) {
+    transition (destination.length != source.length) {
         true -> false,
         false -> {
-            union_dep_words_loop(dst, src, 0u64);
+            union_dep_words_loop(destination, source, 0u64);
             true
         }
     }

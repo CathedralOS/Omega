@@ -24,16 +24,16 @@ public data Schedule [copy] {
 
 public machine visit(
     nodes: @[|tw|::TermNode],
-    len: u32,
+    byte_length: u32,
     root: u32,
     marks: @mutable [Mark],
     pending: @mutable [Visit],
     order: @mutable [Ordered],
     steps: u64
 ) -> Schedule {
-    let count: u64 = len as u64;
+    let count: u64 = byte_length as u64;
     transition {
-        root >= len || count > nodes.length -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+        root >= byte_length || count > nodes.length -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
         count > marks.length || pending.length == 0 -> Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
             pending[0] = Visit { term: root, .. };

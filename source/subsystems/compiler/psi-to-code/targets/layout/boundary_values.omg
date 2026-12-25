@@ -289,10 +289,10 @@ public machine align_up(
             transition value <= 18446744073709551615u64 - addend {
                 true -> {
                     let sum: u64 = value + addend;
-                    let rem: u64 = sum % alignment;
-                    transition rem <= sum {
+                    let remaining: u64 = sum % alignment;
+                    transition remaining <= sum {
                         true -> {
-                            sum - rem
+                            sum - remaining
                         },
                         false -> sum
                     }
@@ -339,10 +339,10 @@ public machine append_boundary_value_shape_slice(
 }
 
 machine fail_value_type(
-    err: u8
+    failure: u8
 ) -> ValueTypeResult {
     ValueTypeResult {
-        error: err,
+        error: failure,
         shape: |voc|::shape_integer(0u32, 1u16),
         root: 0u16
     }
@@ -376,14 +376,14 @@ machine push_shape_abi_slice(
             transition header.shape_len <= shapes.length {
                 false -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
                 true -> {
-                    let s: BoundaryValueShape = BoundaryValueShape {
+                    let state: BoundaryValueShape = BoundaryValueShape {
                         class_kind: class_kind,
                         aux0: aux0,
                         aux1: aux1,
                         byte_size: abi.byte_size as u16,
                         alignment: abi.alignment
                     };
-                    let ar: AppendShapeResult = append_boundary_value_shape_slice(shapes, header.shape_len, s);
+                    let ar: AppendShapeResult = append_boundary_value_shape_slice(shapes, header.shape_len, state);
                     transition ar.error == BV_OK {
                         true -> {
                             header.shape_len = ar.next_len;
@@ -399,18 +399,18 @@ machine push_shape_abi_slice(
 
 machine opaque_contains(
     occ: @[BoundaryOpaqueOccurrence],
-    len: u64,
+    byte_length: u64,
     ordinal: u64,
     root: u16,
-    i: u64
+    index: u64
 ) -> bool8
-    requires len <= occ.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= occ.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition occ[i].selection_ordinal == ordinal && occ[i].shape_root == root {
+            transition occ[index].selection_ordinal == ordinal && occ[index].shape_root == root {
                 true -> true,
-                false -> opaque_contains(occ, len, ordinal, root, i + 1u64)
+                false -> opaque_contains(occ, byte_length, ordinal, root, index + 1u64)
             }
         },
         false -> false
@@ -422,15 +422,15 @@ machine hfa_offsets_contiguous(
     base: u64,
     count: u64,
     member_size: u64,
-    i: u64,
+    index: u64,
     expected_off: u64
 ) -> bool8
-    requires base <= scratch.length && count <= scratch.length - base && i <= count && member_size <= 65535u64 && expected_off <= 16777216u64
-    terminates by count - i {
-    transition i < count {
+    requires base <= scratch.length && count <= scratch.length - base && index <= count && member_size <= 65535u64 && expected_off <= 16777216u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition (scratch[base + i].byte_offset as u64) == expected_off && expected_off <= 16777216u64 - member_size {
-                true -> hfa_offsets_contiguous(scratch, base, count, member_size, i + 1u64, expected_off + member_size),
+            transition (scratch[base + index].byte_offset as u64) == expected_off && expected_off <= 16777216u64 - member_size {
+                true -> hfa_offsets_contiguous(scratch, base, count, member_size, index + 1u64, expected_off + member_size),
                 false -> false
             }
         },
@@ -439,19 +439,23 @@ machine hfa_offsets_contiguous(
 }
 
 machine copy_fields(
-    dst: @mutable [BoundaryValueField],
+    destination: @mutable [BoundaryValueField],
     dst_base: u64,
-    src: @[BoundaryValueField],
+    source: @[BoundaryValueField],
     src_base: u64,
     count: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires dst_base <= dst.length && src_base <= src.length && count <= dst.length - dst_base && count <= src.length - src_base && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires dst_base <= destination.length
+        && src_base <= source.length
+        && count <= destination.length - dst_base
+        && count <= source.length - src_base
+        && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[dst_base + i] = src[src_base + i];
-            copy_fields(dst, dst_base, src, src_base, count, i + 1u64)
+            destination[dst_base + index] = source[src_base + index];
+            copy_fields(destination, dst_base, source, src_base, count, index + 1u64)
         },
         false -> {
             dst_base + count
@@ -469,8 +473,8 @@ public machine is_zero_sized_record(
     let index: u64 = recipe_index as u64;
     transition index < recipes.length {
         true -> {
-            let rec: BoundaryValueRecipe = recipes[index];
-            rec.kind == RECIPE_RECORD && !rec.has_storage && rec.fields_len == 0u16
+            let record: BoundaryValueRecipe = recipes[index];
+            record.kind == RECIPE_RECORD && !record.has_storage && record.fields_len == 0u16
         },
         false -> false
     }
@@ -576,7 +580,7 @@ public machine layout_value_type_slice(
         true -> shapes.length * 128u64 + 256u64,
         false -> 33554688u64
     };
-    let res: ValueTypeResult = enter_recipe(
+    let outcome: ValueTypeResult = enter_recipe(
         header,
         shapes,
         fields,
@@ -591,13 +595,13 @@ public machine layout_value_type_slice(
         recipe_index,
         step_budget
     );
-    transition res.error == BV_OK {
-        true -> res,
+    transition outcome.error == BV_OK {
+        true -> outcome,
         false -> {
             header.shape_len = orig_shape_len;
             header.field_len = orig_field_len;
             header.opaque_len = orig_opaque_len;
-            res
+            outcome
         }
     }
 
@@ -626,12 +630,12 @@ public machine layout_value_type_slice(
                 transition recipe_slot >= recipes.length {
                     true -> fail_value_type(BV_ERR_INVALID_INDEX),
                     false -> {
-                        let rec: BoundaryValueRecipe = recipes[recipe_slot];
+                        let record: BoundaryValueRecipe = recipes[recipe_slot];
                         transition {
-                            rec.kind == RECIPE_ABSENT -> fail_value_type(BV_ERR_ABSENT),
-                            rec.kind == RECIPE_INTEGER -> {
-                                let abi: |voc|::ValueShape = |voc|::shape_integer(rec.byte_size as u32, clamp_int_align(rec.byte_size));
-                                let r: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_INTEGER, 0u16, 0u16, abi);
+                            record.kind == RECIPE_ABSENT -> fail_value_type(BV_ERR_ABSENT),
+                            record.kind == RECIPE_INTEGER -> {
+                                let abi: |voc|::ValueShape = |voc|::shape_integer(record.byte_size as u32, clamp_int_align(record.byte_size));
+                                let range_value: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_INTEGER, 0u16, 0u16, abi);
                                 deliver(
                                     header,
                                     shapes,
@@ -644,13 +648,13 @@ public machine layout_value_type_slice(
                                     sp,
                                     scratch_top,
                                     limit,
-                                    r,
+                                    range_value,
                                     next_steps
                                 )
                             },
-                            rec.kind == RECIPE_FLOAT -> {
-                                let abi: |voc|::ValueShape = |voc|::shape_float(rec.byte_size);
-                                let r: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_FLOAT, 0u16, 0u16, abi);
+                            record.kind == RECIPE_FLOAT -> {
+                                let abi: |voc|::ValueShape = |voc|::shape_float(record.byte_size);
+                                let right_value: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_FLOAT, 0u16, 0u16, abi);
                                 deliver(
                                     header,
                                     shapes,
@@ -663,19 +667,19 @@ public machine layout_value_type_slice(
                                     sp,
                                     scratch_top,
                                     limit,
-                                    r,
+                                    right_value,
                                     next_steps
                                 )
                             },
-                            rec.kind == RECIPE_REFERENCE -> {
-                                let tl: |lay|::TypeLayout = match rec.descriptor {
+                            record.kind == RECIPE_REFERENCE -> {
+                                let tl: |lay|::TypeLayout = match record.descriptor {
                                     true -> |lay|::fat_descriptor_layout(header.target),
                                     false -> |lay|::pointer_layout(header.target)
                                 };
                                 transition tl.size <= 65535u64 && tl.alignment <= 65535u64 {
                                     true -> {
                                         let abi: |voc|::ValueShape = |voc|::shape_integer(tl.size as u32, tl.alignment as u16);
-                                        let r: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_REFERENCE, 0u16, 0u16, abi);
+                                        let row: ValueTypeResult = push_shape_abi_slice(header, shapes, BV_CLASS_REFERENCE, 0u16, 0u16, abi);
                                         deliver(
                                             header,
                                             shapes,
@@ -688,19 +692,19 @@ public machine layout_value_type_slice(
                                             sp,
                                             scratch_top,
                                             limit,
-                                            r,
+                                            row,
                                             next_steps
                                         )
                                     },
                                     false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                 }
                             },
-                            rec.kind == RECIPE_FIXED_ARRAY -> {
+                            record.kind == RECIPE_FIXED_ARRAY -> {
                                 transition sp < limit {
                                     true -> {
                                         frames[sp] = LayoutFrame {
                                             kind: RECIPE_FIXED_ARRAY,
-                                            aux_u64: rec.aux_u64,
+                                            aux_u64: record.aux_u64,
                                             fields_start: 0u64,
                                             fields_len: 0u64,
                                             field_cursor: 0u64,
@@ -728,19 +732,19 @@ public machine layout_value_type_slice(
                                             sp + 1u64,
                                             scratch_top,
                                             limit,
-                                            rec.child,
+                                            record.child,
                                             next_steps
                                         )
                                     },
                                     false -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                 }
                             },
-                            rec.kind == RECIPE_OPAQUE -> {
+                            record.kind == RECIPE_OPAQUE -> {
                                 transition sp < limit {
                                     true -> {
                                         frames[sp] = LayoutFrame {
                                             kind: RECIPE_OPAQUE,
-                                            aux_u64: rec.aux_u64,
+                                            aux_u64: record.aux_u64,
                                             fields_start: 0u64,
                                             fields_len: 0u64,
                                             field_cursor: 0u64,
@@ -768,16 +772,16 @@ public machine layout_value_type_slice(
                                             sp + 1u64,
                                             scratch_top,
                                             limit,
-                                            rec.child,
+                                            record.child,
                                             next_steps
                                         )
                                     },
                                     false -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                 }
                             },
-                            rec.kind == RECIPE_RECORD -> {
-                                let fs: u64 = rec.fields_start as u64;
-                                let fl: u64 = rec.fields_len as u64;
+                            record.kind == RECIPE_RECORD -> {
+                                let fs: u64 = record.fields_start as u64;
+                                let fl: u64 = record.fields_len as u64;
                                 transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fl <= scratch.length - scratch_top {
                                     true -> {
                                         let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
@@ -790,9 +794,9 @@ public machine layout_value_type_slice(
                                             field_cursor: first_live,
                                             emitted_fields: 0u64,
                                             scratch_base: scratch_top,
-                                            has_storage: rec.has_storage,
-                                            storage_byte_size: rec.storage_byte_size,
-                                            storage_byte_alignment: rec.storage_byte_alignment,
+                                            has_storage: record.has_storage,
+                                            storage_byte_size: record.storage_byte_size,
+                                            storage_byte_alignment: record.storage_byte_alignment,
                                             size: 0u64,
                                             alignment: 1u64,
                                             has_float_size: false,
@@ -802,7 +806,7 @@ public machine layout_value_type_slice(
                                         };
                                         transition first_live >= fl {
                                             true -> {
-                                                let r: ValueTypeResult = finalize_record_frame_slice(header, shapes, fields, @frame, @scratch[..]);
+                                                let remainder: ValueTypeResult = finalize_record_frame_slice(header, shapes, fields, @frame, @scratch[..]);
                                                 deliver(
                                                     header,
                                                     shapes,
@@ -815,7 +819,7 @@ public machine layout_value_type_slice(
                                                     sp,
                                                     scratch_top,
                                                     limit,
-                                                    r,
+                                                    remainder,
                                                     next_steps
                                                 )
                                             },
@@ -887,11 +891,11 @@ public machine layout_value_type_slice(
                                 let arr_len: u64 = frames[top].aux_u64;
                                 transition arr_len <= 65535u64 && child_res.shape.byte_size <= 65535u32 {
                                     true -> {
-                                        let sz: u64 = (child_res.shape.byte_size as u64) * arr_len;
-                                        transition sz <= 65535u64 {
+                                        let element_size: u64 = (child_res.shape.byte_size as u64) * arr_len;
+                                        transition element_size <= 65535u64 {
                                             true -> {
-                                                let abi: |voc|::ValueShape = |voc|::shape_integer(sz as u32, child_res.shape.alignment);
-                                                let r: ValueTypeResult = push_shape_abi_slice(
+                                                let abi: |voc|::ValueShape = |voc|::shape_integer(element_size as u32, child_res.shape.alignment);
+                                                let range_value: ValueTypeResult = push_shape_abi_slice(
                                                     header,
                                                     shapes,
                                                     BV_CLASS_FIXED_ARRAY,
@@ -911,7 +915,7 @@ public machine layout_value_type_slice(
                                                     top,
                                                     scratch_top,
                                                     limit,
-                                                    r,
+                                                    range_value,
                                                     next_steps
                                                 )
                                             },
@@ -987,12 +991,12 @@ public machine layout_value_type_slice(
                                         let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
                                         transition sb <= scratch.length && fl <= scratch.length - sb {
                                             true -> {
-                                                let f: BoundaryFieldRecipe = rf[fi];
+                                                let field: BoundaryFieldRecipe = rf[fi];
                                                 let f_align: u64 = child_res.shape.alignment as u64;
                                                 let f_size: u64 = child_res.shape.byte_size as u64;
                                                 let cur_size: u64 = frames[top].size;
-                                                let f_off: u64 = match f.has_byte_offset {
-                                                    true -> f.byte_offset,
+                                                let f_off: u64 = match field.has_byte_offset {
+                                                    true -> field.byte_offset,
                                                     false -> align_up(cur_size, f_align)
                                                 };
                                                 transition f_off <= 65535u64 && f_off <= 18446744073709551615u64 - f_size {
@@ -1051,7 +1055,7 @@ public machine layout_value_type_slice(
                                                                 )
                                                             },
                                                             false -> {
-                                                                let r: ValueTypeResult = finalize_record_frame_slice(
+                                                                let right_value: ValueTypeResult = finalize_record_frame_slice(
                                                                     header,
                                                                     shapes,
                                                                     fields,
@@ -1070,7 +1074,7 @@ public machine layout_value_type_slice(
                                                                     top,
                                                                     sb,
                                                                     limit,
-                                                                    r,
+                                                                    right_value,
                                                                     next_steps
                                                                 )
                                                             }
@@ -1105,7 +1109,7 @@ public machine matches_value_slice(
 ) -> bool8 {
     let empty_opaques: [BoundaryOpaqueOccurrence; 0] = [];
     mutable dummy: [BoundaryOpaqueOccurrence; 1];
-    let r: MatchResult = match_worklist_slice(
+    let range_value: MatchResult = match_worklist_slice(
         expected_shapes,
         expected_fields,
         @empty_opaques[..],
@@ -1118,7 +1122,7 @@ public machine matches_value_slice(
         @mutable dummy[..],
         0u64
     );
-    r.matched
+    range_value.matched
 }
 
 public machine matches_value_with_opaque_occurrences_slice(
@@ -1135,7 +1139,7 @@ public machine matches_value_with_opaque_occurrences_slice(
 ) -> MatchResult
     requires initial_len <= matched_out.length
     ensures result.next_opaque_len <= matched_out.length {
-    let r: MatchResult = match_worklist_slice(
+    let range_value: MatchResult = match_worklist_slice(
         expected_shapes,
         expected_fields,
         expected_opaques,
@@ -1148,8 +1152,8 @@ public machine matches_value_with_opaque_occurrences_slice(
         matched_out,
         initial_len
     );
-    transition r.matched {
-        true -> r,
+    transition range_value.matched {
+        true -> range_value,
         false -> MatchResult { matched: false, next_opaque_len: initial_len }
     }
 }
@@ -1197,21 +1201,21 @@ machine match_worklist_slice(
         actual_fields: @[BoundaryValueField],
         ef: u64,
         pf: u64,
-        rem: u64,
+        remaining: u64,
         work: @mutable [MatchPair],
         sp: u64
     ) -> u64
         requires ef <= expected_fields.length
-            && rem <= expected_fields.length - ef
+            && remaining <= expected_fields.length - ef
             && pf <= actual_fields.length
-            && rem <= actual_fields.length - pf
+            && remaining <= actual_fields.length - pf
             && work.length < 18446744073709551615u64
-            && rem <= work.length
-            && sp <= work.length - rem
-        terminates by rem {
-        transition rem > 0u64 {
+            && remaining <= work.length
+            && sp <= work.length - remaining
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let field_offset: u64 = rem - 1u64;
+                let field_offset: u64 = remaining - 1u64;
                 let e_pos: u64 = ef + field_offset;
                 let p_pos: u64 = pf + field_offset;
                 transition e_pos < expected_fields.length && p_pos < actual_fields.length {

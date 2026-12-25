@@ -62,23 +62,23 @@ public data ReachLookupResult [copy] {
 }
 
 public machine symbol_key_eq(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 public machine receipt_has_complete_usage(
-    rec: @PureEvaluationReceipt
+    record: @PureEvaluationReceipt
 ) -> bool8 {
-    match rec.kind {
-        ReceiptKind::CanonicalScalar -> rec.outcome in EvaluationOutcome::Returned,
-        ReceiptKind::Invocation -> rec.outcome in EvaluationOutcome::Materialized
+    match record.kind {
+        ReceiptKind::CanonicalScalar -> record.outcome in EvaluationOutcome::Returned,
+        ReceiptKind::Invocation -> record.outcome in EvaluationOutcome::Materialized
     }
 }
 
 public machine receipt_require_site(
-    rec: @PureEvaluationReceipt,
+    record: @PureEvaluationReceipt,
     machine_sym: SymbolKey,
     requester_sym: SymbolKey,
     caller_sym: SymbolKey,
@@ -86,36 +86,36 @@ public machine receipt_require_site(
     arguments_token: u64,
     inputs_token: u64
 ) -> u8 {
-    match symbol_key_eq(rec.machine_sym, machine_sym) && symbol_key_eq(rec.requester_sym, requester_sym) && symbol_key_eq(rec.caller_sym, caller_sym)
-            && rec.requested_by_constant == requested_by_constant && rec.arguments_token == arguments_token && rec.inputs_token == inputs_token {
+    match symbol_key_eq(record.machine_sym, machine_sym) && symbol_key_eq(record.requester_sym, requester_sym) && symbol_key_eq(record.caller_sym, caller_sym)
+            && record.requested_by_constant == requested_by_constant && record.arguments_token == arguments_token && record.inputs_token == inputs_token {
         true -> CHARGE_OK,
         false -> CHARGE_ERR_SITE_MISMATCH
     }
 }
 
 public machine receipt_validate_charge(
-    rec: @PureEvaluationReceipt,
+    record: @PureEvaluationReceipt,
     attribution: @[u64]
 ) -> u8 {
-    let execution: u8 = match rec.kind {
+    let execution: u8 = match record.kind {
         ReceiptKind::CanonicalScalar -> CHARGE_OK,
-        ReceiptKind::Invocation -> check_execution(rec)
+        ReceiptKind::Invocation -> check_execution(record)
     };
     transition execution == CHARGE_OK {
         false -> execution,
         true ->
-            match rec.attr_start <= attribution.length && rec.attr_count <= attribution.length - rec.attr_start {
+            match record.attr_start <= attribution.length && record.attr_count <= attribution.length - record.attr_start {
                 false -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT,
                 true -> {
                     let charge: u8 = |policy|::validate_work_charge(
-                        rec.usage_schedule_marker == |c|::CURRENT_WORK_SCHEDULE_MARKER,
-                        rec.usage_total_units,
-                        @attribution[rec.attr_start..rec.attr_start + rec.attr_count]
+                        record.usage_schedule_marker == |c|::CURRENT_WORK_SCHEDULE_MARKER,
+                        record.usage_total_units,
+                        @attribution[record.attr_start..record.attr_start + record.attr_count]
                     );
                     match charge == |policy|::CHARGE_OK {
                         true ->
-                            match rec.kind {
-                                ReceiptKind::Invocation -> check_storage(rec),
+                            match record.kind {
+                                ReceiptKind::Invocation -> check_storage(record),
                                 ReceiptKind::CanonicalScalar -> CHARGE_OK
                             },
                         false ->
@@ -129,20 +129,20 @@ public machine receipt_validate_charge(
     }
 
     machine check_execution(
-        rec: @PureEvaluationReceipt
+        record: @PureEvaluationReceipt
     ) -> u8 {
-        transition rec.has_execution {
+        transition record.has_execution {
             true ->
-                match rec.execution_inputs_ok {
+                match record.execution_inputs_ok {
                     false -> CHARGE_ERR_EXECUTION_INPUTS,
                     true ->
-                        match rec.execution_total_units == rec.usage_total_units {
+                        match record.execution_total_units == record.usage_total_units {
                             false -> CHARGE_ERR_EXECUTION_USAGE_CHANGED,
                             true -> CHARGE_OK
                         }
                 },
             false ->
-                match rec.outcome in EvaluationOutcome::Materialized {
+                match record.outcome in EvaluationOutcome::Materialized {
                     true -> CHARGE_ERR_MISSING_EXECUTION,
                     false -> CHARGE_OK
                 }
@@ -150,14 +150,14 @@ public machine receipt_validate_charge(
     }
 
     machine check_storage(
-        rec: @PureEvaluationReceipt
+        record: @PureEvaluationReceipt
     ) -> u8 {
-        match rec.outcome {
+        match record.outcome {
             EvaluationOutcome::Materialized ->
-                match |c|::usage_validate(@rec.storage_usage) == |c|::USAGE_OK {
+                match |c|::usage_validate(@record.storage_usage) == |c|::USAGE_OK {
                     false -> CHARGE_ERR_STORAGE_USAGE_INVALID,
                     true ->
-                        match rec.storage_usage.work_units == rec.usage_total_units {
+                        match record.storage_usage.work_units == record.usage_total_units {
                             false -> CHARGE_ERR_WORK_STORAGE_MISMATCH,
                             true -> CHARGE_OK
                         }
@@ -171,9 +171,9 @@ public machine receipt_validate_charge(
 machine hash_symbol_key(
     key: SymbolKey
 ) -> u64 {
-    let idx: u64 = key.arena_index as u64;
+    let index: u64 = key.arena_index as u64;
     let gen_part: u64 = key.generation as u64;
-    let combined: u64 = (idx * 2654435761u64) ^ (gen_part * 2246822519u64);
+    let combined: u64 = (index * 2654435761u64) ^ (gen_part * 2246822519u64);
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 
@@ -214,15 +214,15 @@ public machine accounting_release_constant_inputs(
 
 machine zero_u32_slice(
     slots: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 0u32;
-            zero_u32_slice(slots, idx + 1u64)
+            slots[index] = 0u32;
+            zero_u32_slice(slots, index + 1u64)
         }
     }
 }
@@ -333,19 +333,23 @@ machine promote_reaches_into(
 
 machine copy_symbol_slice_into(
     dst_pool: @mutable [SymbolKey],
-    src: @[SymbolKey],
+    source: @[SymbolKey],
     src_start: u64,
     count: u64,
     dst_start: u64,
-    idx: u64
+    index: u64
 )
-    requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst_pool.length && count <= dst_pool.length - dst_start && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires src_start <= source.length
+        && count <= source.length - src_start
+        && dst_start <= dst_pool.length
+        && count <= dst_pool.length - dst_start
+        && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            dst_pool[dst_start + idx] = src[src_start + idx];
-            copy_symbol_slice_into(dst_pool, src, src_start, count, dst_start, idx + 1u64)
+            dst_pool[dst_start + index] = source[src_start + index];
+            copy_symbol_slice_into(dst_pool, source, src_start, count, dst_start, index + 1u64)
         }
     }
 }
@@ -550,41 +554,45 @@ public machine accounting_push_receipt_into(
     receipts: @mutable [PureEvaluationReceipt],
     attribution: @mutable [u64],
     cursor: @mutable ReceiptCursor,
-    rec: PureEvaluationReceipt,
+    record: PureEvaluationReceipt,
     source: @[u64]
 ) -> bool8
     requires cursor.count <= receipts.length
     ensures cursor.count <= receipts.length {
-    transition cursor.count < receipts.length && cursor.attribution_len <= attribution.length && rec.attr_count <= attribution.length - cursor.attribution_len
-            && rec.attr_start <= source.length && rec.attr_count <= source.length - rec.attr_start {
+    transition cursor.count < receipts.length && cursor.attribution_len <= attribution.length && record.attr_count <= attribution.length - cursor.attribution_len
+            && record.attr_start <= source.length && record.attr_count <= source.length - record.attr_start {
         false -> false,
         true -> {
             let start: u64 = cursor.attribution_len;
             let index: u64 = cursor.count;
-            copy_units(attribution, start, source, rec.attr_start, rec.attr_count, 0u64);
-            receipts[index] = rec;
+            copy_units(attribution, start, source, record.attr_start, record.attr_count, 0u64);
+            receipts[index] = record;
             receipts[index].attr_start = start;
-            cursor.attribution_len = start + rec.attr_count;
+            cursor.attribution_len = start + record.attr_count;
             cursor.count = index + 1u64;
             true
         }
     }
 
     machine copy_units(
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         start: u64,
-        src: @[u64],
+        source: @[u64],
         offset: u64,
         count: u64,
-        i: u64
+        index: u64
     )
-        requires start <= dst.length && count <= dst.length - start && offset <= src.length && count <= src.length - offset && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires start <= destination.length
+            && count <= destination.length - start
+            && offset <= source.length
+            && count <= source.length - offset
+            && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                dst[start + i] = src[offset + i];
-                copy_units(dst, start, src, offset, count, i + 1u64)
+                destination[start + index] = source[offset + index];
+                copy_units(destination, start, source, offset, count, index + 1u64)
             }
         }
     }
@@ -599,15 +607,15 @@ public machine accounting_has_complete_usage_from(
 
     machine scan(
         receipts: @[PureEvaluationReceipt],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> bool8
-        requires n <= receipts.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= receipts.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match receipt_has_complete_usage(@receipts[i]) {
-                    true -> scan(receipts, i + 1u64, n),
+                match receipt_has_complete_usage(@receipts[index]) {
+                    true -> scan(receipts, index + 1u64, count),
                     false -> false
                 },
             false -> true
@@ -626,16 +634,16 @@ public machine accounting_validate_charges_from(
     machine scan(
         receipts: @[PureEvaluationReceipt],
         attribution: @[u64],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> u8
-        requires n <= receipts.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= receipts.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let st: u8 = receipt_validate_charge(@receipts[i], attribution);
+                let st: u8 = receipt_validate_charge(@receipts[index], attribution);
                 match st == CHARGE_OK {
-                    true -> scan(receipts, attribution, i + 1u64, n),
+                    true -> scan(receipts, attribution, index + 1u64, count),
                     false -> st
                 }
             },
@@ -655,18 +663,18 @@ machine contains_occurrence_slice(
 
     machine scan(
         receipts: @[PureEvaluationReceipt],
-        i: u64,
+        index: u64,
         limit: u64,
         kind: ReceiptKind,
         occ_id: u64
     ) -> bool8
-        requires limit <= receipts.length && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= receipts.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             true ->
-                match (receipts[i].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[i].occurrence_id == occ_id {
+                match (receipts[index].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[index].occurrence_id == occ_id {
                     true -> true,
-                    false -> scan(receipts, i + 1u64, limit, kind, occ_id)
+                    false -> scan(receipts, index + 1u64, limit, kind, occ_id)
                 },
             false -> false
         }
@@ -795,19 +803,19 @@ public machine accounting_append_into(
 
     machine occ_probe_insert(
         receipts: @[PureEvaluationReceipt],
-        idx: u64,
+        index: u64,
         kind: ReceiptKind,
         occ_id: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires idx < receipts.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
+        requires index < receipts.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
         let start: u64 = hash_occ_slot(kind, occ_id, mask);
-        step(receipts, idx, kind, occ_id, slots, mask, start, 0u64);
+        step(receipts, index, kind, occ_id, slots, mask, start, 0u64);
 
         machine step(
             receipts: @[PureEvaluationReceipt],
-            idx: u64,
+            index: u64,
             kind: ReceiptKind,
             occ_id: u64,
             slots: @mutable [u16],
@@ -815,8 +823,8 @@ public machine accounting_append_into(
             slot: u64,
             probes: u64
         )
-            requires idx < receipts.length
-                && idx < 2048u64
+            requires index < receipts.length
+                && index < 2048u64
                 && slots.length > 0u64
                 && mask == slots.length - 1u64
                 && slot < slots.length
@@ -827,13 +835,13 @@ public machine accounting_append_into(
                     let enc: u16 = slots[slot];
                     match enc > 0u16 {
                         false -> {
-                            slots[slot] = (idx as u16) + 1u16;
+                            slots[slot] = (index as u16) + 1u16;
                         },
                         true -> {
                             let stored: u64 = (enc - 1u16) as u64;
-                            match stored < idx && (receipts[stored].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[stored].occurrence_id == occ_id {
+                            match stored < index && (receipts[stored].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[stored].occurrence_id == occ_id {
                                 true -> {},
-                                false -> step(receipts, idx, kind, occ_id, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                false -> step(receipts, index, kind, occ_id, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                             }
                         }
                     }
@@ -846,17 +854,17 @@ public machine accounting_append_into(
     machine occ_probe_seed(
         receipts: @[PureEvaluationReceipt],
         count: u64,
-        idx: u64,
+        index: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires count <= receipts.length && count <= 2048u64 && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= receipts.length && count <= 2048u64 && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let rec: PureEvaluationReceipt = receipts[idx];
-                occ_probe_insert(receipts, idx, rec.kind, rec.occurrence_id, slots, mask);
-                occ_probe_seed(receipts, count, idx + 1u64, slots, mask)
+                let record: PureEvaluationReceipt = receipts[index];
+                occ_probe_insert(receipts, index, record.kind, record.occurrence_id, slots, mask);
+                occ_probe_seed(receipts, count, index + 1u64, slots, mask)
             },
             false -> {}
         }
@@ -868,18 +876,18 @@ public machine accounting_append_into(
         dst_cursor: @mutable ReceiptCursor,
         src_receipts: @[PureEvaluationReceipt],
         src_attribution: @[u64],
-        n: u64,
+        total_count: u64,
         slots: @mutable [u16],
         mask: u64
     ) -> bool8
         requires dst_cursor.count <= dst_receipts.length
             && dst_receipts.length <= 2048u64
-            && n <= src_receipts.length
+            && total_count <= src_receipts.length
             && slots.length > 0u64
             && mask == slots.length - 1u64
         ensures dst_cursor.count <= dst_receipts.length {
         occ_probe_seed(@dst_receipts[..], dst_cursor.count, 0u64, slots, mask);
-        step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, 0u64, n, slots, mask)
+        step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, 0u64, total_count, slots, mask)
 
         machine step(
             dst_receipts: @mutable [PureEvaluationReceipt],
@@ -887,36 +895,36 @@ public machine accounting_append_into(
             dst_cursor: @mutable ReceiptCursor,
             src_receipts: @[PureEvaluationReceipt],
             src_attribution: @[u64],
-            i: u64,
-            n: u64,
+            index: u64,
+            total_count: u64,
             slots: @mutable [u16],
             mask: u64
         ) -> bool8
             requires dst_cursor.count <= dst_receipts.length
                 && dst_receipts.length <= 2048u64
-                && n <= src_receipts.length
-                && i <= n
+                && total_count <= src_receipts.length
+                && index <= total_count
                 && slots.length > 0u64
                 && mask == slots.length - 1u64
             ensures dst_cursor.count <= dst_receipts.length
-            terminates by n - i {
-            transition i < n {
+            terminates by total_count - index {
+            transition index < total_count {
                 true -> {
-                    let rec: PureEvaluationReceipt = src_receipts[i];
-                    match occ_probe_contains(@dst_receipts[..], dst_cursor.count, @slots[..], mask, rec.kind, rec.occurrence_id) {
-                        true -> step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n, slots, mask),
+                    let record: PureEvaluationReceipt = src_receipts[index];
+                    match occ_probe_contains(@dst_receipts[..], dst_cursor.count, @slots[..], mask, record.kind, record.occurrence_id) {
+                        true -> step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, index + 1u64, total_count, slots, mask),
                         false -> {
                             let prev_count: u64 = dst_cursor.count;
-                            match accounting_push_receipt_into(dst_receipts, dst_attribution, dst_cursor, rec, src_attribution) {
+                            match accounting_push_receipt_into(dst_receipts, dst_attribution, dst_cursor, record, src_attribution) {
                                 false -> false,
                                 true -> {
                                     match prev_count < dst_receipts.length {
                                         true -> {
-                                            occ_probe_insert(@dst_receipts[..], prev_count, rec.kind, rec.occurrence_id, slots, mask);
+                                            occ_probe_insert(@dst_receipts[..], prev_count, record.kind, record.occurrence_id, slots, mask);
                                         },
                                         false -> {}
                                     };
-                                    step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n, slots, mask)
+                                    step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, index + 1u64, total_count, slots, mask)
                                 }
                             }
                         }
@@ -933,12 +941,12 @@ public machine accounting_append_into(
         dst_cursor: @mutable ReceiptCursor,
         src_receipts: @[PureEvaluationReceipt],
         src_attribution: @[u64],
-        n: u64
+        total_count: u64
     ) -> bool8
-        requires dst_cursor.count <= dst_receipts.length && dst_receipts.length <= 2048u64 && n <= src_receipts.length
+        requires dst_cursor.count <= dst_receipts.length && dst_receipts.length <= 2048u64 && total_count <= src_receipts.length
         ensures dst_cursor.count <= dst_receipts.length {
         mutable slots: [u16; 4096];
-        merge_receipts_with_slots(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, n, @mutable slots[..], 4095u64)
+        merge_receipts_with_slots(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, total_count, @mutable slots[..], 4095u64)
     }
 
     machine merge_receipts_fast(
@@ -947,19 +955,19 @@ public machine accounting_append_into(
         dst_cursor: @mutable ReceiptCursor,
         src_receipts: @[PureEvaluationReceipt],
         src_attribution: @[u64],
-        n: u64
+        total_count: u64
     ) -> bool8
-        requires dst_cursor.count <= dst_receipts.length && n <= src_receipts.length
+        requires dst_cursor.count <= dst_receipts.length && total_count <= src_receipts.length
         ensures dst_cursor.count <= dst_receipts.length {
-        match n > 12u64 && dst_receipts.length > 12u64 && dst_receipts.length <= 256u64 {
+        match total_count > 12u64 && dst_receipts.length > 12u64 && dst_receipts.length <= 256u64 {
             true -> {
                 mutable slots: [u16; 512];
-                merge_receipts_with_slots(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, n, @mutable slots[..], 511u64)
+                merge_receipts_with_slots(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, total_count, @mutable slots[..], 511u64)
             },
             false ->
-                match n > 12u64 && dst_receipts.length > 256u64 && dst_receipts.length <= 2048u64 {
-                    true -> merge_receipts_wide(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, n),
-                    false -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, 0u64, n)
+                match total_count > 12u64 && dst_receipts.length > 256u64 && dst_receipts.length <= 2048u64 {
+                    true -> merge_receipts_wide(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, total_count),
+                    false -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, 0u64, total_count)
                 }
         }
     }
@@ -976,28 +984,28 @@ public machine accounting_append_into(
         src_reach_lens: @[u64],
         src_reach_pool: @[SymbolKey],
         src_reach_pool_len: u64,
-        i: u64,
-        n: u64
+        index: u64,
+        total_count: u64
     ) -> bool8
         requires dst_cursor.count <= dst_reach_keys.length
             && dst_cursor.count <= dst_reach_starts.length
             && dst_cursor.count <= dst_reach_lens.length
             && dst_cursor.pool_len <= dst_reach_pool.length
-            && n <= src_reach_keys.length
-            && n <= src_reach_starts.length
-            && n <= src_reach_lens.length
+            && total_count <= src_reach_keys.length
+            && total_count <= src_reach_starts.length
+            && total_count <= src_reach_lens.length
             && src_reach_pool_len <= src_reach_pool.length
-            && i <= n
+            && index <= total_count
         ensures dst_cursor.count <= dst_reach_keys.length
             && dst_cursor.count <= dst_reach_starts.length
             && dst_cursor.count <= dst_reach_lens.length
             && dst_cursor.pool_len <= dst_reach_pool.length
-        terminates by n - i {
-        transition i < n {
+        terminates by total_count - index {
+        transition index < total_count {
             true -> {
-                let s: u64 = src_reach_starts[i];
-                let l: u64 = src_reach_lens[i];
-                match s <= src_reach_pool_len && l <= src_reach_pool_len - s && s <= src_reach_pool.length && l <= src_reach_pool.length - s {
+                let state: u64 = src_reach_starts[index];
+                let left_bound: u64 = src_reach_lens[index];
+                match state <= src_reach_pool_len && left_bound <= src_reach_pool_len - state && state <= src_reach_pool.length && left_bound <= src_reach_pool.length - state {
                     true ->
                         match record_constant_reach_span_into(
                                 dst_reach_keys,
@@ -1006,10 +1014,10 @@ public machine accounting_append_into(
                                 dst_reach_slots,
                                 dst_reach_pool,
                                 dst_cursor,
-                                src_reach_keys[i],
+                                src_reach_keys[index],
                                 src_reach_pool,
-                                s,
-                                l
+                                state,
+                                left_bound
                             ) {
                             true ->
                                 merge_reaches(
@@ -1024,8 +1032,8 @@ public machine accounting_append_into(
                                     src_reach_lens,
                                     src_reach_pool,
                                     src_reach_pool_len,
-                                    i + 1u64,
-                                    n
+                                    index + 1u64,
+                                    total_count
                                 ),
                             false -> false
                         },
@@ -1042,20 +1050,20 @@ public machine accounting_append_into(
         dst_cursor: @mutable ReceiptCursor,
         src_receipts: @[PureEvaluationReceipt],
         src_attribution: @[u64],
-        i: u64,
-        n: u64
+        index: u64,
+        total_count: u64
     ) -> bool8
-        requires dst_cursor.count <= dst_receipts.length && n <= src_receipts.length && i <= n
+        requires dst_cursor.count <= dst_receipts.length && total_count <= src_receipts.length && index <= total_count
         ensures dst_cursor.count <= dst_receipts.length
-        terminates by n - i {
-        transition i < n {
+        terminates by total_count - index {
+        transition index < total_count {
             true -> {
-                let rec: PureEvaluationReceipt = src_receipts[i];
-                match contains_occurrence_slice(@dst_receipts[..], dst_cursor.count, rec.kind, rec.occurrence_id) {
-                    true -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n),
+                let record: PureEvaluationReceipt = src_receipts[index];
+                match contains_occurrence_slice(@dst_receipts[..], dst_cursor.count, record.kind, record.occurrence_id) {
+                    true -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, index + 1u64, total_count),
                     false ->
-                        match accounting_push_receipt_into(dst_receipts, dst_attribution, dst_cursor, rec, src_attribution) {
-                            true -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n),
+                        match accounting_push_receipt_into(dst_receipts, dst_attribution, dst_cursor, record, src_attribution) {
+                            true -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, index + 1u64, total_count),
                             false -> false
                         }
                 }

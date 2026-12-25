@@ -122,45 +122,45 @@ public machine bytes32_zero(
 }
 
 public machine bytes32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |byte_obs|::load_u64_le(@a[..], 0u64) == |byte_obs|::load_u64_le(@b[..], 0u64) && |byte_obs|::load_u64_le(@a[..], 8u64) == |byte_obs|::load_u64_le(
-        @b[..],
+    |byte_obs|::load_u64_le(@left_slice[..], 0u64) == |byte_obs|::load_u64_le(@bytes[..], 0u64) && |byte_obs|::load_u64_le(@left_slice[..], 8u64) == |byte_obs|::load_u64_le(
+        @bytes[..],
         8u64
-    ) && |byte_obs|::load_u64_le(@a[..], 16u64) == |byte_obs|::load_u64_le(@b[..], 16u64) && |byte_obs|::load_u64_le(@a[..], 24u64) == |byte_obs|::load_u64_le(
-        @b[..],
+    ) && |byte_obs|::load_u64_le(@left_slice[..], 16u64) == |byte_obs|::load_u64_le(@bytes[..], 16u64) && |byte_obs|::load_u64_le(@left_slice[..], 24u64) == |byte_obs|::load_u64_le(
+        @bytes[..],
         24u64
     )
 }
 
 public machine terminal_psi_identity_eq(
-    a: TerminalPsiIdentity,
-    b: TerminalPsiIdentity
+    left: TerminalPsiIdentity,
+    right: TerminalPsiIdentity
 ) -> bool8 {
-    a.vocabulary_marker == b.vocabulary_marker && bytes32_eq(a.program_fingerprint, b.program_fingerprint)
+    left.vocabulary_marker == right.vocabulary_marker && bytes32_eq(left.program_fingerprint, right.program_fingerprint)
 }
 
 machine copy_bytes32_into(
-    dst: @mutable [u8],
-    src: @[u8]
+    destination: @mutable [u8],
+    source: @[u8]
 )
-    requires dst.length == 32u64 && src.length == 32u64 {
-    |byte_obs|::store_u64_le(dst, 0u64, |byte_obs|::load_u64_le(src, 0u64));
-    |byte_obs|::store_u64_le(dst, 8u64, |byte_obs|::load_u64_le(src, 8u64));
-    |byte_obs|::store_u64_le(dst, 16u64, |byte_obs|::load_u64_le(src, 16u64));
-    |byte_obs|::store_u64_le(dst, 24u64, |byte_obs|::load_u64_le(src, 24u64));
+    requires destination.length == 32u64 && source.length == 32u64 {
+    |byte_obs|::store_u64_le(destination, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+    |byte_obs|::store_u64_le(destination, 8u64, |byte_obs|::load_u64_le(source, 8u64));
+    |byte_obs|::store_u64_le(destination, 16u64, |byte_obs|::load_u64_le(source, 16u64));
+    |byte_obs|::store_u64_le(destination, 24u64, |byte_obs|::load_u64_le(source, 24u64));
 }
 
 public machine read_bytes32_from(
-    src: @[u8]
+    source: @[u8]
 ) -> [u8; 32]
-    requires src.length == 32u64 {
+    requires source.length == 32u64 {
     mutable out: [u8; 32];
-    |byte_obs|::store_u64_le(@mutable out[..], 0u64, |byte_obs|::load_u64_le(src, 0u64));
-    |byte_obs|::store_u64_le(@mutable out[..], 8u64, |byte_obs|::load_u64_le(src, 8u64));
-    |byte_obs|::store_u64_le(@mutable out[..], 16u64, |byte_obs|::load_u64_le(src, 16u64));
-    |byte_obs|::store_u64_le(@mutable out[..], 24u64, |byte_obs|::load_u64_le(src, 24u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 0u64, |byte_obs|::load_u64_le(source, 0u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 8u64, |byte_obs|::load_u64_le(source, 8u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 16u64, |byte_obs|::load_u64_le(source, 16u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 24u64, |byte_obs|::load_u64_le(source, 24u64));
     out
 }
 
@@ -207,7 +207,7 @@ public machine artifact_identity_digest(
     payload[3] = vocab[1];
     copy_bytes32_into(@mutable payload[4u64..36u64], @semantic.program_fingerprint[..]);
     copy_bytes32_into(@mutable payload[36u64..68u64], @optimization[..]);
-    let pos: u64 = match has_installation {
+    let position: u64 = match has_installation {
         true -> {
             payload[68] = 1u8;
             copy_bytes32_into(@mutable payload[69u64..101u64], @installation[..]);
@@ -220,15 +220,15 @@ public machine artifact_identity_digest(
     };
     let final_len: u64 = match has_debug {
         true -> {
-            payload[pos] = 1u8;
-            let dbg_start: u64 = pos + 1u64;
-            let dbg_end: u64 = pos + 33u64;
+            payload[position] = 1u8;
+            let dbg_start: u64 = position + 1u64;
+            let dbg_end: u64 = position + 33u64;
             copy_bytes32_into(@mutable payload[dbg_start..dbg_end], @debug[..]);
             dbg_end
         },
         false -> {
-            payload[pos] = 0u8;
-            pos + 1u64
+            payload[position] = 0u8;
+            position + 1u64
         }
     };
     let domain: [u8; 31] = "psi-terminal-artifact-manifest\0";
@@ -381,12 +381,15 @@ public machine artifact_manifest_validate_with_publication(
 }
 
 public machine artifact_manifest_eq(
-    a: @TerminalArtifactManifest,
-    b: @TerminalArtifactManifest
+    left: @TerminalArtifactManifest,
+    right: @TerminalArtifactManifest
 ) -> bool8 {
-    terminal_psi_identity_eq(a.semantic, b.semantic) && bytes32_eq(a.optimization, b.optimization) && a.has_installation == b.has_installation
-        && (!a.has_installation || bytes32_eq(a.installation, b.installation)) && a.has_debug == b.has_debug && (!a.has_debug || bytes32_eq(a.debug, b.debug))
-        && a.has_publication == b.has_publication && (!a.has_publication || bytes32_eq(a.publication, b.publication)) && bytes32_eq(a.identity, b.identity)
+    terminal_psi_identity_eq(left.semantic, right.semantic) && bytes32_eq(left.optimization, right.optimization) && left.has_installation == right.has_installation
+        && (!left.has_installation || bytes32_eq(left.installation, right.installation)) && left.has_debug == right.has_debug && (!left.has_debug
+        || bytes32_eq(left.debug, right.debug)) && left.has_publication == right.has_publication && (!left.has_publication || bytes32_eq(
+        left.publication,
+        right.publication
+    )) && bytes32_eq(left.identity, right.identity)
 }
 
 // ---- Optimization Execution Record (`sections/optimization_execution.rs`) ----
@@ -561,45 +564,45 @@ public machine opt_exec_record_encode(
     OptExecEncodeResult { len: out_fp_end, bytes: out_bytes }
 
     machine zero_111(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         byte_index: u64
     )
-        requires byte_index <= buf.length
-        terminates by buf.length - byte_index {
+        requires byte_index <= buffer.length
+        terminates by buffer.length - byte_index {
         transition {
-            buf.length >= 16u64 && byte_index <= buf.length - 16u64 -> {
-                |byte_obs|::store_u64_le(buf, byte_index, 0u64);
-                |byte_obs|::store_u64_le(buf, byte_index + 8u64, 0u64);
-                zero_111(buf, byte_index + 16u64)
+            buffer.length >= 16u64 && byte_index <= buffer.length - 16u64 -> {
+                |byte_obs|::store_u64_le(buffer, byte_index, 0u64);
+                |byte_obs|::store_u64_le(buffer, byte_index + 8u64, 0u64);
+                zero_111(buffer, byte_index + 16u64)
             },
-            buf.length >= 8u64 && byte_index <= buf.length - 8u64 -> {
-                |byte_obs|::store_u64_le(buf, byte_index, 0u64);
-                zero_111(buf, byte_index + 8u64)
+            buffer.length >= 8u64 && byte_index <= buffer.length - 8u64 -> {
+                |byte_obs|::store_u64_le(buffer, byte_index, 0u64);
+                zero_111(buffer, byte_index + 8u64)
             },
-            byte_index < buf.length -> {
-                buf[byte_index] = 0u8;
-                zero_111(buf, byte_index + 1u64)
+            byte_index < buffer.length -> {
+                buffer[byte_index] = 0u8;
+                zero_111(buffer, byte_index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_sel(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         byte_index: u64,
         count: u64
     )
-        requires dst.length == 111u64 && src.length == 25u64 && count <= 25u64 && byte_index <= count
+        requires destination.length == 111u64 && source.length == 25u64 && count <= 25u64 && byte_index <= count
         terminates by count - byte_index {
         transition {
             count >= 8u64 && byte_index <= count - 8u64 -> {
-                |byte_obs|::store_u64_le(dst, OPT_EXEC_HEADER_LEN + byte_index, |byte_obs|::load_u64_le(src, byte_index));
-                copy_sel(dst, src, byte_index + 8u64, count)
+                |byte_obs|::store_u64_le(destination, OPT_EXEC_HEADER_LEN + byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                copy_sel(destination, source, byte_index + 8u64, count)
             },
             byte_index < count -> {
-                dst[OPT_EXEC_HEADER_LEN + byte_index] = src[byte_index];
-                copy_sel(dst, src, byte_index + 1u64, count)
+                destination[OPT_EXEC_HEADER_LEN + byte_index] = source[byte_index];
+                copy_sel(destination, source, byte_index + 1u64, count)
             },
             _ -> {}
         }

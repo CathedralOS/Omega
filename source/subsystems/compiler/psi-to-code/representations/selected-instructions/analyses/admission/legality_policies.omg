@@ -25,9 +25,9 @@ public data CustodyReceipt [copy] {
 
 public machine build_unit_bitset128(
     units: @[u16],
-    len: u64
+    length: u64
 ) -> UnitBitset128 {
-    build_unit_bitset128_loop(units, len, 0u64, UnitBitset128 { lo: 0u64, hi: 0u64 })
+    build_unit_bitset128_loop(units, length, 0u64, UnitBitset128 { lo: 0u64, hi: 0u64 })
 }
 
 machine bit_u64(
@@ -42,15 +42,18 @@ machine bit_u64(
 }
 
 machine add_unit_to_bitset128(
-    acc: UnitBitset128,
+    accumulator: UnitBitset128,
     unit: u16
 ) -> UnitBitset128 {
     transition (unit < 64u16) {
-        true -> UnitBitset128 { lo: acc.lo | bit_u64(unit), hi: acc.hi },
+        true -> UnitBitset128 { lo: accumulator.lo | bit_u64(unit), hi: accumulator.hi },
         false -> {
             transition (unit < 128u16) {
-                true -> UnitBitset128 { lo: acc.lo, hi: acc.hi | bit_u64(unit - 64u16) },
-                false -> acc
+                true -> UnitBitset128 {
+                        lo: accumulator.lo,
+                        hi: accumulator.hi | bit_u64(unit - 64u16)
+                    },
+                false -> accumulator
             }
         }
     }
@@ -58,16 +61,16 @@ machine add_unit_to_bitset128(
 
 machine build_unit_bitset128_loop(
     units: @[u16],
-    len: u64,
-    idx: u64,
-    acc: UnitBitset128
+    byte_length: u64,
+    index: u64,
+    accumulator: UnitBitset128
 ) -> UnitBitset128
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || idx >= units.length) {
-        true -> acc,
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || index >= units.length) {
+        true -> accumulator,
         false -> {
-            build_unit_bitset128_loop(units, len, idx + 1u64, add_unit_to_bitset128(acc, units[idx]))
+            build_unit_bitset128_loop(units, byte_length, index + 1u64, add_unit_to_bitset128(accumulator, units[index]))
         }
     }
 }
@@ -75,7 +78,7 @@ machine build_unit_bitset128_loop(
 public machine unit_in_bitset128(
     bits: UnitBitset128,
     units: @[u16],
-    len: u64,
+    length: u64,
     unit: u16
 ) -> bool8 {
     transition (unit < 64u16) {
@@ -87,7 +90,7 @@ public machine unit_in_bitset128(
                 true -> {
                     (bits.hi & bit_u64(unit - 64u16)) != 0u64
                 },
-                false -> |avail|::binary_search_u16(units, len, unit)
+                false -> |avail|::binary_search_u16(units, length, unit)
             }
         }
     }
@@ -101,23 +104,23 @@ public data PolicyViewsResult [copy] {
 machine all_units_in_caller_saved(
     all_units: @[u16],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     bits: UnitBitset128,
     sorted_caller_saved: @[u16],
     cs_len: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition (start > all_units.length || len > all_units.length - start || cs_len > sorted_caller_saved.length) {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (start > all_units.length || byte_length > all_units.length - start || cs_len > sorted_caller_saved.length) {
         true -> false,
         false -> {
-            transition (offset >= len) {
+            transition (offset >= byte_length) {
                 true -> true,
                 false -> {
                     transition (!unit_in_bitset128(bits, sorted_caller_saved, cs_len, all_units[start + offset])) {
                         true -> false,
-                        false -> all_units_in_caller_saved(all_units, start, len, offset + 1u64, bits, sorted_caller_saved, cs_len)
+                        false -> all_units_in_caller_saved(all_units, start, byte_length, offset + 1u64, bits, sorted_caller_saved, cs_len)
                     }
                 }
             }
@@ -150,9 +153,9 @@ public machine select_frameless_leaf_caller_saved_views(
     cs_len: u64,
     out_views: @mutable [u16]
 ) -> u64 {
-    let res: PolicyViewsResult = try_select_frameless_leaf_caller_saved_views(views, view_len, all_units, sorted_caller_saved, cs_len, out_views);
-    transition (res.ok) {
-        true -> res.count,
+    let outcome: PolicyViewsResult = try_select_frameless_leaf_caller_saved_views(views, view_len, all_units, sorted_caller_saved, cs_len, out_views);
+    transition (outcome.ok) {
+        true -> outcome.count,
         false -> 0u64
     }
 }
@@ -160,7 +163,7 @@ public machine select_frameless_leaf_caller_saved_views(
 machine select_caller_saved_loop(
     views: @[|avail|::RegisterViewDesc],
     view_len: u64,
-    idx: u64,
+    index: u64,
     all_units: @[u16],
     bits: UnitBitset128,
     sorted_caller_saved: @[u16],
@@ -168,48 +171,55 @@ machine select_caller_saved_loop(
     out_views: @mutable [u16],
     out_len: u64
 ) -> PolicyViewsResult
-    requires idx <= view_len && view_len <= views.length
-    terminates by view_len - idx {
-    transition (idx >= view_len) {
+    requires index <= view_len && view_len <= views.length
+    terminates by view_len - index {
+    transition (index >= view_len) {
         true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
-            let v: |avail|::RegisterViewDesc = views[idx];
-            let keep: bool8 = v.allocatable && all_units_in_caller_saved(all_units, v.units_start, v.units_len, 0u64, bits, sorted_caller_saved, cs_len)
-                && all_units_in_caller_saved(all_units, v.write_units_start, v.write_units_len, 0u64, bits, sorted_caller_saved, cs_len);
+            let value: |avail|::RegisterViewDesc = views[index];
+            let keep: bool8 = value.allocatable && all_units_in_caller_saved(
+                all_units,
+                value.units_start,
+                value.units_len,
+                0u64,
+                bits,
+                sorted_caller_saved,
+                cs_len
+            ) && all_units_in_caller_saved(all_units, value.write_units_start, value.write_units_len, 0u64, bits, sorted_caller_saved, cs_len);
             transition (keep) {
                 true -> {
                     transition (out_len >= out_views.length) {
                         true -> PolicyViewsResult { ok: false, count: 0u64 },
                         false -> {
-                            out_views[out_len] = v.id;
-                            select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len + 1u64)
+                            out_views[out_len] = value.id;
+                            select_caller_saved_loop(views, view_len, index + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len + 1u64)
                         }
                     }
                 },
-                false -> select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len)
+                false -> select_caller_saved_loop(views, view_len, index + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len)
             }
         }
     }
 }
 
 machine slice_contains_u16(
-    buf: @[u16],
+    buffer: @[u16],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     needle: u16
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition (start > buf.length || len > buf.length - start) {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (start > buffer.length || byte_length > buffer.length - start) {
         true -> true,
         false -> {
-            transition (offset >= len) {
+            transition (offset >= byte_length) {
                 true -> false,
                 false -> {
-                    transition (buf[start + offset] == needle) {
+                    transition (buffer[start + offset] == needle) {
                         true -> true,
-                        false -> slice_contains_u16(buf, start, len, offset + 1u64, needle)
+                        false -> slice_contains_u16(buffer, start, byte_length, offset + 1u64, needle)
                     }
                 }
             }
@@ -220,7 +230,7 @@ machine slice_contains_u16(
 machine units_disjoint_from_reserved_and_owner(
     all_units: @[u16],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     reserved: @[u16],
     reserved_len: u64,
@@ -228,23 +238,29 @@ machine units_disjoint_from_reserved_and_owner(
     owner_u_start: u64,
     owner_u_len: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length || owner_u_start > owner_units.length
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (start > all_units.length || byte_length > all_units.length - start || reserved_len > reserved.length || owner_u_start > owner_units.length
             || owner_u_len > owner_units.length - owner_u_start) {
         true -> false,
         false -> {
-            transition (offset >= len) {
+            transition (offset >= byte_length) {
                 true -> true,
                 false -> {
-                    let u: u16 = all_units[start + offset];
-                    transition (|avail|::binary_search_u16(reserved, reserved_len, u) || slice_contains_u16(owner_units, owner_u_start, owner_u_len, 0u64, u)) {
+                    let unit_value: u16 = all_units[start + offset];
+                    transition (|avail|::binary_search_u16(reserved, reserved_len, unit_value) || slice_contains_u16(
+                            owner_units,
+                            owner_u_start,
+                            owner_u_len,
+                            0u64,
+                            unit_value
+                        )) {
                         true -> false,
                         false ->
                             units_disjoint_from_reserved_and_owner(
                                 all_units,
                                 start,
-                                len,
+                                byte_length,
                                 offset + 1u64,
                                 reserved,
                                 reserved_len,
@@ -286,9 +302,18 @@ public machine select_views_withholding_owner(
     owner_u_len: u64,
     out_views: @mutable [u16]
 ) -> u64 {
-    let res: PolicyViewsResult = try_select_views_withholding_owner(views, view_len, all_units, reserved, reserved_len, owner_u_start, owner_u_len, out_views);
-    transition (res.ok) {
-        true -> res.count,
+    let outcome: PolicyViewsResult = try_select_views_withholding_owner(
+        views,
+        view_len,
+        all_units,
+        reserved,
+        reserved_len,
+        owner_u_start,
+        owner_u_len,
+        out_views
+    );
+    transition (outcome.ok) {
+        true -> outcome.count,
         false -> 0u64
     }
 }
@@ -296,7 +321,7 @@ public machine select_views_withholding_owner(
 machine select_withholding_owner_loop(
     views: @[|avail|::RegisterViewDesc],
     view_len: u64,
-    idx: u64,
+    index: u64,
     all_units: @[u16],
     reserved: @[u16],
     reserved_len: u64,
@@ -305,16 +330,16 @@ machine select_withholding_owner_loop(
     out_views: @mutable [u16],
     out_len: u64
 ) -> PolicyViewsResult
-    requires idx <= view_len && view_len <= views.length
-    terminates by view_len - idx {
-    transition (idx >= view_len) {
+    requires index <= view_len && view_len <= views.length
+    terminates by view_len - index {
+    transition (index >= view_len) {
         true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
-            let v: |avail|::RegisterViewDesc = views[idx];
-            let keep: bool8 = v.allocatable && units_disjoint_from_reserved_and_owner(
+            let value: |avail|::RegisterViewDesc = views[index];
+            let keep: bool8 = value.allocatable && units_disjoint_from_reserved_and_owner(
                 all_units,
-                v.units_start,
-                v.units_len,
+                value.units_start,
+                value.units_len,
                 0u64,
                 reserved,
                 reserved_len,
@@ -323,8 +348,8 @@ machine select_withholding_owner_loop(
                 owner_u_len
             ) && units_disjoint_from_reserved_and_owner(
                 all_units,
-                v.write_units_start,
-                v.write_units_len,
+                value.write_units_start,
+                value.write_units_len,
                 0u64,
                 reserved,
                 reserved_len,
@@ -337,11 +362,11 @@ machine select_withholding_owner_loop(
                     transition (out_len >= out_views.length) {
                         true -> PolicyViewsResult { ok: false, count: 0u64 },
                         false -> {
-                            out_views[out_len] = v.id;
+                            out_views[out_len] = value.id;
                             select_withholding_owner_loop(
                                 views,
                                 view_len,
-                                idx + 1u64,
+                                index + 1u64,
                                 all_units,
                                 reserved,
                                 reserved_len,
@@ -357,7 +382,7 @@ machine select_withholding_owner_loop(
                     select_withholding_owner_loop(
                         views,
                         view_len,
-                        idx + 1u64,
+                        index + 1u64,
                         all_units,
                         reserved,
                         reserved_len,

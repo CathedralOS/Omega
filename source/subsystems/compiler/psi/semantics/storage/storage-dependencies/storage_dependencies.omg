@@ -289,8 +289,8 @@ machine app_seen_in_earlier_visited(
     match scan == limit {
         true -> false,
         false -> {
-            let n: StructuralTypeNode = types[scan];
-            match links[scan] != 0u64 && n.shape_kind == SHAPE_FIXED_ARRAY && n.has_extent_app && n.extent_app_id == app_id {
+            let count: StructuralTypeNode = types[scan];
+            match links[scan] != 0u64 && count.shape_kind == SHAPE_FIXED_ARRAY && count.has_extent_app && count.extent_app_id == app_id {
                 true -> true,
                 false -> app_seen_in_earlier_visited(types, links, limit, scan + 1u64, app_id)
             }
@@ -303,23 +303,23 @@ machine preflight_distinct_apps_fit(
     links: @[u64],
     slot: u64,
     counted: u64,
-    cap: u64
+    capacity: u64
 ) -> bool8
-    requires types.length == links.length && slot <= types.length && counted <= cap
+    requires types.length == links.length && slot <= types.length && counted <= capacity
     terminates by types.length - slot {
     match slot == types.length {
         true -> true,
         false -> {
-            let n: StructuralTypeNode = types[slot];
-            match links[slot] != 0u64 && n.shape_kind == SHAPE_FIXED_ARRAY && n.has_extent_app {
-                false -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted, cap),
+            let count: StructuralTypeNode = types[slot];
+            match links[slot] != 0u64 && count.shape_kind == SHAPE_FIXED_ARRAY && count.has_extent_app {
+                false -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted, capacity),
                 true ->
-                    match app_seen_in_earlier_visited(types, links, slot, 0u64, n.extent_app_id) {
-                        true -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted, cap),
+                    match app_seen_in_earlier_visited(types, links, slot, 0u64, count.extent_app_id) {
+                        true -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted, capacity),
                         false ->
-                            match counted < cap {
+                            match counted < capacity {
                                 false -> false,
-                                true -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted + 1u64, cap)
+                                true -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted + 1u64, capacity)
                             }
                     }
             }
@@ -403,11 +403,11 @@ public machine observed_field_carrier(
     types_len: u64
 ) -> u64
     requires types_len <= types.length {
-    let pos: u64 = find_type_node(types, types_len, carrier_id);
-    transition pos < types_len {
+    let position: u64 = find_type_node(types, types_len, carrier_id);
+    transition position < types_len {
         false -> carrier_id,
         true -> {
-            let decl: StructuralTypeNode = types[pos];
+            let decl: StructuralTypeNode = types[position];
             transition decl.shape_kind == SHAPE_REFERENCE {
                 true -> decl.child_or_referent,
                 false -> carrier_id
@@ -428,11 +428,11 @@ public machine element_view_carrier(
     types_len: u64
 ) -> ElementCarrierLookup
     requires types_len <= types.length {
-    let pos: u64 = find_type_node(types, types_len, descriptor_type);
-    transition pos < types_len {
+    let position: u64 = find_type_node(types, types_len, descriptor_type);
+    transition position < types_len {
         false -> ElementCarrierLookup { ok: false, element_type: 0u64 },
         true -> {
-            let decl: StructuralTypeNode = types[pos];
+            let decl: StructuralTypeNode = types[position];
             transition decl.shape_kind == SHAPE_ELEMENT_VIEW {
                 true -> ElementCarrierLookup { ok: true, element_type: decl.child_or_referent },
                 false -> ElementCarrierLookup { ok: false, element_type: 0u64 }

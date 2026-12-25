@@ -44,18 +44,18 @@ public machine reach_call_site_decode_ok(
 
 // Wires direct module `contracts`.
 public machine callable_encode_static_dispatch(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     start_offset: u64,
-    d: @|ct|::StaticRequirementDispatch
+    depth: @|ct|::StaticRequirementDispatch
 ) -> |md|::EncodeResult {
-    |ct|::encode_static_dispatch(buf, start_offset, d)
+    |ct|::encode_static_dispatch(buffer, start_offset, depth)
 }
 
 // Wires direct module `machine_declarations`.
 public machine callable_is_zero_digest(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8 {
-    |md|::is_zero_digest(d)
+    |md|::is_zero_digest(depth)
 }
 
 // Wires direct module `result_and_proof_evidence`.

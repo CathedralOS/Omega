@@ -243,15 +243,15 @@ data ArgScanResult [copy] {
 
 machine scan_provider_args_loop(
     args: @[ProviderArgCheck],
-    idx: u64,
+    index: u64,
     write_effect: u8,
     invalidates: bool8
 ) -> ArgScanResult
-    requires idx <= args.length
-    terminates by args.length - idx {
-    transition idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
         true -> {
-            let row: ProviderArgCheck = args[idx];
+            let row: ProviderArgCheck = args[index];
             transition row.actual_access != row.formal_access {
                 true -> ArgScanResult { ok: false, invalidates_contents: false },
                 false -> {
@@ -259,7 +259,7 @@ machine scan_provider_args_loop(
                         false -> ArgScanResult { ok: false, invalidates_contents: false },
                         true -> {
                             let next_inv: bool8 = invalidates || (write_effect != WRITE_EFFECT_NONE && row.may_write_indirect);
-                            scan_provider_args_loop(args, idx + 1u64, write_effect, next_inv)
+                            scan_provider_args_loop(args, index + 1u64, write_effect, next_inv)
                         }
                     }
                 }
@@ -363,22 +363,22 @@ data CaseFieldPair [copy] {
 machine scan_case_fields_loop(
     fields: @[SumFieldRow],
     target_case: u32,
-    idx: u64,
-    acc: CaseFieldPair
+    index: u64,
+    accumulator: CaseFieldPair
 ) -> CaseFieldPair
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    transition idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    transition index < fields.length {
         true -> {
-            let row: SumFieldRow = fields[idx];
+            let row: SumFieldRow = fields[index];
             transition row.case_id == target_case && !row.is_erased {
                 true -> {
-                    transition acc.count {
+                    transition accumulator.count {
                         0u8 ->
                             scan_case_fields_loop(
                                 fields,
                                 target_case,
-                                idx + 1u64,
+                                index + 1u64,
                                 CaseFieldPair {
                                     count: 1u8,
                                     first_id: row.field_id,
@@ -393,13 +393,13 @@ machine scan_case_fields_loop(
                             scan_case_fields_loop(
                                 fields,
                                 target_case,
-                                idx + 1u64,
+                                index + 1u64,
                                 CaseFieldPair {
                                     count: 2u8,
-                                    first_id: acc.first_id,
-                                    first_opaque: acc.first_opaque,
-                                    first_mut_bytes: acc.first_mut_bytes,
-                                    first_type: acc.first_type,
+                                    first_id: accumulator.first_id,
+                                    first_opaque: accumulator.first_opaque,
+                                    first_mut_bytes: accumulator.first_mut_bytes,
+                                    first_type: accumulator.first_type,
                                     second_id: row.field_id,
                                     second_mut_bytes: row.is_mutable_byte_view
                                 }
@@ -416,10 +416,10 @@ machine scan_case_fields_loop(
                             }
                     }
                 },
-                false -> scan_case_fields_loop(fields, target_case, idx + 1u64, acc)
+                false -> scan_case_fields_loop(fields, target_case, index + 1u64, accumulator)
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -439,7 +439,7 @@ machine empty_prepare_sum(
 machine classify_prepare_cases_loop(
     case_ids: @[u32],
     fields: @[SumFieldRow],
-    idx: u64,
+    index: u64,
     has_ready: bool8,
     ready_case: u32,
     owner_field: u32,
@@ -449,11 +449,11 @@ machine classify_prepare_cases_loop(
     args_field: u32,
     retained_field: u32
 ) -> PrepareSumShape
-    requires idx <= case_ids.length
-    terminates by case_ids.length - idx {
-    transition idx < case_ids.length {
+    requires index <= case_ids.length
+    terminates by case_ids.length - index {
+    transition index < case_ids.length {
         true -> {
-            let cid: u32 = case_ids[idx];
+            let cid: u32 = case_ids[index];
             let pair: CaseFieldPair = scan_case_fields_loop(
                 fields,
                 cid,
@@ -475,7 +475,7 @@ machine classify_prepare_cases_loop(
                             classify_prepare_cases_loop(
                                 case_ids,
                                 fields,
-                                idx + 1u64,
+                                index + 1u64,
                                 true,
                                 cid,
                                 pair.first_id,
@@ -497,7 +497,7 @@ machine classify_prepare_cases_loop(
                                     classify_prepare_cases_loop(
                                         case_ids,
                                         fields,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         has_ready,
                                         ready_case,
                                         owner_field,
@@ -513,7 +513,7 @@ machine classify_prepare_cases_loop(
                                             classify_prepare_cases_loop(
                                                 case_ids,
                                                 fields,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 has_ready,
                                                 ready_case,
                                                 owner_field,
@@ -567,37 +567,37 @@ data ParamOrderScanResult [copy] {
 
 machine count_structural_param_order_loop(
     param_order: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> ParamOrderScanResult
-    requires idx <= param_order.length
-    requires acc <= idx
-    terminates by param_order.length - idx {
-    transition idx < param_order.length {
+    requires index <= param_order.length
+    requires accumulator <= index
+    terminates by param_order.length - index {
+    transition index < param_order.length {
         true -> {
-            let tag: u8 = param_order[idx];
+            let tag: u8 = param_order[index];
             transition {
-                tag == PARAM_STRUCTURAL -> count_structural_param_order_loop(param_order, idx + 1u64, acc + 1u64),
-                tag == PARAM_SCALAR -> count_structural_param_order_loop(param_order, idx + 1u64, acc),
+                tag == PARAM_STRUCTURAL -> count_structural_param_order_loop(param_order, index + 1u64, accumulator + 1u64),
+                tag == PARAM_SCALAR -> count_structural_param_order_loop(param_order, index + 1u64, accumulator),
                 _ -> ParamOrderScanResult { ok: false, structural_count: 0u64 }
             }
         },
-        false -> ParamOrderScanResult { ok: true, structural_count: acc }
+        false -> ParamOrderScanResult { ok: true, structural_count: accumulator }
     }
 }
 
 machine check_prepare_args_loop(
     args: @[PrepareArgRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= args.length
-    terminates by args.length - idx {
-    transition idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
         true -> {
-            let row: PrepareArgRow = args[idx];
+            let row: PrepareArgRow = args[index];
             // Check cheap access mismatch before tip comparison.
             transition row.actual_access == row.formal_access && row.tip_matches_formal && row.source_position <= 1u64 {
-                true -> check_prepare_args_loop(args, idx + 1u64),
+                true -> check_prepare_args_loop(args, index + 1u64),
                 false -> false
             }
         },

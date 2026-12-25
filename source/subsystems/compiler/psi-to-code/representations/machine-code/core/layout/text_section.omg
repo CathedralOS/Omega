@@ -98,12 +98,12 @@ public machine text_section_function(
 ) -> |lay|::OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
-            let idx: u64 =
+            let entry_index: u64 =
 
             machine -1u64;
 
-            match functions[idx].machine == machine {
-                true -> |lay|::OptIndex { found: true, index: idx },
+            match functions[entry_index].machine == machine {
+                true -> |lay|::OptIndex { found: true, index: entry_index },
                 _ -> walk(functions, machine, 0u64)
             }
         },
@@ -113,15 +113,15 @@ public machine text_section_function(
     machine walk(
         functions: @[PlacedFunctionFragment],
         machine: u64,
-        i: u64
+        entry_index: u64
     ) -> |lay|::OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
-                    true -> |lay|::OptIndex { found: true, index: i },
-                    _ -> walk(functions, machine, i + 1u64)
+                match functions[entry_index].machine == machine {
+                    true -> |lay|::OptIndex { found: true, index: entry_index },
+                    _ -> walk(functions, machine, entry_index + 1u64)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
         }
@@ -192,18 +192,18 @@ public machine placed_fragment_instruction_span(
 
     machine scan_spans(
         spans: @[PlacedInstructionSpan],
-        cur: u64,
+        current: u64,
         end: u64,
         instruction_id: u32
     ) -> |lay|::OptIndex
-        requires cur <= end
+        requires current <= end
         requires end <= spans.length
-        terminates by end - cur {
-        transition cur < end {
+        terminates by end - current {
+        transition current < end {
             true ->
-                match spans[cur].instruction == instruction_id {
-                    true -> |lay|::OptIndex { found: true, index: cur },
-                    _ -> scan_spans(spans, cur + 1u64, end, instruction_id)
+                match spans[current].instruction == instruction_id {
+                    true -> |lay|::OptIndex { found: true, index: current },
+                    _ -> scan_spans(spans, current + 1u64, end, instruction_id)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
         }

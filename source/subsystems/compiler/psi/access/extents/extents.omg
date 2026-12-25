@@ -111,7 +111,7 @@ public machine extent_identity_new(
 
 public machine extent_identity_write(
     id: NormalizedExtentIdentity,
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> u8 {
     match extent_identity_tag_valid(id.tag) {
@@ -119,7 +119,7 @@ public machine extent_identity_write(
         true ->
             match id.identity != 0u64 {
                 true -> {
-                    let st: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, id.identity);
+                    let st: |lim|::RecordStatus = |rw|::rw_write_u64(writer, out, id.identity);
                     match st.code == |lim|::REC_OK {
                         true -> EXT_OK,
                         false -> EXT_ERR_RECORD
@@ -132,27 +132,27 @@ public machine extent_identity_write(
 
 public machine extent_identity_read(
     tag: u8,
-    r: @mutable |rr|::RecordReader,
+    reader: @mutable |rr|::RecordReader,
     bytes: @[u8]
 ) -> ExtentIdentityResult {
     let zero_val: NormalizedExtentIdentity = NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
     match extent_identity_tag_valid(tag) {
         true -> {
-            let saved_pos: u64 = r.position;
-            let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+            let saved_pos: u64 = reader.position;
+            let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
             match rd.status.code == |lim|::REC_OK {
                 true -> {
-                    let res: ExtentIdentityResult = extent_identity_new(tag, rd.value);
-                    match res.err == EXT_OK {
-                        true -> res,
+                    let outcome: ExtentIdentityResult = extent_identity_new(tag, rd.value);
+                    match outcome.err == EXT_OK {
+                        true -> outcome,
                         false -> {
-                            r.position = saved_pos;
-                            res
+                            reader.position = saved_pos;
+                            outcome
                         }
                     }
                 },
                 false -> {
-                    r.position = saved_pos;
+                    reader.position = saved_pos;
                     ExtentIdentityResult { err: EXT_ERR_RECORD, value: zero_val }
                 }
             }
@@ -196,32 +196,32 @@ public machine extent_interpretation_new(
 
 public machine extent_interpretation_write(
     interp: @ExtentContentInterpretation,
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> u8 {
     match interp.compatibility_fingerprint != 0u64 {
         false -> EXT_ERR_ZERO_IDENTITY,
         true -> {
-            let saved_pos: u64 = w.pos;
+            let saved_pos: u64 = writer.pos;
             let fits_buf: bool8 = saved_pos <= out.length && 40u64 <= out.length - saved_pos;
-            let fits_limit: bool8 = saved_pos <= w.limits.bytes && 40u64 <= w.limits.bytes - saved_pos;
+            let fits_limit: bool8 = saved_pos <= writer.limits.bytes && 40u64 <= writer.limits.bytes - saved_pos;
             match fits_buf && fits_limit {
                 false -> EXT_ERR_RECORD,
                 true -> {
-                    let s0: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, interp.compatibility_fingerprint);
+                    let s0: |lim|::RecordStatus = |rw|::rw_write_u64(writer, out, interp.compatibility_fingerprint);
                     match s0.code == |lim|::REC_OK {
                         true -> {
-                            let s1: |lim|::RecordStatus = |rw|::rw_extend(w, out, @interp.commitment[..]);
+                            let s1: |lim|::RecordStatus = |rw|::rw_extend(writer, out, @interp.commitment[..]);
                             match s1.code == |lim|::REC_OK {
                                 true -> EXT_OK,
                                 false -> {
-                                    w.pos = saved_pos;
+                                    writer.pos = saved_pos;
                                     EXT_ERR_RECORD
                                 }
                             }
                         },
                         false -> {
-                            w.pos = saved_pos;
+                            writer.pos = saved_pos;
                             EXT_ERR_RECORD
                         }
                     }
@@ -232,25 +232,25 @@ public machine extent_interpretation_write(
 }
 
 public machine extent_interpretation_read(
-    r: @mutable |rr|::RecordReader,
+    wire_reader: @mutable |rr|::RecordReader,
     bytes: @[u8]
 ) -> ExtentInterpretationResult {
     let zero_val: ExtentContentInterpretation = ExtentContentInterpretation {
         compatibility_fingerprint: 0u64,
         commitment: zero_commitment()
     };
-    let saved_pos: u64 = r.position;
-    let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+    let saved_pos: u64 = wire_reader.position;
+    let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(wire_reader, bytes);
     match rd.status.code == |lim|::REC_OK {
         true ->
             match rd.value == 0u64 {
                 true -> {
-                    r.position = saved_pos;
+                    wire_reader.position = saved_pos;
                     ExtentInterpretationResult { err: EXT_ERR_ZERO_IDENTITY, value: zero_val }
                 },
                 false -> {
                     mutable comm: [u8; 32] = zero_commitment();
-                    let ok: bool8 = read_bytes32(r, bytes, @mutable comm, 0u64);
+                    let ok: bool8 = read_bytes32(wire_reader, bytes, @mutable comm, 0u64);
                     match ok {
                         true ->
                             ExtentInterpretationResult {
@@ -258,33 +258,33 @@ public machine extent_interpretation_read(
                                 value: ExtentContentInterpretation { compatibility_fingerprint: rd.value, commitment: comm }
                             },
                         false -> {
-                            r.position = saved_pos;
+                            wire_reader.position = saved_pos;
                             ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
                         }
                     }
                 }
             },
         false -> {
-            r.position = saved_pos;
+            wire_reader.position = saved_pos;
             ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
         }
     }
 
     machine read_bytes32(
         reader: @mutable |rr|::RecordReader,
-        src: @[u8],
-        dst: @mutable [u8; 32],
+        source: @[u8],
+        destination: @mutable [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
-                let b: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, src);
-                match b.status.code == |lim|::REC_OK {
+                let byte: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, source);
+                match byte.status.code == |lim|::REC_OK {
                     true -> {
-                        dst[byte_index] = b.value;
-                        read_bytes32(reader, src, dst, byte_index + 1u64)
+                        destination[byte_index] = byte.value;
+                        read_bytes32(reader, source, destination, byte_index + 1u64)
                     },
                     false -> false
                 }
@@ -313,23 +313,23 @@ public machine extent_rights_is_canonical(
     }
 
     machine check_order(
-        s: @ExtentRights,
-        idx: u64
+        state: @ExtentRights,
+        index: u64
     ) -> bool8
-        requires s.count <= EXTENT_RIGHTS_MAX, idx <= s.count
-        terminates by s.count - idx {
-        transition idx < s.count {
+        requires state.count <= EXTENT_RIGHTS_MAX, index <= state.count
+        terminates by state.count - index {
+        transition index < state.count {
             false -> true,
             true -> {
-                let cur: u64 = s.rights[idx];
-                match cur == 0u64 {
+                let current: u64 = state.rights[index];
+                match current == 0u64 {
                     true -> false,
                     false ->
-                        match idx == 0u64 {
-                            true -> check_order(s, idx + 1u64),
+                        match index == 0u64 {
+                            true -> check_order(state, index + 1u64),
                             false ->
-                                match s.rights[idx - 1u64] < cur {
-                                    true -> check_order(s, idx + 1u64),
+                                match state.rights[index - 1u64] < current {
+                                    true -> check_order(state, index + 1u64),
                                     false -> false
                                 }
                         }
@@ -355,16 +355,16 @@ public machine extent_rights_insert(
                     match extent_rights_is_canonical(set) {
                         false -> EXT_ERR_DUPLICATE_RIGHT,
                         true -> {
-                            let n: u64 = set.count;
-                            let pos: u64 = find_pos(@set.rights[0u64..n], right_id, 0u64, n);
-                            match pos < n && set.rights[pos] == right_id {
+                            let total_count: u64 = set.count;
+                            let position: u64 = find_pos(@set.rights[0u64..total_count], right_id, 0u64, total_count);
+                            match position < total_count && set.rights[position] == right_id {
                                 true -> EXT_OK,
                                 false ->
-                                    match n < EXTENT_RIGHTS_MAX && pos <= n {
+                                    match total_count < EXTENT_RIGHTS_MAX && position <= total_count {
                                         true -> {
-                                            shift_up(set, n, pos);
-                                            set.rights[pos] = right_id;
-                                            set.count = n + 1u64;
+                                            shift_up(set, total_count, position);
+                                            set.rights[position] = right_id;
+                                            set.count = total_count + 1u64;
                                             EXT_OK
                                         },
                                         false -> EXT_ERR_CAPACITY
@@ -388,12 +388,12 @@ public machine extent_rights_insert(
                 let half: u64 = span / 2u64;
                 match half < span {
                     true -> {
-                        let rem: u64 = span - half;
-                        match rem > 0u64 && half <= rs.length - lo {
+                        let remaining: u64 = span - half;
+                        match remaining > 0u64 && half <= rs.length - lo {
                             true -> {
                                 let mid: u64 = lo + half;
                                 match rs[mid] < target {
-                                    true -> find_pos(rs, target, mid + 1u64, rem - 1u64),
+                                    true -> find_pos(rs, target, mid + 1u64, remaining - 1u64),
                                     false -> find_pos(rs, target, lo, half)
                                 }
                             },
@@ -408,16 +408,16 @@ public machine extent_rights_insert(
     }
 
     machine shift_up(
-        s: @mutable ExtentRights,
-        i: u64,
+        state: @mutable ExtentRights,
+        index: u64,
         stop: u64
     )
-        requires stop <= i && i < 64u64
-        terminates by i - stop {
-        transition i > stop {
+        requires stop <= index && index < 64u64
+        terminates by index - stop {
+        transition index > stop {
             true -> {
-                s.rights[i] = s.rights[i - 1u64];
-                shift_up(s, i - 1u64, stop)
+                state.rights[index] = state.rights[index - 1u64];
+                shift_up(state, index - 1u64, stop)
             },
             false -> {}
         }
@@ -471,16 +471,16 @@ public machine extent_rights_contains(
                 let half: u64 = span / 2u64;
                 match half < span {
                     true -> {
-                        let rem: u64 = span - half;
-                        match rem > 0u64 && half <= rs.length - lo {
+                        let remaining: u64 = span - half;
+                        match remaining > 0u64 && half <= rs.length - lo {
                             true -> {
                                 let mid: u64 = lo + half;
-                                let v: u64 = rs[mid];
-                                match v == target {
+                                let value: u64 = rs[mid];
+                                match value == target {
                                     true -> true,
                                     false ->
-                                        match v < target {
-                                            true -> bsearch(rs, target, mid + 1u64, rem - 1u64),
+                                        match value < target {
+                                            true -> bsearch(rs, target, mid + 1u64, remaining - 1u64),
                                             false -> bsearch(rs, target, lo, half)
                                         }
                                 }
@@ -543,13 +543,13 @@ public machine extent_rights_contains_all(
 }
 
 public machine extent_rights_intersect(
-    a: @ExtentRights,
-    b: @ExtentRights,
+    left: @ExtentRights,
+    right: @ExtentRights,
     out: @mutable ExtentRights
 ) -> bool8 {
-    match a.count <= EXTENT_RIGHTS_MAX && b.count <= EXTENT_RIGHTS_MAX && extent_rights_is_canonical(a) && extent_rights_is_canonical(b) {
+    match left.count <= EXTENT_RIGHTS_MAX && right.count <= EXTENT_RIGHTS_MAX && extent_rights_is_canonical(left) && extent_rights_is_canonical(right) {
         true -> {
-            let written: u64 = walk(a, b, 0u64, 0u64, out, 0u64);
+            let written: u64 = walk(left, right, 0u64, 0u64, out, 0u64);
             out.count = written;
             true
         },
@@ -557,31 +557,31 @@ public machine extent_rights_intersect(
     }
 
     machine walk(
-        x: @ExtentRights,
-        y: @ExtentRights,
+        first_value: @ExtentRights,
+        second_value: @ExtentRights,
         xi: u64,
         yi: u64,
-        dst: @mutable ExtentRights,
+        destination: @mutable ExtentRights,
         out_len: u64
     ) -> u64
-        requires x.count <= 64u64 && y.count <= 64u64 && xi <= x.count && yi <= y.count && out_len <= 64u64
+        requires first_value.count <= 64u64 && second_value.count <= 64u64 && xi <= first_value.count && yi <= second_value.count && out_len <= 64u64
         terminates by 128u64 - xi - yi {
-        transition xi < x.count && yi < y.count {
+        transition xi < first_value.count && yi < second_value.count {
             true -> {
-                let xv: u64 = x.rights[xi];
-                let yv: u64 = y.rights[yi];
+                let xv: u64 = first_value.rights[xi];
+                let yv: u64 = second_value.rights[yi];
                 match xv < yv {
-                    true -> walk(x, y, xi + 1u64, yi, dst, out_len),
+                    true -> walk(first_value, second_value, xi + 1u64, yi, destination, out_len),
                     false ->
                         match xv > yv {
-                            true -> walk(x, y, xi, yi + 1u64, dst, out_len),
+                            true -> walk(first_value, second_value, xi, yi + 1u64, destination, out_len),
                             false ->
                                 match out_len < 64u64 {
                                     true -> {
-                                        dst.rights[out_len] = xv;
-                                        walk(x, y, xi + 1u64, yi + 1u64, dst, out_len + 1u64)
+                                        destination.rights[out_len] = xv;
+                                        walk(first_value, second_value, xi + 1u64, yi + 1u64, destination, out_len + 1u64)
                                     },
-                                    false -> walk(x, y, xi + 1u64, yi + 1u64, dst, out_len)
+                                    false -> walk(first_value, second_value, xi + 1u64, yi + 1u64, destination, out_len)
                                 }
                         }
                 }

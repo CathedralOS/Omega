@@ -66,81 +66,89 @@ machine next_multiple_of_pow2(
 ) -> u64
     requires align > 0u64 && value <= MAX_U64 - align {
     let mask: u64 = align - 1u64;
-    let rem: u64 = match (align & mask) == 0u64 {
+    let remaining: u64 = match (align & mask) == 0u64 {
         true -> value & mask,
         false -> value % align
     };
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> value,
-        false -> value + (align - rem)
+        false -> value + (align - remaining)
     }
 }
 
 machine slice_eq_loop(
-    a: @[u8],
+    left_slice: @[u8],
     a_off: u64,
-    b: @[u8],
+    bytes: @[u8],
     b_off: u64,
-    len: u64,
+    byte_length: u64,
     index: u64
 ) -> bool8
-    requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && index <= len
-    terminates by len - index {
-    match index >= len {
+    requires a_off <= left_slice.length
+        && byte_length <= left_slice.length - a_off
+        && b_off <= bytes.length
+        && byte_length <= bytes.length - b_off
+        && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> true,
         false ->
-            match a[a_off + index] == b[b_off + index] {
+            match left_slice[a_off + index] == bytes[b_off + index] {
                 false -> false,
-                true -> slice_eq_loop(a, a_off, b, b_off, len, index + 1u64)
+                true -> slice_eq_loop(left_slice, a_off, bytes, b_off, byte_length, index + 1u64)
             }
     }
 }
 
 machine copy_bytes_loop(
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    len: u64,
+    byte_length: u64,
     index: u64
 )
-    requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && index <= len
-    terminates by len - index {
-    match len >= 8u64 && index <= len - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 && index <= src.length - src_off - 8u64 && dst.length >= 8u64
-            && dst_off <= dst.length - 8u64 && index <= dst.length - dst_off - 8u64 {
+    requires src_off <= source.length
+        && byte_length <= source.length - src_off
+        && dst_off <= destination.length
+        && byte_length <= destination.length - dst_off
+        && index <= byte_length
+    terminates by byte_length - index {
+    match byte_length >= 8u64 && index <= byte_length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 && index <= source.length - src_off - 8u64
+            && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && index <= destination.length - dst_off - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, dst_off + index, |byte_obs|::load_u64_le(src, src_off + index));
-            copy_bytes_loop(src, src_off, dst, dst_off, len, index + 8u64)
+            |byte_obs|::store_u64_le(destination, dst_off + index, |byte_obs|::load_u64_le(source, src_off + index));
+            copy_bytes_loop(source, src_off, destination, dst_off, byte_length, index + 8u64)
         },
         false ->
-            match index >= len {
+            match index >= byte_length {
                 true -> {},
                 false -> {
-                    dst[dst_off + index] = src[src_off + index];
-                    copy_bytes_loop(src, src_off, dst, dst_off, len, index + 1u64)
+                    destination[dst_off + index] = source[src_off + index];
+                    copy_bytes_loop(source, src_off, destination, dst_off, byte_length, index + 1u64)
                 }
             }
     }
 }
 
 machine zero_bytes_loop(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= dst.length
+    requires start <= end && end <= destination.length
     terminates by end - start {
     match end >= 8u64 && start <= end - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(dst, start, 0u64);
-            zero_bytes_loop(dst, start + 8u64, end)
+            |byte_obs|::store_u64_le(destination, start, 0u64);
+            zero_bytes_loop(destination, start + 8u64, end)
         },
         false ->
             match start >= end {
                 true -> {},
                 false -> {
-                    dst[start] = 0u8;
-                    zero_bytes_loop(dst, start + 1u64, end)
+                    destination[start] = 0u8;
+                    zero_bytes_loop(destination, start + 1u64, end)
                 }
             }
     }
@@ -217,14 +225,14 @@ machine pack_new_literal(
     match aligned_abs >= text_offset {
         false -> PackResult { ok: false, pool_len: 0u64 },
         true -> {
-            let off: u64 = aligned_abs - text_offset;
-            match off >= pool_len && lit_len <= out_pool.length && off <= out_pool.length - lit_len && off <= 0xffffffffu64 && lit_len <= 0xffffffffu64 {
+            let offset: u64 = aligned_abs - text_offset;
+            match offset >= pool_len && lit_len <= out_pool.length && offset <= out_pool.length - lit_len && offset <= 0xffffffffu64 && lit_len <= 0xffffffffu64 {
                 false -> PackResult { ok: false, pool_len: 0u64 },
                 true -> {
-                    zero_bytes_loop(out_pool, pool_len, off);
-                    copy_bytes_loop(src_bytes, lit_start, out_pool, off, lit_len, 0u64);
-                    out_offsets[index] = off;
-                    PackResult { ok: true, pool_len: off + lit_len }
+                    zero_bytes_loop(out_pool, pool_len, offset);
+                    copy_bytes_loop(src_bytes, lit_start, out_pool, offset, lit_len, 0u64);
+                    out_offsets[index] = offset;
+                    PackResult { ok: true, pool_len: offset + lit_len }
                 }
             }
         }
@@ -359,16 +367,16 @@ data BucketProbe [copy] {
 }
 
 machine zero_u32_slice_loop(
-    dst: @mutable [u32],
+    destination: @mutable [u32],
     index: u64
 )
-    requires index <= dst.length
-    terminates by dst.length - index {
-    match index >= dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    match index >= destination.length {
         true -> {},
         false -> {
-            dst[index] = 0u32;
-            zero_u32_slice_loop(dst, index + 1u64)
+            destination[index] = 0u32;
+            zero_u32_slice_loop(destination, index + 1u64)
         }
     }
 }
@@ -376,21 +384,21 @@ machine zero_u32_slice_loop(
 machine hash_octets_loop(
     src_bytes: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires start <= src_bytes.length
-    requires len <= src_bytes.length - start
-    requires index <= len
-    requires acc <= 0xffffffffu64
-    terminates by len - index {
-    match index >= len {
-        true -> acc,
+    requires byte_length <= src_bytes.length - start
+    requires index <= byte_length
+    requires accumulator <= 0xffffffffu64
+    terminates by byte_length - index {
+    match index >= byte_length {
+        true -> accumulator,
         false -> {
-            let xored: u64 = (acc ^ (src_bytes[start + index] as u64)) & 0xffffffffu64;
+            let xored: u64 = (accumulator ^ (src_bytes[start + index] as u64)) & 0xffffffffu64;
             let next: u64 = (xored * 16777619u64) & 0xffffffffu64;
-            hash_octets_loop(src_bytes, start, len, index + 1u64, next)
+            hash_octets_loop(src_bytes, start, byte_length, index + 1u64, next)
         }
     }
 }

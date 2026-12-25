@@ -37,42 +37,42 @@ public data ConstCheckResult [copy] {
 machine clear_bool_visited(
     visited: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
     requires limit <= visited.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx == limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index == limit {
         true -> {},
         false -> {
-            visited[idx] = false;
-            clear_bool_visited(visited, limit, idx + 1u64)
+            visited[index] = false;
+            clear_bool_visited(visited, limit, index + 1u64)
         }
     }
 }
 
 machine peel_unary_ref_bool(
     nodes: @[TypeRefNode],
-    cur: u64,
+    current: u64,
     visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> u64
-    requires cur < nodes.length
+    requires current < nodes.length
     requires nodes.length <= visited.length
     ensures result < nodes.length
     terminates by rem_unvisited {
     match rem_unvisited == 0u64 {
-        true -> cur,
+        true -> current,
         false ->
-            match visited[cur] {
-                true -> cur,
+            match visited[current] {
+                true -> current,
                 false -> {
-                    visited[cur] = true;
-                    let n: TypeRefNode = nodes[cur];
-                    let is_unary: bool8 = n.kind == TREF_REFERENCE || n.kind == TREF_FIXED_ARRAY || n.kind == TREF_SLICE || n.kind == TREF_CONSTRAINED;
-                    match is_unary && n.child < nodes.length {
-                        true -> peel_unary_ref_bool(nodes, n.child, visited, rem_unvisited - 1u64),
-                        false -> cur
+                    visited[current] = true;
+                    let count: TypeRefNode = nodes[current];
+                    let is_unary: bool8 = count.kind == TREF_REFERENCE || count.kind == TREF_FIXED_ARRAY || count.kind == TREF_SLICE || count.kind == TREF_CONSTRAINED;
+                    match is_unary && count.child < nodes.length {
+                        true -> peel_unary_ref_bool(nodes, count.child, visited, rem_unvisited - 1u64),
+                        false -> current
                     }
                 }
             }
@@ -140,17 +140,17 @@ machine walk_const_checks_loop(
                 true -> WalkChecksOut { ok: false, out_len: out_len },
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let cur: u64 = work[top];
-                    match cur < nodes.length {
+                    let current: u64 = work[top];
+                    match current < nodes.length {
                         false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len, remaining_steps - 1u64),
                         true -> {
-                            let n: TypeRefNode = nodes[cur];
-                            match n.kind {
+                            let count: TypeRefNode = nodes[current];
+                            match count.kind {
                                 1u64 ->
-                                    match n.args_start <= arg_handles.length && n.args_len <= arg_handles.length - n.args_start {
+                                    match count.args_start <= arg_handles.length && count.args_len <= arg_handles.length - count.args_start {
                                         false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len, remaining_steps - 1u64),
                                         true -> {
-                                            let pushed: PushArgsOut = push_rev_args(arg_handles, n.args_start, n.args_len, work, top);
+                                            let pushed: PushArgsOut = push_rev_args(arg_handles, count.args_start, count.args_len, work, top);
                                             match pushed.ok {
                                                 true -> walk_const_checks_loop(nodes, arg_handles, work, pushed.sp, out_exprs, out_len, remaining_steps - 1u64),
                                                 false -> WalkChecksOut { ok: false, out_len: out_len }
@@ -158,27 +158,27 @@ machine walk_const_checks_loop(
                                         }
                                     },
                                 2u64 -> {
-                                    work[top] = n.child;
+                                    work[top] = count.child;
                                     walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                                 },
                                 3u64 -> {
-                                    work[top] = n.child;
+                                    work[top] = count.child;
                                     walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                                 },
                                 4u64 -> {
-                                    work[top] = n.child;
+                                    work[top] = count.child;
                                     walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                                 },
                                 5u64 -> {
-                                    work[top] = n.child;
+                                    work[top] = count.child;
                                     walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len, remaining_steps - 1u64)
                                 },
                                 6u64 ->
-                                    match !n.is_closed_or_trivial {
+                                    match !count.is_closed_or_trivial {
                                         true ->
                                             match out_len < out_exprs.length {
                                                 true -> {
-                                                    out_exprs[out_len] = n.expr_id;
+                                                    out_exprs[out_len] = count.expr_id;
                                                     walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len + 1u64, remaining_steps - 1u64)
                                                 },
                                                 false -> WalkChecksOut { ok: false, out_len: out_len }
@@ -245,11 +245,19 @@ public machine collect_type_const_checks_into(
                                                 true -> nodes.length + arg_handles.length + 2u64,
                                                 false -> 2097154u64
                                             };
-                                            let res: WalkChecksOut = walk_const_checks_loop(nodes, arg_handles, work, pushed.sp, out_exprs, 0u64, step_budget);
+                                            let outcome: WalkChecksOut = walk_const_checks_loop(
+                                                nodes,
+                                                arg_handles,
+                                                work,
+                                                pushed.sp,
+                                                out_exprs,
+                                                0u64,
+                                                step_budget
+                                            );
                                             ConstCheckResult {
                                                 used_work_stack: true,
-                                                capacity_ok: res.ok,
-                                                out_len: res.out_len
+                                                capacity_ok: outcome.ok,
+                                                out_len: outcome.out_len
                                             }
                                         }
                                     }

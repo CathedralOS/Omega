@@ -56,18 +56,18 @@ public data FinishClosureResult [copy] {
 }
 
 machine min_scope_cap(
-    a: u64,
-    b: u64,
-    c: u64
+    left: u64,
+    right: u64,
+    count: u64
 ) -> u64
-    ensures result <= a && result <= b && result <= c {
-    let ab: u64 = match a <= b {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right && result <= count {
+    let ab: u64 = match left <= right {
+        true -> left,
+        false -> right
     };
-    match ab <= c {
+    match ab <= count {
         true -> ab,
-        false -> c
+        false -> count
     }
 }
 
@@ -191,15 +191,15 @@ public machine add_deployment_scopes(
         transition extra_index < extras.length {
             true -> {
                 let target_hash: u64 = extras[extra_index];
-                let cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
-                let count: u64 = match header.scope_count <= cap {
+                let capacity: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
+                let count: u64 = match header.scope_count <= capacity {
                     true -> header.scope_count,
-                    false -> cap
+                    false -> capacity
                 };
                 match has_scope(@scope_has_target[..], @scope_target_hash[..], count, target_hash, 0u64) {
                     true -> append_scopes(header, scope_has_target, scope_target_hash, scope_done, extras, extra_index + 1u64),
                     false ->
-                        match count < cap && count < scope_has_target.length && count < scope_target_hash.length && count < scope_done.length {
+                        match count < capacity && count < scope_has_target.length && count < scope_target_hash.length && count < scope_done.length {
                             false -> COMP_ERR_CAPACITY,
                             true -> {
                                 scope_has_target[count] = true;
@@ -252,8 +252,8 @@ public machine close_closure_scope(
             match !closure_kind_matches_scope(header.kind, obs_header.condition_scope) {
                 true -> COMP_ERR_SCOPE_KIND_MISMATCH,
                 false -> {
-                    let cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
-                    match header.scope_count > cap {
+                    let capacity: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
+                    match header.scope_count > capacity {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
                             let scope_count: u64 = header.scope_count;
@@ -324,7 +324,7 @@ public machine close_closure_scope(
                                                                                     header.has_primary_result = true;
                                                                                 },
                                                                                 false -> {
-                                                                                    match header.supplemental_count < cap {
+                                                                                    match header.supplemental_count < capacity {
                                                                                         true -> {
                                                                                             header.supplemental_count = header.supplemental_count + 1u64;
                                                                                         },
@@ -413,8 +413,8 @@ public machine close_closure_scope(
         terminates by selected.length - selection_index {
         transition selection_index < selected.length {
             true -> {
-                let pos: u64 = selected[selection_index];
-                match pos < catalog.length && catalog[pos].present && app_has_value(obs_header, obs_apps, catalog[pos].application_idx) {
+                let position: u64 = selected[selection_index];
+                match position < catalog.length && catalog[position].present && app_has_value(obs_header, obs_apps, catalog[position].application_idx) {
                     false -> COMP_ERR_INCOMPLETE_APPLICATION,
                     true -> check_selected_completions_done(obs_header, obs_apps, catalog, selected, selection_index + 1u64)
                 }
@@ -432,10 +432,10 @@ public machine close_closure_scope(
         terminates by selected.length - selection_index {
         transition selection_index < selected.length {
             true -> {
-                let pos: u64 = selected[selection_index];
-                match pos < flags.length {
+                let position: u64 = selected[selection_index];
+                match position < flags.length {
                     true -> {
-                        flags[pos] = true;
+                        flags[position] = true;
                     },
                     false -> {}
                 };

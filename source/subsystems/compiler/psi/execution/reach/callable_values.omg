@@ -98,15 +98,15 @@ public data TerminalDeclarationEnvelopeSummary [copy] {
 // 1-based indexed contract lookup verifying id matches.
 public machine catalog_contract_index(
     contracts: @[TerminalCallableContract],
-    len: u64,
+    byte_length: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length {
+    requires byte_length <= contracts.length {
     transition id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (id - 1u32) as u64;
-            transition ordinal < len {
+            transition ordinal < byte_length {
                 true -> {
                     transition contracts[ordinal].id == id {
                         true -> ordinal,
@@ -122,15 +122,15 @@ public machine catalog_contract_index(
 // 1-based indexed descriptor lookup verifying id matches.
 public machine catalog_descriptor_index(
     descriptors: @[TerminalMachineDescriptor],
-    len: u64,
+    byte_length: u64,
     id: u32
 ) -> u64
-    requires len <= descriptors.length {
+    requires byte_length <= descriptors.length {
     transition id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (id - 1u32) as u64;
-            transition ordinal < len {
+            transition ordinal < byte_length {
                 true -> {
                     transition descriptors[ordinal].id == id {
                         true -> ordinal,
@@ -146,15 +146,15 @@ public machine catalog_descriptor_index(
 // 1-based indexed machine/boundary envelope lookup verifying presence and owner_id.
 public machine catalog_indexed_envelope(
     envelopes: @[TerminalIndexedEnvelope],
-    len: u64,
+    byte_length: u64,
     owner_id: u32
 ) -> u64
-    requires len <= envelopes.length {
+    requires byte_length <= envelopes.length {
     transition owner_id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (owner_id - 1u32) as u64;
-            transition ordinal < len {
+            transition ordinal < byte_length {
                 true -> {
                     let row: TerminalIndexedEnvelope = envelopes[ordinal];
                     transition row.present && row.owner_id == owner_id {
@@ -211,11 +211,11 @@ machine decl_env_partition_point(
 // Unique declaration_envelope lookup in contract-sorted rows (rejects duplicate contract ids).
 public machine catalog_declaration_envelope_index(
     rows: @[TerminalDeclarationEnvelope],
-    len: u64,
+    byte_length: u64,
     contract: u32
 ) -> u64
-    requires len <= rows.length {
-    match len == 0u64 {
+    requires byte_length <= rows.length {
+    match byte_length == 0u64 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let first_contract: u32 = rows[0u64].contract;
@@ -224,7 +224,7 @@ public machine catalog_declaration_envelope_index(
                 false ->
                     match contract == first_contract {
                         true ->
-                            match len > 1u64 {
+                            match byte_length > 1u64 {
                                 true ->
                                     match rows[1u64].contract == contract {
                                         true -> CATALOG_NOT_FOUND,
@@ -233,10 +233,10 @@ public machine catalog_declaration_envelope_index(
                                 false -> 0u64
                             },
                         false ->
-                            match len == 1u64 {
+                            match byte_length == 1u64 {
                                 true -> CATALOG_NOT_FOUND,
                                 false -> {
-                                    let last_pos: u64 = len - 1u64;
+                                    let last_pos: u64 = byte_length - 1u64;
                                     let last_contract: u32 = rows[last_pos].contract;
                                     match contract > last_contract {
                                         true -> CATALOG_NOT_FOUND,
@@ -248,15 +248,15 @@ public machine catalog_declaration_envelope_index(
                                                         false -> last_pos
                                                     },
                                                 false -> {
-                                                    let position: u64 = decl_env_partition_point(rows, 0u64, len, contract);
-                                                    transition position < len {
+                                                    let position: u64 = decl_env_partition_point(rows, 0u64, byte_length, contract);
+                                                    transition position < byte_length {
                                                         false -> CATALOG_NOT_FOUND,
                                                         true -> {
                                                             transition rows[position].contract != contract {
                                                                 true -> CATALOG_NOT_FOUND,
                                                                 false -> {
                                                                     let next_position: u64 = position + 1u64;
-                                                                    transition next_position < len {
+                                                                    transition next_position < byte_length {
                                                                         true -> {
                                                                             transition rows[next_position].contract == contract {
                                                                                 true -> CATALOG_NOT_FOUND,
@@ -357,26 +357,26 @@ machine u32_contains_step(
 }
 
 machine u32_subset_step(
-    src: @[u32],
+    source: @[u32],
     src_start: u64,
     item_index: u64,
     src_len: u64,
-    dst: @[u32],
+    destination: @[u32],
     dst_start: u64,
     dst_len: u64
 ) -> bool8
     requires item_index <= src_len
-    requires src_start <= src.length
-    requires src_len <= src.length - src_start
-    requires dst_start <= dst.length
-    requires dst_len <= dst.length - dst_start
+    requires src_start <= source.length
+    requires src_len <= source.length - src_start
+    requires dst_start <= destination.length
+    requires dst_len <= destination.length - dst_start
     terminates by src_len - item_index {
     transition item_index == src_len {
         true -> true,
         false -> {
-            transition u32_contains_step(dst, dst_start, 0u64, dst_len, src[src_start + item_index]) {
+            transition u32_contains_step(destination, dst_start, 0u64, dst_len, source[src_start + item_index]) {
                 false -> false,
-                true -> u32_subset_step(src, src_start, item_index + 1u64, src_len, dst, dst_start, dst_len)
+                true -> u32_subset_step(source, src_start, item_index + 1u64, src_len, destination, dst_start, dst_len)
             }
         }
     }
@@ -405,26 +405,26 @@ machine u64_contains_step(
 }
 
 machine u64_subset_step(
-    src: @[u64],
+    source: @[u64],
     src_start: u64,
     item_index: u64,
     src_len: u64,
-    dst: @[u64],
+    destination: @[u64],
     dst_start: u64,
     dst_len: u64
 ) -> bool8
     requires item_index <= src_len
-    requires src_start <= src.length
-    requires src_len <= src.length - src_start
-    requires dst_start <= dst.length
-    requires dst_len <= dst.length - dst_start
+    requires src_start <= source.length
+    requires src_len <= source.length - src_start
+    requires dst_start <= destination.length
+    requires dst_len <= destination.length - dst_start
     terminates by src_len - item_index {
     transition item_index == src_len {
         true -> true,
         false -> {
-            transition u64_contains_step(dst, dst_start, 0u64, dst_len, src[src_start + item_index]) {
+            transition u64_contains_step(destination, dst_start, 0u64, dst_len, source[src_start + item_index]) {
                 false -> false,
-                true -> u64_subset_step(src, src_start, item_index + 1u64, src_len, dst, dst_start, dst_len)
+                true -> u64_subset_step(source, src_start, item_index + 1u64, src_len, destination, dst_start, dst_len)
             }
         }
     }
@@ -448,54 +448,57 @@ machine termination_widens_fields(
 }
 
 public machine contract_structural_widens_from(
-    dst: TerminalCallableContract,
-    src: TerminalCallableContract
+    destination: TerminalCallableContract,
+    source: TerminalCallableContract
 ) -> bool8 {
-    transition dst.id == src.id || dst.has_requirement {
+    transition destination.id == source.id || destination.has_requirement {
         true -> false,
         false -> {
-            let lengths_valid: bool8 = src.scalar_param_len <= 8u64 && dst.scalar_param_len <= 8u64 && src.structural_param_len <= 8u64 && dst.structural_param_len <= 8u64
-                && src.envelope.service_reach_len <= 8u64 && dst.envelope.service_reach_len <= 8u64 && src.envelope.invocations_len <= 8u64 && dst.envelope.invocations_len <= 8u64;
+            let lengths_valid: bool8 = source.scalar_param_len <= 8u64 && destination.scalar_param_len <= 8u64 && source.structural_param_len <= 8u64
+                && destination.structural_param_len <= 8u64 && source.envelope.service_reach_len <= 8u64 && destination.envelope.service_reach_len <= 8u64
+                && source.envelope.invocations_len <= 8u64 && destination.envelope.invocations_len <= 8u64;
             transition lengths_valid {
                 false -> false,
                 true -> {
-                    let cheap_ok: bool8 = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src.scalar_param_len == dst.scalar_param_len
-                        && src.structural_param_len == dst.structural_param_len && src.parameter_order_hash == dst.parameter_order_hash && src.result_hash == dst.result_hash
-                        && src.proof_result_hash == dst.proof_result_hash && !src.has_nonempty_proofs && !dst.has_nonempty_proofs && src.crash_routes_hash == dst.crash_routes_hash
-                        && src.entry_claim_hash == dst.entry_claim_hash && src.result_claim_hash == dst.result_claim_hash && src.result_region_hash == dst.result_region_hash
-                        && src.evidence_contract_hash == dst.evidence_contract_hash && termination_widens_fields(
-                        src.envelope.termination_kind,
-                        src.envelope.termination_premise_hash,
-                        dst.envelope.termination_kind,
-                        dst.envelope.termination_premise_hash
+                    let cheap_ok: bool8 = (!source.envelope.suspends || destination.envelope.suspends) && (!source.envelope.blocks || destination.envelope.blocks)
+                        && source.scalar_param_len == destination.scalar_param_len && source.structural_param_len == destination.structural_param_len
+                        && source.parameter_order_hash == destination.parameter_order_hash && source.result_hash == destination.result_hash && source.proof_result_hash == destination.proof_result_hash
+                        && !source.has_nonempty_proofs && !destination.has_nonempty_proofs && source.crash_routes_hash == destination.crash_routes_hash
+                        && source.entry_claim_hash == destination.entry_claim_hash && source.result_claim_hash == destination.result_claim_hash
+                        && source.result_region_hash == destination.result_region_hash && source.evidence_contract_hash == destination.evidence_contract_hash
+                        && termination_widens_fields(
+                        source.envelope.termination_kind,
+                        source.envelope.termination_premise_hash,
+                        destination.envelope.termination_kind,
+                        destination.envelope.termination_premise_hash
                     );
                     transition cheap_ok {
                         false -> false,
                         true -> {
-                            u32_slice_eq_step(@src.scalar_param_types[..], 0u64, @dst.scalar_param_types[..], 0u64, 0u64, src.scalar_param_len)
+                            u32_slice_eq_step(@source.scalar_param_types[..], 0u64, @destination.scalar_param_types[..], 0u64, 0u64, source.scalar_param_len)
                                 && u64_slice_eq_step(
-                                @src.structural_param_hashes[..],
+                                @source.structural_param_hashes[..],
                                 0u64,
-                                @dst.structural_param_hashes[..],
+                                @destination.structural_param_hashes[..],
                                 0u64,
                                 0u64,
-                                src.structural_param_len
+                                source.structural_param_len
                             ) && u32_subset_step(
-                                @src.envelope.service_reach[..],
+                                @source.envelope.service_reach[..],
                                 0u64,
                                 0u64,
-                                src.envelope.service_reach_len,
-                                @dst.envelope.service_reach[..],
+                                source.envelope.service_reach_len,
+                                @destination.envelope.service_reach[..],
                                 0u64,
-                                dst.envelope.service_reach_len
+                                destination.envelope.service_reach_len
                             ) && u64_subset_step(
-                                @src.envelope.invocations[..],
+                                @source.envelope.invocations[..],
                                 0u64,
                                 0u64,
-                                src.envelope.invocations_len,
-                                @dst.envelope.invocations[..],
+                                source.envelope.invocations_len,
+                                @destination.envelope.invocations[..],
                                 0u64,
-                                dst.envelope.invocations_len
+                                destination.envelope.invocations_len
                             )
                         }
                     }
@@ -507,17 +510,17 @@ public machine contract_structural_widens_from(
 
 public machine catalog_structural_widens_from(
     contracts: @[TerminalCallableContract],
-    len: u64,
+    byte_length: u64,
     destination: u32,
     actual: u32
 ) -> bool8
-    requires len <= contracts.length {
+    requires byte_length <= contracts.length {
     transition destination == actual {
         true -> false,
         false -> {
-            let dst_index: u64 = catalog_contract_index(contracts, len, destination);
-            let src_index: u64 = catalog_contract_index(contracts, len, actual);
-            transition dst_index < len && src_index < len {
+            let dst_index: u64 = catalog_contract_index(contracts, byte_length, destination);
+            let src_index: u64 = catalog_contract_index(contracts, byte_length, actual);
+            transition dst_index < byte_length && src_index < byte_length {
                 false -> false,
                 true -> contract_structural_widens_from(contracts[dst_index], contracts[src_index])
             }
@@ -528,15 +531,15 @@ public machine catalog_structural_widens_from(
 // 1-based indexed lookup for flat pool-backed contract summaries.
 public machine catalog_contract_summary_index(
     contracts: @[TerminalCallableContractSummary],
-    len: u64,
+    byte_length: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length {
+    requires byte_length <= contracts.length {
     transition id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (id - 1u32) as u64;
-            transition ordinal < len {
+            transition ordinal < byte_length {
                 true -> {
                     transition contracts[ordinal].id == id {
                         true -> ordinal,
@@ -552,15 +555,15 @@ public machine catalog_contract_summary_index(
 // 1-based indexed lookup for flat pool-backed machine/boundary envelopes.
 public machine catalog_indexed_envelope_summary(
     envelopes: @[TerminalIndexedEnvelopeSummary],
-    len: u64,
+    byte_length: u64,
     owner_id: u32
 ) -> u64
-    requires len <= envelopes.length {
+    requires byte_length <= envelopes.length {
     transition owner_id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (owner_id - 1u32) as u64;
-            transition ordinal < len {
+            transition ordinal < byte_length {
                 true -> {
                     let row: TerminalIndexedEnvelopeSummary = envelopes[ordinal];
                     transition row.present && row.owner_id == owner_id {
@@ -617,11 +620,11 @@ machine decl_env_summary_partition_point(
 // Unique declaration envelope lookup over flat contract-sorted summary rows.
 public machine catalog_declaration_envelope_summary_index(
     rows: @[TerminalDeclarationEnvelopeSummary],
-    len: u64,
+    byte_length: u64,
     contract: u32
 ) -> u64
-    requires len <= rows.length {
-    match len == 0u64 {
+    requires byte_length <= rows.length {
+    match byte_length == 0u64 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let first_contract: u32 = rows[0u64].contract;
@@ -630,7 +633,7 @@ public machine catalog_declaration_envelope_summary_index(
                 false ->
                     match contract == first_contract {
                         true ->
-                            match len > 1u64 {
+                            match byte_length > 1u64 {
                                 true ->
                                     match rows[1u64].contract == contract {
                                         true -> CATALOG_NOT_FOUND,
@@ -639,10 +642,10 @@ public machine catalog_declaration_envelope_summary_index(
                                 false -> 0u64
                             },
                         false ->
-                            match len == 1u64 {
+                            match byte_length == 1u64 {
                                 true -> CATALOG_NOT_FOUND,
                                 false -> {
-                                    let last_pos: u64 = len - 1u64;
+                                    let last_pos: u64 = byte_length - 1u64;
                                     let last_contract: u32 = rows[last_pos].contract;
                                     match contract > last_contract {
                                         true -> CATALOG_NOT_FOUND,
@@ -654,15 +657,15 @@ public machine catalog_declaration_envelope_summary_index(
                                                         false -> last_pos
                                                     },
                                                 false -> {
-                                                    let position: u64 = decl_env_summary_partition_point(rows, 0u64, len, contract);
-                                                    transition position < len {
+                                                    let position: u64 = decl_env_summary_partition_point(rows, 0u64, byte_length, contract);
+                                                    transition position < byte_length {
                                                         false -> CATALOG_NOT_FOUND,
                                                         true -> {
                                                             transition rows[position].contract != contract {
                                                                 true -> CATALOG_NOT_FOUND,
                                                                 false -> {
                                                                     let next_position: u64 = position + 1u64;
-                                                                    transition next_position < len {
+                                                                    transition next_position < byte_length {
                                                                         true -> {
                                                                             transition rows[next_position].contract == contract {
                                                                                 true -> CATALOG_NOT_FOUND,
@@ -688,32 +691,32 @@ public machine catalog_declaration_envelope_summary_index(
 
 // Unbounded pool-backed structural widening check (lifts the 8-item parameter and reach caps).
 public machine contract_summary_structural_widens_from(
-    dst: TerminalCallableContractSummary,
-    src: TerminalCallableContractSummary,
+    destination: TerminalCallableContractSummary,
+    source: TerminalCallableContractSummary,
     scalar_param_pool: @[u32],
     structural_param_pool: @[u64],
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool8 {
-    transition dst.id == src.id || dst.has_requirement {
+    transition destination.id == source.id || destination.has_requirement {
         true -> false,
         false -> {
-            let src_scalar_start: u64 = src.scalar_param_start as u64;
-            let src_scalar_len: u64 = src.scalar_param_len as u64;
-            let dst_scalar_start: u64 = dst.scalar_param_start as u64;
-            let dst_scalar_len: u64 = dst.scalar_param_len as u64;
-            let src_struct_start: u64 = src.structural_param_start as u64;
-            let src_struct_len: u64 = src.structural_param_len as u64;
-            let dst_struct_start: u64 = dst.structural_param_start as u64;
-            let dst_struct_len: u64 = dst.structural_param_len as u64;
-            let src_reach_start: u64 = src.envelope.service_reach_start as u64;
-            let src_reach_len: u64 = src.envelope.service_reach_len as u64;
-            let dst_reach_start: u64 = dst.envelope.service_reach_start as u64;
-            let dst_reach_len: u64 = dst.envelope.service_reach_len as u64;
-            let src_inv_start: u64 = src.envelope.invocations_start as u64;
-            let src_inv_len: u64 = src.envelope.invocations_len as u64;
-            let dst_inv_start: u64 = dst.envelope.invocations_start as u64;
-            let dst_inv_len: u64 = dst.envelope.invocations_len as u64;
+            let src_scalar_start: u64 = source.scalar_param_start as u64;
+            let src_scalar_len: u64 = source.scalar_param_len as u64;
+            let dst_scalar_start: u64 = destination.scalar_param_start as u64;
+            let dst_scalar_len: u64 = destination.scalar_param_len as u64;
+            let src_struct_start: u64 = source.structural_param_start as u64;
+            let src_struct_len: u64 = source.structural_param_len as u64;
+            let dst_struct_start: u64 = destination.structural_param_start as u64;
+            let dst_struct_len: u64 = destination.structural_param_len as u64;
+            let src_reach_start: u64 = source.envelope.service_reach_start as u64;
+            let src_reach_len: u64 = source.envelope.service_reach_len as u64;
+            let dst_reach_start: u64 = destination.envelope.service_reach_start as u64;
+            let dst_reach_len: u64 = destination.envelope.service_reach_len as u64;
+            let src_inv_start: u64 = source.envelope.invocations_start as u64;
+            let src_inv_len: u64 = source.envelope.invocations_len as u64;
+            let dst_inv_start: u64 = destination.envelope.invocations_start as u64;
+            let dst_inv_len: u64 = destination.envelope.invocations_len as u64;
 
             let spans_valid: bool8 = src_scalar_start <= scalar_param_pool.length && src_scalar_len <= scalar_param_pool.length - src_scalar_start
                 && dst_scalar_start <= scalar_param_pool.length && dst_scalar_len <= scalar_param_pool.length - dst_scalar_start && src_struct_start <= structural_param_pool.length
@@ -724,16 +727,17 @@ public machine contract_summary_structural_widens_from(
             transition spans_valid {
                 false -> false,
                 true -> {
-                    let cheap_ok: bool8 = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src_scalar_len == dst_scalar_len
-                        && src_scalar_len <= scalar_param_pool.length - dst_scalar_start && src_struct_len == dst_struct_len && src_struct_len <= structural_param_pool.length - dst_struct_start
-                        && src.parameter_order_hash == dst.parameter_order_hash && src.result_hash == dst.result_hash && src.proof_result_hash == dst.proof_result_hash
-                        && !src.has_nonempty_proofs && !dst.has_nonempty_proofs && src.crash_routes_hash == dst.crash_routes_hash && src.entry_claim_hash == dst.entry_claim_hash
-                        && src.result_claim_hash == dst.result_claim_hash && src.result_region_hash == dst.result_region_hash && src.evidence_contract_hash == dst.evidence_contract_hash
-                        && termination_widens_fields(
-                        src.envelope.termination_kind,
-                        src.envelope.termination_premise_hash,
-                        dst.envelope.termination_kind,
-                        dst.envelope.termination_premise_hash
+                    let cheap_ok: bool8 = (!source.envelope.suspends || destination.envelope.suspends) && (!source.envelope.blocks || destination.envelope.blocks)
+                        && src_scalar_len == dst_scalar_len && src_scalar_len <= scalar_param_pool.length - dst_scalar_start && src_struct_len == dst_struct_len
+                        && src_struct_len <= structural_param_pool.length - dst_struct_start && source.parameter_order_hash == destination.parameter_order_hash
+                        && source.result_hash == destination.result_hash && source.proof_result_hash == destination.proof_result_hash && !source.has_nonempty_proofs
+                        && !destination.has_nonempty_proofs && source.crash_routes_hash == destination.crash_routes_hash && source.entry_claim_hash == destination.entry_claim_hash
+                        && source.result_claim_hash == destination.result_claim_hash && source.result_region_hash == destination.result_region_hash
+                        && source.evidence_contract_hash == destination.evidence_contract_hash && termination_widens_fields(
+                        source.envelope.termination_kind,
+                        source.envelope.termination_premise_hash,
+                        destination.envelope.termination_kind,
+                        destination.envelope.termination_premise_hash
                     );
                     transition cheap_ok {
                         false -> false,
@@ -752,7 +756,7 @@ public machine contract_summary_structural_widens_from(
 
 public machine catalog_summary_structural_widens_from(
     contracts: @[TerminalCallableContractSummary],
-    len: u64,
+    byte_length: u64,
     destination: u32,
     actual: u32,
     scalar_param_pool: @[u32],
@@ -760,13 +764,13 @@ public machine catalog_summary_structural_widens_from(
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool8
-    requires len <= contracts.length {
+    requires byte_length <= contracts.length {
     transition destination == actual {
         true -> false,
         false -> {
-            let dst_index: u64 = catalog_contract_summary_index(contracts, len, destination);
-            let src_index: u64 = catalog_contract_summary_index(contracts, len, actual);
-            transition dst_index < len && src_index < len {
+            let dst_index: u64 = catalog_contract_summary_index(contracts, byte_length, destination);
+            let src_index: u64 = catalog_contract_summary_index(contracts, byte_length, actual);
+            transition dst_index < byte_length && src_index < byte_length {
                 false -> false,
                 true ->
                     contract_summary_structural_widens_from(

@@ -504,12 +504,12 @@ machine mem_push_inst(
     insts: @mutable [MemInst],
     inst: MemInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    match idx >= insts.length {
+    let index: u64 = st.inst_len;
+    match index >= insts.length {
         true -> MEM_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             MEM_OK
         }
     }
@@ -524,18 +524,18 @@ machine mem_push_fp(
     byte_offset: u32,
     byte_count: u32
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    match idx >= fps.length {
+    let index: u64 = st.fp_len;
+    match index >= fps.length {
         true -> MEM_ERR_CAPACITY,
         false -> {
-            fps[idx] = MemFootprint {
+            fps[index] = MemFootprint {
                 role: role,
                 operation: operation,
                 place: place,
                 byte_offset: byte_offset,
                 byte_count: byte_count
             };
-            st.fp_len = idx + 1u64;
+            st.fp_len = index + 1u64;
             MEM_OK
         }
     }
@@ -550,19 +550,19 @@ machine mem_push_slot(
     byte_size: u32,
     alignment: u32
 ) -> MemVregRes {
-    let idx: u64 = st.slot_len;
-    match idx >= slots.length || idx >= 4294967295u64 {
+    let index: u64 = st.slot_len;
+    match index >= slots.length || index >= 4294967295u64 {
         true -> MemVregRes { status: MEM_ERR_CAPACITY, vreg: 0u32 },
         false -> {
-            slots[idx] = MemLocalSlot {
+            slots[index] = MemLocalSlot {
                 kind: kind,
                 operation: operation,
                 place_or_value: place_or_value,
                 byte_size: byte_size,
                 alignment: alignment
             };
-            st.slot_len = idx + 1u64;
-            MemVregRes { status: MEM_OK, vreg: idx as u32 }
+            st.slot_len = index + 1u64;
+            MemVregRes { status: MEM_OK, vreg: index as u32 }
         }
     }
 }
@@ -570,14 +570,14 @@ machine mem_push_slot(
 machine mem_push_settlement(
     st: @mutable MemEmitState,
     settlements: @mutable [MemSettlement],
-    s: MemSettlement
+    state: MemSettlement
 ) -> u8 {
-    let idx: u64 = st.settlement_len;
-    match idx >= settlements.length {
+    let index: u64 = st.settlement_len;
+    match index >= settlements.length {
         true -> MEM_ERR_CAPACITY,
         false -> {
-            settlements[idx] = s;
-            st.settlement_len = idx + 1u64;
+            settlements[index] = state;
+            st.settlement_len = index + 1u64;
             MEM_OK
         }
     }
@@ -591,17 +591,17 @@ machine mem_push_scalar_def(
     site: u32,
     scalar_type: u8
 ) -> u8 {
-    let idx: u64 = st.scalar_def_len;
-    match idx >= defs.length {
+    let index: u64 = st.scalar_def_len;
+    match index >= defs.length {
         true -> MEM_ERR_CAPACITY,
         false -> {
-            defs[idx] = MemScalarDef {
+            defs[index] = MemScalarDef {
                 value: value,
                 vreg: vreg,
                 definition_site: site,
                 scalar_type: scalar_type
             };
-            st.scalar_def_len = idx + 1u64;
+            st.scalar_def_len = index + 1u64;
             MEM_OK
         }
     }
@@ -615,17 +615,17 @@ machine mem_push_wide_def(
     site: u32,
     scalar_type: u8
 ) -> u8 {
-    let idx: u64 = st.wide_def_len;
-    match idx >= wdefs.length {
+    let index: u64 = st.wide_def_len;
+    match index >= wdefs.length {
         true -> MEM_ERR_CAPACITY,
         false -> {
-            wdefs[idx] = MemWideDef {
+            wdefs[index] = MemWideDef {
                 value: value,
                 slot_index: slot_index,
                 definition_site: site,
                 scalar_type: scalar_type
             };
-            st.wide_def_len = idx + 1u64;
+            st.wide_def_len = index + 1u64;
             MEM_OK
         }
     }
@@ -637,12 +637,12 @@ machine mem_push_ptr(
     place: u64,
     vreg: u32
 ) -> u8 {
-    let idx: u64 = st.ptr_len;
-    match idx >= ptrs.length {
+    let index: u64 = st.ptr_len;
+    match index >= ptrs.length {
         true -> MEM_ERR_CAPACITY,
         false -> {
-            ptrs[idx] = MemPtrEntry { place: place, vreg: vreg };
-            st.ptr_len = idx + 1u64;
+            ptrs[index] = MemPtrEntry { place: place, vreg: vreg };
+            st.ptr_len = index + 1u64;
             MEM_OK
         }
     }
@@ -651,23 +651,23 @@ machine mem_push_ptr(
 machine resolve_scalar_loop(
     defs: @mutable [MemScalarDef],
     limit: u64,
-    idx: u64,
+    index: u64,
     target_value: u64
 ) -> MemResolvedScalar
     requires limit <= defs.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> MemResolvedScalar { found: false, vreg: 0u32, scalar_type: 0u8 },
         true -> {
-            let entry: MemScalarDef = defs[idx];
+            let entry: MemScalarDef = defs[index];
             match entry.value == target_value {
                 true -> MemResolvedScalar {
                         found: true,
                         vreg: entry.vreg,
                         scalar_type: entry.scalar_type
                     },
-                false -> resolve_scalar_loop(defs, limit, idx + 1u64, target_value)
+                false -> resolve_scalar_loop(defs, limit, index + 1u64, target_value)
             }
         }
     }
@@ -688,23 +688,23 @@ public machine resolve_scalar(
 machine resolve_wide_loop(
     wdefs: @mutable [MemWideDef],
     limit: u64,
-    idx: u64,
+    index: u64,
     target_value: u64
 ) -> MemResolvedWide
     requires limit <= wdefs.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> MemResolvedWide { found: false, slot_index: 0u32, scalar_type: 0u8 },
         true -> {
-            let entry: MemWideDef = wdefs[idx];
+            let entry: MemWideDef = wdefs[index];
             match entry.value == target_value {
                 true -> MemResolvedWide {
                         found: true,
                         slot_index: entry.slot_index,
                         scalar_type: entry.scalar_type
                     },
-                false -> resolve_wide_loop(wdefs, limit, idx + 1u64, target_value)
+                false -> resolve_wide_loop(wdefs, limit, index + 1u64, target_value)
             }
         }
     }
@@ -767,7 +767,7 @@ machine emit_place_base_and_cross_refs(
                             match k_cr == 0u32 {
                                 true -> MemVregRes { status: MEM_ERR_CUSTODY, vreg: 0u32 },
                                 false -> {
-                                    let dst: u32 = mem_alloc(st);
+                                    let destination: u32 = mem_alloc(st);
                                     let s1: u8 = mem_push_inst(
                                         st,
                                         insts,
@@ -783,7 +783,7 @@ machine emit_place_base_and_cross_refs(
                                             work_cleared: false,
                                             operand_count: 2u8,
                                             op0: base,
-                                            op1: dst,
+                                            op1: destination,
                                             op2: 0u32,
                                             op3: 0u32,
                                             op4: 0u32,
@@ -791,7 +791,7 @@ machine emit_place_base_and_cross_refs(
                                             op6: 0u32
                                         }
                                     );
-                                    MemVregRes { status: s1, vreg: dst }
+                                    MemVregRes { status: s1, vreg: destination }
                                 }
                             }
                         }
@@ -816,8 +816,8 @@ machine emit_transport_offset(
             match k_off == 0u32 {
                 true -> MemVregRes { status: MEM_ERR_CUSTODY, vreg: 0u32 },
                 false -> {
-                    let dst: u32 = mem_alloc(st);
-                    let s: u8 = mem_push_inst(
+                    let destination: u32 = mem_alloc(st);
+                    let state: u8 = mem_push_inst(
                         st,
                         insts,
                         MemInst {
@@ -832,7 +832,7 @@ machine emit_transport_offset(
                             work_cleared: false,
                             operand_count: 2u8,
                             op0: src_reg,
-                            op1: dst,
+                            op1: destination,
                             op2: 0u32,
                             op3: 0u32,
                             op4: 0u32,
@@ -840,7 +840,7 @@ machine emit_transport_offset(
                             op6: 0u32
                         }
                     );
-                    MemVregRes { status: s, vreg: dst }
+                    MemVregRes { status: state, vreg: destination }
                 }
             }
         }
@@ -859,8 +859,8 @@ machine emit_slot_addr(
     match k_slot == 0u32 {
         true -> MemVregRes { status: MEM_ERR_CUSTODY, vreg: 0u32 },
         false -> {
-            let dst: u32 = mem_alloc(st);
-            let s: u8 = mem_push_inst(
+            let destination: u32 = mem_alloc(st);
+            let state: u8 = mem_push_inst(
                 st,
                 insts,
                 MemInst {
@@ -874,7 +874,7 @@ machine emit_slot_addr(
                     sub_kind: 0u8,
                     work_cleared: false,
                     operand_count: 1u8,
-                    op0: dst,
+                    op0: destination,
                     op1: 0u32,
                     op2: 0u32,
                     op3: 0u32,
@@ -883,7 +883,7 @@ machine emit_slot_addr(
                     op6: 0u32
                 }
             );
-            MemVregRes { status: s, vreg: dst }
+            MemVregRes { status: state, vreg: destination }
         }
     }
 }
@@ -900,8 +900,8 @@ machine emit_load64(
     match k_ld == 0u32 {
         true -> MemVregRes { status: MEM_ERR_CUSTODY, vreg: 0u32 },
         false -> {
-            let dst: u32 = mem_alloc(st);
-            let s: u8 = mem_push_inst(
+            let destination: u32 = mem_alloc(st);
+            let state: u8 = mem_push_inst(
                 st,
                 insts,
                 MemInst {
@@ -916,7 +916,7 @@ machine emit_load64(
                     work_cleared: false,
                     operand_count: 2u8,
                     op0: addr_reg,
-                    op1: dst,
+                    op1: destination,
                     op2: 0u32,
                     op3: 0u32,
                     op4: 0u32,
@@ -924,7 +924,7 @@ machine emit_load64(
                     op6: 0u32
                 }
             );
-            MemVregRes { status: s, vreg: dst }
+            MemVregRes { status: state, vreg: destination }
         }
     }
 }
@@ -939,7 +939,7 @@ machine emit_store_width(
     byte_offset: u32,
     byte_width: u32
 ) -> u8 {
-    let k: u32 = match byte_width == 8u32 {
+    let key: u32 = match byte_width == 8u32 {
         true -> st.keys.store64,
         false ->
             match byte_width == 4u32 {
@@ -967,7 +967,7 @@ machine emit_store_width(
                     }
             }
     };
-    match k == 0u32 {
+    match key == 0u32 {
         true -> MEM_ERR_CUSTODY,
         false ->
             mem_push_inst(
@@ -975,7 +975,7 @@ machine emit_store_width(
                 insts,
                 MemInst {
                     kind: kind,
-                    constraint_key: k,
+                    constraint_key: key,
                     operation: operation,
                     place: place,
                     aux_u64: 0u64,
@@ -1008,17 +1008,17 @@ machine emit_normalize_if_needed(
     match norm == NORM_COPY_I64 {
         true -> MemVregRes { status: MEM_OK, vreg: raw_reg },
         false -> {
-            let k: u32 = normalization_constraint_key(st.keys, norm);
-            match k == 0u32 {
+            let key: u32 = normalization_constraint_key(st.keys, norm);
+            match key == 0u32 {
                 true -> MemVregRes { status: MEM_ERR_CUSTODY, vreg: 0u32 },
                 false -> {
                     let out_reg: u32 = mem_alloc(st);
-                    let s: u8 = mem_push_inst(
+                    let state: u8 = mem_push_inst(
                         st,
                         insts,
                         MemInst {
                             kind: MemInstKind::NormalizeCarrier,
-                            constraint_key: k,
+                            constraint_key: key,
                             operation: operation,
                             place: 0u64,
                             aux_u64: value_id,
@@ -1036,7 +1036,7 @@ machine emit_normalize_if_needed(
                             op6: 0u32
                         }
                     );
-                    MemVregRes { status: s, vreg: out_reg }
+                    MemVregRes { status: state, vreg: out_reg }
                 }
             }
         }
@@ -1358,7 +1358,7 @@ machine emit_atomic_standard_inst(
         true -> 1u8,
         false -> 0u8
     };
-    let p1: u32 = match expected_ops >= 1u8 {
+    let second_param: u32 = match expected_ops >= 1u8 {
         true -> r0_vreg,
         false ->
             match has_raw {
@@ -1405,7 +1405,7 @@ machine emit_atomic_standard_inst(
             work_cleared: false,
             operand_count: total_ops,
             op0: address,
-            op1: p1,
+            op1: second_param,
             op2: p2,
             op3: p3,
             op4: p4,
@@ -1430,7 +1430,7 @@ machine emit_atomic_standard(
         true -> MEM_ERR_CUSTODY,
         false -> {
             let cur_slen: u64 = st.scalar_def_len;
-            let r0: MemResolvedScalar = match expected_ops >= 1u8 {
+            let first_value: MemResolvedScalar = match expected_ops >= 1u8 {
                 true -> resolve_scalar(sdefs, cur_slen, spec.operand0_value),
                 false -> MemResolvedScalar {
                         found: true,
@@ -1438,7 +1438,7 @@ machine emit_atomic_standard(
                         scalar_type: spec.logical_scalar_type
                     }
             };
-            let r1: MemResolvedScalar = match expected_ops >= 2u8 {
+            let second_value: MemResolvedScalar = match expected_ops >= 2u8 {
                 true -> resolve_scalar(sdefs, cur_slen, spec.operand1_value),
                 false -> MemResolvedScalar {
                         found: true,
@@ -1446,7 +1446,7 @@ machine emit_atomic_standard(
                         scalar_type: spec.logical_scalar_type
                     }
             };
-            let ops_ok: bool8 = r0.found && r0.scalar_type == spec.logical_scalar_type && r1.found && r1.scalar_type == spec.logical_scalar_type;
+            let ops_ok: bool8 = first_value.found && first_value.scalar_type == spec.logical_scalar_type && second_value.found && second_value.scalar_type == spec.logical_scalar_type;
             match !ops_ok || (spec.has_outcome && !spec.form_has_outcome_operand) {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
@@ -1463,7 +1463,18 @@ machine emit_atomic_standard(
                     match f_st != MEM_OK {
                         true -> f_st,
                         false -> {
-                            let se: u8 = emit_atomic_standard_inst(st, insts, spec, address, expected_ops, r0.vreg, r1.vreg, has_raw, raw_reg, tag_reg);
+                            let se: u8 = emit_atomic_standard_inst(
+                                st,
+                                insts,
+                                spec,
+                                address,
+                                expected_ops,
+                                first_value.vreg,
+                                second_value.vreg,
+                                has_raw,
+                                raw_reg,
+                                tag_reg
+                            );
                             match se != MEM_OK {
                                 true -> se,
                                 false -> emit_atomic_standard_results(st, insts, fps, slots, sdefs, ptrs, spec, raw_reg, tag_reg)
@@ -1898,8 +1909,8 @@ public machine emit_accessor_scalar_access(
                             match k_sc == 0u32 {
                                 true -> MemVregRes { status: MEM_ERR_CUSTODY, vreg: 0u32 },
                                 false -> {
-                                    let dst: u32 = mem_alloc(st);
-                                    let s: u8 = mem_push_inst(
+                                    let destination: u32 = mem_alloc(st);
+                                    let state: u8 = mem_push_inst(
                                         st,
                                         insts,
                                         MemInst {
@@ -1914,7 +1925,7 @@ public machine emit_accessor_scalar_access(
                                             work_cleared: false,
                                             operand_count: 2u8,
                                             op0: ref_res.vreg,
-                                            op1: dst,
+                                            op1: destination,
                                             op2: 0u32,
                                             op3: 0u32,
                                             op4: 0u32,
@@ -1922,7 +1933,7 @@ public machine emit_accessor_scalar_access(
                                             op6: 0u32
                                         }
                                     );
-                                    MemVregRes { status: s, vreg: dst }
+                                    MemVregRes { status: state, vreg: destination }
                                 }
                             }
                         }
@@ -2024,20 +2035,20 @@ public machine emit_hosted_write_byte_i32(
     spec: HostedWriteByteSpec
 ) -> u8 {
     let cur_slen: u64 = st.scalar_def_len;
-    let src: MemResolvedScalar = resolve_scalar(sdefs, cur_slen, spec.source_value);
-    let valid: bool8 = src.found && !spec.has_row_result && spec.has_empty_claim_completion && src.scalar_type == SCALAR_I32;
+    let source: MemResolvedScalar = resolve_scalar(sdefs, cur_slen, spec.source_value);
+    let valid: bool8 = source.found && !spec.has_row_result && spec.has_empty_claim_completion && source.scalar_type == SCALAR_I32;
     match !valid {
         true -> MEM_ERR_CUSTODY,
         false -> {
-            let k: u32 = st.keys.hosted_write_byte_i32;
+            let key: u32 = st.keys.hosted_write_byte_i32;
             let cur_inst_len: u64 = st.inst_len;
-            match k == 0u32 || cur_inst_len < spec.block_start {
+            match key == 0u32 || cur_inst_len < spec.block_start {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
                     let rel: u64 = cur_inst_len - spec.block_start;
                     match rel > 4294967295u64 {
                         true -> MEM_ERR_CUSTODY,
-                        false -> emit_hosted_write_byte_body(st, insts, slots, settlements, spec, k, rel as u32, src.vreg)
+                        false -> emit_hosted_write_byte_body(st, insts, slots, settlements, spec, key, rel as u32, source.vreg)
                     }
                 }
             }
@@ -2060,8 +2071,8 @@ public machine emit_register_prefetch(
             match spec.has_row_result {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
-                    let k: u32 = st.keys.prefetch_read;
-                    match k == 0u32 {
+                    let key: u32 = st.keys.prefetch_read;
+                    match key == 0u32 {
                         true -> MEM_ERR_UNSUPPORTED_SHAPE,
                         false ->
                             match !spec.backing_place_found {
@@ -2072,7 +2083,7 @@ public machine emit_register_prefetch(
                                         insts,
                                         MemInst {
                                             kind: MemInstKind::RegisterAccess,
-                                            constraint_key: k,
+                                            constraint_key: key,
                                             operation: spec.operation,
                                             place: spec.source_place,
                                             aux_u64: 0u64,
@@ -2337,7 +2348,7 @@ machine emit_register_access_validated(
         true -> 1u8,
         false -> 0u8
     };
-    let p0: u32 = match exp_in >= 1u8 {
+    let first_param: u32 = match exp_in >= 1u8 {
         true -> in0_vreg,
         false ->
             match spec.has_row_result {
@@ -2345,7 +2356,7 @@ machine emit_register_access_validated(
                 false -> 0u32
             }
     };
-    let p1: u32 = match exp_in >= 2u8 {
+    let second_param: u32 = match exp_in >= 2u8 {
         true -> in1_vreg,
         false ->
             match exp_in == 1u8 && spec.has_row_result {
@@ -2371,8 +2382,8 @@ machine emit_register_access_validated(
             sub_kind: spec.op_kind,
             work_cleared: false,
             operand_count: op_cnt,
-            op0: p0,
-            op1: p1,
+            op0: first_param,
+            op1: second_param,
             op2: p2,
             op3: 0u32,
             op4: 0u32,
@@ -2441,10 +2452,10 @@ public machine emit_register_access(
             match register_op_is_custody_refused(spec.op_kind) {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
-                    let k: u32 = register_op_constraint_key(st.keys, spec.op_kind);
-                    match k == 0u32 {
+                    let key: u32 = register_op_constraint_key(st.keys, spec.op_kind);
+                    match key == 0u32 {
                         true -> MEM_ERR_UNSUPPORTED_SHAPE,
-                        false -> emit_register_access_standard(st, insts, sdefs, spec, k)
+                        false -> emit_register_access_standard(st, insts, sdefs, spec, key)
                     }
                 }
             }

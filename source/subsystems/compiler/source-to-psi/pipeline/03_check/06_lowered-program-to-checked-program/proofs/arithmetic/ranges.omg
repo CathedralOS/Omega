@@ -165,17 +165,17 @@ public machine quotient_order_admitted(
 // when every polynomial coefficient and constant term is divisible by `divisor`.
 machine all_divisible_step(
     coeffs: @[i64],
-    pos: u64,
+    position: u64,
     divisor: i64
 ) -> bool8
-    requires pos <= coeffs.length
+    requires position <= coeffs.length
     requires divisor != 0i64 && divisor != -1i64
-    terminates by coeffs.length - pos {
-    match pos < coeffs.length {
+    terminates by coeffs.length - position {
+    match position < coeffs.length {
         false -> true,
         true ->
-            match coeffs[pos] % divisor == 0i64 {
-                true -> all_divisible_step(coeffs, pos + 1u64, divisor),
+            match coeffs[position] % divisor == 0i64 {
+                true -> all_divisible_step(coeffs, position + 1u64, divisor),
                 false -> false
             }
     }

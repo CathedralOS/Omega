@@ -15,23 +15,23 @@ data FormalMatch [copy] {
 machine find_structural_formal_loop(
     structural_param_places: @[u64],
     root_place: u64,
-    idx: u64,
+    index: u64,
     found_pos: u64,
     count: u64
 ) -> FormalMatch
-    requires idx <= structural_param_places.length
-    terminates by structural_param_places.length - idx {
-    transition (idx >= structural_param_places.length) {
+    requires index <= structural_param_places.length
+    terminates by structural_param_places.length - index {
+    transition (index >= structural_param_places.length) {
         true -> FormalMatch { count: count, pos: found_pos },
         false -> {
-            transition (structural_param_places[idx] == root_place) {
+            transition (structural_param_places[index] == root_place) {
                 true -> {
                     transition (count == 0u64) {
-                        true -> find_structural_formal_loop(structural_param_places, root_place, idx + 1u64, idx, 1u64),
+                        true -> find_structural_formal_loop(structural_param_places, root_place, index + 1u64, index, 1u64),
                         false -> FormalMatch { count: 2u64, pos: found_pos }
                     }
                 },
-                false -> find_structural_formal_loop(structural_param_places, root_place, idx + 1u64, found_pos, count)
+                false -> find_structural_formal_loop(structural_param_places, root_place, index + 1u64, found_pos, count)
             }
         }
     }
@@ -40,15 +40,15 @@ machine find_structural_formal_loop(
 // SegmentKind: 0 = Field, 1 = NonField (Case / FixedIndex / Referent / etc.)
 machine all_field_segments_loop(
     segment_kinds: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= segment_kinds.length
-    terminates by segment_kinds.length - idx {
-    transition (idx >= segment_kinds.length) {
+    requires index <= segment_kinds.length
+    terminates by segment_kinds.length - index {
+    transition (index >= segment_kinds.length) {
         true -> true,
         false -> {
-            transition (segment_kinds[idx] == 0u64) {
-                true -> all_field_segments_loop(segment_kinds, idx + 1u64),
+            transition (segment_kinds[index] == 0u64) {
+                true -> all_field_segments_loop(segment_kinds, index + 1u64),
                 false -> false
             }
         }
@@ -62,15 +62,15 @@ public machine translate_storage_location(
     root_place: u64,
     segment_kinds: @[u64]
 ) -> FormalOrdinalResult {
-    let m: FormalMatch = find_structural_formal_loop(structural_param_places, root_place, 0u64, 0u64, 0u64);
-    transition (m.count == 0u64) {
+    let mask: FormalMatch = find_structural_formal_loop(structural_param_places, root_place, 0u64, 0u64, 0u64);
+    transition (mask.count == 0u64) {
         true -> FormalOrdinalResult { ok: false, code: 1u64, ordinal: 0u64 },
         false -> {
-            transition (m.count > 1u64) {
+            transition (mask.count > 1u64) {
                 true -> FormalOrdinalResult { ok: false, code: 2u64, ordinal: 0u64 },
                 false -> {
                     transition (all_field_segments_loop(segment_kinds, 0u64)) {
-                        true -> FormalOrdinalResult { ok: true, code: 0u64, ordinal: m.pos },
+                        true -> FormalOrdinalResult { ok: true, code: 0u64, ordinal: mask.pos },
                         false -> FormalOrdinalResult { ok: false, code: 3u64, ordinal: 0u64 }
                     }
                 }
@@ -82,16 +82,16 @@ public machine translate_storage_location(
 machine find_scalar_formal_loop(
     scalar_param_ids: @[u64],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> FormalMatch
-    requires idx <= scalar_param_ids.length
-    terminates by scalar_param_ids.length - idx {
-    transition (idx >= scalar_param_ids.length) {
+    requires index <= scalar_param_ids.length
+    terminates by scalar_param_ids.length - index {
+    transition (index >= scalar_param_ids.length) {
         true -> FormalMatch { count: 0u64, pos: 0u64 },
         false -> {
-            transition (scalar_param_ids[idx] == target_id) {
-                true -> FormalMatch { count: 1u64, pos: idx },
-                false -> find_scalar_formal_loop(scalar_param_ids, target_id, idx + 1u64)
+            transition (scalar_param_ids[index] == target_id) {
+                true -> FormalMatch { count: 1u64, pos: index },
+                false -> find_scalar_formal_loop(scalar_param_ids, target_id, index + 1u64)
             }
         }
     }
@@ -103,12 +103,12 @@ public machine translate_native_formal(
     scalar_param_ids: @[u64],
     formal_id: u64
 ) -> FormalOrdinalResult {
-    let m: FormalMatch = find_scalar_formal_loop(scalar_param_ids, formal_id, 0u64);
-    transition (m.count == 1u64 && structural_param_count <= 1000000u64 && m.pos <= 1000000u64) {
+    let mask: FormalMatch = find_scalar_formal_loop(scalar_param_ids, formal_id, 0u64);
+    transition (mask.count == 1u64 && structural_param_count <= 1000000u64 && mask.pos <= 1000000u64) {
         true -> FormalOrdinalResult {
                 ok: true,
                 code: 0u64,
-                ordinal: structural_param_count + m.pos
+                ordinal: structural_param_count + mask.pos
             },
         false -> FormalOrdinalResult { ok: false, code: 4u64, ordinal: 0u64 }
     }
@@ -135,23 +135,23 @@ public data WriteFrameValidationResult [copy] {
 
 machine check_machines_frames_loop(
     rows: @[MachineWriteFrameCheckRow],
-    idx: u64
+    index: u64
 ) -> WriteFrameValidationResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= rows.length) {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition (index >= rows.length) {
         true -> WriteFrameValidationResult { ok: true, code: 0u64, failing_machine: 0u64 },
         false -> {
-            let r: MachineWriteFrameCheckRow = rows[idx];
-            transition (r.has_published_writes) {
-                false -> check_machines_frames_loop(rows, idx + 1u64),
+            let row: MachineWriteFrameCheckRow = rows[index];
+            transition (row.has_published_writes) {
+                false -> check_machines_frames_loop(rows, index + 1u64),
                 true -> {
-                    transition (r.has_inferred_writes) {
-                        false -> WriteFrameValidationResult { ok: false, code: 2u64, failing_machine: r.machine_id },
+                    transition (row.has_inferred_writes) {
+                        false -> WriteFrameValidationResult { ok: false, code: 2u64, failing_machine: row.machine_id },
                         true -> {
-                            transition (r.published_fingerprint == r.inferred_fingerprint) {
-                                true -> check_machines_frames_loop(rows, idx + 1u64),
-                                false -> WriteFrameValidationResult { ok: false, code: 3u64, failing_machine: r.machine_id }
+                            transition (row.published_fingerprint == row.inferred_fingerprint) {
+                                true -> check_machines_frames_loop(rows, index + 1u64),
+                                false -> WriteFrameValidationResult { ok: false, code: 3u64, failing_machine: row.machine_id }
                             }
                         }
                     }
@@ -594,12 +594,12 @@ public machine forwarded_arg_targets_push(
     targets: @mutable [ForwardedArgTarget],
     target: ForwardedArgTarget
 ) -> bool8 {
-    let idx: u64 = cursor.target_count;
-    transition target.kind <= ARG_TARGET_OPAQUE && idx < targets.length && idx < ARG_TARGET_U32_MAX {
+    let index: u64 = cursor.target_count;
+    transition target.kind <= ARG_TARGET_OPAQUE && index < targets.length && index < ARG_TARGET_U32_MAX {
         false -> false,
         true -> {
-            targets[idx] = target;
-            cursor.target_count = idx + 1u64;
+            targets[index] = target;
+            cursor.target_count = index + 1u64;
             true
         }
     }
@@ -641,17 +641,17 @@ public machine forwarded_arg_targets_finish_slot(
 
     machine is_strictly_sorted(
         targets: @[ForwardedArgTarget],
-        pos: u64,
+        position: u64,
         end: u64
     ) -> bool8
-        requires pos > 0u64 && pos <= end && end <= targets.length
-        terminates by end - pos {
-        transition pos < end {
+        requires position > 0u64 && position <= end && end <= targets.length
+        terminates by end - position {
+        transition position < end {
             false -> true,
             true -> {
-                transition arg_target_less(targets[pos - 1u64], targets[pos]) {
+                transition arg_target_less(targets[position - 1u64], targets[position]) {
                     false -> false,
-                    true -> is_strictly_sorted(targets, pos + 1u64, end)
+                    true -> is_strictly_sorted(targets, position + 1u64, end)
                 }
             }
         }
@@ -659,28 +659,28 @@ public machine forwarded_arg_targets_finish_slot(
 
     machine is_non_decreasing(
         targets: @[ForwardedArgTarget],
-        pos: u64,
+        position: u64,
         end: u64
     ) -> bool8
-        requires pos > 0u64 && pos <= end && end <= targets.length
-        terminates by end - pos {
-        transition pos < end {
+        requires position > 0u64 && position <= end && end <= targets.length
+        terminates by end - position {
+        transition position < end {
             false -> true,
             true -> {
-                transition arg_target_less(targets[pos], targets[pos - 1u64]) {
+                transition arg_target_less(targets[position], targets[position - 1u64]) {
                     true -> false,
-                    false -> is_non_decreasing(targets, pos + 1u64, end)
+                    false -> is_non_decreasing(targets, position + 1u64, end)
                 }
             }
         }
     }
 
     machine sift_down_targets(
-        arr: @mutable [ForwardedArgTarget],
+        array: @mutable [ForwardedArgTarget],
         heap_len: u64,
         root: u64
     )
-        requires heap_len <= arr.length && root < heap_len
+        requires heap_len <= array.length && root < heap_len
         terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
@@ -690,19 +690,19 @@ public machine forwarded_arg_targets_finish_slot(
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right: u64 = heap_len - (rem_after_left - 1u64);
-                        match arg_target_less(arr[left], arr[right]) {
+                        match arg_target_less(array[left], array[right]) {
                             true -> right,
                             false -> left
                         }
                     },
                     false -> left
                 };
-                match best > root && heap_len - best < heap_len - root && arg_target_less(arr[root], arr[best]) {
+                match best > root && heap_len - best < heap_len - root && arg_target_less(array[root], array[best]) {
                     true -> {
-                        let tmp: ForwardedArgTarget = arr[root];
-                        arr[root] = arr[best];
-                        arr[best] = tmp;
-                        sift_down_targets(arr, heap_len, best)
+                        let temporary: ForwardedArgTarget = array[root];
+                        array[root] = array[best];
+                        array[best] = temporary;
+                        sift_down_targets(array, heap_len, best)
                     },
                     false -> {}
                 }
@@ -712,50 +712,50 @@ public machine forwarded_arg_targets_finish_slot(
     }
 
     machine heapify_targets(
-        arr: @mutable [ForwardedArgTarget],
-        len: u64,
+        array: @mutable [ForwardedArgTarget],
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= arr.length && remaining <= len
+        requires byte_length <= array.length && remaining <= byte_length
         terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_targets(arr, len, root);
-                heapify_targets(arr, len, root)
+                sift_down_targets(array, byte_length, root);
+                heapify_targets(array, byte_length, root)
             }
         }
     }
 
     machine extract_targets(
-        arr: @mutable [ForwardedArgTarget],
+        array: @mutable [ForwardedArgTarget],
         heap_len: u64
     )
-        requires heap_len <= arr.length
+        requires heap_len <= array.length
         terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
-                let tmp: ForwardedArgTarget = arr[0u64];
-                arr[0u64] = arr[last];
-                arr[last] = tmp;
-                sift_down_targets(arr, last, 0u64);
-                extract_targets(arr, last)
+                let temporary: ForwardedArgTarget = array[0u64];
+                array[0u64] = array[last];
+                array[last] = temporary;
+                sift_down_targets(array, last, 0u64);
+                extract_targets(array, last)
             }
         }
     }
 
     machine heapsort_targets(
-        arr: @mutable [ForwardedArgTarget]
+        array: @mutable [ForwardedArgTarget]
     ) {
-        let len: u64 = arr.length;
-        transition len > 1u64 {
+        let byte_length: u64 = array.length;
+        transition byte_length > 1u64 {
             false -> {},
             true -> {
-                heapify_targets(arr, len, len / 2u64);
-                extract_targets(arr, len)
+                heapify_targets(array, byte_length, byte_length / 2u64);
+                extract_targets(array, byte_length)
             }
         }
     }
@@ -792,12 +792,12 @@ public machine forwarded_arg_targets_slot_span(
     offsets: @[u32],
     callee_formal: u32
 ) -> ForwardedArgSlotSpan {
-    let idx: u64 = callee_formal as u64;
-    transition idx < cursor.slot_count && idx + 1u64 < offsets.length {
+    let index: u64 = callee_formal as u64;
+    transition index < cursor.slot_count && index + 1u64 < offsets.length {
         false -> ForwardedArgSlotSpan { start: 0u64, end: 0u64 },
         true -> {
-            let start: u64 = offsets[idx] as u64;
-            let end: u64 = offsets[idx + 1u64] as u64;
+            let start: u64 = offsets[index] as u64;
+            let end: u64 = offsets[index + 1u64] as u64;
             transition start <= end && end <= cursor.target_count {
                 true -> ForwardedArgSlotSpan { start: start, end: end },
                 false -> ForwardedArgSlotSpan { start: 0u64, end: 0u64 }

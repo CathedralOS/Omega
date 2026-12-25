@@ -5,18 +5,18 @@ use sparse_indices_and_views.omg as sparse_views;
 use stored_contents_and_defaults.omg as stored_defaults;
 
 public machine private_storage_window_subslice(
-    w: |sparse_views|::ViewWindow,
+    width: |sparse_views|::ViewWindow,
     rel_start: u64,
     rel_end: u64
 ) -> |sparse_views|::SubsliceRes {
-    |sparse_views|::window_subslice(w, rel_start, rel_end)
+    |sparse_views|::window_subslice(width, rel_start, rel_end)
 }
 
 public machine private_storage_window_fixed_element(
-    w: |sparse_views|::ViewWindow,
+    width: |sparse_views|::ViewWindow,
     offset: u64
 ) -> |sparse_views|::FixedElemRes {
-    |sparse_views|::window_fixed_element(w, offset)
+    |sparse_views|::window_fixed_element(width, offset)
 }
 
 public machine private_storage_field_default_join(

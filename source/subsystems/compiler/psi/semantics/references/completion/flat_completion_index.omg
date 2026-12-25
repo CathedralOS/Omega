@@ -21,28 +21,28 @@ public data IndexLookupResult [copy] {
 
 machine is_strictly_sorted(
     index: @[OccurrenceIndexRow],
-    len: u64,
+    byte_length: u64,
     cursor: u64
 ) -> bool8
-    requires len <= index.length
-    requires len >= 2u64
-    requires cursor <= len - 1u64
-    terminates by len - cursor {
-    match cursor < len - 1u64 {
+    requires byte_length <= index.length
+    requires byte_length >= 2u64
+    requires cursor <= byte_length - 1u64
+    terminates by byte_length - cursor {
+    match cursor < byte_length - 1u64 {
         false -> true,
         true ->
             match index[cursor].identity < index[cursor + 1u64].identity {
-                true -> is_strictly_sorted(index, len, cursor + 1u64),
+                true -> is_strictly_sorted(index, byte_length, cursor + 1u64),
                 false -> false
             }
     }
 }
 
 machine row_less_than(
-    a: OccurrenceIndexRow,
-    b: OccurrenceIndexRow
+    left: OccurrenceIndexRow,
+    right: OccurrenceIndexRow
 ) -> bool8 {
-    a.identity < b.identity || (a.identity == b.identity && a.position < b.position)
+    left.identity < right.identity || (left.identity == right.identity && left.position < right.position)
 }
 
 machine sift_down_index(
@@ -72,9 +72,9 @@ machine sift_down_index(
             match best > root && heap_len - best < heap_len - root && row_less_than(index[root], index[best]) {
                 false -> {},
                 true -> {
-                    let tmp: OccurrenceIndexRow = index[root];
+                    let temporary: OccurrenceIndexRow = index[root];
                     index[root] = index[best];
-                    index[best] = tmp;
+                    index[best] = temporary;
                     sift_down_index(index, heap_len, best)
                 }
             }
@@ -84,18 +84,18 @@ machine sift_down_index(
 
 machine heapify_index(
     index: @mutable [OccurrenceIndexRow],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= index.length
-    requires remaining <= len
+    requires byte_length <= index.length
+    requires remaining <= byte_length
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_index(index, len, root);
-            heapify_index(index, len, root)
+            sift_down_index(index, byte_length, root);
+            heapify_index(index, byte_length, root)
         }
     }
 }
@@ -110,9 +110,9 @@ machine extract_index(
         false -> {},
         true -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: OccurrenceIndexRow = index[0u64];
+            let temporary: OccurrenceIndexRow = index[0u64];
             index[0u64] = index[last];
-            index[last] = tmp;
+            index[last] = temporary;
             sift_down_index(index, last, 0u64);
             extract_index(index, last)
         }
@@ -121,33 +121,33 @@ machine extract_index(
 
 machine heapsort_index(
     index: @mutable [OccurrenceIndexRow],
-    len: u64
+    byte_length: u64
 )
-    requires len <= index.length {
-    transition len > 1u64 {
+    requires byte_length <= index.length {
+    transition byte_length > 1u64 {
         false -> {},
         true -> {
-            heapify_index(index, len, len / 2u64);
-            extract_index(index, len)
+            heapify_index(index, byte_length, byte_length / 2u64);
+            extract_index(index, byte_length)
         }
     }
 }
 
 machine has_adjacent_duplicate(
     index: @[OccurrenceIndexRow],
-    len: u64,
+    byte_length: u64,
     cursor: u64
 ) -> bool8
-    requires len <= index.length
-    requires len >= 2u64
-    requires cursor <= len - 1u64
-    terminates by len - cursor {
-    match cursor < len - 1u64 {
+    requires byte_length <= index.length
+    requires byte_length >= 2u64
+    requires cursor <= byte_length - 1u64
+    terminates by byte_length - cursor {
+    match cursor < byte_length - 1u64 {
         false -> false,
         true ->
             match index[cursor].identity == index[cursor + 1u64].identity {
                 true -> true,
-                false -> has_adjacent_duplicate(index, len, cursor + 1u64)
+                false -> has_adjacent_duplicate(index, byte_length, cursor + 1u64)
             }
     }
 }
@@ -181,16 +181,16 @@ public machine build_occurrence_index(
     index: @mutable [OccurrenceIndexRow]
 ) -> IndexBuildResult
     requires occurrences.length <= index.length {
-    let n: u64 = occurrences.length;
+    let count: u64 = occurrences.length;
     fill_index(occurrences, index, 0u64);
-    match n <= 1u64 {
+    match count <= 1u64 {
         true -> IndexBuildResult { ok: true, fast_path: true },
         false ->
-            match is_strictly_sorted(index, n, 0u64) {
+            match is_strictly_sorted(index, count, 0u64) {
                 true -> IndexBuildResult { ok: true, fast_path: true },
                 false -> {
-                    heapsort_index(index, n);
-                    match has_adjacent_duplicate(index, n, 0u64) {
+                    heapsort_index(index, count);
+                    match has_adjacent_duplicate(index, count, 0u64) {
                         true -> IndexBuildResult { ok: false, fast_path: false },
                         false -> IndexBuildResult { ok: true, fast_path: false }
                     }
@@ -204,11 +204,11 @@ public machine build_occurrence_index(
 /// Mirrors `reference_completion::lookup_occurrence`.
 public machine lookup_occurrence_indexed(
     index: @[OccurrenceIndexRow],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> IndexLookupResult
-    requires len <= index.length {
-    match len == 0u64 {
+    requires byte_length <= index.length {
+    match byte_length == 0u64 {
         true -> IndexLookupResult { found: false, position: 0u64 },
         false -> {
             let first: OccurrenceIndexRow = index[0u64];
@@ -219,7 +219,7 @@ public machine lookup_occurrence_indexed(
                         false -> IndexLookupResult { found: false, position: 0u64 }
                     },
                 false -> {
-                    let last_index: u64 = len - 1u64;
+                    let last_index: u64 = byte_length - 1u64;
                     let last: OccurrenceIndexRow = index[last_index];
                     match target >= last.identity {
                         true ->
@@ -232,13 +232,13 @@ public machine lookup_occurrence_indexed(
                                 true -> IndexLookupResult { found: false, position: 0u64 },
                                 false -> {
                                     let probe: u64 = target -1u64;
-                                    match probe < len {
+                                    match probe < byte_length {
                                         true ->
                                             match index[probe].identity == target {
                                                 true -> IndexLookupResult { found: true, position: index[probe].position },
-                                                false -> probe_base(index, len, last_index, first.identity, target)
+                                                false -> probe_base(index, byte_length, last_index, first.identity, target)
                                             },
-                                        false -> probe_base(index, len, last_index, first.identity, target)
+                                        false -> probe_base(index, byte_length, last_index, first.identity, target)
                                     }
                                 }
                             }
@@ -250,13 +250,13 @@ public machine lookup_occurrence_indexed(
 
     machine probe_base(
         xs: @[OccurrenceIndexRow],
-        len: u64,
+        byte_length: u64,
         last_index: u64,
         first_id: u64,
         target: u64
     ) -> IndexLookupResult
-        requires len <= xs.length
-        requires last_index >= 2u64 && last_index < len
+        requires byte_length <= xs.length
+        requires last_index >= 2u64 && last_index < byte_length
         requires target > first_id {
         let offset: u64 = target -first_id;
         match offset < last_index && offset < xs.length {
@@ -319,25 +319,25 @@ public machine has_surviving_child_indexed(
     machine check_parent_slice(
         parent_slice: @[u64],
         index: @[OccurrenceIndexRow],
-        n: u64,
+        count: u64,
         closing: @[bool8],
         cursor: u64
     ) -> bool8
-        requires n <= index.length
-        requires n <= closing.length
+        requires count <= index.length
+        requires count <= closing.length
         requires cursor <= parent_slice.length
         terminates by parent_slice.length - cursor {
         match cursor < parent_slice.length {
             false -> false,
             true -> {
-                let found: IndexLookupResult = lookup_occurrence_indexed(index, n, parent_slice[cursor]);
-                match found.found && found.position < n {
+                let found: IndexLookupResult = lookup_occurrence_indexed(index, count, parent_slice[cursor]);
+                match found.found && found.position < count {
                     true ->
                         match closing[found.position] {
                             true -> true,
-                            false -> check_parent_slice(parent_slice, index, n, closing, cursor + 1u64)
+                            false -> check_parent_slice(parent_slice, index, count, closing, cursor + 1u64)
                         },
-                    false -> check_parent_slice(parent_slice, index, n, closing, cursor + 1u64)
+                    false -> check_parent_slice(parent_slice, index, count, closing, cursor + 1u64)
                 }
             }
         }

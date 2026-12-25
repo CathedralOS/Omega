@@ -28,8 +28,8 @@ machine borrowed_leaf_loop(
             match (steps < 24u64) && ($top <= stack.length) {
                 false -> true,
                 true -> {
-                    let idx: u64 = $top - 1u64;
-                    let rec_id: u64 = stack[idx];
+                    let index: u64 = $top - 1u64;
+                    let rec_id: u64 = stack[index];
                     match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > records.length) {
                         true -> true,
                         false -> {
@@ -38,17 +38,17 @@ machine borrowed_leaf_loop(
                                 false ->
                                     match row.kind == 0u64 || row.kind == 4u64 {
                                         true -> {
-                                            $top = idx;
+                                            $top = index;
                                             borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
                                         },
                                         false -> true
                                     },
                                 true ->
-                                    match (stack.length > 1u64) && (idx < stack.length - 1u64) {
+                                    match (stack.length > 1u64) && (index < stack.length - 1u64) {
                                         false -> true,
                                         true -> {
-                                            stack[idx] = row.child_a;
-                                            let p2: u64 = idx + 1u64;
+                                            stack[index] = row.child_a;
+                                            let p2: u64 = index + 1u64;
                                             stack[p2] = row.child_b;
                                             $top = p2 + 1u64;
                                             borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
@@ -88,31 +88,31 @@ machine shared_byte_only_loop(
             match (steps < 24u64) && ($top <= stack.length) {
                 false -> false,
                 true -> {
-                    let idx: u64 = $top - 1u64;
-                    let rec_id: u64 = stack[idx];
+                    let index: u64 = $top - 1u64;
+                    let rec_id: u64 = stack[index];
                     match (rec_id == 0u64) || (rec_id > rec_count) || (rec_id > records.length) {
                         true -> false,
                         false -> {
                             let row: RecordShapeRow = records[rec_id - 1u64];
                             match row.kind {
                                 0u64 -> {
-                                    $top = idx;
+                                    $top = index;
                                     shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
                                 },
                                 2u64 -> {
-                                    $top = idx;
+                                    $top = index;
                                     shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
                                 },
                                 4u64 -> {
-                                    $top = idx;
+                                    $top = index;
                                     shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
                                 },
                                 5u64 ->
-                                    match (stack.length > 1u64) && (idx < stack.length - 1u64) {
+                                    match (stack.length > 1u64) && (index < stack.length - 1u64) {
                                         false -> false,
                                         true -> {
-                                            stack[idx] = row.child_a;
-                                            let p2: u64 = idx + 1u64;
+                                            stack[index] = row.child_a;
+                                            let p2: u64 = index + 1u64;
                                             stack[p2] = row.child_b;
                                             $top = p2 + 1u64;
                                             shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)

@@ -9,15 +9,15 @@ public data BindingRow [copy] {
 
 machine strictly_ascending_claims_loop(
     supplied: @[BindingRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= supplied.length
-    terminates by supplied.length - idx {
-    transition (supplied.length <= 1u64 || idx >= supplied.length - 1u64) {
+    requires index <= supplied.length
+    terminates by supplied.length - index {
+    transition (supplied.length <= 1u64 || index >= supplied.length - 1u64) {
         true -> true,
         false -> {
-            transition (supplied[idx].claim < supplied[idx + 1u64].claim) {
-                true -> strictly_ascending_claims_loop(supplied, idx + 1u64),
+            transition (supplied[index].claim < supplied[index + 1u64].claim) {
+                true -> strictly_ascending_claims_loop(supplied, index + 1u64),
                 false -> false
             }
         }
@@ -26,18 +26,18 @@ machine strictly_ascending_claims_loop(
 
 machine has_dup_binding_path_inner(
     supplied: @[BindingRow],
-    idx: u64,
+    index: u64,
     prior: u64
 ) -> bool8
-    requires idx < supplied.length
-    requires prior <= idx
-    terminates by idx - prior {
-    transition (prior >= idx) {
+    requires index < supplied.length
+    requires prior <= index
+    terminates by index - prior {
+    transition (prior >= index) {
         true -> false,
         false -> {
-            transition (supplied[prior].path_tag == supplied[idx].path_tag) {
+            transition (supplied[prior].path_tag == supplied[index].path_tag) {
                 true -> true,
-                false -> has_dup_binding_path_inner(supplied, idx, prior + 1u64)
+                false -> has_dup_binding_path_inner(supplied, index, prior + 1u64)
             }
         }
     }
@@ -45,16 +45,16 @@ machine has_dup_binding_path_inner(
 
 machine has_dup_binding_path_loop(
     supplied: @[BindingRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= supplied.length
-    terminates by supplied.length - idx {
-    transition (idx >= supplied.length) {
+    requires index <= supplied.length
+    terminates by supplied.length - index {
+    transition (index >= supplied.length) {
         true -> false,
         false -> {
-            transition (has_dup_binding_path_inner(supplied, idx, 0u64)) {
+            transition (has_dup_binding_path_inner(supplied, index, 0u64)) {
                 true -> true,
-                false -> has_dup_binding_path_loop(supplied, idx + 1u64)
+                false -> has_dup_binding_path_loop(supplied, index + 1u64)
             }
         }
     }
@@ -90,17 +90,17 @@ public machine path_starts_with(
 }
 
 public machine paths_equal(
-    a: InlinePath,
-    b: InlinePath
+    left: InlinePath,
+    right: InlinePath
 ) -> bool8 {
-    a.len == b.len && (a.len == 0u64 || (a.seg0 == b.seg0 && (a.len == 1u64 || a.seg1 == b.seg1)))
+    left.len == right.len && (left.len == 0u64 || (left.seg0 == right.seg0 && (left.len == 1u64 || left.seg1 == right.seg1)))
 }
 
 public machine path_overlaps(
-    a: InlinePath,
-    b: InlinePath
+    left: InlinePath,
+    right: InlinePath
 ) -> bool8 {
-    path_starts_with(a, b) || path_starts_with(b, a)
+    path_starts_with(left, right) || path_starts_with(right, left)
 }
 
 public data LiveClaimRow [copy] {
@@ -134,17 +134,17 @@ machine hits_window_loop(
     windows: @[VacancyWindowRow],
     place: u64,
     path: InlinePath,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= windows.length
-    terminates by windows.length - idx {
-    transition (idx >= windows.length) {
+    requires index <= windows.length
+    terminates by windows.length - index {
+    transition (index >= windows.length) {
         true -> false,
         false -> {
-            let w: VacancyWindowRow = windows[idx];
-            transition (w.place == place && path_overlaps(w.path, path)) {
+            let width: VacancyWindowRow = windows[index];
+            transition (width.place == place && path_overlaps(width.path, path)) {
                 true -> true,
-                false -> hits_window_loop(windows, place, path, idx + 1u64)
+                false -> hits_window_loop(windows, place, path, index + 1u64)
             }
         }
     }
@@ -153,16 +153,16 @@ machine hits_window_loop(
 machine has_live_identity_loop(
     claims: @[LiveClaimRow],
     identity: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    transition (idx >= claims.length) {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition (index >= claims.length) {
         true -> false,
         false -> {
-            transition (claims[idx].live && claims[idx].identity == identity) {
+            transition (claims[index].live && claims[index].identity == identity) {
                 true -> true,
-                false -> has_live_identity_loop(claims, identity, idx + 1u64)
+                false -> has_live_identity_loop(claims, identity, index + 1u64)
             }
         }
     }
@@ -172,17 +172,17 @@ machine overlaps_live_at_place_loop(
     claims: @[LiveClaimRow],
     place: u64,
     path: InlinePath,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    transition (idx >= claims.length) {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition (index >= claims.length) {
         true -> false,
         false -> {
-            let c: LiveClaimRow = claims[idx];
-            transition (c.live && c.place == place && path_overlaps(c.path, path)) {
+            let count: LiveClaimRow = claims[index];
+            transition (count.live && count.place == place && path_overlaps(count.path, path)) {
                 true -> true,
-                false -> overlaps_live_at_place_loop(claims, place, path, idx + 1u64)
+                false -> overlaps_live_at_place_loop(claims, place, path, index + 1u64)
             }
         }
     }
@@ -216,17 +216,17 @@ machine splits_intrinsic_claim_loop(
     claims: @[LiveClaimRow],
     place: u64,
     arg_path: InlinePath,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    transition (idx >= claims.length) {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition (index >= claims.length) {
         true -> false,
         false -> {
-            let c: LiveClaimRow = claims[idx];
-            transition (c.live && c.place == place && path_starts_with(arg_path, c.path) && (!paths_equal(arg_path, c.path))) {
+            let count: LiveClaimRow = claims[index];
+            transition (count.live && count.place == place && path_starts_with(arg_path, count.path) && (!paths_equal(arg_path, count.path))) {
                 true -> true,
-                false -> splits_intrinsic_claim_loop(claims, place, arg_path, idx + 1u64)
+                false -> splits_intrinsic_claim_loop(claims, place, arg_path, index + 1u64)
             }
         }
     }
@@ -236,19 +236,19 @@ machine count_taken_claims_loop(
     claims: @[LiveClaimRow],
     place: u64,
     arg_path: InlinePath,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= claims.length
-    requires acc <= idx
-    terminates by claims.length - idx {
-    transition (idx >= claims.length) {
-        true -> acc,
+    requires index <= claims.length
+    requires accumulator <= index
+    terminates by claims.length - index {
+    transition (index >= claims.length) {
+        true -> accumulator,
         false -> {
-            let c: LiveClaimRow = claims[idx];
-            transition (c.live && c.place == place && path_starts_with(c.path, arg_path)) {
-                true -> count_taken_claims_loop(claims, place, arg_path, idx + 1u64, acc + 1u64),
-                false -> count_taken_claims_loop(claims, place, arg_path, idx + 1u64, acc)
+            let count: LiveClaimRow = claims[index];
+            transition (count.live && count.place == place && path_starts_with(count.path, arg_path)) {
+                true -> count_taken_claims_loop(claims, place, arg_path, index + 1u64, accumulator + 1u64),
+                false -> count_taken_claims_loop(claims, place, arg_path, index + 1u64, accumulator)
             }
         }
     }
@@ -289,16 +289,16 @@ public machine check_take_claims(
 
 machine any_live_claim_loop(
     claims: @[LiveClaimRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    transition (idx >= claims.length) {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition (index >= claims.length) {
         true -> false,
         false -> {
-            transition (claims[idx].live) {
+            transition (claims[index].live) {
                 true -> true,
-                false -> any_live_claim_loop(claims, idx + 1u64)
+                false -> any_live_claim_loop(claims, index + 1u64)
             }
         }
     }

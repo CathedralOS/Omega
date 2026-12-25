@@ -75,19 +75,19 @@ public machine admit_block_invariant(
 }
 
 machine check_predicate_scope(
-    idx: u64,
+    index: u64,
     count: u64,
     header_block: u64,
     predicate_values: @[u64],
     value_origins: @[ValueOriginRow]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= predicate_values.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            let val_id: u64 = predicate_values[idx];
+            let val_id: u64 = predicate_values[index];
             let ok: bool8 = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
                 true -> {
                     let origin: ValueOriginRow = value_origins[val_id - 1u64];
@@ -102,7 +102,7 @@ machine check_predicate_scope(
                 false -> false
             };
             match ok {
-                true -> check_predicate_scope(idx + 1u64, count, header_block, predicate_values, value_origins),
+                true -> check_predicate_scope(index + 1u64, count, header_block, predicate_values, value_origins),
                 false -> false
             }
         }
@@ -137,20 +137,20 @@ machine check_arrival_edge_coverage(
 }
 
 machine arrivals_match_incoming_exact(
-    idx: u64,
+    index: u64,
     count: u64,
     incoming_edges: @[u64],
     arrivals: @[ArrivalRow]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= incoming_edges.length
     requires count <= arrivals.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            match arrivals[idx].edge_id == incoming_edges[idx] {
-                true -> arrivals_match_incoming_exact(idx + 1u64, count, incoming_edges, arrivals),
+            match arrivals[index].edge_id == incoming_edges[index] {
+                true -> arrivals_match_incoming_exact(index + 1u64, count, incoming_edges, arrivals),
                 false -> false
             }
         }
@@ -158,49 +158,49 @@ machine arrivals_match_incoming_exact(
 }
 
 machine copy_arrival_edges(
-    idx: u64,
+    index: u64,
     count: u64,
     arrivals: @[ArrivalRow],
     out_edges: @mutable [u64]
 )
-    requires idx <= count
+    requires index <= count
     requires count <= arrivals.length
     requires count <= out_edges.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            out_edges[idx] = arrivals[idx].edge_id;
-            copy_arrival_edges(idx + 1u64, count, arrivals, out_edges)
+            out_edges[index] = arrivals[index].edge_id;
+            copy_arrival_edges(index + 1u64, count, arrivals, out_edges)
         }
     }
 }
 
 machine u64_is_sorted(
-    buf: @[u64],
+    buffer: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= buf.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match buf[idx - 1u64] <= buf[idx] {
+            match buffer[index - 1u64] <= buffer[index] {
                 false -> false,
-                true -> u64_is_sorted(buf, count, idx + 1u64)
+                true -> u64_is_sorted(buffer, count, index + 1u64)
             }
     }
 }
 
 machine sift_down_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= buf.length && root_index < heap_count
+    requires heap_count <= buffer.length && root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -211,19 +211,19 @@ machine sift_down_u64(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_count - (tail_count - 1u64);
-                    match buf[left_child] < buf[right_child] {
+                    match buffer[left_child] < buffer[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && buf[root_index] < buf[largest_child] {
+            transition heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_u64(buf, heap_count, largest_child)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_u64(buffer, heap_count, largest_child)
                 },
                 false -> {}
             }
@@ -232,79 +232,79 @@ machine sift_down_u64(
 }
 
 machine build_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_count: u64,
     remaining: u64
 )
-    requires heap_count <= buf.length
+    requires heap_count <= buffer.length
     requires remaining <= heap_count
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64(buf, heap_count, root);
-            build_u64_heap(buf, heap_count, root)
+            sift_down_u64(buffer, heap_count, root);
+            build_u64_heap(buffer, heap_count, root)
         }
     }
 }
 
 machine drain_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     remaining: u64
 )
-    requires remaining <= buf.length
+    requires remaining <= buffer.length
     terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
-            let top: u64 = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = top;
-            sift_down_u64(buf, last, 0u64);
-            drain_u64_heap(buf, last)
+            let top: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last];
+            buffer[last] = top;
+            sift_down_u64(buffer, last, 0u64);
+            drain_u64_heap(buffer, last)
         }
     }
 }
 
 machine sort_u64_insertion(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length {
+    requires count <= buffer.length {
     match count <= 1u64 {
         true -> {},
         false ->
-            match u64_is_sorted(@buf[..], count, 1u64) {
+            match u64_is_sorted(@buffer[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    build_u64_heap(buf, count, count / 2u64);
-                    drain_u64_heap(buf, count);
+                    build_u64_heap(buffer, count, count / 2u64);
+                    drain_u64_heap(buffer, count);
                 }
             }
     }
 }
 
 machine partition_point_u64(
-    buf: @[u64],
+    buffer: @[u64],
     low_index: u64,
     remaining_span: u64,
     target: u64
 ) -> u64
-    requires low_index <= buf.length
-    requires remaining_span <= buf.length - low_index
+    requires low_index <= buffer.length
+    requires remaining_span <= buffer.length - low_index
     terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= buf.length - low_index {
+            transition half_span < remaining_span && half_span <= buffer.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    match buf[mid_index] < target {
-                        true -> partition_point_u64(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                        false -> partition_point_u64(buf, low_index, half_span, target)
+                    match buffer[mid_index] < target {
+                        true -> partition_point_u64(buffer, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        false -> partition_point_u64(buffer, low_index, half_span, target)
                     }
                 },
                 false -> low_index
@@ -314,20 +314,20 @@ machine partition_point_u64(
 }
 
 machine verify_incoming_each_once(
-    idx: u64,
+    index: u64,
     incoming_count: u64,
     incoming_edges: @[u64],
     sorted_declared: @[u64],
     declared_count: u64
 ) -> bool8
-    requires idx <= incoming_count
+    requires index <= incoming_count
     requires incoming_count <= incoming_edges.length
     requires declared_count <= sorted_declared.length
-    terminates by incoming_count - idx {
-    match idx >= incoming_count {
+    terminates by incoming_count - index {
+    match index >= incoming_count {
         true -> true,
         false -> {
-            let edge: u64 = incoming_edges[idx];
+            let edge: u64 = incoming_edges[index];
             let start: u64 = partition_point_u64(sorted_declared, 0u64, declared_count, edge);
             let found_exact_once: bool8 = match start < declared_count && start < sorted_declared.length && sorted_declared[start] == edge {
                 true -> {
@@ -339,7 +339,7 @@ machine verify_incoming_each_once(
                 false -> false
             };
             match found_exact_once {
-                true -> verify_incoming_each_once(idx + 1u64, incoming_count, incoming_edges, sorted_declared, declared_count),
+                true -> verify_incoming_each_once(index + 1u64, incoming_count, incoming_edges, sorted_declared, declared_count),
                 false -> false
             }
         }
@@ -347,35 +347,35 @@ machine verify_incoming_each_once(
 }
 
 machine check_arrival_bindings(
-    idx: u64,
+    index: u64,
     arrival_count: u64,
     header_block: u64,
     arrivals: @[ArrivalRow],
     obligations: @[ObligationRow],
     edge_dest_blocks: @[u64]
 ) -> bool8
-    requires idx <= arrival_count
+    requires index <= arrival_count
     requires arrival_count <= arrivals.length
-    terminates by arrival_count - idx {
-    match idx >= arrival_count {
+    terminates by arrival_count - index {
+    match index >= arrival_count {
         true -> true,
         false -> {
-            let arr: ArrivalRow = arrivals[idx];
-            let obl_ok: bool8 = match arr.obligation_id > 0u64 && arr.obligation_id - 1u64 < obligations.length {
+            let array: ArrivalRow = arrivals[index];
+            let obl_ok: bool8 = match array.obligation_id > 0u64 && array.obligation_id - 1u64 < obligations.length {
                 true -> {
-                    let row: ObligationRow = obligations[arr.obligation_id - 1u64];
-                    row.kind == OBLIGATION_ARRIVAL_INVARIANT && row.edge_id == arr.edge_id
+                    let row: ObligationRow = obligations[array.obligation_id - 1u64];
+                    row.kind == OBLIGATION_ARRIVAL_INVARIANT && row.edge_id == array.edge_id
                 },
                 false -> false
             };
-            let dest_ok: bool8 = match arr.edge_id > 0u64 && arr.edge_id - 1u64 < edge_dest_blocks.length {
+            let dest_ok: bool8 = match array.edge_id > 0u64 && array.edge_id - 1u64 < edge_dest_blocks.length {
                 true -> {
-                    edge_dest_blocks[arr.edge_id - 1u64] == header_block
+                    edge_dest_blocks[array.edge_id - 1u64] == header_block
                 },
                 false -> false
             };
             match obl_ok && dest_ok {
-                true -> check_arrival_bindings(idx + 1u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks),
+                true -> check_arrival_bindings(index + 1u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks),
                 false -> false
             }
         }

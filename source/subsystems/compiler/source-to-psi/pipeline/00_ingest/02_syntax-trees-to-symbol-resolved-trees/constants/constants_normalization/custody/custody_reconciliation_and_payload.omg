@@ -92,10 +92,10 @@ machine find_binding_reverse(
     match limit == 0u64 {
         true -> 0u64,
         false -> {
-            let idx: u64 = limit - 1u64;
-            match bindings[idx].parameter == parameter {
+            let index: u64 = limit - 1u64;
+            match bindings[index].parameter == parameter {
                 true -> limit,
-                false -> find_binding_reverse(bindings, idx, parameter)
+                false -> find_binding_reverse(bindings, index, parameter)
             }
         }
     }
@@ -282,11 +282,11 @@ machine bsearch_const_decl_loop(
                 false -> decls.length,
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: u32 = decls[mid].symbol;
-                    match cur == symbol {
+                    let current: u32 = decls[mid].symbol;
+                    match current == symbol {
                         true -> mid,
                         false ->
-                            match cur < symbol {
+                            match current < symbol {
                                 true -> bsearch_const_decl_loop(decls, symbol, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_const_decl_loop(decls, symbol, low, half)
                             }
@@ -328,21 +328,21 @@ machine walk_declaration_integer_chain(
     remaining: u64
 ) -> DeclarationIntResult
     terminates by remaining {
-    let idx: u64 = match decls_sorted {
+    let index: u64 = match decls_sorted {
         true -> find_const_decl_sorted(decls, current_symbol),
         false -> find_const_decl_index(decls, current_symbol, 0u64)
     };
-    match idx < decls.length {
+    match index < decls.length {
         false -> DeclarationIntResult { status: DECL_INT_MISSING, value: 0u64 },
         true ->
-            match idx < visited.length {
+            match index < visited.length {
                 false -> DeclarationIntResult { status: DECL_INT_CYCLE, value: 0u64 },
                 true ->
-                    match visited[idx] != 0u8 {
+                    match visited[index] != 0u8 {
                         true -> DeclarationIntResult { status: DECL_INT_CYCLE, value: 0u64 },
                         false -> {
-                            visited[idx] = 1u8;
-                            let decl: ConstDeclChainNode = decls[idx];
+                            visited[index] = 1u8;
+                            let decl: ConstDeclChainNode = decls[index];
                             match decl.carrier_atom == expected_atom {
                                 false -> DeclarationIntResult { status: DECL_INT_CARRIER_MISMATCH, value: 0u64 },
                                 true ->
@@ -464,11 +464,11 @@ machine bsearch_contains_u64_loop(
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: u64 = values[mid];
-                    match cur == needle {
+                    let current: u64 = values[mid];
+                    match current == needle {
                         true -> true,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true -> bsearch_contains_u64_loop(values, needle, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_contains_u64_loop(values, needle, low, half)
                             }

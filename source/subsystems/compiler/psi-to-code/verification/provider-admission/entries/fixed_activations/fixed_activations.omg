@@ -176,16 +176,16 @@ public data UnboundedSettleResult [copy] {
 }
 
 machine fa_zero_u8(
-    buf: @mutable [u8],
-    n: u64,
-    idx: u64
+    buffer: @mutable [u8],
+    count: u64,
+    index: u64
 )
-    requires n <= buf.length && idx <= n
-    terminates by n - idx {
-    transition idx < n {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0u8;
-            fa_zero_u8(buf, n, idx + 1u64)
+            buffer[index] = 0u8;
+            fa_zero_u8(buffer, count, index + 1u64)
         },
         false -> {}
     }
@@ -262,16 +262,16 @@ data CsrCallSignatureSummary [copy] {
 
 machine fa_csr_types_strictly_sorted(
     types: @[CsrStructuralType],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= types.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= types.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0u64 && types[i - 1u64].type_id >= types[i].type_id {
+            match index > 0u64 && types[index - 1u64].type_id >= types[index].type_id {
                 true -> false,
-                false -> fa_csr_types_strictly_sorted(types, i + 1u64, n)
+                false -> fa_csr_types_strictly_sorted(types, index + 1u64, count)
             },
         false -> true
     }
@@ -279,27 +279,27 @@ machine fa_csr_types_strictly_sorted(
 
 machine fa_csr_fill_type_idx(
     types: @[CsrStructuralType],
-    idx: @mutable [FaKeyIndex],
-    i: u64,
-    n: u64
+    index: @mutable [FaKeyIndex],
+    entry_index: u64,
+    count: u64
 )
-    requires i <= n && n <= types.length && n <= idx.length
-    terminates by n - i {
-    transition i < n {
+    requires entry_index <= count && count <= types.length && count <= index.length
+    terminates by count - entry_index {
+    transition entry_index < count {
         true -> {
-            idx[i] = FaKeyIndex { key: types[i].type_id, row_index: i };
-            fa_csr_fill_type_idx(types, idx, i + 1u64, n)
+            index[entry_index] = FaKeyIndex { key: types[entry_index].type_id, row_index: entry_index };
+            fa_csr_fill_type_idx(types, index, entry_index + 1u64, count)
         },
         false -> {}
     }
 }
 
 machine fa_csr_key_idx_sift_down(
-    arr: @mutable [FaKeyIndex],
+    array: @mutable [FaKeyIndex],
     root_index: u64,
     heap_size: u64
 )
-    requires root_index <= heap_size && heap_size <= arr.length
+    requires root_index <= heap_size && heap_size <= array.length
     terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
@@ -311,19 +311,19 @@ machine fa_csr_key_idx_sift_down(
                     let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
                             let right_child: u64 = heap_size - (tail_count - 1u64);
-                            match arr[left_child].key < arr[right_child].key {
+                            match array[left_child].key < array[right_child].key {
                                 true -> right_child,
                                 false -> left_child
                             }
                         },
                         false -> left_child
                     };
-                    transition heap_size - largest_child < heap_size - root_index && arr[root_index].key < arr[largest_child].key {
+                    transition heap_size - largest_child < heap_size - root_index && array[root_index].key < array[largest_child].key {
                         true -> {
-                            let saved_root: FaKeyIndex = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = saved_root;
-                            fa_csr_key_idx_sift_down(arr, largest_child, heap_size)
+                            let saved_root: FaKeyIndex = array[root_index];
+                            array[root_index] = array[largest_child];
+                            array[largest_child] = saved_root;
+                            fa_csr_key_idx_sift_down(array, largest_child, heap_size)
                         },
                         false -> {}
                     }
@@ -336,98 +336,98 @@ machine fa_csr_key_idx_sift_down(
 }
 
 machine fa_csr_key_idx_heapify(
-    arr: @mutable [FaKeyIndex],
+    array: @mutable [FaKeyIndex],
     remaining: u64,
-    n: u64
+    count: u64
 )
-    requires remaining <= n && n <= arr.length
+    requires remaining <= count && count <= array.length
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
-            let pos: u64 = remaining - 1u64;
-            fa_csr_key_idx_sift_down(arr, pos, n);
-            fa_csr_key_idx_heapify(arr, pos, n)
+            let position: u64 = remaining - 1u64;
+            fa_csr_key_idx_sift_down(array, position, count);
+            fa_csr_key_idx_heapify(array, position, count)
         },
         false -> {}
     }
 }
 
 machine fa_csr_key_idx_drain(
-    arr: @mutable [FaKeyIndex],
+    array: @mutable [FaKeyIndex],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: FaKeyIndex = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            fa_csr_key_idx_sift_down(arr, 0u64, last);
-            fa_csr_key_idx_drain(arr, last)
+            let temporary: FaKeyIndex = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            fa_csr_key_idx_sift_down(array, 0u64, last);
+            fa_csr_key_idx_drain(array, last)
         },
         false -> {}
     }
 }
 
 machine fa_csr_heapsort_key_idx(
-    arr: @mutable [FaKeyIndex],
-    n: u64
+    array: @mutable [FaKeyIndex],
+    count: u64
 )
-    requires n <= arr.length {
-    match n > 1u64 {
+    requires count <= array.length {
+    match count > 1u64 {
         true -> {
-            fa_csr_key_idx_heapify(arr, n / 2u64, n);
-            fa_csr_key_idx_drain(arr, n)
+            fa_csr_key_idx_heapify(array, count / 2u64, count);
+            fa_csr_key_idx_drain(array, count)
         },
         false -> {}
     }
 }
 
 machine fa_csr_key_idx_is_sorted(
-    arr: @[FaKeyIndex],
-    i: u64,
-    n: u64
+    array: @[FaKeyIndex],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0u64 && arr[i - 1u64].key > arr[i].key {
+            match index > 0u64 && array[index - 1u64].key > array[index].key {
                 true -> false,
-                false -> fa_csr_key_idx_is_sorted(arr, i + 1u64, n)
+                false -> fa_csr_key_idx_is_sorted(array, index + 1u64, count)
             },
         false -> true
     }
 }
 
 machine fa_csr_bsearch_key_idx(
-    arr: @[FaKeyIndex],
+    array: @[FaKeyIndex],
     lo: u64,
     hi: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].key == target {
+                    match array[mid].key == target {
                         true -> mid,
                         false ->
-                            match arr[mid].key < target {
-                                true -> fa_csr_bsearch_key_idx(arr, mid + 1u64, hi, target),
-                                false -> fa_csr_bsearch_key_idx(arr, lo, mid, target)
+                            match array[mid].key < target {
+                                true -> fa_csr_bsearch_key_idx(array, mid + 1u64, hi, target),
+                                false -> fa_csr_bsearch_key_idx(array, lo, mid, target)
                             }
                     },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
@@ -471,10 +471,10 @@ machine fa_csr_lookup_type(
     match types_direct {
         true -> fa_csr_bsearch_types_direct(types, 0u64, types.length, target),
         false -> {
-            let pos: u64 = fa_csr_bsearch_key_idx(type_idx, 0u64, types.length, target);
-            match pos < types.length {
+            let position: u64 = fa_csr_bsearch_key_idx(type_idx, 0u64, types.length, target);
+            match position < types.length {
                 true -> {
-                    let row: u64 = type_idx[pos].row_index;
+                    let row: u64 = type_idx[position].row_index;
                     match row < types.length {
                         true -> row,
                         false -> types.length
@@ -488,41 +488,41 @@ machine fa_csr_lookup_type(
 
 machine fa_csr_count_active_boundaries(
     boundaries: @[CsrBoundaryDecl],
-    i: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires i <= boundaries.length && acc <= i
+    requires index <= boundaries.length && accumulator <= index
     ensures result <= boundaries.length
-    terminates by boundaries.length - i {
-    transition i < boundaries.length {
+    terminates by boundaries.length - index {
+    transition index < boundaries.length {
         true -> {
-            let next_acc: u64 = match boundaries[i].activation_op != ACT_NONE {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match boundaries[index].activation_op != ACT_NONE {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            fa_csr_count_active_boundaries(boundaries, i + 1u64, next_acc)
+            fa_csr_count_active_boundaries(boundaries, index + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
 machine fa_csr_collect_active_boundaries(
     boundaries: @[CsrBoundaryDecl],
     active_idx: @mutable [FaKeyIndex],
-    i: u64,
+    index: u64,
     written: u64
 ) -> u64
-    requires i <= boundaries.length && written <= active_idx.length
+    requires index <= boundaries.length && written <= active_idx.length
     ensures result <= active_idx.length
-    terminates by boundaries.length - i {
-    transition i < boundaries.length {
+    terminates by boundaries.length - index {
+    transition index < boundaries.length {
         true ->
-            match boundaries[i].activation_op != ACT_NONE && written < active_idx.length {
+            match boundaries[index].activation_op != ACT_NONE && written < active_idx.length {
                 true -> {
-                    active_idx[written] = FaKeyIndex { key: boundaries[i].boundary_id, row_index: i };
-                    fa_csr_collect_active_boundaries(boundaries, active_idx, i + 1u64, written + 1u64)
+                    active_idx[written] = FaKeyIndex { key: boundaries[index].boundary_id, row_index: index };
+                    fa_csr_collect_active_boundaries(boundaries, active_idx, index + 1u64, written + 1u64)
                 },
-                false -> fa_csr_collect_active_boundaries(boundaries, active_idx, i + 1u64, written)
+                false -> fa_csr_collect_active_boundaries(boundaries, active_idx, index + 1u64, written)
             },
         false -> written
     }
@@ -603,7 +603,7 @@ machine fa_csr_build_sig_params(
     struct_params: @[StructuralParamSpec],
     st_start: u64,
     st_n: u64,
-    i: u64,
+    index: u64,
     sc_i: u64,
     st_i: u64,
     types: @[CsrStructuralType],
@@ -618,20 +618,20 @@ machine fa_csr_build_sig_params(
         && sc_n <= scalar_params.length - sc_start
         && st_start <= struct_params.length
         && st_n <= struct_params.length - st_start
-        && i <= order_n
+        && index <= order_n
         && sc_i <= sc_n
         && st_i <= st_n
         && (types_direct || types.length <= type_idx.length)
-    terminates by order_n - i {
-    transition i < order_n {
+    terminates by order_n - index {
+    transition index < order_n {
         true -> {
-            let p_kind: u64 = param_orders[order_start + i];
+            let p_kind: u64 = param_orders[order_start + index];
             match p_kind == PARAM_SCALAR {
                 true ->
                     match sc_i >= sc_n || scalar_params[sc_start + sc_i] == 0u64 {
                         true -> FA_ERR_PARAM_NO_CARRIER,
                         false -> {
-                            _ = fa_csr_record_param_bytes(out, i, scalar_params[sc_start + sc_i]);
+                            _ = fa_csr_record_param_bytes(out, index, scalar_params[sc_start + sc_i]);
                             fa_csr_build_sig_params(
                                 param_orders,
                                 order_start,
@@ -642,7 +642,7 @@ machine fa_csr_build_sig_params(
                                 struct_params,
                                 st_start,
                                 st_n,
-                                i + 1u64,
+                                index + 1u64,
                                 sc_i + 1u64,
                                 st_i,
                                 types,
@@ -670,7 +670,7 @@ machine fa_csr_build_sig_params(
                                     match carrier.status != FA_OK {
                                         true -> carrier.status,
                                         false -> {
-                                            _ = fa_csr_record_param_bytes(out, i, carrier.bytes);
+                                            _ = fa_csr_record_param_bytes(out, index, carrier.bytes);
                                             fa_csr_build_sig_params(
                                                 param_orders,
                                                 order_start,
@@ -681,7 +681,7 @@ machine fa_csr_build_sig_params(
                                                 struct_params,
                                                 st_start,
                                                 st_n,
-                                                i + 1u64,
+                                                index + 1u64,
                                                 sc_i,
                                                 st_i + 1u64,
                                                 types,
@@ -816,19 +816,19 @@ machine fa_csr_build_sig(
 machine fa_csr_find_non_erased_field(
     fields: @[FieldLayout],
     start: u64,
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     field_id: u64
 ) -> u64
-    requires start <= fields.length && n <= fields.length - start && i <= n
+    requires start <= fields.length && count <= fields.length - start && index <= count
     ensures result <= fields.length
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let f: FieldLayout = fields[start + i];
-            match !f.erased && f.field_id == field_id {
-                true -> start + i,
-                false -> fa_csr_find_non_erased_field(fields, start, i + 1u64, n, field_id)
+            let field: FieldLayout = fields[start + index];
+            match !field.erased && field.field_id == field_id {
+                true -> start + index,
+                false -> fa_csr_find_non_erased_field(fields, start, index + 1u64, count, field_id)
             }
         },
         false -> fields.length
@@ -838,18 +838,18 @@ machine fa_csr_find_non_erased_field(
 machine fa_csr_find_case(
     cases: @[CsrCaseLayout],
     start: u64,
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     case_id: u64
 ) -> u64
-    requires start <= cases.length && n <= cases.length - start && i <= n
+    requires start <= cases.length && count <= cases.length - start && index <= count
     ensures result <= cases.length
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true ->
-            match cases[start + i].case_id == case_id {
-                true -> start + i,
-                false -> fa_csr_find_case(cases, start, i + 1u64, n, case_id)
+            match cases[start + index].case_id == case_id {
+                true -> start + index,
+                false -> fa_csr_find_case(cases, start, index + 1u64, count, case_id)
             },
         false -> cases.length
     }
@@ -896,21 +896,24 @@ machine fa_field_err(
 
 machine fa_csr_anchor_from_field(
     config: @UnboundedSettleConfig,
-    f: FieldLayout
+    field_entry: FieldLayout
 ) -> FieldExtractResult {
-    match f.byte_size == config.scalar_ref_bytes {
+    match field_entry.byte_size == config.scalar_ref_bytes {
         false -> FieldExtractResult {
                 status: FA_OK,
-                field: FixedField { offset: f.byte_offset, bytes: f.byte_size }
+                field: FixedField {
+                    offset: field_entry.byte_offset,
+                    bytes: field_entry.byte_size
+                }
             },
         true ->
-            match f.byte_offset > 4294967295u64 || config.scalar_ref_addr_offset > 4294967295u64 || f.byte_offset + config.scalar_ref_addr_offset > 4294967295u64 {
+            match field_entry.byte_offset > 4294967295u64 || config.scalar_ref_addr_offset > 4294967295u64 || field_entry.byte_offset + config.scalar_ref_addr_offset > 4294967295u64 {
                 true -> fa_field_err(FA_ERR_ANCHOR_OVERFLOW),
                 false ->
                     FieldExtractResult {
                         status: FA_OK,
                         field: FixedField {
-                            offset: f.byte_offset + config.scalar_ref_addr_offset,
+                            offset: field_entry.byte_offset + config.scalar_ref_addr_offset,
                             bytes: config.scalar_ref_addr_bytes
                         }
                     }
@@ -977,8 +980,8 @@ machine fa_csr_fill_case_roles(
             match f_pos >= case_fields.length {
                 true -> FA_ERR_CASE_OR_FIELD_MISSING,
                 false -> {
-                    let f: FieldLayout = case_fields[f_pos];
-                    out.fields[r_i] = FixedField { offset: f.byte_offset, bytes: f.byte_size };
+                    let field: FieldLayout = case_fields[f_pos];
+                    out.fields[r_i] = FixedField { offset: field.byte_offset, bytes: field.byte_size };
                     fa_csr_fill_case_roles(case_fields, fields_start, fields_n, roles, r_i + 1u64, role_n, out)
                 }
             }
@@ -1076,11 +1079,11 @@ machine fa_csr_fill_two_cases(
     type_idx: @[FaKeyIndex],
     cases: @[CsrCaseLayout],
     case_fields: @[FieldLayout],
-    s: @ActivationShapeSpec,
+    state: @ActivationShapeSpec,
     row: @mutable SettledActivation
 ) -> u64
     requires types_direct || types.length <= type_idx.length {
-    let tg: FieldExtractResult = fa_csr_extract_sum_tag(types, types_direct, type_idx, s.result_type_id);
+    let tg: FieldExtractResult = fa_csr_extract_sum_tag(types, types_direct, type_idx, state.result_type_id);
     match tg.status != FA_OK {
         true -> tg.status,
         false -> {
@@ -1090,10 +1093,10 @@ machine fa_csr_fill_two_cases(
                 type_idx,
                 cases,
                 case_fields,
-                s.result_type_id,
-                s.case0_id,
-                @s.case0_roles[..],
-                s.case0_field_count
+                state.result_type_id,
+                state.case0_id,
+                @state.case0_roles[..],
+                state.case0_field_count
             );
             match c0.status != FA_OK {
                 true -> c0.status,
@@ -1104,10 +1107,10 @@ machine fa_csr_fill_two_cases(
                         type_idx,
                         cases,
                         case_fields,
-                        s.result_type_id,
-                        s.case1_id,
-                        @s.case1_roles[..],
-                        s.case1_field_count
+                        state.result_type_id,
+                        state.case1_id,
+                        @state.case1_roles[..],
+                        state.case1_field_count
                     );
                     match c1.status != FA_OK {
                         true -> c1.status,
@@ -1130,14 +1133,14 @@ machine fa_csr_lower_split_action(
     type_idx: @[FaKeyIndex],
     cases: @[CsrCaseLayout],
     case_fields: @[FieldLayout],
-    s: @ActivationShapeSpec,
+    state: @ActivationShapeSpec,
     row: @mutable SettledActivation
 ) -> u64
     requires types_direct || types.length <= type_idx.length {
-    match !s.has_case2 {
+    match !state.has_case2 {
         true -> FA_ERR_CASE_OR_FIELD_MISSING,
         false -> {
-            let base_st: u64 = fa_csr_fill_two_cases(types, types_direct, type_idx, cases, case_fields, s, row);
+            let base_st: u64 = fa_csr_fill_two_cases(types, types_direct, type_idx, cases, case_fields, state, row);
             match base_st != FA_OK {
                 true -> base_st,
                 false -> {
@@ -1147,10 +1150,10 @@ machine fa_csr_lower_split_action(
                         type_idx,
                         cases,
                         case_fields,
-                        s.result_type_id,
-                        s.case2_id,
-                        @s.case2_roles[..],
-                        s.case2_field_count
+                        state.result_type_id,
+                        state.case2_id,
+                        @state.case2_roles[..],
+                        state.case2_field_count
                     );
                     match c2.status != FA_OK {
                         true -> c2.status,
@@ -1176,24 +1179,24 @@ machine fa_csr_lower_resume_or_open_lease(
     struct_params: @[StructuralParamSpec],
     decl: @CsrBoundaryDecl,
     sig: @CsrCallSignatureSummary,
-    s: @ActivationShapeSpec,
-    op: u64,
+    state: @ActivationShapeSpec,
+    operation: u64,
     row: @mutable SettledActivation
 ) -> u64
     requires types_direct || types.length <= type_idx.length {
-    let anc: FieldExtractResult = fa_csr_extract_anchor(config, types, types_direct, type_idx, record_fields, struct_params, decl, 1u64, s.anchor_field_id);
+    let anc: FieldExtractResult = fa_csr_extract_anchor(config, types, types_direct, type_idx, record_fields, struct_params, decl, 1u64, state.anchor_field_id);
     match anc.status != FA_OK {
         true -> anc.status,
         false ->
-            match op == ACT_RESUME && sig.param_count <= 2u64 {
+            match operation == ACT_RESUME && sig.param_count <= 2u64 {
                 true -> FA_ERR_MISSING_REPLY_PARAM,
                 false -> {
-                    let base_st: u64 = fa_csr_fill_two_cases(types, types_direct, type_idx, cases, case_fields, s, row);
+                    let base_st: u64 = fa_csr_fill_two_cases(types, types_direct, type_idx, cases, case_fields, state, row);
                     match base_st != FA_OK {
                         true -> base_st,
                         false -> {
                             row.anchor = anc.field;
-                            row.reply_bytes = match op == ACT_RESUME {
+                            row.reply_bytes = match operation == ACT_RESUME {
                                 true -> sig.param_2_bytes,
                                 false -> 0u64
                             };
@@ -1206,14 +1209,14 @@ machine fa_csr_lower_resume_or_open_lease(
 }
 
 machine fa_csr_lower_lease_action(
-    op: u64,
+    operation: u64,
     sig: @CsrCallSignatureSummary,
     row: @mutable SettledActivation
 ) -> u64 {
-    match op == ACT_LEASE_GET || op == ACT_LEASE_GET_MUTABLE {
+    match operation == ACT_LEASE_GET || operation == ACT_LEASE_GET_MUTABLE {
         true -> FA_OK,
         false ->
-            match op == ACT_RESUME_LEASE {
+            match operation == ACT_RESUME_LEASE {
                 false -> FA_ERR_UNKNOWN_TAG,
                 true ->
                     match sig.param_count <= 1u64 {
@@ -1241,20 +1244,20 @@ machine fa_csr_lower_action(
     row: @mutable SettledActivation
 ) -> u64
     requires types_direct || types.length <= type_idx.length {
-    let op: u64 = decl.activation_op;
-    let s: ActivationShapeSpec = decl.shape_spec;
+    let operation: u64 = decl.activation_op;
+    let state: ActivationShapeSpec = decl.shape_spec;
     row.boundary_id = decl.boundary_id;
-    row.activation_op = op;
-    row.worker_machine = s.worker_machine;
-    row.progress = op == ACT_STEP_FIXED_PROGRESS || op == ACT_STEP_SPLIT_PROGRESS;
-    row.mutable_access = op == ACT_LEASE_GET_MUTABLE;
-    match op == ACT_PREPARE || op == ACT_STEP_FIXED || op == ACT_STEP_FIXED_PROGRESS {
-        true -> fa_csr_fill_two_cases(types, types_direct, type_idx, cases, case_fields, @s, row),
+    row.activation_op = operation;
+    row.worker_machine = state.worker_machine;
+    row.progress = operation == ACT_STEP_FIXED_PROGRESS || operation == ACT_STEP_SPLIT_PROGRESS;
+    row.mutable_access = operation == ACT_LEASE_GET_MUTABLE;
+    match operation == ACT_PREPARE || operation == ACT_STEP_FIXED || operation == ACT_STEP_FIXED_PROGRESS {
+        true -> fa_csr_fill_two_cases(types, types_direct, type_idx, cases, case_fields, @state, row),
         false ->
-            match op == ACT_STEP_SPLIT || op == ACT_STEP_SPLIT_PROGRESS {
-                true -> fa_csr_lower_split_action(types, types_direct, type_idx, cases, case_fields, @s, row),
+            match operation == ACT_STEP_SPLIT || operation == ACT_STEP_SPLIT_PROGRESS {
+                true -> fa_csr_lower_split_action(types, types_direct, type_idx, cases, case_fields, @state, row),
                 false ->
-                    match op == ACT_PARK || op == ACT_PARK_SHARED || op == ACT_PARK_MUTABLE {
+                    match operation == ACT_PARK || operation == ACT_PARK_SHARED || operation == ACT_PARK_MUTABLE {
                         true -> {
                             let anc: FieldExtractResult = fa_csr_extract_anchor(
                                 config,
@@ -1265,7 +1268,7 @@ machine fa_csr_lower_action(
                                 struct_params,
                                 decl,
                                 0u64,
-                                s.anchor_field_id
+                                state.anchor_field_id
                             );
                             match anc.status != FA_OK {
                                 true -> anc.status,
@@ -1280,7 +1283,7 @@ machine fa_csr_lower_action(
                             }
                         },
                         false ->
-                            match op == ACT_RESUME || op == ACT_OPEN_LEASE {
+                            match operation == ACT_RESUME || operation == ACT_OPEN_LEASE {
                                 true ->
                                     fa_csr_lower_resume_or_open_lease(
                                         config,
@@ -1293,11 +1296,11 @@ machine fa_csr_lower_action(
                                         struct_params,
                                         decl,
                                         sig,
-                                        @s,
-                                        op,
+                                        @state,
+                                        operation,
                                         row
                                     ),
-                                false -> fa_csr_lower_lease_action(op, sig, row)
+                                false -> fa_csr_lower_lease_action(operation, sig, row)
                             }
                     }
             }
@@ -1429,7 +1432,7 @@ machine fa_csr_settle_one_op(
     param_orders: @[u64],
     scalar_params: @[u64],
     struct_params: @[StructuralParamSpec],
-    op: PlanOp,
+    operation: PlanOp,
     profile_ok: bool8,
     seen_active: @mutable [u8],
     out_settled: @mutable [SettledActivation],
@@ -1440,16 +1443,16 @@ machine fa_csr_settle_one_op(
         && active_count <= seen_active.length
         && settled_count <= out_settled.length
     ensures result.next_settled_count <= out_settled.length {
-    match op.kind == OP_OTHER {
+    match operation.kind == OP_OTHER {
         true -> FaOpStepResult { status: FA_OK, next_settled_count: settled_count },
         false ->
-            match op.kind != OP_BOUNDARY_CALL {
+            match operation.kind != OP_BOUNDARY_CALL {
                 true -> FaOpStepResult {
                         status: FA_ERR_UNKNOWN_TAG,
                         next_settled_count: settled_count
                     },
                 false -> {
-                    let a_slot: u64 = fa_csr_bsearch_key_idx(active_idx, 0u64, active_count, op.boundary_id);
+                    let a_slot: u64 = fa_csr_bsearch_key_idx(active_idx, 0u64, active_count, operation.boundary_id);
                     match a_slot >= active_count || seen_active[a_slot] != 0u8 {
                         true -> FaOpStepResult { status: FA_OK, next_settled_count: settled_count },
                         false -> {
@@ -1505,16 +1508,16 @@ machine fa_csr_settle_ops(
     profile_ok: bool8,
     seen_active: @mutable [u8],
     out_settled: @mutable [SettledActivation],
-    idx: u64,
+    index: u64,
     settled_count: u64
 ) -> UnboundedSettleResult
     requires (types_direct || types.length <= type_idx.length)
         && active_count <= active_idx.length
         && active_count <= seen_active.length
-        && idx <= ops.length
+        && index <= ops.length
         && settled_count <= out_settled.length
-    terminates by ops.length - idx {
-    transition idx < ops.length && settled_count < active_count {
+    terminates by ops.length - index {
+    transition index < ops.length && settled_count < active_count {
         true -> {
             let step: FaOpStepResult = fa_csr_settle_one_op(
                 config,
@@ -1530,7 +1533,7 @@ machine fa_csr_settle_ops(
                 param_orders,
                 scalar_params,
                 struct_params,
-                ops[idx],
+                ops[index],
                 profile_ok,
                 seen_active,
                 out_settled,
@@ -1557,7 +1560,7 @@ machine fa_csr_settle_ops(
                         profile_ok,
                         seen_active,
                         out_settled,
-                        idx + 1u64,
+                        index + 1u64,
                         step.next_settled_count
                     )
             }

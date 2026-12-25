@@ -46,10 +46,10 @@ public data PhysicalProgramObjectHeader [copy] {
 }
 
 public machine bridge_call_relocation_eq(
-    a: |sec|::BridgeCallRelocation,
-    b: |sec|::BridgeCallRelocation
+    left: |sec|::BridgeCallRelocation,
+    right: |sec|::BridgeCallRelocation
 ) -> bool8 {
-    a.offset == b.offset && a.kind == b.kind
+    left.offset == right.offset && left.kind == right.kind
 }
 
 public machine native_bridge_issue(

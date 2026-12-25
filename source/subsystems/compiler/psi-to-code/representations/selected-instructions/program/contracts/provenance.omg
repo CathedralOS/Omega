@@ -22,44 +22,44 @@ public data InlinedObligation [copy] {
 }
 
 machine contains_inlined_obligation(
-    buf: @[InlinedObligation],
+    buffer: @[InlinedObligation],
     index: u64,
     count: u64,
     machine_id: u64,
     obligation_id: u32
 ) -> bool8
-    requires index <= count && count <= buf.length
+    requires index <= count && count <= buffer.length
     terminates by count - index {
     transition index < count {
         false -> false,
         true ->
-            match buf[index].machine_id == machine_id && buf[index].obligation_id == obligation_id {
+            match buffer[index].machine_id == machine_id && buffer[index].obligation_id == obligation_id {
                 true -> true,
-                false -> contains_inlined_obligation(buf, index + 1u64, count, machine_id, obligation_id)
+                false -> contains_inlined_obligation(buffer, index + 1u64, count, machine_id, obligation_id)
             }
     }
 }
 
 public machine prov_site_eq(
-    a: PsiProvenanceSite,
-    b: PsiProvenanceSite
+    left: PsiProvenanceSite,
+    right: PsiProvenanceSite
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine contains_u32(
-    buf: @[u32],
-    i: u64,
-    n: u64,
+    buffer: @[u32],
+    index: u64,
+    count: u64,
     needle: u32
 ) -> bool8
-    requires i <= n && n <= buf.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match buf[i] == needle {
+            match buffer[index] == needle {
                 true -> true,
-                false -> contains_u32(buf, i + 1u64, n, needle)
+                false -> contains_u32(buffer, index + 1u64, count, needle)
             },
         false -> false
     }
@@ -67,17 +67,17 @@ machine contains_u32(
 
 machine has_duplicate_prior_site(
     work: @[WorkSettlement],
-    j: u64,
+    inner_index: u64,
     limit: u64,
     target: PsiProvenanceSite
 ) -> bool8
-    requires j <= limit && limit <= work.length
-    terminates by limit - j {
-    transition j < limit {
+    requires inner_index <= limit && limit <= work.length
+    terminates by limit - inner_index {
+    transition inner_index < limit {
         true ->
-            match prov_site_eq(work[j].site, target) {
+            match prov_site_eq(work[inner_index].site, target) {
                 true -> true,
-                false -> has_duplicate_prior_site(work, j + 1u64, limit, target)
+                false -> has_duplicate_prior_site(work, inner_index + 1u64, limit, target)
             },
         false -> false
     }
@@ -207,46 +207,46 @@ public machine prov_attach_inlined_slices(
 }
 
 machine is_u32_nondecreasing(
-    buf: @[u32],
-    i: u64,
-    n: u64
+    buffer: @[u32],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires n <= buf.length && i >= 1u64 && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= buffer.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match buf[i - 1u64] <= buf[i] {
-                true -> is_u32_nondecreasing(buf, i + 1u64, n),
+            match buffer[index - 1u64] <= buffer[index] {
+                true -> is_u32_nondecreasing(buffer, index + 1u64, count),
                 false -> false
             }
     }
 }
 
 machine bsearch_u32(
-    buf: @[u32],
+    buffer: @[u32],
     lo: u64,
     span: u64,
     needle: u32
 ) -> bool8
-    requires lo <= buf.length && span <= buf.length - lo
+    requires lo <= buffer.length && span <= buffer.length - lo
     terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < buf.length - lo {
+            match half <= span_m1 && half < buffer.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = buf[mid];
-                    match cur == needle {
+                    let current: u32 = buffer[mid];
+                    match current == needle {
                         true -> true,
                         false ->
-                            match cur < needle {
-                                true -> bsearch_u32(buf, mid + 1u64, span_m1 - half, needle),
-                                false -> bsearch_u32(buf, lo, half, needle)
+                            match current < needle {
+                                true -> bsearch_u32(buffer, mid + 1u64, span_m1 - half, needle),
+                                false -> bsearch_u32(buffer, lo, half, needle)
                             }
                     }
                 }
@@ -256,15 +256,15 @@ machine bsearch_u32(
 }
 
 machine has_u32(
-    buf: @[u32],
-    n: u64,
+    buffer: @[u32],
+    count: u64,
     sorted: bool8,
     needle: u32
 ) -> bool8
-    requires n <= buf.length {
+    requires count <= buffer.length {
     match sorted {
-        true -> bsearch_u32(buf, 0u64, n, needle),
-        false -> contains_u32(buf, 0u64, n, needle)
+        true -> bsearch_u32(buffer, 0u64, count, needle),
+        false -> contains_u32(buffer, 0u64, count, needle)
     }
 }
 
@@ -284,24 +284,24 @@ machine check_work_entries_slices(
     terminates by wc - work_index {
     transition work_index < wc {
         true -> {
-            let s: WorkSettlement = work[work_index];
-            match s.units == 0u64 {
+            let state: WorkSettlement = work[work_index];
+            match state.units == 0u64 {
                 true -> false,
                 false -> {
-                    let claimed: bool8 = match s.site.kind == SITE_KIND_OPERATION {
-                        true -> has_u32(operations, oc, ops_sorted, s.site.id),
-                        false ->
-                            match s.site.kind == SITE_KIND_EDGE {
-                                true -> has_u32(edges, ec, edges_sorted, s.site.id),
-                                false -> false
-                            }
-                    };
+                    let claimed: bool8 = match
+                    state.site.kind == SITE_KIND_OPERATION {
+                        true -> has_u32(operations, oc, ops_sorted, state.site.id), false -> match
+                        state.site.kind == SITE_KIND_EDGE {
+                            true -> has_u32(edges, ec, edges_sorted, state.site.id), false -> false
+                        }
+                    }
+                    ;
                     match claimed {
                         true ->
                             match unique_by_order {
                                 true -> check_work_entries_slices(operations, oc, ops_sorted, edges, ec, edges_sorted, work, work_index + 1u64, wc, true),
                                 false ->
-                                    match has_duplicate_prior_site(work, 0u64, work_index, s.site) {
+                                    match has_duplicate_prior_site(work, 0u64, work_index, state.site) {
                                         true -> false,
                                         false ->
                                             check_work_entries_slices(operations, oc, ops_sorted, edges, ec, edges_sorted, work, work_index + 1u64, wc, false)

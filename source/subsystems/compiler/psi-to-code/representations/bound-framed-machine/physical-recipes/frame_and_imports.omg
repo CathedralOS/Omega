@@ -49,13 +49,13 @@ public machine find_frame_function_effects(
 machine find_frame_effects_loop(
     functions: @[PlannedFrameFunction],
     machine_id: u64,
-    i: u64,
+    index: u64,
     matches: u64,
     found: FrameEffectsLookup
 ) -> FrameEffectsLookup
-    requires i <= functions.length && matches <= i
-    terminates by functions.length - i {
-    match i < functions.length {
+    requires index <= functions.length && matches <= index
+    terminates by functions.length - index {
+    match index < functions.length {
         false ->
             match matches == 1u64 {
                 true -> found,
@@ -66,20 +66,20 @@ machine find_frame_effects_loop(
                     }
             },
         _ ->
-            match functions[i].machine_id == machine_id {
+            match functions[index].machine_id == machine_id {
                 true ->
                     find_frame_effects_loop(
                         functions,
                         machine_id,
-                        i + 1u64,
+                        index + 1u64,
                         matches + 1u64,
                         FrameEffectsLookup {
                             found: true,
-                            used_state_mask: functions[i].used_state_mask,
-                            clobbered_state_mask: functions[i].clobbered_state_mask
+                            used_state_mask: functions[index].used_state_mask,
+                            clobbered_state_mask: functions[index].clobbered_state_mask
                         }
                     ),
-                _ -> find_frame_effects_loop(functions, machine_id, i + 1u64, matches, found)
+                _ -> find_frame_effects_loop(functions, machine_id, index + 1u64, matches, found)
             }
     }
 }
@@ -126,20 +126,20 @@ public machine windows_steps_effects(
 machine windows_steps_loop(
     steps: @[WindowsInternetStep],
     arch: u8,
-    acc: |pam_ad|::AdapterEffects,
-    i: u64
+    accumulator: |pam_ad|::AdapterEffects,
+    index: u64
 ) -> |pam_ad|::AdapterEffects
-    requires i <= steps.length
-    terminates by steps.length - i {
-    match i < steps.length {
-        false -> acc,
+    requires index <= steps.length
+    terminates by steps.length - index {
+    match index < steps.length {
+        false -> accumulator,
         _ -> {
-            mutable next: |pam_ad|::AdapterEffects = acc;
-            match steps[i].kind == WIN_STEP_INSTRUCTION {
-                true -> |pam_ad|::adapter_operation_record_effects(steps[i].instruction, arch, @mutable next),
+            mutable next: |pam_ad|::AdapterEffects = accumulator;
+            match steps[index].kind == WIN_STEP_INSTRUCTION {
+                true -> |pam_ad|::adapter_operation_record_effects(steps[index].instruction, arch, @mutable next),
                 false -> {}
             };
-            windows_steps_loop(steps, arch, next, i + 1u64)
+            windows_steps_loop(steps, arch, next, index + 1u64)
         }
     }
 }

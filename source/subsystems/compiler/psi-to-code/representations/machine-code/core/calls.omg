@@ -121,17 +121,17 @@ public machine structural_arg_has_direct_placement(
 }
 
 public machine scalar_arg_source_value(
-    src: InternalUnitScalarArgumentSource
+    source: InternalUnitScalarArgumentSource
 ) -> u64 {
-    src.source_value
+    source.source_value
 }
 
 public machine scalar_arg_scalar_type(
-    src: InternalUnitScalarArgumentSource
+    source: InternalUnitScalarArgumentSource
 ) -> u8 {
-    match src.kind == SCALAR_ARG_BOOLEAN_IMMEDIATE {
+    match source.kind == SCALAR_ARG_BOOLEAN_IMMEDIATE {
         true -> SCALAR_TYPE_BOOLEAN,
-        _ -> src.scalar_type
+        _ -> source.scalar_type
     }
 }
 
@@ -145,21 +145,21 @@ public machine internal_call_plans_find_unique_function(
     machine scan(
         functions: @[PhysicalFunctionInternalCalls],
         machine: u64,
-        i: u64,
+        entry_index: u64,
         found_one: bool8,
         found_idx: u64
     ) -> UniqueFunctionResult
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
+                match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
                             true -> UniqueFunctionResult { status: UNIQUE_FN_DUPLICATE, index: 0u64 },
-                            _ -> scan(functions, machine, i + 1u64, true, i)
+                            _ -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                    _ -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
                 },
             _ ->
                 match found_one {
@@ -180,21 +180,21 @@ public machine call_origins_find_unique_function(
     machine scan(
         functions: @[PhysicalFunctionCallOrigins],
         machine: u64,
-        i: u64,
+        entry_index: u64,
         found_one: bool8,
         found_idx: u64
     ) -> |lay|::OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
+                match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
                             true -> |lay|::OptIndex { found: false, index: 0u64 },
-                            _ -> scan(functions, machine, i + 1u64, true, i)
+                            _ -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                    _ -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
                 },
             _ -> |lay|::OptIndex { found: found_one, index: found_idx }
         }

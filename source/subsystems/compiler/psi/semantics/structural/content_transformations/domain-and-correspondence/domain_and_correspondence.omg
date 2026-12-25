@@ -6,35 +6,35 @@ use domain_preservation.omg as preservation;
 
 public machine content_domain_is_nonempty_strictly_sorted(
     vals: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= vals.length {
-    |correspondence|::is_nonempty_strictly_sorted(vals, len)
+    requires byte_length <= vals.length {
+    |correspondence|::is_nonempty_strictly_sorted(vals, byte_length)
 }
 
 public machine content_domain_find_substitution_source(
     sources: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> u64
-    requires len <= sources.length {
-    |correspondence|::find_substitution_source(sources, len, target)
+    requires byte_length <= sources.length {
+    |correspondence|::find_substitution_source(sources, byte_length, target)
 }
 
 public machine content_domain_write_has_indirection(
     steps: @[|preservation|::WriteStep],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= steps.length {
-    |preservation|::write_has_indirection(steps, len)
+    requires byte_length <= steps.length {
+    |preservation|::write_has_indirection(steps, byte_length)
 }
 
 public machine content_domain_natural_literal_valid(
     bytes: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= bytes.length {
-    |preservation|::natural_literal_valid(bytes, len)
+    requires byte_length <= bytes.length {
+    |preservation|::natural_literal_valid(bytes, byte_length)
 }
 
 public machine content_domain_validate_content_scalar_path(

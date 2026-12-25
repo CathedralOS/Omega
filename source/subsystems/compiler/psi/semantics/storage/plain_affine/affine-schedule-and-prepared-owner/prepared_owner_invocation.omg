@@ -58,21 +58,21 @@ public data PreparedOwnerPlan [copy] {
 }
 
 public machine classify_activation_transfer(
-    op: u64
+    operation: u64
 ) -> u64 {
-    transition (op == ACT_PREPARE) {
+    transition (operation == ACT_PREPARE) {
         true -> XFER_PREPARE,
         false -> {
-            transition (op == ACT_STEP_FIXED || op == ACT_STEP_FIXED_PROGRESS || op == ACT_STEP_SPLIT || op == ACT_STEP_SPLIT_PROGRESS) {
+            transition (operation == ACT_STEP_FIXED || operation == ACT_STEP_FIXED_PROGRESS || operation == ACT_STEP_SPLIT || operation == ACT_STEP_SPLIT_PROGRESS) {
                 true -> XFER_STEP,
                 false -> {
-                    transition (op == ACT_RESUME) {
+                    transition (operation == ACT_RESUME) {
                         true -> XFER_RESUME,
                         false -> {
-                            transition (op == ACT_OPEN_LEASE) {
+                            transition (operation == ACT_OPEN_LEASE) {
                                 true -> XFER_OPEN_LEASE,
                                 false -> {
-                                    transition (op == ACT_RESUME_LEASE) {
+                                    transition (operation == ACT_RESUME_LEASE) {
                                         true -> XFER_RESUME_LEASE,
                                         false -> XFER_NONE
                                     }
@@ -178,20 +178,20 @@ public machine retains_lifetime_debt(
 machine debt_mask_loop(
     transfer_kind: u64,
     formal_count: u64,
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> u64
-    requires pos <= 8u64
-    terminates by 8u64 - pos {
-    transition (pos < formal_count && pos < 8u64) {
-        false -> acc,
+    requires position <= 8u64
+    terminates by 8u64 - position {
+    transition (position < formal_count && position < 8u64) {
+        false -> accumulator,
         true -> {
-            transition (retains_lifetime_debt(transfer_kind, pos)) {
+            transition (retains_lifetime_debt(transfer_kind, position)) {
                 true -> {
-                    debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc | (1u64 << pos))
+                    debt_mask_loop(transfer_kind, formal_count, position + 1u64, accumulator | (1u64 << position))
                 },
                 false -> {
-                    debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc)
+                    debt_mask_loop(transfer_kind, formal_count, position + 1u64, accumulator)
                 }
             }
         }
@@ -225,22 +225,22 @@ machine classify_access(
 
 machine select_u64(
     cond: bool8,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     transition (cond) {
-        true -> a,
-        false -> b
+        true -> left,
+        false -> right
     }
 }
 
 public machine plan_prepared_owner_invocation(
-    op: u64,
+    operation: u64,
     formal_count: u64,
     step_has_rejected: bool8,
     worker_has_result_inventory: bool8
 ) -> PreparedOwnerPlan {
-    let xfer: u64 = classify_activation_transfer(op);
+    let xfer: u64 = classify_activation_transfer(operation);
     transition (xfer == XFER_NONE) {
         true -> {
             PreparedOwnerPlan {

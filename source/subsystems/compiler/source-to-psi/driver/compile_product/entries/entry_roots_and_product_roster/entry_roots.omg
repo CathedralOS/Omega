@@ -140,19 +140,19 @@ public machine direct_roots_into(
     }
 
     machine copy_bindings(
-        src: @[EntryRootBinding],
+        source: @[EntryRootBinding],
         binding_index: u64,
-        dst: @mutable [EntryRootBinding]
+        destination: @mutable [EntryRootBinding]
     )
         reaches none
-        requires src.length <= dst.length
-        requires binding_index <= src.length
-        terminates by src.length - binding_index {
-        match binding_index == src.length {
+        requires source.length <= destination.length
+        requires binding_index <= source.length
+        terminates by source.length - binding_index {
+        match binding_index == source.length {
             true -> {},
             false -> {
-                dst[binding_index] = src[binding_index];
-                copy_bindings(src, binding_index + 1u64, dst)
+                destination[binding_index] = source[binding_index];
+                copy_bindings(source, binding_index + 1u64, destination)
             }
         }
     }
@@ -220,19 +220,19 @@ public machine layout_origins_with_scratch(
     }
 
     machine copy_direct_origins(
-        src: @[EntryRootBinding],
+        source: @[EntryRootBinding],
         binding_index: u64,
-        dst: @mutable [EntryRootBinding]
+        destination: @mutable [EntryRootBinding]
     )
         reaches none
-        requires src.length <= dst.length
-        requires binding_index <= src.length
-        terminates by src.length - binding_index {
-        match binding_index == src.length {
+        requires source.length <= destination.length
+        requires binding_index <= source.length
+        terminates by source.length - binding_index {
+        match binding_index == source.length {
             true -> {},
             false -> {
-                dst[binding_index] = src[binding_index];
-                copy_direct_origins(src, binding_index + 1u64, dst)
+                destination[binding_index] = source[binding_index];
+                copy_direct_origins(source, binding_index + 1u64, destination)
             }
         }
     }

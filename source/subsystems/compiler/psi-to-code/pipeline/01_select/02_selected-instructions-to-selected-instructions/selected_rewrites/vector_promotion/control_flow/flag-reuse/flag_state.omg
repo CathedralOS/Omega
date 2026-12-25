@@ -135,25 +135,25 @@ public machine live_cmp_none(
 }
 
 public machine live_cmp_eq(
-    a: LiveCompare,
-    b: LiveCompare
+    left: LiveCompare,
+    right: LiveCompare
 ) -> bool8 {
-    a.kind != LCMP_NONE && a.kind == b.kind && a.lhs == b.lhs && a.rhs == b.rhs && a.imm == b.imm
+    left.kind != LCMP_NONE && left.kind == right.kind && left.lhs == right.lhs && left.rhs == right.rhs && left.imm == right.imm
 }
 
 public machine live_cmp_uses_vreg(
-    c: LiveCompare,
-    v: u64
+    count: LiveCompare,
+    value: u64
 ) -> bool8 {
-    transition c.kind {
+    transition count.kind {
         1u8 -> {
-            c.lhs == v || c.rhs == v
+            count.lhs == value || count.rhs == value
         },
         2u8 -> {
-            c.lhs == v
+            count.lhs == value
         },
         3u8 -> {
-            c.lhs == v
+            count.lhs == value
         },
         _ -> false
     }
@@ -161,7 +161,7 @@ public machine live_cmp_uses_vreg(
 
 public machine extract_live_compare(
     ins: InstRec,
-    idx: u64
+    index: u64
 ) -> LiveCompare {
     transition !ins.unprotected {
         true -> live_cmp_none(),
@@ -172,7 +172,7 @@ public machine extract_live_compare(
                         lhs: ins.op0,
                         rhs: ins.op1,
                         imm: 0u64,
-                        inst_idx: idx
+                        inst_idx: index
                     },
                 false -> {
                     transition ins.kind == INST_CMP_IMM && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
@@ -181,7 +181,7 @@ public machine extract_live_compare(
                                 lhs: ins.op0,
                                 rhs: 0u64,
                                 imm: ins.imm_val,
-                                inst_idx: idx
+                                inst_idx: index
                             },
                         false -> {
                             transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
@@ -190,7 +190,7 @@ public machine extract_live_compare(
                                         lhs: ins.op0,
                                         rhs: 0u64,
                                         imm: 0u64,
-                                        inst_idx: idx
+                                        inst_idx: index
                                     },
                                 false -> live_cmp_none()
                             }
@@ -210,9 +210,9 @@ public data BoolCmpOperand [copy] {
 
 public machine extract_bool_compare_operand(
     ins: InstRec,
-    idx: u64
+    index: u64
 ) -> BoolCmpOperand {
-    let lc: LiveCompare = extract_live_compare(ins, idx);
+    let lc: LiveCompare = extract_live_compare(ins, index);
     transition lc.kind {
         3u8 -> BoolCmpOperand { valid: true, vreg: lc.lhs, nonzero_is_true: true },
         2u8 -> {

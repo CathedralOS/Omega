@@ -67,15 +67,15 @@ machine write_ranked_scc(
         offset: u64,
         first: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
+        requires index <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
         requires input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
-        terminates by count - idx {
-        transition idx == count {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let rb: |canon|::PublishedRankedBlock = input.ranked_blocks[first + idx];
+                let rb: |canon|::PublishedRankedBlock = input.ranked_blocks[first + index];
                 let fv: u64 = rb.first_value;
                 let vc: u64 = rb.value_count;
                 transition vc > 0u64 && vc <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
@@ -83,9 +83,9 @@ machine write_ranked_scc(
                     true -> {
                         mutable entries: [|mwire|::RankValueEntry; 8];
                         fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
-                        let cur: |mwire|::WireCursor = |mwire|::encode_ranked_block_rank(out, offset, rb.block_id, @entries[0u64..vc]);
-                        transition cur.code == |mwire|::OK {
-                            true -> write_ranked_blocks_out(input, out, cur.offset, first, count, idx + 1u64),
+                        let current: |mwire|::WireCursor = |mwire|::encode_ranked_block_rank(out, offset, rb.block_id, @entries[0u64..vc]);
+                        transition current.code == |mwire|::OK {
+                            true -> write_ranked_blocks_out(input, out, current.offset, first, count, index + 1u64),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         }
                     }
@@ -100,15 +100,15 @@ machine write_ranked_scc(
         offset: u64,
         first: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
+        requires index <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
         requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
-        terminates by count - idx {
-        transition idx == count {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let re: |canon|::PublishedRankedEdge = input.ranked_edges[first + idx];
+                let re: |canon|::PublishedRankedEdge = input.ranked_edges[first + index];
                 let fv: u64 = re.first_value;
                 let vc: u64 = re.value_count;
                 transition vc > 0u64 && vc <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
@@ -122,9 +122,9 @@ machine write_ranked_scc(
                             target_block: re.target_block,
                             comparison: re.comparison
                         };
-                        let cur: |mwire|::WireCursor = |mwire|::encode_ranked_edge(out, offset, ehdr, @entries[0u64..vc]);
-                        transition cur.code == |mwire|::OK {
-                            true -> write_ranked_edges_out(input, out, cur.offset, first, count, idx + 1u64),
+                        let current: |mwire|::WireCursor = |mwire|::encode_ranked_edge(out, offset, ehdr, @entries[0u64..vc]);
+                        transition current.code == |mwire|::OK {
+                            true -> write_ranked_edges_out(input, out, current.offset, first, count, index + 1u64),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         }
                     }
@@ -139,16 +139,16 @@ machine write_ranked_scc(
         offset: u64,
         first: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
+        requires index <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
         requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
-        terminates by count - idx {
-        transition idx == count {
+        terminates by count - index {
+        transition index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let comp: |canon|::PublishedRankedComponent = input.ranked_components[first + idx];
+                let comp: |canon|::PublishedRankedComponent = input.ranked_components[first + index];
                 let bf: u64 = comp.first_block_rank;
                 let bc: u64 = comp.block_rank_count;
                 let ef: u64 = comp.first_edge;
@@ -171,7 +171,7 @@ machine write_ranked_scc(
                             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         transition w_edges.ok {
-                            true -> write_ranked_components_out(input, out, w_edges.next_pos, first, count, idx + 1u64),
+                            true -> write_ranked_components_out(input, out, w_edges.next_pos, first, count, index + 1u64),
                             _ -> w_edges
                         }
                     }

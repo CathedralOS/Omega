@@ -194,25 +194,25 @@ data CheckedU64 [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match a > 18446744073709551615u64 - b {
+    match left > 18446744073709551615u64 - right {
         true -> CheckedU64 { ok: false, val: 0u64 },
-        false -> CheckedU64 { ok: true, val: a + b }
+        false -> CheckedU64 { ok: true, val: left + right }
     }
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match a == 0u64 || b == 0u64 {
+    match left == 0u64 || right == 0u64 {
         true -> CheckedU64 { ok: true, val: 0u64 },
         false ->
-            match a > 18446744073709551615u64 / b {
+            match left > 18446744073709551615u64 / right {
                 true -> CheckedU64 { ok: false, val: 0u64 },
-                false -> CheckedU64 { ok: true, val: a *% b }
+                false -> CheckedU64 { ok: true, val: left *% right }
             }
     }
 }
@@ -307,76 +307,80 @@ data StoreWriteMask [copy] {
 
 machine accumulate_write_units(
     units: @[u32],
-    idx: u64,
-    acc: StoreWriteMask
+    index: u64,
+    accumulator: StoreWriteMask
 ) -> StoreWriteMask
-    requires idx <= units.length
-    terminates by units.length - idx {
-    match idx < units.length {
-        false -> acc,
+    requires index <= units.length
+    terminates by units.length - index {
+    match index < units.length {
+        false -> accumulator,
         true -> {
-            let u: u32 = units[idx];
-            let next: StoreWriteMask = match u < 64u32 {
+            let unit_value: u32 = units[index];
+            let next: StoreWriteMask = match unit_value < 64u32 {
                 true -> StoreWriteMask {
-                        lo: acc.lo | (1u64 << (u as u64)),
-                        hi: acc.hi,
-                        has_high: acc.has_high
+                        lo: accumulator.lo | (1u64 << (unit_value as u64)),
+                        hi: accumulator.hi,
+                        has_high: accumulator.has_high
                     },
                 false ->
-                    match u < 128u32 {
-                        true -> StoreWriteMask {
-                                lo: acc.lo,
-                                hi: acc.hi | (1u64 << ((u - 64u32) as u64)),
-                                has_high: acc.has_high
+                    match unit_value < 128u32 {
+                        true ->
+                            StoreWriteMask {
+                                lo: accumulator.lo,
+                                hi: accumulator.hi | (1u64 << ((unit_value - 64u32) as u64)),
+                                has_high: accumulator.has_high
                             },
-                        false -> StoreWriteMask { lo: acc.lo, hi: acc.hi, has_high: true }
+                        false -> StoreWriteMask { lo: accumulator.lo, hi: accumulator.hi, has_high: true }
                     }
             };
-            accumulate_write_units(units, idx + 1u64, next)
+            accumulate_write_units(units, index + 1u64, next)
         }
     }
 }
 
 machine unit_in_slice(
     units: @[u32],
-    idx: u64,
+    index: u64,
     target: u32
 ) -> bool8
-    requires idx <= units.length
-    terminates by units.length - idx {
-    match idx < units.length {
+    requires index <= units.length
+    terminates by units.length - index {
+    match index < units.length {
         false -> false,
         true ->
-            match units[idx] == target {
+            match units[index] == target {
                 true -> true,
-                false -> unit_in_slice(units, idx + 1u64, target)
+                false -> unit_in_slice(units, index + 1u64, target)
             }
     }
 }
 
 machine unit_written_by_store(
-    u: u32,
+    unit_value: u32,
     mask: StoreWriteMask,
     store_clobbers: @[u32],
     addr_clobbers: @[u32],
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
 ) -> bool8 {
-    match u < 64u32 {
-        true -> (mask.lo & (1u64 << (u as u64))) != 0u64,
+    match unit_value < 64u32 {
+        true -> (mask.lo & (1u64 << (unit_value as u64))) != 0u64,
         false ->
-            match u < 128u32 {
-                true -> (mask.hi & (1u64 << ((u - 64u32) as u64))) != 0u64,
+            match unit_value < 128u32 {
+                true -> (mask.hi & (1u64 << ((unit_value - 64u32) as u64))) != 0u64,
                 false ->
-                    mask.has_high && (unit_in_slice(store_clobbers, 0u64, u) || unit_in_slice(addr_clobbers, 0u64, u) || unit_in_slice(store_imp_defs, 0u64, u)
-                        || unit_in_slice(addr_imp_defs, 0u64, u))
+                    mask.has_high && (unit_in_slice(store_clobbers, 0u64, unit_value) || unit_in_slice(addr_clobbers, 0u64, unit_value) || unit_in_slice(
+                        store_imp_defs,
+                        0u64,
+                        unit_value
+                    ) || unit_in_slice(addr_imp_defs, 0u64, unit_value))
             }
     }
 }
 
 machine any_unit_in_range_written(
     pool: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     mask: StoreWriteMask,
     store_clobbers: @[u32],
@@ -385,21 +389,21 @@ machine any_unit_in_range_written(
     addr_imp_defs: @[u32]
 ) -> bool8
     requires end <= pool.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> false,
         true ->
-            match unit_written_by_store(pool[idx], mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs) {
+            match unit_written_by_store(pool[index], mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs) {
                 true -> true,
-                false -> any_unit_in_range_written(pool, idx + 1u64, end, mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs)
+                false -> any_unit_in_range_written(pool, index + 1u64, end, mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs)
             }
     }
 }
 
 machine any_class_view_written(
     class_view_ids: @[u32],
-    idx: u64,
+    index: u64,
     views: @[ClassViewRow],
     units_pool: @[u32],
     write_units_pool: @[u32],
@@ -409,25 +413,25 @@ machine any_class_view_written(
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
 ) -> bool8
-    requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx {
-    match idx < class_view_ids.length {
+    requires index <= class_view_ids.length
+    terminates by class_view_ids.length - index {
+    match index < class_view_ids.length {
         false -> false,
         true -> {
-            let vid: u32 = class_view_ids[idx];
+            let vid: u32 = class_view_ids[index];
             let vid_idx: u64 = vid as u64;
             let hit: bool8 = match vid_idx < views.length {
                 false -> false,
                 true -> {
-                    let v: ClassViewRow = views[vid_idx];
-                    match v.view_id == vid && v.allocatable && v.units_start <= units_pool.length && v.units_len <= units_pool.length - v.units_start
-                            && v.write_units_start <= write_units_pool.length && v.write_units_len <= write_units_pool.length - v.write_units_start {
+                    let value: ClassViewRow = views[vid_idx];
+                    match value.view_id == vid && value.allocatable && value.units_start <= units_pool.length && value.units_len <= units_pool.length - value.units_start
+                            && value.write_units_start <= write_units_pool.length && value.write_units_len <= write_units_pool.length - value.write_units_start {
                         false -> false,
                         true ->
                             any_unit_in_range_written(
                                 units_pool,
-                                v.units_start,
-                                v.units_start + v.units_len,
+                                value.units_start,
+                                value.units_start + value.units_len,
                                 mask,
                                 store_clobbers,
                                 addr_clobbers,
@@ -435,8 +439,8 @@ machine any_class_view_written(
                                 addr_imp_defs
                             ) || any_unit_in_range_written(
                                 write_units_pool,
-                                v.write_units_start,
-                                v.write_units_start + v.write_units_len,
+                                value.write_units_start,
+                                value.write_units_start + value.write_units_len,
                                 mask,
                                 store_clobbers,
                                 addr_clobbers,
@@ -451,7 +455,7 @@ machine any_class_view_written(
                 false ->
                     any_class_view_written(
                         class_view_ids,
-                        idx + 1u64,
+                        index + 1u64,
                         views,
                         units_pool,
                         write_units_pool,
@@ -516,11 +520,11 @@ public machine next_chunk_width(
     match offset >= byte_size {
         true -> 0u8,
         false -> {
-            let rem: u32 = byte_size - offset;
+            let remaining: u32 = byte_size - offset;
             match {
-                rem >= 8u32 -> 8u8,
-                rem >= 4u32 -> 4u8,
-                rem >= 2u32 -> 2u8,
+                remaining >= 8u32 -> 8u8,
+                remaining >= 4u32 -> 4u8,
+                remaining >= 2u32 -> 2u8,
                 _ -> 1u8
             }
         }
@@ -539,20 +543,20 @@ public machine expected_load_kind_for_chunk(
 }
 
 machine slice_contains_u32(
-    buf: @[u32],
-    idx: u64,
-    len: u64,
+    buffer: @[u32],
+    index: u64,
+    byte_length: u64,
     target: u32
 ) -> bool8
-    requires len <= buf.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= buffer.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match buf[idx] == target {
+            match buffer[index] == target {
                 true -> true,
-                false -> slice_contains_u32(buf, idx + 1u64, len, target)
+                false -> slice_contains_u32(buffer, index + 1u64, byte_length, target)
             }
     }
 }
@@ -560,7 +564,7 @@ machine slice_contains_u32(
 machine resolve_chunks_step(
     req: StructuralUseRequest,
     accesses: @[EdgeChunkAccessRow],
-    idx: u64,
+    index: u64,
     offset: u32,
     pinned: bool8,
     has_first: bool8,
@@ -570,11 +574,11 @@ machine resolve_chunks_step(
     seen_reads: @mutable [u32],
     seen_len: u64
 ) -> StructuralUseOutcome
-    requires idx <= accesses.length
+    requires index <= accesses.length
     requires loads_len <= out_loads.length
     requires seen_len <= seen_reads.length
-    terminates by accesses.length - idx {
-    match idx < accesses.length {
+    terminates by accesses.length - index {
+    match index < accesses.length {
         false ->
             match offset == req.byte_size && has_first {
                 false ->
@@ -599,11 +603,11 @@ machine resolve_chunks_step(
                 }
             },
         true -> {
-            let row: EdgeChunkAccessRow = accesses[idx];
+            let row: EdgeChunkAccessRow = accesses[index];
             let in_window: bool8 = row.edge_id == req.edge_id && row.slot_id == req.slot_id && row.role_matches && row.byte_offset >= req.source_byte_offset
                 && (row.byte_offset - req.source_byte_offset) < req.byte_size && row.in_block;
             match in_window {
-                false -> resolve_chunks_step(req, accesses, idx + 1u64, offset, pinned, has_first, first_pos, out_loads, loads_len, seen_reads, seen_len),
+                false -> resolve_chunks_step(req, accesses, index + 1u64, offset, pinned, has_first, first_pos, out_loads, loads_len, seen_reads, seen_len),
                 true ->
                     match is_byte_copy(row.inst_kind) {
                         true ->
@@ -612,7 +616,7 @@ machine resolve_chunks_step(
                                     resolve_chunks_step(
                                         req,
                                         accesses,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         offset,
                                         pinned,
                                         has_first,
@@ -652,7 +656,7 @@ machine resolve_chunks_step(
                                                     resolve_chunks_step(
                                                         req,
                                                         accesses,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         req.byte_size,
                                                         pinned || row.snapshot_op0_fixed,
                                                         true,
@@ -672,7 +676,7 @@ machine resolve_chunks_step(
                                     resolve_chunks_step(
                                         req,
                                         accesses,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         offset,
                                         pinned,
                                         has_first,
@@ -728,7 +732,7 @@ machine resolve_chunks_step(
                                                             resolve_chunks_step(
                                                                 req,
                                                                 accesses,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 offset + width_u32,
                                                                 pinned || row.op0_fixed_view,
                                                                 true,

@@ -58,10 +58,10 @@ const I64_MIN_I128: i128 = -9223372036854775808i128;
 const I64_MAX_I128: i128 = 9223372036854775807i128;
 
 machine checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let sum: i128 = (a as i128) + (b as i128);
+    let sum: i128 = (left as i128) + (right as i128);
     match sum >= I64_MIN_I128 && sum <= I64_MAX_I128 {
         true -> CheckedI64 { ok: true, value: sum as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
@@ -69,10 +69,10 @@ machine checked_add_i64(
 }
 
 machine checked_sub_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let diff: i128 = (a as i128) - (b as i128);
+    let diff: i128 = (left as i128) - (right as i128);
     match diff >= I64_MIN_I128 && diff <= I64_MAX_I128 {
         true -> CheckedI64 { ok: true, value: diff as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
@@ -80,10 +80,10 @@ machine checked_sub_i64(
 }
 
 machine checked_mul_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let prod: i128 = (a as i128) * (b as i128);
+    let prod: i128 = (left as i128) * (right as i128);
     match prod >= I64_MIN_I128 && prod <= I64_MAX_I128 {
         true -> CheckedI64 { ok: true, value: prod as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
@@ -91,12 +91,12 @@ machine checked_mul_i64(
 }
 
 machine checked_div_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    match b == 0i64 || (a == I64_MIN && b == -1i64) {
+    match right == 0i64 || (left == I64_MIN && right == -1i64) {
         true -> CheckedI64 { ok: false, value: 0i64 },
-        false -> CheckedI64 { ok: true, value: a / b }
+        false -> CheckedI64 { ok: true, value: left / right }
     }
 }
 

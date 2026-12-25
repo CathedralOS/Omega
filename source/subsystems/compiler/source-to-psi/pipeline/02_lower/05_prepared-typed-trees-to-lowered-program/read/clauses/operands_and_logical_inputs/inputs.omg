@@ -161,18 +161,18 @@ public machine is_mutable_reference(
 
 public machine path_equals(
     leaf: InputLeaf,
-    q: SubjectPathQuery
+    quotient: SubjectPathQuery
 ) -> bool8 {
-    (leaf.root == q.root) && (leaf.member_len == q.member_len) && ((q.member_len < 1u64) || (leaf.member0 == q.member0)) && ((q.member_len < 2u64)
-        || (leaf.member1 == q.member1))
+    (leaf.root == quotient.root) && (leaf.member_len == quotient.member_len) && ((quotient.member_len < 1u64) || (leaf.member0 == quotient.member0))
+        && ((quotient.member_len < 2u64) || (leaf.member1 == quotient.member1))
 }
 
 public machine path_starts_with(
     leaf: InputLeaf,
-    q: SubjectPathQuery
+    quotient: SubjectPathQuery
 ) -> bool8 {
-    (leaf.root == q.root) && (leaf.member_len >= q.member_len) && ((q.member_len < 1u64) || (leaf.member0 == q.member0)) && ((q.member_len < 2u64)
-        || (leaf.member1 == q.member1))
+    (leaf.root == quotient.root) && (leaf.member_len >= quotient.member_len) && ((quotient.member_len < 1u64) || (leaf.member0 == quotient.member0))
+        && ((quotient.member_len < 2u64) || (leaf.member1 == quotient.member1))
 }
 
 public machine find_origin_loop(
@@ -339,8 +339,8 @@ public machine expanding_contains_domain_loop(
     match index >= count || index >= expanding.length {
         true -> false,
         false -> {
-            let cur: DomainKey = expanding[index];
-            match (cur.symbol == key.symbol) && (cur.semantic_id == key.semantic_id) {
+            let current: DomainKey = expanding[index];
+            match (current.symbol == key.symbol) && (current.semantic_id == key.semantic_id) {
                 true -> true,
                 false -> expanding_contains_domain_loop(expanding, count, index + 1u64, key)
             }

@@ -127,11 +127,11 @@ public machine case_edge_push_payload_slice(
     payloads: @mutable [SelectedCasePayloadBinding],
     binding: SelectedCasePayloadBinding
 ) -> bool8 {
-    let n: u64 = edge.payload_len;
-    match n < payloads.length && binding.transport.kind <= TRANSPORT_REGISTERS {
+    let count: u64 = edge.payload_len;
+    match count < payloads.length && binding.transport.kind <= TRANSPORT_REGISTERS {
         true -> {
-            payloads[n] = binding;
-            edge.payload_len = n + 1u64;
+            payloads[count] = binding;
+            edge.payload_len = count + 1u64;
             true
         },
         _ -> false

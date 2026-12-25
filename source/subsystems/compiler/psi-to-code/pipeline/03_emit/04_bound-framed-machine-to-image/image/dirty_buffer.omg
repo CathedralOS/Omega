@@ -54,18 +54,18 @@ public machine dirty_range_write_bytes(
     }
 
     machine copy_loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_pos: u64,
         source_index: u64
     )
-        requires source_index <= src.length && dst_pos <= dst.length
+        requires source_index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - source_index {
-        transition source_index < src.length && dst_pos < dst.length {
+        terminates by source.length - source_index {
+        transition source_index < source.length && dst_pos < destination.length {
             true -> {
-                dst[dst_pos] = src[source_index];
-                copy_loop(src, dst, dst_pos + 1u64, source_index + 1u64)
+                destination[dst_pos] = source[source_index];
+                copy_loop(source, destination, dst_pos + 1u64, source_index + 1u64)
             },
             false -> {}
         }
@@ -92,41 +92,41 @@ public machine dirty_range_reset(
     limit
 
     machine zero_chunks(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         offset: u64,
         end_offset: u64
     )
-        requires offset <= end_offset && end_offset <= dst.length
+        requires offset <= end_offset && end_offset <= destination.length
         reaches none
         terminates by end_offset - offset {
         transition end_offset >= 8u64 && offset <= end_offset - 8u64 {
             true -> {
-                dst[offset] = 0u8;
-                dst[offset + 1u64] = 0u8;
-                dst[offset + 2u64] = 0u8;
-                dst[offset + 3u64] = 0u8;
-                dst[offset + 4u64] = 0u8;
-                dst[offset + 5u64] = 0u8;
-                dst[offset + 6u64] = 0u8;
-                dst[offset + 7u64] = 0u8;
-                zero_chunks(dst, offset + 8u64, end_offset)
+                destination[offset] = 0u8;
+                destination[offset + 1u64] = 0u8;
+                destination[offset + 2u64] = 0u8;
+                destination[offset + 3u64] = 0u8;
+                destination[offset + 4u64] = 0u8;
+                destination[offset + 5u64] = 0u8;
+                destination[offset + 6u64] = 0u8;
+                destination[offset + 7u64] = 0u8;
+                zero_chunks(destination, offset + 8u64, end_offset)
             },
-            false -> zero_tail(dst, offset, end_offset)
+            false -> zero_tail(destination, offset, end_offset)
         }
     }
 
     machine zero_tail(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         offset: u64,
         end_offset: u64
     )
-        requires offset <= end_offset && end_offset <= dst.length
+        requires offset <= end_offset && end_offset <= destination.length
         reaches none
         terminates by end_offset - offset {
         transition offset < end_offset {
             true -> {
-                dst[offset] = 0u8;
-                zero_tail(dst, offset + 1u64, end_offset)
+                destination[offset] = 0u8;
+                zero_tail(destination, offset + 1u64, end_offset)
             },
             false -> {}
         }

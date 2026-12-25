@@ -293,10 +293,10 @@ machine find_last_transfer_host_rev(
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
-            let idx: u64 = remaining - 1u64;
-            match insts[idx].is_transfer_host {
-                true -> idx,
-                false -> find_last_transfer_host_rev(insts, idx)
+            let index: u64 = remaining - 1u64;
+            match insts[index].is_transfer_host {
+                true -> index,
+                false -> find_last_transfer_host_rev(insts, index)
             }
         },
         _ -> insts.length
@@ -339,9 +339,9 @@ machine summarize_instructions(
     match remaining > 0u64 {
         false -> state,
         true -> {
-            let idx: u64 = remaining - 1u64;
-            let next_state: BlockGenKill = apply_inst_to_gen_kill(insts[idx], slots, state);
-            summarize_instructions(insts, slots, idx, next_state)
+            let index: u64 = remaining - 1u64;
+            let next_state: BlockGenKill = apply_inst_to_gen_kill(insts[index], slots, state);
+            summarize_instructions(insts, slots, index, next_state)
         }
     }
 }
@@ -362,9 +362,9 @@ machine summarize(
     transition index < blocks.length {
         false -> true,
         true -> {
-            let b: StoreCleanBlock = blocks[index];
-            let start: u64 = b.inst_start;
-            let count: u64 = b.inst_count;
+            let block: StoreCleanBlock = blocks[index];
+            let start: u64 = block.inst_start;
+            let count: u64 = block.inst_count;
             transition {
                 start > insts.length || count > insts.length - start -> false,
                 count > 0 && start < first_free -> false,
@@ -376,9 +376,9 @@ machine summarize(
                         BlockGenKill { gen_mask: 0, not_kill_mask: 18446744073709551615u64 }
                     );
                     transfers[index] = |flow|::Block {
-                        succ_start: b.succ_start,
-                        succ_count: b.succ_count,
-                        edge_reads: b.structural_edge_read_mask,
+                        succ_start: block.succ_start,
+                        succ_count: block.succ_count,
+                        edge_reads: block.structural_edge_read_mask,
                         parameters: 0,
                         uses: summary.gen_mask,
                         definitions: ~summary.not_kill_mask
@@ -569,23 +569,24 @@ machine rewrite_blocks(
     match b_idx < blocks.length {
         false -> total_removed,
         true -> {
-            let b: StoreCleanBlock = blocks[b_idx];
-            match b.inst_start <= insts.length && b.inst_count <= insts.length - b.inst_start && b.inst_start <= removed_flags.length && b.inst_count <= removed_flags.length - b.inst_start {
+            let block: StoreCleanBlock = blocks[b_idx];
+            match block.inst_start <= insts.length && block.inst_count <= insts.length - block.inst_start && block.inst_start <= removed_flags.length
+                    && block.inst_count <= removed_flags.length - block.inst_start {
                 false -> rewrite_blocks(blocks, insts, slots, states, removed_flags, b_idx + 1u64, total_removed),
                 true -> {
-                    let can_transfer_to_term: bool8 = b.terminator_kind == TERM_NORMAL_JUMP || b.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
-                    let can_transfer_edges_to_term: bool8 = can_transfer_to_term && b.is_edge_transfer_origin && b.terminator_kind == TERM_NORMAL_JUMP;
+                    let can_transfer_to_term: bool8 = block.terminator_kind == TERM_NORMAL_JUMP || block.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
+                    let can_transfer_edges_to_term: bool8 = can_transfer_to_term && block.is_edge_transfer_origin && block.terminator_kind == TERM_NORMAL_JUMP;
                     let has_transfer_host: bool8 = !can_transfer_to_term && block_slice_has_non_store_transfer_host(
                         @insts[..],
-                        b.inst_start,
-                        b.inst_count,
+                        block.inst_start,
+                        block.inst_count,
                         0u64
                     );
                     let can_transfer_work: bool8 = can_transfer_to_term || has_transfer_host;
                     let marked: MarkDeadStoresResult = mark_dead_stores_rev(
                         @insts[..],
-                        b.inst_start,
-                        b.inst_count,
+                        block.inst_start,
+                        block.inst_count,
                         slots,
                         states[b_idx].live_out,
                         can_transfer_work,
@@ -598,30 +599,30 @@ machine rewrite_blocks(
                     let next_removed: u64 = match marked.removed_count > 0u64 {
                         false -> total_removed,
                         true -> {
-                            let kept_count: u64 = compact_block_insts_in_place(insts, @removed_flags[..], b.inst_start, b.inst_count, 0u64, 0u64);
+                            let kept_count: u64 = compact_block_insts_in_place(insts, @removed_flags[..], block.inst_start, block.inst_count, 0u64, 0u64);
                             blocks[b_idx].inst_count = kept_count;
                             match marked.transferred_ops_mask != 0u64 || marked.transferred_work_units != 0u64 {
                                 false -> {},
                                 true ->
                                     match can_transfer_to_term {
                                         true -> {
-                                            blocks[b_idx].terminator_provenance_ops_mask = b.terminator_provenance_ops_mask | marked.transferred_ops_mask;
-                                            let old_w: u64 = b.terminator_provenance_work_units;
+                                            blocks[b_idx].terminator_provenance_ops_mask = block.terminator_provenance_ops_mask | marked.transferred_ops_mask;
+                                            let old_w: u64 = block.terminator_provenance_work_units;
                                             blocks[b_idx].terminator_provenance_work_units = match old_w <= 18446744073709551615u64 - marked.transferred_work_units {
                                                 true -> old_w + marked.transferred_work_units,
                                                 false -> 18446744073709551615u64
                                             };
                                         },
                                         false -> {
-                                            let end_idx: u64 = b.inst_start + kept_count;
-                                            match b.inst_start <= end_idx && end_idx <= insts.length {
+                                            let end_idx: u64 = block.inst_start + kept_count;
+                                            match block.inst_start <= end_idx && end_idx <= insts.length {
                                                 false -> {},
                                                 true -> {
-                                                    let host_rel: u64 = find_last_transfer_host_rev(@insts[b.inst_start..end_idx], kept_count);
+                                                    let host_rel: u64 = find_last_transfer_host_rev(@insts[block.inst_start..end_idx], kept_count);
                                                     match host_rel < kept_count {
                                                         false -> {},
                                                         true -> {
-                                                            let h_abs: u64 = b.inst_start + host_rel;
+                                                            let h_abs: u64 = block.inst_start + host_rel;
                                                             insts[h_abs].provenance_ops_mask = insts[h_abs].provenance_ops_mask | marked.transferred_ops_mask;
                                                             let old_hw: u64 = insts[h_abs].provenance_work_units;
                                                             insts[h_abs].provenance_work_units = match old_hw <= 18446744073709551615u64 - marked.transferred_work_units {
@@ -659,12 +660,12 @@ public machine eliminate_dead_local_stores(
     removed_flags: @mutable [bool8]
 ) -> DeadStorePassResult {
     let invalid: DeadStorePassResult = DeadStorePassResult { valid: false, .. };
-    let n: u64 = blocks.length;
+    let count: u64 = blocks.length;
     transition {
-        n == 0 || slots.length == 0 || n > transfers.length || n > states.length || insts.length > removed_flags.length -> invalid,
+        count == 0 || slots.length == 0 || count > transfers.length || count > states.length || insts.length > removed_flags.length -> invalid,
         !tracked_slots_disjoint(slots, 0, 0) -> invalid,
         !summarize(@blocks[..], @insts[..], slots, transfers, 0, 0) -> invalid,
-        !|flow|::solve(@transfers[..n], targets, states, predecessors) -> invalid,
+        !|flow|::solve(@transfers[..count], targets, states, predecessors) -> invalid,
         _ -> {
             let removed: u64 = rewrite_blocks(blocks, insts, slots, @states[..], removed_flags, 0, 0);
             DeadStorePassResult {

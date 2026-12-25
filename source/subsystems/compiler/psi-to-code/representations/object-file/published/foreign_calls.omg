@@ -66,26 +66,26 @@ public machine fragment_instruction_span(
     machine scan(
         rows: @[PlacedInstructionSpan],
         inst: u32,
-        i: u64,
+        index: u64,
         matches: u64,
         found_off: u64,
         found_cnt: u64
     ) -> SpanResult
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match rows[i].instruction_id == inst {
+                match rows[index].instruction_id == inst {
                     true ->
                         match matches > 0u64 {
                             true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
                             _ ->
-                                match rows[i].byte_count <= U64_MAX - rows[i].section_offset {
-                                    true -> scan(rows, inst, i + 1u64, 1u64, rows[i].section_offset, rows[i].byte_count),
+                                match rows[index].byte_count <= U64_MAX - rows[index].section_offset {
+                                    true -> scan(rows, inst, index + 1u64, 1u64, rows[index].section_offset, rows[index].byte_count),
                                     _ -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 }
                                 }
                         },
-                    _ -> scan(rows, inst, i + 1u64, matches, found_off, found_cnt)
+                    _ -> scan(rows, inst, index + 1u64, matches, found_off, found_cnt)
                 },
             _ ->
                 match matches == 1u64 {
@@ -117,19 +117,19 @@ public machine resolve_instruction_sequence(
     machine step(
         rows: @[PlacedInstructionSpan],
         seq: @[u32],
-        i: u64,
+        index: u64,
         start: u64,
         end: u64
     ) -> SpanResult
-        requires i <= seq.length
+        requires index <= seq.length
         requires start <= end
-        terminates by seq.length - i {
-        transition i < seq.length {
+        terminates by seq.length - index {
+        transition index < seq.length {
             true -> {
-                let next: SpanResult = fragment_instruction_span(rows, seq[i]);
+                let next: SpanResult = fragment_instruction_span(rows, seq[index]);
                 match !next.ok || next.section_offset != end || next.byte_count > U64_MAX - next.section_offset {
                     true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
-                    _ -> step(rows, seq, i + 1u64, start, next.section_offset + next.byte_count)
+                    _ -> step(rows, seq, index + 1u64, start, next.section_offset + next.byte_count)
                 }
             },
             _ -> SpanResult { ok: true, section_offset: start, byte_count: end - start }
@@ -142,8 +142,8 @@ public machine check_span_non_empty(
     spans: @[PlacedInstructionSpan],
     instruction_id: u32
 ) -> bool8 {
-    let r: SpanResult = fragment_instruction_span(spans, instruction_id);
-    r.ok && r.byte_count != 0u64
+    let range_value: SpanResult = fragment_instruction_span(spans, instruction_id);
+    range_value.ok && range_value.byte_count != 0u64
 }
 
 public machine check_span_before(
@@ -153,8 +153,8 @@ public machine check_span_before(
 ) -> bool8 {
     match first_id == second_id {
         true -> {
-            let a: SpanResult = fragment_instruction_span(spans, first_id);
-            a.ok && a.byte_count == 0u64
+            let left: SpanResult = fragment_instruction_span(spans, first_id);
+            left.ok && left.byte_count == 0u64
         },
         _ -> scan_pair(spans, first_id, second_id, 0u64, false, 0u64, false, 0u64)
     }
@@ -163,31 +163,31 @@ public machine check_span_before(
         rows: @[PlacedInstructionSpan],
         first_id: u32,
         second_id: u32,
-        i: u64,
+        index: u64,
         found_first: bool8,
         first_end: u64,
         found_second: bool8,
         second_start: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: PlacedInstructionSpan = rows[i];
+                let row: PlacedInstructionSpan = rows[index];
                 match row.instruction_id == first_id {
                     true ->
                         match found_first || row.byte_count > U64_MAX - row.section_offset {
                             true -> false,
-                            _ -> scan_pair(rows, first_id, second_id, i + 1u64, true, row.section_offset + row.byte_count, found_second, second_start)
+                            _ -> scan_pair(rows, first_id, second_id, index + 1u64, true, row.section_offset + row.byte_count, found_second, second_start)
                         },
                     _ ->
                         match row.instruction_id == second_id {
                             true ->
                                 match found_second || row.byte_count > U64_MAX - row.section_offset {
                                     true -> false,
-                                    _ -> scan_pair(rows, first_id, second_id, i + 1u64, found_first, first_end, true, row.section_offset)
+                                    _ -> scan_pair(rows, first_id, second_id, index + 1u64, found_first, first_end, true, row.section_offset)
                                 },
-                            _ -> scan_pair(rows, first_id, second_id, i + 1u64, found_first, first_end, found_second, second_start)
+                            _ -> scan_pair(rows, first_id, second_id, index + 1u64, found_first, first_end, found_second, second_start)
                         }
                 }
             },
@@ -244,7 +244,7 @@ public machine resolve_call_field_offsets(
 
     machine scan(
         rows: @[UnresolvedForeignFieldView],
-        m: u64,
+        mask: u64,
         sk: u8,
         sid: u64,
         exp_state: u8,
@@ -252,16 +252,16 @@ public machine resolve_call_field_offsets(
         boundary: u64,
         ord: u32,
         ret_off: u64,
-        i: u64,
+        index: u64,
         matches: u64,
         found_idx: u64
     ) -> ResolvedFieldResult
-        requires i <= rows.length
+        requires index <= rows.length
         requires found_idx < rows.length || matches == 0u64
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match rows[i].caller_machine == m && rows[i].invocation_site_kind == sk && rows[i].invocation_site_id == sid {
+                match rows[index].caller_machine == mask && rows[index].invocation_site_kind == sk && rows[index].invocation_site_id == sid {
                     true ->
                         match matches > 0u64 {
                             true -> ResolvedFieldResult {
@@ -269,9 +269,9 @@ public machine resolve_call_field_offsets(
                                     text_offset: 0u64,
                                     return_text_offset: 0u64
                                 },
-                            _ -> scan(rows, m, sk, sid, exp_state, call_span, boundary, ord, ret_off, i + 1u64, 1u64, i)
+                            _ -> scan(rows, mask, sk, sid, exp_state, call_span, boundary, ord, ret_off, index + 1u64, 1u64, index)
                         },
-                    _ -> scan(rows, m, sk, sid, exp_state, call_span, boundary, ord, ret_off, i + 1u64, matches, found_idx)
+                    _ -> scan(rows, mask, sk, sid, exp_state, call_span, boundary, ord, ret_off, index + 1u64, matches, found_idx)
                 },
             _ ->
                 match exp_state == FIELD_STATE_NONE {
@@ -296,14 +296,14 @@ public machine resolve_call_field_offsets(
                                     return_text_offset: 0u64
                                 },
                             true -> {
-                                let f: UnresolvedForeignFieldView = rows[found_idx];
-                                let ok: bool8 = f.instruction_id == call_span.instruction_id && f.boundary_id == boundary && f.ordinal == ord
-                                    && f.block_id == call_span.block_id && f.call_section_offset == call_span.section_offset && f.call_function_offset == call_span.function_offset
-                                    && f.call_byte_count == call_span.byte_count && f.state == exp_state;
+                                let field: UnresolvedForeignFieldView = rows[found_idx];
+                                let ok: bool8 = field.instruction_id == call_span.instruction_id && field.boundary_id == boundary && field.ordinal == ord
+                                    && field.block_id == call_span.block_id && field.call_section_offset == call_span.section_offset && field.call_function_offset == call_span.function_offset
+                                    && field.call_byte_count == call_span.byte_count && field.state == exp_state;
                                 match ok {
                                     true -> ResolvedFieldResult {
                                             status: PLACE_OK,
-                                            text_offset: f.field_section_offset,
+                                            text_offset: field.field_section_offset,
                                             return_text_offset: ret_off
                                         },
                                     _ -> ResolvedFieldResult {

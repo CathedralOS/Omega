@@ -67,15 +67,21 @@ public data DomainSet [copy] {
 
 public machine domain_set_empty(
 ) -> DomainSet {
-    let z: DomainKey = domain_key_zero();
-    DomainSet { len: 0u64, m0: z, m1: z, m2: z, m3: z }
+    let third_value: DomainKey = domain_key_zero();
+    DomainSet {
+        len: 0u64,
+        m0: third_value,
+        m1: third_value,
+        m2: third_value,
+        m3: third_value
+    }
 }
 
 public machine domain_set_get(
     set: DomainSet,
-    idx: u64
+    index: u64
 ) -> DomainKey {
-    match idx {
+    match index {
         0u64 -> set.m0,
         1u64 -> set.m1,
         2u64 -> set.m2,
@@ -85,10 +91,10 @@ public machine domain_set_get(
 
 machine domain_set_set(
     set: DomainSet,
-    idx: u64,
+    index: u64,
     key: DomainKey
 ) -> DomainSet {
-    match idx {
+    match index {
         0u64 -> DomainSet { len: set.len, m0: key, m1: set.m1, m2: set.m2, m3: set.m3 },
         1u64 -> DomainSet { len: set.len, m0: set.m0, m1: key, m2: set.m2, m3: set.m3 },
         2u64 -> DomainSet { len: set.len, m0: set.m0, m1: set.m1, m2: key, m3: set.m3 },
@@ -104,20 +110,20 @@ public data DomainSearch [copy] {
 machine domain_set_search_loop(
     set: DomainSet,
     key: DomainKey,
-    pos: u64
+    cursor_position: u64
 ) -> DomainSearch
-    requires pos <= 4u64
-    terminates by 4u64 - pos {
-    match (pos < set.len) && (pos < 4u64) {
-        false -> DomainSearch { found: false, position: pos },
+    requires cursor_position <= 4u64
+    terminates by 4u64 - cursor_position {
+    match (cursor_position < set.len) && (cursor_position < 4u64) {
+        false -> DomainSearch { found: false, position: cursor_position },
         true -> {
-            let order: u64 = domain_key_cmp(domain_set_get(set, pos), key);
+            let order: u64 = domain_key_cmp(domain_set_get(set, cursor_position), key);
             match order == cmp_eq() {
-                true -> DomainSearch { found: true, position: pos },
+                true -> DomainSearch { found: true, position: cursor_position },
                 false ->
                     match order == cmp_gt() {
-                        true -> DomainSearch { found: false, position: pos },
-                        false -> domain_set_search_loop(set, key, pos + 1u64)
+                        true -> DomainSearch { found: false, position: cursor_position },
+                        false -> domain_set_search_loop(set, key, cursor_position + 1u64)
                     }
             }
         }
@@ -137,16 +143,16 @@ public machine domain_set_contains(
 machine domain_set_subset_loop(
     left: DomainSet,
     right: DomainSet,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= 4u64
-    terminates by 4u64 - pos {
-    match (pos < left.len) && (pos < 4u64) {
+    requires position <= 4u64
+    terminates by 4u64 - position {
+    match (position < left.len) && (position < 4u64) {
         false -> true,
         true ->
-            match domain_set_contains(right, domain_set_get(left, pos)) {
+            match domain_set_contains(right, domain_set_get(left, position)) {
                 false -> false,
-                true -> domain_set_subset_loop(left, right, pos + 1u64)
+                true -> domain_set_subset_loop(left, right, position + 1u64)
             }
     }
 }
@@ -224,17 +230,17 @@ public machine domain_set_with(
 
 machine shift_left_from(
     set: DomainSet,
-    pos: u64,
+    position: u64,
     count: u64
 ) -> DomainSet
-    requires pos <= 4u64
-    terminates by 4u64 - pos {
-    match (pos < 3u64) && ((pos + 1u64) < count) {
+    requires position <= 4u64
+    terminates by 4u64 - position {
+    match (position < 3u64) && ((position + 1u64) < count) {
         false -> set,
         true -> {
-            let next_val: DomainKey = domain_set_get(set, pos + 1u64);
-            let updated: DomainSet = domain_set_set(set, pos, next_val);
-            shift_left_from(updated, pos + 1u64, count)
+            let next_val: DomainKey = domain_set_get(set, position + 1u64);
+            let updated: DomainSet = domain_set_set(set, position, next_val);
+            shift_left_from(updated, position + 1u64, count)
         }
     }
 }
@@ -312,12 +318,12 @@ machine domain_set_slice_bsearch(
 // Unbounded O(log N) membership test on a sorted `@[DomainKey]` slice.
 public machine domain_set_slice_contains(
     keys: @[DomainKey],
-    len: u64,
+    byte_length: u64,
     target: DomainKey
 ) -> bool8 {
-    match len == 0u64 || len > keys.length {
+    match byte_length == 0u64 || byte_length > keys.length {
         true -> false,
-        false -> domain_set_slice_bsearch(keys, 0u64, len, target).found
+        false -> domain_set_slice_bsearch(keys, 0u64, byte_length, target).found
     }
 }
 
@@ -334,14 +340,14 @@ public machine domain_set_slice_is_subset_of(
     }
 
     machine merge_subset(
-        l: @[DomainKey],
+        list: @[DomainKey],
         llen: u64,
         li: u64,
-        r: @[DomainKey],
+        range_value: @[DomainKey],
         rlen: u64,
         ri: u64
     ) -> bool8
-        requires llen <= l.length && rlen <= r.length && li <= llen && ri <= rlen
+        requires llen <= list.length && rlen <= range_value.length && li <= llen && ri <= rlen
         terminates by rlen - ri {
         transition li == llen {
             true -> true,
@@ -349,12 +355,12 @@ public machine domain_set_slice_is_subset_of(
                 match ri == rlen {
                     true -> false,
                     false -> {
-                        let ord: u64 = domain_key_cmp(l[li], r[ri]);
+                        let ord: u64 = domain_key_cmp(list[li], range_value[ri]);
                         match ord == cmp_eq() {
-                            true -> merge_subset(l, llen, li + 1u64, r, rlen, ri + 1u64),
+                            true -> merge_subset(list, llen, li + 1u64, range_value, rlen, ri + 1u64),
                             false ->
                                 match ord == cmp_gt() {
-                                    true -> merge_subset(l, llen, li, r, rlen, ri + 1u64),
+                                    true -> merge_subset(list, llen, li, range_value, rlen, ri + 1u64),
                                     false -> false
                                 }
                         }
@@ -366,32 +372,32 @@ public machine domain_set_slice_is_subset_of(
 
 machine domain_slice_shift_right(
     keys: @mutable [DomainKey],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < keys.length
-    terminates by cur - pos {
-    transition cur > pos {
+    requires position <= current && current < keys.length
+    terminates by current - position {
+    transition current > position {
         false -> {},
         true -> {
-            keys[cur] = keys[cur - 1u64];
-            domain_slice_shift_right(keys, pos, cur - 1u64)
+            keys[current] = keys[current - 1u64];
+            domain_slice_shift_right(keys, position, current - 1u64)
         }
     }
 }
 
 machine domain_slice_shift_left(
     keys: @mutable [DomainKey],
-    pos: u64,
+    position: u64,
     last: u64
 )
-    requires pos <= last && last < keys.length
-    terminates by last - pos {
-    transition pos < last {
+    requires position <= last && last < keys.length
+    terminates by last - position {
+    transition position < last {
         false -> {},
         true -> {
-            keys[pos] = keys[pos + 1u64];
-            domain_slice_shift_left(keys, pos + 1u64, last)
+            keys[position] = keys[position + 1u64];
+            domain_slice_shift_left(keys, position + 1u64, last)
         }
     }
 }
@@ -400,29 +406,29 @@ machine domain_slice_shift_left(
 // Fails closed (`ok: false`) on duplicate or capacity exhaustion.
 public machine domain_set_slice_with(
     keys: @mutable [DomainKey],
-    len: u64,
+    byte_length: u64,
     key: DomainKey
 ) -> DomainSetSliceUpdate {
-    transition len >= keys.length {
-        true -> DomainSetSliceUpdate { ok: false, next_len: len },
+    transition byte_length >= keys.length {
+        true -> DomainSetSliceUpdate { ok: false, next_len: byte_length },
         false -> {
-            let at_tail: bool8 = match len == 0u64 {
+            let at_tail: bool8 = match byte_length == 0u64 {
                 true -> true,
-                false -> domain_key_cmp(keys[len - 1u64], key) == cmp_lt()
+                false -> domain_key_cmp(keys[byte_length - 1u64], key) == cmp_lt()
             };
             match at_tail {
                 true -> {
-                    keys[len] = key;
-                    DomainSetSliceUpdate { ok: true, next_len: len + 1u64 }
+                    keys[byte_length] = key;
+                    DomainSetSliceUpdate { ok: true, next_len: byte_length + 1u64 }
                 },
                 false -> {
-                    let s: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, len, key);
-                    match s.found || s.position > len {
-                        true -> DomainSetSliceUpdate { ok: false, next_len: len },
+                    let state: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, byte_length, key);
+                    match state.found || state.position > byte_length {
+                        true -> DomainSetSliceUpdate { ok: false, next_len: byte_length },
                         false -> {
-                            domain_slice_shift_right(keys, s.position, len);
-                            keys[s.position] = key;
-                            DomainSetSliceUpdate { ok: true, next_len: len + 1u64 }
+                            domain_slice_shift_right(keys, state.position, byte_length);
+                            keys[state.position] = key;
+                            DomainSetSliceUpdate { ok: true, next_len: byte_length + 1u64 }
                         }
                     }
                 }
@@ -434,18 +440,18 @@ public machine domain_set_slice_with(
 // Unbounded sorted removal from `@mutable [DomainKey]`. Fails closed if absent or invalid.
 public machine domain_set_slice_without(
     keys: @mutable [DomainKey],
-    len: u64,
+    byte_length: u64,
     key: DomainKey
 ) -> DomainSetSliceUpdate {
-    transition len == 0u64 || len > keys.length {
-        true -> DomainSetSliceUpdate { ok: false, next_len: len },
+    transition byte_length == 0u64 || byte_length > keys.length {
+        true -> DomainSetSliceUpdate { ok: false, next_len: byte_length },
         false -> {
-            let s: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, len, key);
-            match !s.found || s.position >= len {
-                true -> DomainSetSliceUpdate { ok: false, next_len: len },
+            let state: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, byte_length, key);
+            match !state.found || state.position >= byte_length {
+                true -> DomainSetSliceUpdate { ok: false, next_len: byte_length },
                 false -> {
-                    let last: u64 = len - 1u64;
-                    domain_slice_shift_left(keys, s.position, last);
+                    let last: u64 = byte_length - 1u64;
+                    domain_slice_shift_left(keys, state.position, last);
                     keys[last] = domain_key_zero();
                     DomainSetSliceUpdate { ok: true, next_len: last }
                 }
@@ -491,9 +497,9 @@ public machine qualification_of_policy(
 }
 
 public machine qualification_is_none(
-    q: Qualification
+    quotient: Qualification
 ) -> bool8 {
-    (q.policy == policy_none()) && (q.domains.len == 0u64)
+    (quotient.policy == policy_none()) && (quotient.domains.len == 0u64)
 }
 
 public machine vtype_scalar(
@@ -573,7 +579,7 @@ public data QualifiedResult [copy] {
 
 public machine value_type_qualified(
     vt: ValueType,
-    q: Qualification
+    quotient: Qualification
 ) -> QualifiedResult {
     match vt.kind == vtype_rigid() {
         true -> QualifiedResult { ok: false, vt: vt },
@@ -582,7 +588,7 @@ public machine value_type_qualified(
                 vt: ValueType {
                     kind: vt.kind,
                     carrier_id: vt.carrier_id,
-                    qualification: q,
+                    qualification: quotient,
                     regions: vt.regions
                 }
             }

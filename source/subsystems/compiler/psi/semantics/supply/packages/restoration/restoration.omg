@@ -32,17 +32,18 @@ public data OpenedCallArgRow [copy] {
 
 machine find_matching_establish_loop(
     sites: @[EstablishSiteRow],
-    idx: u64,
+    index: u64,
     member_record: u64
 ) -> bool8
-    requires idx <= sites.length
-    terminates by sites.length - idx {
-    transition idx < sites.length {
+    requires index <= sites.length
+    terminates by sites.length - index {
+    transition index < sites.length {
         true -> {
-            let s: EstablishSiteRow = sites[idx];
-            transition s.is_establish_record && s.result_record_type == member_record && s.has_checked_field && s.has_matching_arg && s.initializer_matches_pending {
+            let state: EstablishSiteRow = sites[index];
+            transition state.is_establish_record && state.result_record_type == member_record && state.has_checked_field && state.has_matching_arg
+                    && state.initializer_matches_pending {
                 true -> true,
-                false -> find_matching_establish_loop(sites, idx + 1u64, member_record)
+                false -> find_matching_establish_loop(sites, index + 1u64, member_record)
             }
         },
         false -> false
@@ -72,19 +73,19 @@ public machine resolve_local_mutable_field_homes(
 
 machine any_arg_writes_location_loop(
     args: @[CallWriteArgRow],
-    idx: u64,
+    index: u64,
     location_root: u64
 ) -> bool8
-    requires idx <= args.length
-    terminates by args.length - idx {
-    transition idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
         true -> {
-            let a: CallWriteArgRow = args[idx];
-            let direct: bool8 = a.arg_place == location_root && a.arg_access == ACCESS_MUTABLE_BORROW && a.direct_path_covers_package;
-            let via_view: bool8 = a.is_mutable_elem_view && a.backing_place == location_root && a.backing_path_covers_package;
+            let left: CallWriteArgRow = args[index];
+            let direct: bool8 = left.arg_place == location_root && left.arg_access == ACCESS_MUTABLE_BORROW && left.direct_path_covers_package;
+            let via_view: bool8 = left.is_mutable_elem_view && left.backing_place == location_root && left.backing_path_covers_package;
             transition direct || via_view {
                 true -> true,
-                false -> any_arg_writes_location_loop(args, idx + 1u64, location_root)
+                false -> any_arg_writes_location_loop(args, index + 1u64, location_root)
             }
         },
         false -> false
@@ -111,23 +112,23 @@ public machine local_call_write_origins_resolved(
 
 machine count_opened_call_homes_loop(
     args: @[OpenedCallArgRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= args.length
-    requires acc <= idx
-    terminates by args.length - idx {
-    transition idx < args.length {
+    requires index <= args.length
+    requires accumulator <= index
+    terminates by args.length - index {
+    transition index < args.length {
         true -> {
-            let a: OpenedCallArgRow = args[idx];
-            let emits: bool8 = a.has_borrowed_argument && a.ends_with_referent && a.has_hidden_reference_field && a.target_count == 1u64 && !a.target_has_runtime_index
-                && a.input_and_backing_valid;
+            let left: OpenedCallArgRow = args[index];
+            let emits: bool8 = left.has_borrowed_argument && left.ends_with_referent && left.has_hidden_reference_field && left.target_count == 1u64
+                && !left.target_has_runtime_index && left.input_and_backing_valid;
             transition emits {
-                true -> count_opened_call_homes_loop(args, idx + 1u64, acc + 1u64),
-                false -> count_opened_call_homes_loop(args, idx + 1u64, acc)
+                true -> count_opened_call_homes_loop(args, index + 1u64, accumulator + 1u64),
+                false -> count_opened_call_homes_loop(args, index + 1u64, accumulator)
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 

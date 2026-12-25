@@ -114,9 +114,9 @@ machine mxcsr_stack_slot(
                         _ -> {
                             transition mode == 1u8 && bytes.length == 5u64 {
                                 true -> {
-                                    let b: u8 = bytes[4u64];
-                                    transition b >= 1u8 && b <= 127u8 {
-                                        true -> OptU32 { some: true, value: b as u32 },
+                                    let byte: u8 = bytes[4u64];
+                                    transition byte >= 1u8 && byte <= 127u8 {
+                                        true -> OptU32 { some: true, value: byte as u32 },
                                         _ -> OptU32 { some: false, value: 0u32 }
                                     }
                                 },
@@ -145,10 +145,14 @@ public machine floating_control_slots(
     save: @[u8],
     restore: @[u8]
 ) -> FloatingControlSlots {
-    let s: OptU32 = mxcsr_stack_slot(save, 3u8);
-    let r: OptU32 = mxcsr_stack_slot(restore, 2u8);
-    transition s.some && r.some {
-        true -> FloatingControlSlots { some: true, save_slot: s.value, restore_slot: r.value },
+    let state: OptU32 = mxcsr_stack_slot(save, 3u8);
+    let range_value: OptU32 = mxcsr_stack_slot(restore, 2u8);
+    transition state.some && range_value.some {
+        true -> FloatingControlSlots {
+                some: true,
+                save_slot: state.value,
+                restore_slot: range_value.value
+            },
         _ -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 }
     }
 }
@@ -161,11 +165,11 @@ public machine decode_hosted_exit_process_register(
     transition !sys.some || bytes.length != 12u64 {
         true -> OptU8 { some: false, value: 0u8 },
         _ -> {
-            let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
+            let register: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
             let imm: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
-            let ok: bool8 = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 199u8) == 199u8 && reg != 4u8 && bytes[3u64] == 184u8
+            let ok: bool8 = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 199u8) == 199u8 && register != 4u8 && bytes[3u64] == 184u8
                 && imm == sys.value && bytes[8u64] == 15u8 && bytes[9u64] == 5u8 && bytes[10u64] == 15u8 && bytes[11u64] == 11u8;
-            OptU8 { some: ok, value: reg }
+            OptU8 { some: ok, value: register }
         }
     }
 }
@@ -174,9 +178,9 @@ public machine decode_x86_64_selected_hosted_exit_process_i32(
     target: |tp|::NativeTarget,
     bytes: @[u8]
 ) -> OptMachineRegister {
-    let r: OptU8 = decode_hosted_exit_process_register(target, bytes);
-    transition r.some {
-        true -> OptMachineRegister { some: true, register: gpr_from_code(r.value) },
+    let range_value: OptU8 = decode_hosted_exit_process_register(target, bytes);
+    transition range_value.some {
+        true -> OptMachineRegister { some: true, register: gpr_from_code(range_value.value) },
         _ -> OptMachineRegister { some: false, register: |na|::reg_x86_gpr(0u8) }
     }
 }
@@ -199,14 +203,14 @@ public machine decode_hosted_write_byte_register(
                 _ -> {
                     let stored_off: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
                     let addr_off: u32 = |cb|::u32_from_le_bytes(bytes[17u64], bytes[18u64], bytes[19u64], bytes[20u64]);
-                    let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
+                    let register_id: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
                     let mid: [u8; 9] = [191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 180u8, 36u8];
                     let head_ok: bool8 = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 136u8 && (bytes[2u64] & 199u8) == 132u8 && bytes[3u64] == 36u8
-                        && reg != 4u8 && stored_off <= 2147483647u32 && addr_off == stored_off && |tp|::bytes_eq(bytes[8u64..17u64], @mid[..]);
+                        && register_id != 4u8 && stored_off <= 2147483647u32 && addr_off == stored_off && |tp|::bytes_eq(bytes[8u64..17u64], @mid[..]);
                     let tail_ok: bool8 = check_tail(is_linux, bytes[21u64..bytes.length]);
                     WriteByteRegDecode {
                         some: head_ok && tail_ok,
-                        register: reg,
+                        register: register_id,
                         displacement: stored_off
                     }
                 }
@@ -221,51 +225,13 @@ public machine decode_hosted_write_byte_register(
         transition is_linux {
             true -> {
                 let lt: [u8; 19] = [
-                    186u8,
-                    1u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    184u8,
-                    1u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    15u8,
-                    5u8,
-                    72u8,
-                    133u8,
-                    192u8,
-                    127u8,
-                    2u8,
-                    15u8,
-                    11u8
+                    186u8, 1u8, 0u8, 0u8, 0u8, 184u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8, 72u8, 133u8, 192u8, 127u8, 2u8, 15u8, 11u8
                 ];
                 |tp|::bytes_eq(tail, @lt[..])
             },
             _ -> {
                 let mt: [u8; 21] = [
-                    186u8,
-                    1u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    184u8,
-                    4u8,
-                    0u8,
-                    0u8,
-                    2u8,
-                    15u8,
-                    5u8,
-                    114u8,
-                    5u8,
-                    72u8,
-                    133u8,
-                    192u8,
-                    127u8,
-                    2u8,
-                    15u8,
-                    11u8
+                    186u8, 1u8, 0u8, 0u8, 0u8, 184u8, 4u8, 0u8, 0u8, 2u8, 15u8, 5u8, 114u8, 5u8, 72u8, 133u8, 192u8, 127u8, 2u8, 15u8, 11u8
                 ];
                 |tp|::bytes_eq(tail, @mt[..])
             }
@@ -277,12 +243,12 @@ public machine decode_x86_64_selected_hosted_write_byte_i32(
     target: |tp|::NativeTarget,
     bytes: @[u8]
 ) -> WriteByteMachineDecode {
-    let r: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
-    transition r.some {
+    let reg_value: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
+    transition reg_value.some {
         true -> WriteByteMachineDecode {
                 some: true,
-                register: gpr_from_code(r.register),
-                displacement: r.displacement
+                register: gpr_from_code(reg_value.register),
+                displacement: reg_value.displacement
             },
         _ -> WriteByteMachineDecode {
                 some: false,

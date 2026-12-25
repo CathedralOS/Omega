@@ -663,16 +663,16 @@ public machine dependency_reach_resolve_deferred_into(
 
     machine copy_entries(
         source: @[ServiceByteSpan],
-        dst: @mutable [ServiceByteSpan],
+        destination: @mutable [ServiceByteSpan],
         service_index: u64
     )
-        requires source.length <= dst.length && service_index <= source.length
+        requires source.length <= destination.length && service_index <= source.length
         reaches none
         terminates by source.length - service_index {
         transition service_index < source.length {
             true -> {
-                dst[service_index] = source[service_index];
-                copy_entries(source, dst, service_index + 1u64)
+                destination[service_index] = source[service_index];
+                copy_entries(source, destination, service_index + 1u64)
             },
             false -> {}
         }

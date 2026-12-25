@@ -132,27 +132,27 @@ machine checked_mul_u64(
     }
 
     machine mul_step(
-        cur: u64,
-        rem: u64,
-        acc: u64,
+        current: u64,
+        remaining: u64,
+        accumulator: u64,
         steps: u64
     ) -> u64
         terminates by steps {
-        transition rem == 0u64 || steps == 0u64 {
-            true -> acc,
+        transition remaining == 0u64 || steps == 0u64 {
+            true -> accumulator,
             false -> {
-                let next_acc: u64 = match (rem & 1u64) != 0u64 {
-                    true -> checked_add_u64(acc, cur),
-                    false -> acc
+                let next_acc: u64 = match (remaining & 1u64) != 0u64 {
+                    true -> checked_add_u64(accumulator, current),
+                    false -> accumulator
                 };
-                transition next_acc == U64_MAX_VALUE && (rem & 1u64) != 0u64 {
+                transition next_acc == U64_MAX_VALUE && (remaining & 1u64) != 0u64 {
                     true -> U64_MAX_VALUE,
                     false -> {
-                        let next_rem: u64 = rem >> 1u64;
+                        let next_rem: u64 = remaining >> 1u64;
                         transition next_rem == 0u64 {
                             true -> next_acc,
                             false -> {
-                                let doubled: u64 = checked_add_u64(cur, cur);
+                                let doubled: u64 = checked_add_u64(current, current);
                                 transition doubled == U64_MAX_VALUE {
                                     true -> U64_MAX_VALUE,
                                     false -> mul_step(doubled, next_rem, next_acc, steps - 1u64)
@@ -169,15 +169,15 @@ machine checked_mul_u64(
 machine zero_u32_slice(
     items: @mutable [u32],
     limit_count: u64,
-    idx: u64
+    index: u64
 )
-    requires limit_count <= items.length && idx <= limit_count
-    terminates by limit_count - idx {
-    transition idx < limit_count {
+    requires limit_count <= items.length && index <= limit_count
+    terminates by limit_count - index {
+    transition index < limit_count {
         false -> {},
         true -> {
-            items[idx] = 0u32;
-            zero_u32_slice(items, limit_count, idx + 1u64)
+            items[index] = 0u32;
+            zero_u32_slice(items, limit_count, index + 1u64)
         }
     }
 }
@@ -185,15 +185,15 @@ machine zero_u32_slice(
 machine zero_u64_slice(
     items: @mutable [u64],
     limit_count: u64,
-    idx: u64
+    index: u64
 )
-    requires limit_count <= items.length && idx <= limit_count
-    terminates by limit_count - idx {
-    transition idx < limit_count {
+    requires limit_count <= items.length && index <= limit_count
+    terminates by limit_count - index {
+    transition index < limit_count {
         false -> {},
         true -> {
-            items[idx] = 0u64;
-            zero_u64_slice(items, limit_count, idx + 1u64)
+            items[index] = 0u64;
+            zero_u64_slice(items, limit_count, index + 1u64)
         }
     }
 }
@@ -310,16 +310,16 @@ machine fold_epoch_into_domain_max(
 machine verify_body_counts_one(
     body_counts: @[u32],
     context_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires context_count <= body_counts.length && idx <= context_count
-    terminates by context_count - idx {
-    transition idx < context_count {
+    requires context_count <= body_counts.length && index <= context_count
+    terminates by context_count - index {
+    transition index < context_count {
         false -> true,
         true ->
-            match body_counts[idx] == 1u32 {
+            match body_counts[index] == 1u32 {
                 false -> false,
-                true -> verify_body_counts_one(body_counts, context_count, idx + 1u64)
+                true -> verify_body_counts_one(body_counts, context_count, index + 1u64)
             }
     }
 }
@@ -327,19 +327,19 @@ machine verify_body_counts_one(
 machine max_domain_demand(
     domain_max: @[u64],
     domain_count: u64,
-    idx: u64,
+    index: u64,
     best: u64
 ) -> u64
-    requires domain_count <= domain_max.length && idx <= domain_count
-    terminates by domain_count - idx {
-    transition idx < domain_count {
+    requires domain_count <= domain_max.length && index <= domain_count
+    terminates by domain_count - index {
+    transition index < domain_count {
         false -> best,
         true -> {
-            let next_best: u64 = match domain_max[idx] > best {
-                true -> domain_max[idx],
+            let next_best: u64 = match domain_max[index] > best {
+                true -> domain_max[index],
                 false -> best
             };
-            max_domain_demand(domain_max, domain_count, idx + 1u64, next_best)
+            max_domain_demand(domain_max, domain_count, index + 1u64, next_best)
         }
     }
 }
@@ -424,16 +424,16 @@ public machine compose_entry_stack_realization(
     machine any_opaque_epoch(
         rows: @[StackEpochRow],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= rows.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= rows.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true ->
-                match rows[idx].provenance == PROV_OPAQUE_ADMITTED {
+                match rows[index].provenance == PROV_OPAQUE_ADMITTED {
                     true -> true,
-                    false -> any_opaque_epoch(rows, count, idx + 1u64)
+                    false -> any_opaque_epoch(rows, count, index + 1u64)
                 }
         }
     }
@@ -446,19 +446,19 @@ public machine compose_entry_stack_realization(
         wcsu_bytes: u64,
         rows: @[StackEpochRow],
         row_count: u64,
-        idx: u64,
+        index: u64,
         occs: @[DomainOccupancyEntry],
         body_counts: @mutable [u32],
         ep_sum: @mutable [u64],
         dom_max: @mutable [u64]
     ) -> u8
         requires ctx_count <= body_counts.length && dom_count <= ep_sum.length && dom_count <= dom_max.length
-        requires row_count <= rows.length && idx <= row_count
-        terminates by row_count - idx {
-        transition idx < row_count {
+        requires row_count <= rows.length && index <= row_count
+        terminates by row_count - index {
+        transition index < row_count {
             false -> REALIZE_OK,
             true -> {
-                let row: StackEpochRow = rows[idx];
+                let row: StackEpochRow = rows[index];
                 transition (row.context_index as u64) >= ctx_count {
                     true -> REALIZE_ERR_UNKNOWN_CONTEXT,
                     false -> {
@@ -540,7 +540,7 @@ public machine compose_entry_stack_realization(
                                                                             wcsu_bytes,
                                                                             rows,
                                                                             row_count,
-                                                                            idx + 1u64,
+                                                                            index + 1u64,
                                                                             occs,
                                                                             body_counts,
                                                                             ep_sum,
@@ -603,22 +603,22 @@ public machine resolve_provider_selected_domains(
         prov_count: u32,
         rows: @[ProviderContextChoice],
         count: u64,
-        idx: u64,
+        index: u64,
         first_domain: u32,
         have_first: bool8,
         all_same: bool8,
         out_doms: @mutable [u32]
     ) -> ProviderResolutionResult
-        requires count <= 4294967295u64 && count <= rows.length && count <= out_doms.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= 4294967295u64 && count <= rows.length && count <= out_doms.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> ProviderResolutionResult {
                     status: REALIZE_OK,
                     resolved_count: count as u32,
                     all_same_domain: all_same
                 },
             true -> {
-                let ch: ProviderContextChoice = rows[idx];
+                let ch: ProviderContextChoice = rows[index];
                 transition ch.disposition != decl_disp {
                     true -> ProviderResolutionResult {
                             status: REALIZE_ERR_DISPOSITION_MISMATCH,
@@ -652,7 +652,7 @@ public machine resolve_provider_selected_domains(
                                             all_same_domain: false
                                         },
                                     false -> {
-                                        out_doms[idx] = resolved;
+                                        out_doms[index] = resolved;
                                         resolve_loop(
                                             decl_disp,
                                             parent_dom,
@@ -660,7 +660,7 @@ public machine resolve_provider_selected_domains(
                                             prov_count,
                                             rows,
                                             count,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             next_first,
                                             true,
                                             next_same,

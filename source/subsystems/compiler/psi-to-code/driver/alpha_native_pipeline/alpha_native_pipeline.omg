@@ -586,7 +586,7 @@ machine batch_end(
     pack_next(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, first, first, total, 0u64, 0u64, 0u64, 0u64, 0u64)
 
     machine pack_next(
-        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        source: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
         ad_args: @[u32],
@@ -618,7 +618,7 @@ machine batch_end(
                 let fn_blocks: u64 = ad_fns[cursor].blocks_len;
                 let fn_start: u64 = ad_fns[cursor].blocks_start;
                 let usage: AlphaBatchUsage = count_fn_usage(
-                    src,
+                    source,
                     ad_types,
                     ad_bindings,
                     ad_args,
@@ -639,7 +639,7 @@ machine batch_end(
                 transition fits_blocks && fits_ops && fits_bindings && fits_args {
                     true ->
                         pack_next(
-                            src,
+                            source,
                             ad_types,
                             ad_bindings,
                             ad_args,
@@ -668,7 +668,7 @@ machine batch_end(
     }
 
     machine count_block_args(
-        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        source: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
         ad_args: @[u32],
@@ -680,20 +680,20 @@ machine batch_end(
         op_base: u64,
         op_len: u64,
         offset: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires offset <= op_len
         terminates by op_len - offset {
         let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
         transition offset < op_len && op_base < ad_ops.length && offset < ad_ops.length - op_base {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let next_acc: u64 = add_bounded(acc, ad_ops[op_base + offset].arguments.count as u64, max_args);
+                let next_acc: u64 = add_bounded(accumulator, ad_ops[op_base + offset].arguments.count as u64, max_args);
                 transition next_acc > max_args {
                     true -> next_acc,
                     false ->
                         count_block_args(
-                            src,
+                            source,
                             ad_types,
                             ad_bindings,
                             ad_args,
@@ -713,7 +713,7 @@ machine batch_end(
     }
 
     machine count_fn_usage(
-        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        source: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
         ad_args: @[u32],
@@ -725,29 +725,29 @@ machine batch_end(
         block_base: u64,
         block_len: u64,
         offset: u64,
-        acc: AlphaBatchUsage
+        accumulator: AlphaBatchUsage
     ) -> AlphaBatchUsage
         requires offset <= block_len
         terminates by block_len - offset {
         let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
         let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
         let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
-        transition acc.overflow || offset >= block_len || block_base >= ad_blks.length || offset >= ad_blks.length - block_base {
-            true -> acc,
+        transition accumulator.overflow || offset >= block_len || block_base >= ad_blks.length || offset >= ad_blks.length - block_base {
+            true -> accumulator,
             false -> {
-                let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[block_base + offset];
-                let op_base: u64 = blk.operations_start as u64;
-                let op_len: u64 = blk.operations_len as u64;
-                let next_ops: u64 = add_bounded(acc.ops, op_len, max_ops);
-                let taken: u64 = blk.scalar_edges.taken.count as u64;
-                let other: u64 = blk.scalar_edges.other.count as u64;
-                let next_bindings: u64 = add_bounded(add_bounded(acc.bindings, taken, max_bindings), other, max_bindings);
-                let returned_args: u64 = add_bounded(acc.args, blk.returned_fields.count as u64, max_args);
+                let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[block_base + offset];
+                let op_base: u64 = block.operations_start as u64;
+                let op_len: u64 = block.operations_len as u64;
+                let next_ops: u64 = add_bounded(accumulator.ops, op_len, max_ops);
+                let taken: u64 = block.scalar_edges.taken.count as u64;
+                let other: u64 = block.scalar_edges.other.count as u64;
+                let next_bindings: u64 = add_bounded(add_bounded(accumulator.bindings, taken, max_bindings), other, max_bindings);
+                let returned_args: u64 = add_bounded(accumulator.args, block.returned_fields.count as u64, max_args);
                 let next_args: u64 = match returned_args > max_args {
                     true -> returned_args,
                     false ->
                         count_block_args(
-                            src,
+                            source,
                             ad_types,
                             ad_bindings,
                             ad_args,
@@ -764,7 +764,7 @@ machine batch_end(
                 };
                 let overflow: bool8 = next_ops > max_ops || next_bindings > max_bindings || next_args > max_args;
                 count_fn_usage(
-                    src,
+                    source,
                     ad_types,
                     ad_bindings,
                     ad_args,
@@ -878,13 +878,13 @@ data AdmittedInputBuffersOutcome {
 }
 
 machine ad_alloc_zeroed<T [copy]>(
-    len: u64
+    length: u64
 ) -> |dyn|::CreateOutcome<T>
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(len) {
+    match |dyn|::allocate::<T>(length) {
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, len) {
+            match |dyn|::resize_zeroed::<T>(move raw, length) {
                 |dyn|::GrowOutcome::Failed { buffer as back } -> {
                     |dyn|::release::<T>(move back);
                     |dyn|::CreateOutcome::Failed
@@ -1092,13 +1092,13 @@ data BatchProgramBuffersOutcome {
 }
 
 machine bt_alloc_zeroed<T [copy]>(
-    len: u64
+    length: u64
 ) -> |dyn|::CreateOutcome<T>
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(len) {
+    match |dyn|::allocate::<T>(length) {
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, len) {
+            match |dyn|::resize_zeroed::<T>(move raw, length) {
                 |dyn|::GrowOutcome::Failed { buffer as back } -> {
                     |dyn|::release::<T>(move back);
                     |dyn|::CreateOutcome::Failed
@@ -1322,7 +1322,7 @@ machine run_alpha_with_bf_si(
         BoundDynAlloc::Failed -> failed_alpha(STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
         BoundDynAlloc::Ok { bufs as bf_raw } -> {
             mutable bf_b: BoundDynBufs = move bf_raw;
-            let r: AlphaNativeResult = run_alpha_with_si(
+            let range_value: AlphaNativeResult = run_alpha_with_si(
                 workspace,
                 @mutable bf_b,
                 ad_types,
@@ -1349,7 +1349,7 @@ machine run_alpha_with_bf_si(
                 total
             );
             release_bounddynbufs(move bf_b);
-            r
+            range_value
         }
     }
 }
@@ -1935,7 +1935,7 @@ public machine compile_psiart_v4_to_alpha(
                     let bt_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice(@mutable bt_bufs.bt_bindings);
                     let bt_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dyn|::as_mut_slice(@mutable bt_bufs.bt_facts);
                     let bt_types: @mutable [u8] = |dyn|::as_mut_slice(@mutable bt_bufs.bt_types);
-                    let res: AlphaNativeResult = compile_psiart_v4_to_alpha_with_bufs(
+                    let outcome: AlphaNativeResult = compile_psiart_v4_to_alpha_with_bufs(
                         artifact_bytes,
                         workspace,
                         ad_types,
@@ -1958,7 +1958,7 @@ public machine compile_psiart_v4_to_alpha(
                     );
                     bt_release(move bt_bufs);
                     ad_release(move ad_bufs);
-                    res
+                    outcome
                 }
             }
     }

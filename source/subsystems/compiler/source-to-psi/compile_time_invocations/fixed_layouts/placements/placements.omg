@@ -125,7 +125,7 @@ data CollectEmittedResult [copy] {
 
 machine collect_emitted_callbacks_loop(
     emitted: @[EmittedCallRow],
-    idx: u64,
+    index: u64,
     out: @mutable [EmittedCallRow],
     out_len: u64,
     already_sorted: bool8,
@@ -133,19 +133,19 @@ machine collect_emitted_callbacks_loop(
     prev_caller: u64,
     prev_site: u64
 ) -> CollectEmittedResult
-    requires idx <= emitted.length && out_len <= out.length
+    requires index <= emitted.length && out_len <= out.length
     ensures result.count <= out.length
-    terminates by emitted.length - idx {
-    match idx < emitted.length {
+    terminates by emitted.length - index {
+    match index < emitted.length {
         false -> CollectEmittedResult {
                 count: out_len,
                 already_sorted: already_sorted,
                 overflow: false
             },
         true -> {
-            let e: EmittedCallRow = emitted[idx];
-            match !e.is_private_callback {
-                true -> collect_emitted_callbacks_loop(emitted, idx + 1u64, out, out_len, already_sorted, has_prev, prev_caller, prev_site),
+            let entry: EmittedCallRow = emitted[index];
+            match !entry.is_private_callback {
+                true -> collect_emitted_callbacks_loop(emitted, index + 1u64, out, out_len, already_sorted, has_prev, prev_caller, prev_site),
                 false ->
                     match out_len < out.length {
                         false -> CollectEmittedResult {
@@ -154,9 +154,9 @@ machine collect_emitted_callbacks_loop(
                                 overflow: true
                             },
                         true -> {
-                            out[out_len] = e;
-                            let next_sorted: bool8 = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, e.caller, e.site));
-                            collect_emitted_callbacks_loop(emitted, idx + 1u64, out, out_len + 1u64, next_sorted, true, e.caller, e.site)
+                            out[out_len] = entry;
+                            let next_sorted: bool8 = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, entry.caller, entry.site));
+                            collect_emitted_callbacks_loop(emitted, index + 1u64, out, out_len + 1u64, next_sorted, true, entry.caller, entry.site)
                         }
                     }
             }
@@ -256,30 +256,30 @@ machine sort_emitted_heapsort(
 }
 
 machine bsearch_emitted_loop(
-    arr: @[EmittedCallRow],
+    array: @[EmittedCallRow],
     caller: u64,
     site: u64,
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= arr.length && span <= arr.length - lo
+    requires lo <= array.length && span <= array.length - lo
     terminates by span {
     match span == 0u64 {
-        true -> arr.length,
+        true -> array.length,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < arr.length - lo {
-                false -> arr.length,
+            match half <= span_m1 && half < array.length - lo {
+                false -> array.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let row: EmittedCallRow = arr[mid];
+                    let row: EmittedCallRow = array[mid];
                     match row.caller == caller && row.site == site {
                         true -> mid,
                         false ->
                             match site_key_lt(row.caller, row.site, caller, site) {
-                                true -> bsearch_emitted_loop(arr, caller, site, mid + 1u64, span_m1 - half),
-                                false -> bsearch_emitted_loop(arr, caller, site, lo, half)
+                                true -> bsearch_emitted_loop(array, caller, site, mid + 1u64, span_m1 - half),
+                                false -> bsearch_emitted_loop(array, caller, site, lo, half)
                             }
                     }
                 }
@@ -380,23 +380,23 @@ machine sort_sites_heapsort(
 }
 
 machine has_dup_site_loop(
-    arr: @[MatchedSiteRow],
-    len: u64,
-    idx: u64
+    array: @[MatchedSiteRow],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    match len == 0u64 {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    match byte_length == 0u64 {
         true -> false,
         false ->
-            match idx < len - 1u64 {
+            match index < byte_length - 1u64 {
                 false -> false,
                 true -> {
-                    let a: MatchedSiteRow = arr[idx];
-                    let b: MatchedSiteRow = arr[idx + 1u64];
-                    match a.caller == b.caller && a.site == b.site {
+                    let left: MatchedSiteRow = array[index];
+                    let right: MatchedSiteRow = array[index + 1u64];
+                    match left.caller == right.caller && left.site == right.site {
                         true -> true,
-                        false -> has_dup_site_loop(arr, len, idx + 1u64)
+                        false -> has_dup_site_loop(array, byte_length, index + 1u64)
                     }
                 }
             }
@@ -413,7 +413,7 @@ machine match_source_calls_loop(
     source_calls: @[SourceCallRow],
     emitted: @[EmittedCallRow],
     emitted_len: u64,
-    idx: u64,
+    index: u64,
     out_sites: @mutable [MatchedSiteRow],
     out_len: u64,
     already_sorted: bool8,
@@ -422,17 +422,17 @@ machine match_source_calls_loop(
     prev_site: u64
 ) -> MatchSourceLoopResult
     requires emitted_len <= emitted.length
-    requires idx <= source_calls.length && out_len <= out_sites.length
+    requires index <= source_calls.length && out_len <= out_sites.length
     ensures result.count <= out_sites.length
-    terminates by source_calls.length - idx {
-    match idx < source_calls.length {
+    terminates by source_calls.length - index {
+    match index < source_calls.length {
         false -> MatchSourceLoopResult {
                 error: CALLBACK_OK,
                 count: out_len,
                 already_sorted: already_sorted
             },
         true -> {
-            let sc: SourceCallRow = source_calls[idx];
+            let sc: SourceCallRow = source_calls[index];
             match !sc.is_sealed_private_decl {
                 true -> MatchSourceLoopResult {
                         error: CALLBACK_ERR_NOT_SEALED_DECL,
@@ -474,7 +474,7 @@ machine match_source_calls_loop(
                                                 source_calls,
                                                 emitted,
                                                 emitted_len,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 out_sites,
                                                 out_len + 1u64,
                                                 next_sorted,
@@ -625,19 +625,19 @@ public machine decode_field_plan(
 // --- Receipt closing (`close`) ---
 
 machine plan_lt(
-    a: FieldLayoutPlan,
-    b: FieldLayoutPlan
+    left: FieldLayoutPlan,
+    right: FieldLayoutPlan
 ) -> bool8 {
-    a.kind < b.kind || (a.kind == b.kind && (a.offset_or_container < b.offset_or_container || (a.offset_or_container == b.offset_or_container
-        && (a.container_width < b.container_width || (a.container_width == b.container_width && (a.destination_lsb < b.destination_lsb || (a.destination_lsb == b.destination_lsb
-        && (a.source_lsb < b.source_lsb || (a.source_lsb == b.source_lsb && a.width < b.width)))))))))
+    left.kind < right.kind || (left.kind == right.kind && (left.offset_or_container < right.offset_or_container || (left.offset_or_container == right.offset_or_container
+        && (left.container_width < right.container_width || (left.container_width == right.container_width && (left.destination_lsb < right.destination_lsb
+        || (left.destination_lsb == right.destination_lsb && (left.source_lsb < right.source_lsb || (left.source_lsb == right.source_lsb && left.width < right.width)))))))))
 }
 
 machine receipt_key_lt(
-    a: ReceiptRow,
-    b: ReceiptRow
+    left: ReceiptRow,
+    right: ReceiptRow
 ) -> bool8 {
-    a.slot_symbol < b.slot_symbol || (a.slot_symbol == b.slot_symbol && a.slot_generation < b.slot_generation)
+    left.slot_symbol < right.slot_symbol || (left.slot_symbol == right.slot_symbol && left.slot_generation < right.slot_generation)
 }
 
 machine sift_down_receipts(
@@ -813,25 +813,25 @@ machine sort_plans_heapsort(
 }
 
 machine copy_receipts_loop(
-    src: @[ReceiptRow],
-    dst: @mutable [ReceiptRow],
-    idx: u64
+    source: @[ReceiptRow],
+    destination: @mutable [ReceiptRow],
+    index: u64
 )
-    requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx {
-    match idx < src.length {
+    requires source.length <= destination.length && index <= source.length
+    terminates by source.length - index {
+    match index < source.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_receipts_loop(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_receipts_loop(source, destination, index + 1u64)
         }
     }
 }
 
 machine close_chunk_loop(
     sorted: @[ReceiptRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     expected_layout: u64,
     expected_semantic: u64,
     out_groups: @mutable [ClosedSlotGroup],
@@ -839,14 +839,14 @@ machine close_chunk_loop(
     out_plans: @mutable [FieldLayoutPlan],
     plen: u64
 ) -> CloseReceiptsOutcome
-    requires len <= sorted.length && idx <= len
+    requires byte_length <= sorted.length && index <= byte_length
     requires glen <= out_groups.length && plen <= out_plans.length
     ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length
-    terminates by len - idx {
-    match idx < len {
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> CloseReceiptsOutcome { error: CALLBACK_OK, group_count: glen, plan_count: plen },
         true -> {
-            let head: ReceiptRow = sorted[idx];
+            let head: ReceiptRow = sorted[index];
             match head.layout_identity != expected_layout || head.semantic_identity != expected_semantic {
                 true -> CloseReceiptsOutcome {
                         error: CALLBACK_ERR_SLOT_IDENTITY,
@@ -863,8 +863,8 @@ machine close_chunk_loop(
                         false -> {
                             let step: CloseChunkStep = collect_one_slot_chunk_loop(
                                 sorted,
-                                len,
-                                idx,
+                                byte_length,
+                                index,
                                 head.slot_symbol,
                                 expected_layout,
                                 expected_semantic,
@@ -876,7 +876,7 @@ machine close_chunk_loop(
                                 false -> {
                                     let next_idx: u64 = step.next_idx;
                                     let next_plen: u64 = step.next_plen;
-                                    match next_plen >= plen && next_idx > idx && len - next_idx < len - idx {
+                                    match next_plen >= plen && next_idx > index && byte_length - next_idx < byte_length - index {
                                         false -> CloseReceiptsOutcome {
                                                 error: CALLBACK_ERR_CAPACITY,
                                                 group_count: glen,
@@ -892,7 +892,7 @@ machine close_chunk_loop(
                                             };
                                             close_chunk_loop(
                                                 sorted,
-                                                len,
+                                                byte_length,
                                                 next_idx,
                                                 expected_layout,
                                                 expected_semantic,
@@ -920,46 +920,50 @@ data CloseChunkStep [copy] {
 
 machine collect_one_slot_chunk_loop(
     sorted: @[ReceiptRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     slot_symbol: u64,
     expected_layout: u64,
     expected_semantic: u64,
     out_plans: @mutable [FieldLayoutPlan],
     plen: u64
 ) -> CloseChunkStep
-    requires len <= sorted.length && idx <= len && plen <= out_plans.length
-    ensures result.next_idx <= len && result.next_plen <= out_plans.length
-    terminates by len - idx {
-    match idx < len {
-        false -> CloseChunkStep { error: CALLBACK_OK, next_idx: idx, next_plen: plen },
+    requires byte_length <= sorted.length && index <= byte_length && plen <= out_plans.length
+    ensures result.next_idx <= byte_length && result.next_plen <= out_plans.length
+    terminates by byte_length - index {
+    match index < byte_length {
+        false -> CloseChunkStep { error: CALLBACK_OK, next_idx: index, next_plen: plen },
         true -> {
-            let r: ReceiptRow = sorted[idx];
-            match r.slot_symbol != slot_symbol {
-                true -> CloseChunkStep { error: CALLBACK_OK, next_idx: idx, next_plen: plen },
+            let row: ReceiptRow = sorted[index];
+            match row.slot_symbol != slot_symbol {
+                true -> CloseChunkStep { error: CALLBACK_OK, next_idx: index, next_plen: plen },
                 false ->
-                    match r.layout_identity != expected_layout || r.semantic_identity != expected_semantic {
+                    match row.layout_identity != expected_layout || row.semantic_identity != expected_semantic {
                         true -> CloseChunkStep {
                                 error: CALLBACK_ERR_SLOT_IDENTITY,
-                                next_idx: idx,
+                                next_idx: index,
                                 next_plen: plen
                             },
                         false ->
-                            match r.has_closed_override {
+                            match row.has_closed_override {
                                 true -> CloseChunkStep {
                                         error: CALLBACK_ERR_SLOT_APPLICATION,
-                                        next_idx: idx,
+                                        next_idx: index,
                                         next_plen: plen
                                     },
                                 false ->
                                     match plen >= out_plans.length {
-                                        true -> CloseChunkStep { error: CALLBACK_ERR_CAPACITY, next_idx: idx, next_plen: plen },
+                                        true -> CloseChunkStep {
+                                                error: CALLBACK_ERR_CAPACITY,
+                                                next_idx: index,
+                                                next_plen: plen
+                                            },
                                         false -> {
-                                            out_plans[plen] = r.plan;
+                                            out_plans[plen] = row.plan;
                                             collect_one_slot_chunk_loop(
                                                 sorted,
-                                                len,
-                                                idx + 1u64,
+                                                byte_length,
+                                                index + 1u64,
                                                 slot_symbol,
                                                 expected_layout,
                                                 expected_semantic,
@@ -1024,10 +1028,10 @@ public machine validate_bit_fragment_container(
 }
 
 machine span_lt(
-    a: BitSpanRow,
-    b: BitSpanRow
+    left: BitSpanRow,
+    right: BitSpanRow
 ) -> bool8 {
-    a.start_bit < b.start_bit || (a.start_bit == b.start_bit && a.end_bit < b.end_bit)
+    left.start_bit < right.start_bit || (left.start_bit == right.start_bit && left.end_bit < right.end_bit)
 }
 
 machine sift_down_spans(
@@ -1117,42 +1121,42 @@ machine sort_spans_heapsort(
 }
 
 machine check_disjoint_sorted_spans_loop(
-    arr: @[BitSpanRow],
-    len: u64,
-    idx: u64
+    array: @[BitSpanRow],
+    byte_length: u64,
+    index: u64
 ) -> u8
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    match len == 0u64 {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    match byte_length == 0u64 {
         true -> CALLBACK_OK,
         false ->
-            match idx < len - 1u64 {
+            match index < byte_length - 1u64 {
                 false -> CALLBACK_OK,
                 true ->
-                    match arr[idx].end_bit > arr[idx + 1u64].start_bit {
+                    match array[index].end_bit > array[index + 1u64].start_bit {
                         true -> CALLBACK_ERR_COLLISION,
-                        false -> check_disjoint_sorted_spans_loop(arr, len, idx + 1u64)
+                        false -> check_disjoint_sorted_spans_loop(array, byte_length, index + 1u64)
                     }
             }
     }
 }
 
 machine is_spans_sorted_loop(
-    arr: @[BitSpanRow],
-    len: u64,
-    idx: u64
+    array: @[BitSpanRow],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    match len == 0u64 {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    match byte_length == 0u64 {
         true -> true,
         false ->
-            match idx < len - 1u64 {
+            match index < byte_length - 1u64 {
                 false -> true,
                 true ->
-                    match span_lt(arr[idx + 1u64], arr[idx]) {
+                    match span_lt(array[index + 1u64], array[index]) {
                         true -> false,
-                        false -> is_spans_sorted_loop(arr, len, idx + 1u64)
+                        false -> is_spans_sorted_loop(array, byte_length, index + 1u64)
                     }
             }
     }
@@ -1161,19 +1165,19 @@ machine is_spans_sorted_loop(
 // Mirrors `validate` bit-interval sorting and disjointness check.
 public machine validate_bit_span_disjointness(
     spans: @mutable [BitSpanRow],
-    len: u64
+    byte_length: u64
 ) -> u8
-    requires len <= spans.length {
-    match len <= 1u64 {
+    requires byte_length <= spans.length {
+    match byte_length <= 1u64 {
         true -> CALLBACK_OK,
         false -> {
-            match !is_spans_sorted_loop(@spans[..], len, 0u64) {
+            match !is_spans_sorted_loop(@spans[..], byte_length, 0u64) {
                 true -> {
-                    sort_spans_heapsort(spans, len);
+                    sort_spans_heapsort(spans, byte_length);
                 },
                 false -> {}
             };
-            check_disjoint_sorted_spans_loop(@spans[..], len, 0u64)
+            check_disjoint_sorted_spans_loop(@spans[..], byte_length, 0u64)
         }
     }
 }

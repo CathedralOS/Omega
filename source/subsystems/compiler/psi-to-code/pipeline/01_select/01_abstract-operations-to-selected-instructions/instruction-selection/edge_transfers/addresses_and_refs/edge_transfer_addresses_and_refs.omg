@@ -69,22 +69,22 @@ public data ScalarRefSnapshotSummary [copy] {
 
 machine count_function_instructions_loop(
     block_lens: @[u64],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= block_lens.length
-    terminates by block_lens.length - idx {
-    match idx >= block_lens.length {
-        true -> acc,
+    requires index <= block_lens.length
+    terminates by block_lens.length - index {
+    match index >= block_lens.length {
+        true -> accumulator,
         false -> {
-            let n: u64 = block_lens[idx];
-            match n < 18446744073709551615u64 {
+            let count: u64 = block_lens[index];
+            match count < 18446744073709551615u64 {
                 false -> 0u64,
                 true -> {
-                    let block_total: u64 = n + 1u64;
-                    match block_total <= 18446744073709551615u64 - acc {
+                    let block_total: u64 = count + 1u64;
+                    match block_total <= 18446744073709551615u64 - accumulator {
                         false -> 0u64,
-                        true -> count_function_instructions_loop(block_lens, idx + 1u64, acc + block_total)
+                        true -> count_function_instructions_loop(block_lens, index + 1u64, accumulator + block_total)
                     }
                 }
             }
@@ -167,26 +167,26 @@ public machine emit_store_local_word(
 
 machine preflight_address_stores_loop(
     bindings: @[StructuralBindingSpec],
-    idx: u64,
+    index: u64,
     counted: u64,
-    cap: u64
+    capacity: u64
 ) -> bool8
-    requires idx <= bindings.length
-    requires counted <= cap
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    requires counted <= capacity
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> true,
         false -> {
-            let b: StructuralBindingSpec = bindings[idx];
-            match b.transport_kind > TRANSPORT_SCALAR_REF {
+            let right: StructuralBindingSpec = bindings[index];
+            match right.transport_kind > TRANSPORT_SCALAR_REF {
                 true -> false,
                 false ->
-                    match b.transport_kind != TRANSPORT_ADDRESS {
-                        true -> preflight_address_stores_loop(bindings, idx + 1u64, counted, cap),
+                    match right.transport_kind != TRANSPORT_ADDRESS {
+                        true -> preflight_address_stores_loop(bindings, index + 1u64, counted, capacity),
                         false ->
-                            match (b.base_kind == BASE_LOCAL || b.base_kind == BASE_REGISTER) && counted < cap {
+                            match (right.base_kind == BASE_LOCAL || right.base_kind == BASE_REGISTER) && counted < capacity {
                                 false -> false,
-                                true -> preflight_address_stores_loop(bindings, idx + 1u64, counted + 1u64, cap)
+                                true -> preflight_address_stores_loop(bindings, index + 1u64, counted + 1u64, capacity)
                             }
                     }
             }
@@ -196,48 +196,48 @@ machine preflight_address_stores_loop(
 
 machine plan_address_stores_loop(
     bindings: @[StructuralBindingSpec],
-    idx: u64,
+    index: u64,
     out_ops: @mutable [AddressStoreOp],
     out_len: u64
 ) -> u64
-    requires idx <= bindings.length
+    requires index <= bindings.length
     requires out_len <= out_ops.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> out_len,
         false -> {
-            let b: StructuralBindingSpec = bindings[idx];
-            match b.transport_kind != TRANSPORT_ADDRESS {
-                true -> plan_address_stores_loop(bindings, idx + 1u64, out_ops, out_len),
+            let right: StructuralBindingSpec = bindings[index];
+            match right.transport_kind != TRANSPORT_ADDRESS {
+                true -> plan_address_stores_loop(bindings, index + 1u64, out_ops, out_len),
                 false -> {
-                    let computed: bool8 = address_needs_compute(b.base_kind, b.byte_offset);
+                    let computed: bool8 = address_needs_compute(right.base_kind, right.byte_offset);
                     let ptr_op: u64 = match computed {
                         false -> PTR_OP_DIRECT_REG,
                         true ->
-                            match b.base_kind == BASE_LOCAL {
+                            match right.base_kind == BASE_LOCAL {
                                 true -> PTR_OP_FRAME_ADDRESS,
                                 false -> PTR_OP_ADDRESS_OFFSET
                             }
                     };
-                    let has_access: bool8 = computed && b.base_kind == BASE_LOCAL;
+                    let has_access: bool8 = computed && right.base_kind == BASE_LOCAL;
                     let next_len: u64 = match out_len < out_ops.length {
                         true -> {
                             out_ops[out_len] = AddressStoreOp {
                                 ptr_op: ptr_op,
-                                base_id: b.base_id,
-                                byte_offset: b.byte_offset,
+                                base_id: right.base_id,
+                                byte_offset: right.byte_offset,
                                 access_byte_count: match has_access {
-                                    true -> b.byte_count,
+                                    true -> right.byte_count,
                                     false -> 0u64
                                 },
                                 has_local_access: has_access,
-                                destination_slot: b.destination_slot
+                                destination_slot: right.destination_slot
                             };
                             out_len + 1u64
                         },
                         false -> out_len
                     };
-                    plan_address_stores_loop(bindings, idx + 1u64, out_ops, next_len)
+                    plan_address_stores_loop(bindings, index + 1u64, out_ops, next_len)
                 }
             }
         }
@@ -255,18 +255,18 @@ public machine plan_address_stores(
 }
 
 machine state_counters_within_cap(
-    s: EdgeEmissionState
+    state: EdgeEmissionState
 ) -> bool8 {
-    s.next_instruction <= 1073741824u64 && s.next_register <= 1073741824u64 && s.instruction_count <= 1073741824u64 && s.memory_count <= 1073741824u64
-        && s.inline_operand_emissions <= 1073741824u64 && s.heap_operand_emissions <= 1073741824u64
+    state.next_instruction <= 1073741824u64 && state.next_register <= 1073741824u64 && state.instruction_count <= 1073741824u64 && state.memory_count <= 1073741824u64
+        && state.inline_operand_emissions <= 1073741824u64 && state.heap_operand_emissions <= 1073741824u64
 }
 
 machine preflight_scalar_ref_stores_loop(
     state: EdgeEmissionState,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match state.next_instruction > 1073741824u64 || state.instruction_count > 1073741824u64 || state.memory_count > 1073741824u64 {
@@ -275,7 +275,7 @@ machine preflight_scalar_ref_stores_loop(
                     let s1: EdgeEmissionState = emit_store_local_word(state);
                     match s1.next_instruction > 1073741824u64 || s1.instruction_count > 1073741824u64 || s1.memory_count > 1073741824u64 {
                         true -> false,
-                        false -> preflight_scalar_ref_stores_loop(emit_store_local_word(s1), rem - 1u64)
+                        false -> preflight_scalar_ref_stores_loop(emit_store_local_word(s1), remaining - 1u64)
                     }
                 }
             }
@@ -284,39 +284,39 @@ machine preflight_scalar_ref_stores_loop(
 
 machine preflight_scalar_ref_snapshots_loop(
     bindings: @[StructuralBindingSpec],
-    idx: u64,
+    index: u64,
     state: EdgeEmissionState,
     counted: u64,
-    cap: u64
+    capacity: u64
 ) -> bool8
-    requires idx <= bindings.length
-    requires counted <= cap
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    requires counted <= capacity
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> counted <= 1073741824u64 && preflight_scalar_ref_stores_loop(state, counted),
         false -> {
-            let b: StructuralBindingSpec = bindings[idx];
-            match b.transport_kind > TRANSPORT_SCALAR_REF {
+            let right: StructuralBindingSpec = bindings[index];
+            match right.transport_kind > TRANSPORT_SCALAR_REF {
                 true -> false,
                 false ->
-                    match b.transport_kind != TRANSPORT_SCALAR_REF {
-                        true -> preflight_scalar_ref_snapshots_loop(bindings, idx + 1u64, state, counted, cap),
+                    match right.transport_kind != TRANSPORT_SCALAR_REF {
+                        true -> preflight_scalar_ref_snapshots_loop(bindings, index + 1u64, state, counted, capacity),
                         false -> {
-                            let extent: u64 = scalar_ref_source_extent(b.scalar_ref_source_kind, b.codec_byte_size);
-                            let base_ok: bool8 = b.base_kind == BASE_LOCAL || b.base_kind == BASE_REGISTER;
-                            match !base_ok || extent == 0u64 || b.byte_offset > 4294967287u64 || counted >= cap || !state_counters_within_cap(state) {
+                            let extent: u64 = scalar_ref_source_extent(right.scalar_ref_source_kind, right.codec_byte_size);
+                            let base_ok: bool8 = right.base_kind == BASE_LOCAL || right.base_kind == BASE_REGISTER;
+                            match !base_ok || extent == 0u64 || right.byte_offset > 4294967287u64 || counted >= capacity || !state_counters_within_cap(state) {
                                 true -> false,
                                 false -> {
-                                    let is_local: bool8 = b.base_kind == BASE_LOCAL;
+                                    let is_local: bool8 = right.base_kind == BASE_LOCAL;
                                     let ptr_inputs: u64 = match is_local {
                                         true -> 0u64,
                                         false -> 1u64
                                     };
                                     let s1: EdgeEmissionState = emit_edge_instruction(state, ptr_inputs, is_local);
-                                    let is_desc: bool8 = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
+                                    let is_desc: bool8 = right.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
                                     match is_desc {
                                         true ->
-                                            match b.source_read_role_count > 16u64 || !state_counters_within_cap(s1) {
+                                            match right.source_read_role_count > 16u64 || !state_counters_within_cap(s1) {
                                                 true -> false,
                                                 false -> {
                                                     let s2: EdgeEmissionState = emit_edge_instruction(s1, 1u64, false);
@@ -324,7 +324,7 @@ machine preflight_scalar_ref_snapshots_loop(
                                                         true -> false,
                                                         false -> {
                                                             let s3: EdgeEmissionState = emit_edge_instruction(s2, 1u64, false);
-                                                            let reads_added: u64 = b.source_read_role_count * 2u64;
+                                                            let reads_added: u64 = right.source_read_role_count * 2u64;
                                                             match s3.memory_count > 1073741824u64 || reads_added > 1073741824u64 - s3.memory_count {
                                                                 true -> false,
                                                                 false -> {
@@ -336,7 +336,7 @@ machine preflight_scalar_ref_snapshots_loop(
                                                                         inline_operand_emissions: s3.inline_operand_emissions,
                                                                         heap_operand_emissions: s3.heap_operand_emissions
                                                                     };
-                                                                    preflight_scalar_ref_snapshots_loop(bindings, idx + 1u64, s4, counted + 1u64, cap)
+                                                                    preflight_scalar_ref_snapshots_loop(bindings, index + 1u64, s4, counted + 1u64, capacity)
                                                                 }
                                                             }
                                                         }
@@ -348,7 +348,7 @@ machine preflight_scalar_ref_snapshots_loop(
                                                 true -> false,
                                                 false -> {
                                                     let s2: EdgeEmissionState = emit_edge_instruction(s1, 0u64, false);
-                                                    preflight_scalar_ref_snapshots_loop(bindings, idx + 1u64, s2, counted + 1u64, cap)
+                                                    preflight_scalar_ref_snapshots_loop(bindings, index + 1u64, s2, counted + 1u64, capacity)
                                                 }
                                             }
                                     }
@@ -363,30 +363,30 @@ machine preflight_scalar_ref_snapshots_loop(
 
 machine emit_scalar_ref_stores_loop(
     state: EdgeEmissionState,
-    rem: u64
+    remaining: u64
 ) -> EdgeEmissionState
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> state,
         false -> {
             let s1: EdgeEmissionState = emit_store_local_word(state);
             let s2: EdgeEmissionState = emit_store_local_word(s1);
-            emit_scalar_ref_stores_loop(s2, rem - 1u64)
+            emit_scalar_ref_stores_loop(s2, remaining - 1u64)
         }
     }
 }
 
 machine plan_scalar_ref_snapshots_loop(
     bindings: @[StructuralBindingSpec],
-    idx: u64,
+    index: u64,
     state: EdgeEmissionState,
     out_snaps: @mutable [ScalarRefSnapshotOp],
     out_len: u64
 ) -> ScalarRefSnapshotSummary
-    requires idx <= bindings.length
+    requires index <= bindings.length
     requires out_len <= out_snaps.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> {
             let final_state: EdgeEmissionState = emit_scalar_ref_stores_loop(state, out_len);
             let store_words: u64 = match out_len <= 1073741824u64 {
@@ -401,12 +401,12 @@ machine plan_scalar_ref_snapshots_loop(
             }
         },
         false -> {
-            let b: StructuralBindingSpec = bindings[idx];
-            match b.transport_kind != TRANSPORT_SCALAR_REF {
-                true -> plan_scalar_ref_snapshots_loop(bindings, idx + 1u64, state, out_snaps, out_len),
+            let right: StructuralBindingSpec = bindings[index];
+            match right.transport_kind != TRANSPORT_SCALAR_REF {
+                true -> plan_scalar_ref_snapshots_loop(bindings, index + 1u64, state, out_snaps, out_len),
                 false -> {
-                    let extent: u64 = scalar_ref_source_extent(b.scalar_ref_source_kind, b.codec_byte_size);
-                    match extent == 0u64 || b.byte_offset > 4294967287u64 {
+                    let extent: u64 = scalar_ref_source_extent(right.scalar_ref_source_kind, right.codec_byte_size);
+                    match extent == 0u64 || right.byte_offset > 4294967287u64 {
                         true -> ScalarRefSnapshotSummary {
                                 valid: false,
                                 snapshot_count: out_len,
@@ -414,11 +414,11 @@ machine plan_scalar_ref_snapshots_loop(
                                 state: state
                             },
                         false -> {
-                            let is_local: bool8 = b.base_kind == BASE_LOCAL;
+                            let is_local: bool8 = right.base_kind == BASE_LOCAL;
                             let ptr_op: u64 = match is_local {
                                 true -> PTR_OP_FRAME_ADDRESS,
                                 false ->
-                                    match b.byte_offset == 0u64 {
+                                    match right.byte_offset == 0u64 {
                                         true -> PTR_OP_COPY_I64,
                                         false -> PTR_OP_ADDRESS_OFFSET
                                     }
@@ -429,15 +429,15 @@ machine plan_scalar_ref_snapshots_loop(
                             };
                             let ptr_reg: u64 = state.next_register;
                             let s1: EdgeEmissionState = emit_edge_instruction(state, ptr_inputs, is_local);
-                            let is_desc: bool8 = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
+                            let is_desc: bool8 = right.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
                             match is_desc {
                                 true -> {
                                     let addr_reg: u64 = s1.next_register;
                                     let s2: EdgeEmissionState = emit_edge_instruction(s1, 1u64, false);
                                     let codec_reg: u64 = s2.next_register;
                                     let s3: EdgeEmissionState = emit_edge_instruction(s2, 1u64, false);
-                                    let reads_added: u64 = match b.source_read_role_count <= 16u64 {
-                                        true -> b.source_read_role_count * 2u64,
+                                    let reads_added: u64 = match right.source_read_role_count <= 16u64 {
+                                        true -> right.source_read_role_count * 2u64,
                                         false -> 32u64
                                     };
                                     let s4: EdgeEmissionState = EdgeEmissionState {
@@ -454,12 +454,12 @@ machine plan_scalar_ref_snapshots_loop(
                                     let next_len: u64 = match out_len < out_snaps.length {
                                         true -> {
                                             out_snaps[out_len] = ScalarRefSnapshotOp {
-                                                destination_slot: b.destination_slot,
+                                                destination_slot: right.destination_slot,
                                                 ptr_op: ptr_op,
                                                 source_extent: extent,
                                                 has_local_access: is_local,
                                                 is_descriptor: true,
-                                                codec_offset: b.byte_offset + 8u64,
+                                                codec_offset: right.byte_offset + 8u64,
                                                 address_reg: addr_reg,
                                                 codec_reg: codec_reg,
                                                 memory_reads_emitted: reads_added
@@ -468,7 +468,7 @@ machine plan_scalar_ref_snapshots_loop(
                                         },
                                         false -> out_len
                                     };
-                                    plan_scalar_ref_snapshots_loop(bindings, idx + 1u64, s4, out_snaps, next_len)
+                                    plan_scalar_ref_snapshots_loop(bindings, index + 1u64, s4, out_snaps, next_len)
                                 },
                                 false -> {
                                     let codec_reg: u64 = s1.next_register;
@@ -476,12 +476,12 @@ machine plan_scalar_ref_snapshots_loop(
                                     let next_len: u64 = match out_len < out_snaps.length {
                                         true -> {
                                             out_snaps[out_len] = ScalarRefSnapshotOp {
-                                                destination_slot: b.destination_slot,
+                                                destination_slot: right.destination_slot,
                                                 ptr_op: ptr_op,
                                                 source_extent: extent,
                                                 has_local_access: is_local,
                                                 is_descriptor: false,
-                                                codec_offset: b.byte_offset,
+                                                codec_offset: right.byte_offset,
                                                 address_reg: ptr_reg,
                                                 codec_reg: codec_reg,
                                                 memory_reads_emitted: 0u64
@@ -490,7 +490,7 @@ machine plan_scalar_ref_snapshots_loop(
                                         },
                                         false -> out_len
                                     };
-                                    plan_scalar_ref_snapshots_loop(bindings, idx + 1u64, s2, out_snaps, next_len)
+                                    plan_scalar_ref_snapshots_loop(bindings, index + 1u64, s2, out_snaps, next_len)
                                 }
                             }
                         }

@@ -35,15 +35,15 @@ public machine collect_foreign_argument_registers(
     // Validate the whole partition and output capacity before making any writes.
     machine measure(
         ops: @[ForeignOperand],
-        i: u64,
+        index: u64,
         remaining: u64,
         capacity: u64,
         count: u64
     ) -> RegisterOrder
-        requires i <= ops.length && count <= capacity
+        requires index <= ops.length && count <= capacity
         ensures result.count <= capacity
-        terminates by ops.length - i {
-        transition i < ops.length {
+        terminates by ops.length - index {
+        transition index < ops.length {
             false -> {
                 match remaining == 0u64 {
                     true -> RegisterOrder { ok: true, count: count },
@@ -51,12 +51,12 @@ public machine collect_foreign_argument_registers(
                 }
             },
             true -> {
-                let n: u64 = ops[i].register_count;
+                let total_count: u64 = ops[index].register_count;
                 transition {
-                    n > remaining -> RegisterOrder { ok: false, count: 0u64 },
-                    ops[i].is_callback_param -> measure(ops, i + 1u64, remaining - n, capacity, count),
-                    n > capacity - count -> RegisterOrder { ok: false, count: 0u64 },
-                    _ -> measure(ops, i + 1u64, remaining - n, capacity, count + n)
+                    total_count > remaining -> RegisterOrder { ok: false, count: 0u64 },
+                    ops[index].is_callback_param -> measure(ops, index + 1u64, remaining - total_count, capacity, count),
+                    total_count > capacity - count -> RegisterOrder { ok: false, count: 0u64 },
+                    _ -> measure(ops, index + 1u64, remaining - total_count, capacity, count + total_count)
                 }
             }
         }
@@ -64,28 +64,30 @@ public machine collect_foreign_argument_registers(
 
     machine emit(
         ops: @[ForeignOperand],
-        regs: @[u32],
+        registers: @[u32],
         floats: bool8,
-        dst: @mutable [ForeignArgReg],
-        i: u64,
+        destination: @mutable [ForeignArgReg],
+        index: u64,
         start: u64,
         written: u64
     ) -> u64
-        requires i <= ops.length && start <= regs.length && written <= dst.length
-        ensures result <= dst.length
-        terminates by ops.length - i {
-        transition i < ops.length {
+        requires index <= ops.length && start <=
+        registers.length && written <= destination.length
+        ensures result <= destination.length
+        terminates by ops.length - index {
+        transition index < ops.length {
             false -> written,
             true -> {
-                let op: ForeignOperand = ops[i];
-                let n: u64 = op.register_count;
+                let operation: ForeignOperand = ops[index];
+                let count: u64 = operation.register_count;
                 transition {
-                    n > regs.length - start -> written,
-                    op.is_callback_param || op.is_float_class != floats -> emit(ops, regs, floats, dst, i + 1u64, start + n, written),
-                    n > dst.length - written -> written,
+                    count > registers.length - start -> written,
+                    operation.is_callback_param || operation.is_float_class != floats ->
+                        emit(ops, registers, floats, destination, index + 1u64, start + count, written),
+                    count > destination.length - written -> written,
                     _ -> {
-                        copy_registers(@regs[start..start + n], @mutable dst[written..written + n], i, 0u64);
-                        emit(ops, regs, floats, dst, i + 1u64, start + n, written + n)
+                        copy_registers(@registers[start..start + count], @mutable destination[written..written + count], index, 0u64);
+                        emit(ops, registers, floats, destination, index + 1u64, start + count, written + count)
                     }
                 }
             }
@@ -93,17 +95,23 @@ public machine collect_foreign_argument_registers(
     }
 
     machine copy_registers(
-        regs: @[u32],
-        dst: @mutable [ForeignArgReg],
+        registers: @[u32],
+        destination: @mutable [ForeignArgReg],
         operand: u64,
-        j: u64
+        inner_index: u64
     )
-        requires j <= regs.length && regs.length == dst.length
-        terminates by regs.length - j {
-        transition j < regs.length {
+        requires inner_index <=
+        registers.length &&
+        registers.length == destination.length
+        terminates by
+        registers.length - inner_index {
+        transition inner_index < registers.length {
             true -> {
-                dst[j] = ForeignArgReg { operand_position: operand, register_id: regs[j] };
-                copy_registers(regs, dst, operand, j + 1u64)
+                destination[inner_index] = ForeignArgReg {
+                    operand_position: operand,
+                    register_id: registers[inner_index]
+                };
+                copy_registers(registers, destination, operand, inner_index + 1u64)
             },
             false -> {}
         }

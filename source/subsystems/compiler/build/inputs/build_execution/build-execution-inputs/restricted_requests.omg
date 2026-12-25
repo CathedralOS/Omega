@@ -89,22 +89,22 @@ public machine classify_grant_root(
 }
 
 machine map_grants(
-    src: @[FilesystemGrantRootRow],
+    source: @[FilesystemGrantRootRow],
     src_len: u64,
     has_scope_captured: bool8,
     scope_captured_id: u64,
     out: @mutable [RestrictedGrantRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires src_len <= src.length
+    requires src_len <= source.length
     requires src_len <= out.length
-    requires idx <= src_len
-    terminates by src_len - idx {
-    transition idx == src_len {
+    requires index <= src_len
+    terminates by src_len - index {
+    transition index == src_len {
         true -> REQ_OK,
         _ -> {
-            out[idx] = classify_grant_root(src[idx], has_scope_captured, scope_captured_id);
-            map_grants(src, src_len, has_scope_captured, scope_captured_id, out, idx + 1u64)
+            out[index] = classify_grant_root(source[index], has_scope_captured, scope_captured_id);
+            map_grants(source, src_len, has_scope_captured, scope_captured_id, out, index + 1u64)
         }
     }
 }
@@ -130,36 +130,36 @@ public machine project_restricted_build_request(
 ) -> RestrictedRequestOutcome
     requires read_len <= read_roots.length
     requires write_len <= write_roots.length {
-    mutable res: RestrictedRequestOutcome;
-    res.profile_id = profile_id;
-    res.artifact_only = artifact_only;
-    res.has_eval_sponsor = has_eval_sponsor;
+    mutable outcome: RestrictedRequestOutcome;
+    outcome.profile_id = profile_id;
+    outcome.artifact_only = artifact_only;
+    outcome.has_eval_sponsor = has_eval_sponsor;
     transition execution_mode != |es|::MODE_GRANTED || is_private_snapshot || fs_access_kind == FS_ACCESS_VIRTUAL {
         true -> {
-            res.status = REQ_OK;
-            res.has_request = false;
-            res.operation = RESTRICTED_OP_NONE;
-            res
+            outcome.status = REQ_OK;
+            outcome.has_request = false;
+            outcome.operation = RESTRICTED_OP_NONE;
+            outcome
         },
         _ -> {
             transition fs_access_kind == FS_ACCESS_REAL_UNSCOPED {
                 true -> {
-                    res.status = REQ_OK;
-                    res.has_request = true;
-                    res.operation = RESTRICTED_OP_UNSCOPED_FS;
-                    res.read_grant_count = 0u64;
-                    res.write_grant_count = 0u64;
-                    res.has_fs_sponsor = false;
-                    res
+                    outcome.status = REQ_OK;
+                    outcome.has_request = true;
+                    outcome.operation = RESTRICTED_OP_UNSCOPED_FS;
+                    outcome.read_grant_count = 0u64;
+                    outcome.write_grant_count = 0u64;
+                    outcome.has_fs_sponsor = false;
+                    outcome
                 },
                 _ -> {
                     let known_scoped: bool8 = fs_access_kind == FS_ACCESS_REAL_SCOPED || fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED || fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
                     transition !known_scoped {
                         true -> {
-                            res.status = REQ_ERR_INVALID_ACCESS;
-                            res.has_request = false;
-                            res.operation = RESTRICTED_OP_NONE;
-                            res
+                            outcome.status = REQ_ERR_INVALID_ACCESS;
+                            outcome.has_request = false;
+                            outcome.operation = RESTRICTED_OP_NONE;
+                            outcome
                         },
                         _ -> {
                             let needs_extra_read: bool8 = fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
@@ -169,17 +169,17 @@ public machine project_restricted_build_request(
                             };
                             transition !total_reads_ok || write_len > out_writes.length {
                                 true -> {
-                                    res.status = REQ_ERR_CAPACITY;
-                                    res
+                                    outcome.status = REQ_ERR_CAPACITY;
+                                    outcome
                                 },
                                 _ -> {
                                     _ = map_grants(read_roots, read_len, has_scope_captured, scope_captured_id, out_reads, 0u64);
                                     _ = map_grants(write_roots, write_len, has_scope_captured, scope_captured_id, out_writes, 0u64);
-                                    res.status = REQ_OK;
-                                    res.has_request = true;
-                                    res.operation = RESTRICTED_OP_SCOPED_FS;
-                                    res.write_grant_count = write_len;
-                                    res.has_fs_sponsor = match fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED {
+                                    outcome.status = REQ_OK;
+                                    outcome.has_request = true;
+                                    outcome.operation = RESTRICTED_OP_SCOPED_FS;
+                                    outcome.write_grant_count = write_len;
+                                    outcome.has_fs_sponsor = match fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED {
                                         true -> true,
                                         _ ->
                                             match fs_access_kind == FS_ACCESS_CAPTURED_SCOPED {
@@ -196,12 +196,12 @@ public machine project_restricted_build_request(
                                                 has_captured_inventory: true,
                                                 captured_inventory_id: captured_source_inventory_id
                                             };
-                                            res.read_grant_count = read_len + 1u64;
-                                            res
+                                            outcome.read_grant_count = read_len + 1u64;
+                                            outcome
                                         },
                                         _ -> {
-                                            res.read_grant_count = read_len;
-                                            res
+                                            outcome.read_grant_count = read_len;
+                                            outcome
                                         }
                                     }
                                 }

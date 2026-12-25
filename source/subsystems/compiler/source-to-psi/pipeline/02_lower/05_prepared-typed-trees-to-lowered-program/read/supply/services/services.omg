@@ -14,7 +14,7 @@ use service_memberships.omg as mem;
 // envelopes.omg
 
 public machine compute_callback_downgrades(
-    n: u64,
+    count: u64,
     has_binder_instance: @[u8],
     authored_terminates: @[u8],
     edges: @[|env|::CallbackCallEdge],
@@ -24,10 +24,10 @@ public machine compute_callback_downgrades(
     pending: @mutable [u64],
     downgraded: @mutable [u8]
 )
-    requires n <= has_binder_instance.length && n <= authored_terminates.length
+    requires count <= has_binder_instance.length && count <= authored_terminates.length
     requires edge_count <= edges.length && edge_count <= previous.length
-    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length {
-    |env|::compute_callback_downgrades(n, has_binder_instance, authored_terminates, edges, edge_count, first_edge, previous, pending, downgraded);
+    requires count <= first_edge.length && count <= pending.length && count <= downgraded.length {
+    |env|::compute_callback_downgrades(count, has_binder_instance, authored_terminates, edges, edge_count, first_edge, previous, pending, downgraded);
 }
 
 public machine propagate_binder_depends_worklist(
@@ -74,29 +74,29 @@ public machine axes_all(
 }
 
 public machine axes_of_policy(
-    p: |pol|::PolicyAxes
+    position: |pol|::PolicyAxes
 ) -> |pol|::KnownAxes {
-    |pol|::axes_of_policy(p)
+    |pol|::axes_of_policy(position)
 }
 
 public machine axes_intersect(
-    a: |pol|::KnownAxes,
-    b: |pol|::KnownAxes
+    left: |pol|::KnownAxes,
+    right: |pol|::KnownAxes
 ) -> |pol|::KnownAxes {
-    |pol|::axes_intersect(a, b)
+    |pol|::axes_intersect(left, right)
 }
 
 public machine axes_with_policy(
-    a: |pol|::KnownAxes,
-    p: |pol|::PolicyAxes
+    left: |pol|::KnownAxes,
+    position: |pol|::PolicyAxes
 ) -> |pol|::KnownAxes {
-    |pol|::axes_with_policy(a, p)
+    |pol|::axes_with_policy(left, position)
 }
 
 public machine axes_is_complete(
-    a: |pol|::KnownAxes
+    left: |pol|::KnownAxes
 ) -> bool8 {
-    |pol|::axes_is_complete(a)
+    |pol|::axes_is_complete(left)
 }
 
 public machine declared_operational_ceilings(

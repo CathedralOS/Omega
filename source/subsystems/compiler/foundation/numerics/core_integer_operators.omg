@@ -47,34 +47,34 @@ public data OptCoreIntegerOperatorSignature [copy] {
 }
 
 public machine scalar_bin_is_valid(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op <= SCALAR_BIN_GREATER_OR_EQUAL
+    operation <= SCALAR_BIN_GREATER_OR_EQUAL
 }
 
 public machine scalar_bin_is_shift(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == SCALAR_BIN_SHIFT_LEFT || op == SCALAR_BIN_SHIFT_RIGHT
+    operation == SCALAR_BIN_SHIFT_LEFT || operation == SCALAR_BIN_SHIFT_RIGHT
 }
 
 public machine scalar_bin_is_comparison(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op >= SCALAR_BIN_EQUAL && op <= SCALAR_BIN_GREATER_OR_EQUAL
+    operation >= SCALAR_BIN_EQUAL && operation <= SCALAR_BIN_GREATER_OR_EQUAL
 }
 
 // A shift's count keeps its own policy; the value selects the operation.
 // Returns `ARITH_NONE` when op/policies are invalid or left and right policies conflict.
 public machine scalar_bin_selected_policy(
-    op: u8,
+    operation: u8,
     left: u8,
     right: u8
 ) -> u8 {
-    match scalar_bin_is_valid(op) && |arith|::arith_is_valid(left) && |arith|::arith_is_valid(right) {
+    match scalar_bin_is_valid(operation) && |arith|::arith_is_valid(left) && |arith|::arith_is_valid(right) {
         false -> |arith|::ARITH_NONE,
         true ->
-            match scalar_bin_is_shift(op) || right == |arith|::ARITH_EXACT || right == left {
+            match scalar_bin_is_shift(operation) || right == |arith|::ARITH_EXACT || right == left {
                 true -> left,
                 false ->
                     match left == |arith|::ARITH_EXACT {
@@ -86,16 +86,17 @@ public machine scalar_bin_selected_policy(
 }
 
 machine operand_is_valid(
-    op: CoreIntegerOperand
+    operation: CoreIntegerOperand
 ) -> bool8 {
-    |arith|::arith_is_valid(op.policy) && (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64
+    |arith|::arith_is_valid(operation.policy) && (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED)
+        && operation.carrier.width > 0u64
 }
 
 public machine core_int_operand_eq(
-    a: CoreIntegerOperand,
-    b: CoreIntegerOperand
+    left: CoreIntegerOperand,
+    right: CoreIntegerOperand
 ) -> bool8 {
-    |ic|::fixed_int_eq(a.carrier, b.carrier) && a.policy == b.policy
+    |ic|::fixed_int_eq(left.carrier, right.carrier) && left.policy == right.policy
 }
 
 machine empty_operand(
@@ -108,10 +109,10 @@ machine empty_operand(
 
 machine empty_opt_sig(
 ) -> OptCoreIntegerOperatorSignature {
-    let z: CoreIntegerOperand = empty_operand();
+    let third_value: CoreIntegerOperand = empty_operand();
     OptCoreIntegerOperatorSignature {
         some: false,
-        signature: CoreIntegerOperatorSignature { operation: 0u8, left: z, right: z }
+        signature: CoreIntegerOperatorSignature { operation: 0u8, left: third_value, right: third_value }
     }
 }
 

@@ -44,14 +44,19 @@ public machine validate_named_width_parameters(
     match param_len == 3u64 {
         false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 },
         true -> {
-            let p0: WidthParam = params[0u64];
-            let p1: WidthParam = params[1u64];
+            let first_param: WidthParam = params[0u64];
+            let second_param: WidthParam = params[1u64];
             let p2: WidthParam = params[2u64];
-            let ok0: bool8 = p0.is_const_u64 && p0.name_tag == expected_name0;
-            let ok1: bool8 = p1.is_const_u64 && p1.name_tag == expected_name1;
+            let ok0: bool8 = first_param.is_const_u64 && first_param.name_tag == expected_name0;
+            let ok1: bool8 = second_param.is_const_u64 && second_param.name_tag == expected_name1;
             let ok2: bool8 = p2.is_const_u64 && p2.name_tag == expected_name2;
             match ok0 && ok1 && ok2 {
-                true -> WidthSymbolsResult { valid: true, w0: p0.symbol, w1: p1.symbol, w2: p2.symbol },
+                true -> WidthSymbolsResult {
+                        valid: true,
+                        w0: first_param.symbol,
+                        w1: second_param.symbol,
+                        w2: p2.symbol
+                    },
                 false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 }
             }
         }
@@ -169,18 +174,24 @@ public machine validate_dll_import_shape(
     match variant_len == 5u64 {
         false -> false,
         true -> {
-            let v0: VariantSpec = variants[0u64];
-            let v1: VariantSpec = variants[1u64];
-            let v2: VariantSpec = variants[2u64];
+            let first_value: VariantSpec = variants[0u64];
+            let second_value: VariantSpec = variants[1u64];
+            let third_value: VariantSpec = variants[2u64];
             let v3: VariantSpec = variants[3u64];
             let v4: VariantSpec = variants[4u64];
-            let names_ok: bool8 = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 2u64 && v2.name_tag == 102u64
-                && v2.field_len == 3u64 && v3.name_tag == 103u64 && v3.field_len == 2u64 && v4.name_tag == 104u64 && v4.field_len == 2u64;
+            let names_ok: bool8 = first_value.name_tag == 100u64 && first_value.field_len == 2u64 && second_value.name_tag == 101u64 && second_value.field_len == 2u64
+                && third_value.name_tag == 102u64 && third_value.field_len == 3u64 && v3.name_tag == 103u64 && v3.field_len == 2u64 && v4.name_tag == 104u64
+                && v4.field_len == 2u64;
             match names_ok {
                 false -> false,
                 true ->
-                    check_2_bytes(fields, v0.field_start, 200u64, w0, 201u64, w1) && check_bytes_u16(fields, v1.field_start, 200u64, w0, 202u64)
-                        && check_3_bytes(fields, v2.field_start, 203u64, w0, 204u64, w1, 205u64, w2) && check_2_bytes(
+                    check_2_bytes(fields, first_value.field_start, 200u64, w0, 201u64, w1) && check_bytes_u16(
+                        fields,
+                        second_value.field_start,
+                        200u64,
+                        w0,
+                        202u64
+                    ) && check_3_bytes(fields, third_value.field_start, 203u64, w0, 204u64, w1, 205u64, w2) && check_2_bytes(
                         fields,
                         v3.field_start,
                         206u64,
@@ -211,18 +222,26 @@ public machine validate_foreign_export_shape(
     match variant_len == 5u64 {
         false -> false,
         true -> {
-            let v0: VariantSpec = variants[0u64];
-            let v1: VariantSpec = variants[1u64];
-            let v2: VariantSpec = variants[2u64];
+            let first_value: VariantSpec = variants[0u64];
+            let second_value: VariantSpec = variants[1u64];
+            let third_value: VariantSpec = variants[2u64];
             let v3: VariantSpec = variants[3u64];
             let v4: VariantSpec = variants[4u64];
-            let names_ok: bool8 = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 3u64 && v2.name_tag == 102u64
-                && v2.field_len == 3u64 && v3.name_tag == 105u64 && v3.field_len == 2u64 && v4.name_tag == 106u64 && v4.field_len == 1u64;
+            let names_ok: bool8 = first_value.name_tag == 100u64 && first_value.field_len == 2u64 && second_value.name_tag == 101u64 && second_value.field_len == 3u64
+                && third_value.name_tag == 102u64 && third_value.field_len == 3u64 && v3.name_tag == 105u64 && v3.field_len == 2u64 && v4.name_tag == 106u64
+                && v4.field_len == 1u64;
             match names_ok {
                 false -> false,
                 true ->
-                    check_2_bytes(fields, v0.field_start, 201u64, w0, 209u64, w2) && check_u16_2_bytes(fields, v1.field_start, 202u64, 201u64, w0, 209u64, w2)
-                        && check_3_bytes(fields, v2.field_start, 204u64, w0, 205u64, w1, 209u64, w2) && check_2_bytes(
+                    check_2_bytes(fields, first_value.field_start, 201u64, w0, 209u64, w2) && check_u16_2_bytes(
+                        fields,
+                        second_value.field_start,
+                        202u64,
+                        201u64,
+                        w0,
+                        209u64,
+                        w2
+                    ) && check_3_bytes(fields, third_value.field_start, 204u64, w0, 205u64, w1, 209u64, w2) && check_2_bytes(
                         fields,
                         v3.field_start,
                         204u64,

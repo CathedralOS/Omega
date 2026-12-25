@@ -159,14 +159,14 @@ machine adopt_step(
     match index == decls.length {
         true -> {},
         false -> {
-            let d: NumeralDecl = decls[index];
-            let entry: AdoptedNumeral = match d.ctor {
+            let declaration: NumeralDecl = decls[index];
+            let entry: AdoptedNumeral = match declaration.ctor {
                 NumeralCtor::Zero -> AdoptedNumeral { valid: true, value: 0i64 },
                 NumeralCtor::Double ->
-                    match d.prev_slot >= index {
+                    match declaration.prev_slot >= index {
                         true -> AdoptedNumeral { valid: false, value: 0i64 },
                         false -> {
-                            let prev: AdoptedNumeral = vals[d.prev_slot];
+                            let prev: AdoptedNumeral = vals[declaration.prev_slot];
                             match prev.valid && prev.value > 0i64 && prev.value <= 1000000000i64 {
                                 true -> AdoptedNumeral { valid: true, value: prev.value + prev.value },
                                 false -> AdoptedNumeral { valid: false, value: 0i64 }
@@ -174,10 +174,10 @@ machine adopt_step(
                         }
                     },
                 NumeralCtor::Odd ->
-                    match d.prev_slot >= index {
+                    match declaration.prev_slot >= index {
                         true -> AdoptedNumeral { valid: false, value: 0i64 },
                         false -> {
-                            let prev: AdoptedNumeral = vals[d.prev_slot];
+                            let prev: AdoptedNumeral = vals[declaration.prev_slot];
                             match prev.valid && prev.value >= 0i64 && prev.value <= 1000000000i64 {
                                 true -> AdoptedNumeral { valid: true, value: prev.value + prev.value + 1i64 },
                                 false -> AdoptedNumeral { valid: false, value: 0i64 }
@@ -185,10 +185,10 @@ machine adopt_step(
                         }
                     },
                 NumeralCtor::Negate ->
-                    match d.prev_slot >= index {
+                    match declaration.prev_slot >= index {
                         true -> AdoptedNumeral { valid: false, value: 0i64 },
                         false -> {
-                            let prev: AdoptedNumeral = vals[d.prev_slot];
+                            let prev: AdoptedNumeral = vals[declaration.prev_slot];
                             match prev.valid && prev.value > 0i64 && prev.value <= 1000000000i64 {
                                 true -> AdoptedNumeral { valid: true, value: -prev.value },
                                 false -> AdoptedNumeral { valid: false, value: 0i64 }

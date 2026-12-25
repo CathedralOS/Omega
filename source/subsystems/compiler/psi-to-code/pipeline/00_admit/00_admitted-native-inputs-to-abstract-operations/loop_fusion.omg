@@ -76,11 +76,11 @@ public machine flat_map_get(
                 match half <= span_m1 && half < rows.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let k: u64 = rows[mid].key;
-                        transition k == key {
+                        let kind: u64 = rows[mid].key;
+                        transition kind == key {
                             true -> OptU64 { some: true, value: rows[mid].value },
                             false -> {
-                                transition k < key {
+                                transition kind < key {
                                     true -> bsearch(rows, key, mid + 1u64, span_m1 - half),
                                     false -> bsearch(rows, key, lo, half)
                                 }
@@ -106,15 +106,15 @@ public machine flat_map_is_strictly_sorted(
 
     machine check(
         rows: @[FlatMapRow],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index >= 1u64 && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                transition rows[i - 1u64].key >= rows[i].key {
+                transition rows[index - 1u64].key >= rows[index].key {
                     true -> false,
-                    false -> check(rows, i + 1u64)
+                    false -> check(rows, index + 1u64)
                 }
             },
             false -> true
@@ -187,13 +187,13 @@ public machine flat_map_insert(
                             }
                         },
                         false -> {
-                            let pos: u64 = lower_bound(rows, key, 0u64, count, count);
-                            transition pos < count {
+                            let position: u64 = lower_bound(rows, key, 0u64, count, count);
+                            transition position < count {
                                 true -> {
-                                    let existing: FlatMapRow = rows[pos];
+                                    let existing: FlatMapRow = rows[position];
                                     transition existing.key == key {
                                         true -> {
-                                            rows[pos] = FlatMapRow { key: key, value: value };
+                                            rows[position] = FlatMapRow { key: key, value: value };
                                             FlatMapInsertResult {
                                                 ok: true,
                                                 replaced: true,
@@ -210,8 +210,8 @@ public machine flat_map_insert(
                                                         new_count: count
                                                     },
                                                 true -> {
-                                                    shift_right(rows, pos, count);
-                                                    rows[pos] = FlatMapRow { key: key, value: value };
+                                                    shift_right(rows, position, count);
+                                                    rows[position] = FlatMapRow { key: key, value: value };
                                                     FlatMapInsertResult {
                                                         ok: true,
                                                         replaced: false,
@@ -238,13 +238,13 @@ public machine flat_map_insert(
     }
 
     machine lower_bound(
-        buf: @[FlatMapRow],
+        buffer: @[FlatMapRow],
         target: u64,
         low_index: u64,
         upper_bound: u64,
         remaining_span: u64
     ) -> u64
-        requires low_index <= upper_bound && upper_bound <= buf.length && remaining_span <= upper_bound - low_index
+        requires low_index <= upper_bound && upper_bound <= buffer.length && remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -255,16 +255,16 @@ public machine flat_map_insert(
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        transition buf[mid].key < target {
+                        transition buffer[mid].key < target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                    true -> lower_bound(buf, target, next_low, upper_bound, next_span),
+                                    true -> lower_bound(buffer, target, next_low, upper_bound, next_span),
                                     false -> low_index
                                 }
                             },
-                            false -> lower_bound(buf, target, low_index, upper_bound, half_span)
+                            false -> lower_bound(buffer, target, low_index, upper_bound, half_span)
                         }
                     }
                 }
@@ -273,17 +273,17 @@ public machine flat_map_insert(
     }
 
     machine shift_right(
-        buf: @mutable [FlatMapRow],
+        buffer: @mutable [FlatMapRow],
         insert_index: u64,
         cursor: u64
     )
-        requires insert_index <= cursor && cursor < buf.length
+        requires insert_index <= cursor && cursor < buffer.length
         terminates by cursor - insert_index {
         transition cursor > insert_index {
             false -> {},
             true -> {
-                buf[cursor] = buf[cursor - 1u64];
-                shift_right(buf, insert_index, cursor - 1u64)
+                buffer[cursor] = buffer[cursor - 1u64];
+                shift_right(buffer, insert_index, cursor - 1u64)
             }
         }
     }
@@ -324,17 +324,17 @@ public machine flat_set_insert(
                     transition last_key == key {
                         true -> FlatSetInsertResult { ok: true, inserted: false, new_count: count },
                         false -> {
-                            let pos: u64 = lower_bound(items, key, 0u64, count, count);
-                            transition pos < count {
+                            let position: u64 = lower_bound(items, key, 0u64, count, count);
+                            transition position < count {
                                 true -> {
-                                    transition items[pos] == key {
+                                    transition items[position] == key {
                                         true -> FlatSetInsertResult { ok: true, inserted: false, new_count: count },
                                         false -> {
                                             transition count < items.length {
                                                 false -> FlatSetInsertResult { ok: false, inserted: false, new_count: count },
                                                 true -> {
-                                                    shift_right(items, pos, count);
-                                                    items[pos] = key;
+                                                    shift_right(items, position, count);
+                                                    items[position] = key;
                                                     FlatSetInsertResult { ok: true, inserted: true, new_count: count + 1u64 }
                                                 }
                                             }
@@ -351,13 +351,13 @@ public machine flat_set_insert(
     }
 
     machine lower_bound(
-        buf: @[u64],
+        buffer: @[u64],
         target: u64,
         low_index: u64,
         upper_bound: u64,
         remaining_span: u64
     ) -> u64
-        requires low_index <= upper_bound && upper_bound <= buf.length && remaining_span <= upper_bound - low_index
+        requires low_index <= upper_bound && upper_bound <= buffer.length && remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -368,16 +368,16 @@ public machine flat_set_insert(
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        transition buf[mid] < target {
+                        transition buffer[mid] < target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                    true -> lower_bound(buf, target, next_low, upper_bound, next_span),
+                                    true -> lower_bound(buffer, target, next_low, upper_bound, next_span),
                                     false -> low_index
                                 }
                             },
-                            false -> lower_bound(buf, target, low_index, upper_bound, half_span)
+                            false -> lower_bound(buffer, target, low_index, upper_bound, half_span)
                         }
                     }
                 }
@@ -386,17 +386,17 @@ public machine flat_set_insert(
     }
 
     machine shift_right(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         insert_index: u64,
         cursor: u64
     )
-        requires insert_index <= cursor && cursor < buf.length
+        requires insert_index <= cursor && cursor < buffer.length
         terminates by cursor - insert_index {
         transition cursor > insert_index {
             false -> {},
             true -> {
-                buf[cursor] = buf[cursor - 1u64];
-                shift_right(buf, insert_index, cursor - 1u64)
+                buffer[cursor] = buffer[cursor - 1u64];
+                shift_right(buffer, insert_index, cursor - 1u64)
             }
         }
     }
@@ -404,15 +404,15 @@ public machine flat_set_insert(
 
 machine loop_memory_accesses_valid(
     accesses: @[LoopMemoryAccess],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= accesses.length
-    terminates by accesses.length - i {
-    transition i < accesses.length {
+    requires index <= accesses.length
+    terminates by accesses.length - index {
+    transition index < accesses.length {
         true -> {
-            let acc: LoopMemoryAccess = accesses[i];
-            transition acc.access_kind <= ACCESS_WRITE && acc.index_kind <= INDEX_OTHER {
-                true -> loop_memory_accesses_valid(accesses, i + 1u64),
+            let accumulator: LoopMemoryAccess = accesses[index];
+            transition accumulator.access_kind <= ACCESS_WRITE && accumulator.index_kind <= INDEX_OTHER {
+                true -> loop_memory_accesses_valid(accesses, index + 1u64),
                 false -> false
             }
         },
@@ -446,17 +446,17 @@ public machine check_loop_fusion_legality(
     }
 
     machine check_pairs(
-        a1: @[LoopMemoryAccess],
+        second_arg: @[LoopMemoryAccess],
         a2: @[LoopMemoryAccess],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= a1.length
-        terminates by a1.length - i {
-        transition i < a1.length {
+        requires index <= second_arg.length
+        terminates by second_arg.length - index {
+        transition index < second_arg.length {
             true -> {
-                transition !check_against_l2(a1[i], a2, 0u64) {
+                transition !check_against_l2(second_arg[index], a2, 0u64) {
                     true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
-                    false -> check_pairs(a1, a2, i + 1u64)
+                    false -> check_pairs(second_arg, a2, index + 1u64)
                 }
             },
             false -> FUSE_OK
@@ -466,19 +466,19 @@ public machine check_loop_fusion_legality(
     machine check_against_l2(
         acc1: LoopMemoryAccess,
         a2: @[LoopMemoryAccess],
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= a2.length
-        terminates by a2.length - j {
-        transition j < a2.length {
+        requires inner_index <= a2.length
+        terminates by a2.length - inner_index {
+        transition inner_index < a2.length {
             true -> {
-                let acc2: LoopMemoryAccess = a2[j];
+                let acc2: LoopMemoryAccess = a2[inner_index];
                 let same_place: bool8 = acc1.root_place == acc2.root_place;
                 let any_write: bool8 = acc1.access_kind == ACCESS_WRITE || acc2.access_kind == ACCESS_WRITE;
                 let both_iv: bool8 = acc1.index_kind == INDEX_IV && acc2.index_kind == INDEX_IV;
                 transition same_place && any_write && !both_iv {
                     true -> false,
-                    false -> check_against_l2(acc1, a2, j + 1u64)
+                    false -> check_against_l2(acc1, a2, inner_index + 1u64)
                 }
             },
             false -> true
@@ -641,13 +641,20 @@ public machine bounds_provably_equal(
             match c1.some && c2.some {
                 true -> c1.value == c2.value,
                 false -> {
-                    let p1: OptU64 = flat_map_get(length_sources, b1_origin);
+                    let second_param: OptU64 = flat_map_get(length_sources, b1_origin);
                     let p2: OptU64 = flat_map_get(length_sources, b2_origin);
-                    transition p1.some && p2.some {
+                    transition second_param.some && p2.some {
                         true -> {
-                            let r1: u64 = resolve_binding_chain(p1.value, l2_body_places, l2_entry_places, bridge_places, l1_body_places, l1_entry_places);
+                            let second_value: u64 = resolve_binding_chain(
+                                second_param.value,
+                                l2_body_places,
+                                l2_entry_places,
+                                bridge_places,
+                                l1_body_places,
+                                l1_entry_places
+                            );
                             let r2: u64 = resolve_binding_chain(p2.value, l2_body_places, l2_entry_places, bridge_places, l1_body_places, l1_entry_places);
-                            r1 == r2
+                            second_value == r2
                         },
                         false -> false
                     }
@@ -735,16 +742,16 @@ public machine check_bridge_hoist_operands_ok(
         transition val_index < values.length {
             false -> true,
             true -> {
-                let v: u64 = values[val_index];
-                let forbidden_l1: bool8 = v == iv_h || v == iv_b || v == iv_n || v == cond_val;
+                let entry_value: u64 = values[val_index];
+                let forbidden_l1: bool8 = entry_value == iv_h || entry_value == iv_b || entry_value == iv_n || entry_value == cond_val;
                 transition forbidden_l1 {
                     true -> false,
                     false -> {
-                        let mapped: OptU64 = flat_map_get(smap, v);
+                        let mapped: OptU64 = flat_map_get(smap, entry_value);
                         transition mapped.some {
                             true -> scan(values, val_index + 1u64, iv_h, iv_b, iv_n, cond_val, h1_blk, b1_blk, smap, defs),
                             false -> {
-                                let def_blk: OptU64 = flat_map_get(defs, v);
+                                let def_blk: OptU64 = flat_map_get(defs, entry_value);
                                 transition def_blk.some && (def_blk.value == h1_blk || def_blk.value == b1_blk) {
                                     true -> false,
                                     false -> scan(values, val_index + 1u64, iv_h, iv_b, iv_n, cond_val, h1_blk, b1_blk, smap, defs)
@@ -829,26 +836,26 @@ public machine plan_body2_ssa_forwarding(
         live: @mutable [LiveForwardEntry],
         forwarded: @mutable [ForwardedPair],
         skipped: @mutable [u64],
-        i: u64,
+        index: u64,
         count: u64
     ) -> SsaForwardingSummary
-        requires i <= producer.length && count <= live.length
+        requires index <= producer.length && count <= live.length
         ensures result.forwarded_count <= forwarded.length && result.skipped_count <= skipped.length
-        terminates by producer.length - i {
-        transition i == producer.length {
+        terminates by producer.length - index {
+        transition index == producer.length {
             true -> scan(consumer, iv_next, live, forwarded, skipped, 0, count, 0, 0),
             false -> {
-                let row: BodyOpForwardingRow = producer[i];
+                let row: BodyOpForwardingRow = producer[index];
                 transition {
                     row.op_kind > BODY_OP_WRITE_OTHER -> SsaForwardingSummary { valid: false, .. },
                     row.op_kind != BODY_OP_WRITE_IV && row.op_kind != BODY_OP_WRITE_OTHER ->
-                        collect(producer, consumer, iv_next, live, forwarded, skipped, i + 1, count),
+                        collect(producer, consumer, iv_next, live, forwarded, skipped, index + 1, count),
                     _ -> {
                         let slot: u64 = find_write(@live[..count], row.root_place, 0);
                         transition {
                             row.op_kind == BODY_OP_WRITE_OTHER || !row.has_scalar_write_value -> {
                                 let next: u64 = invalidate(live, count, slot);
-                                collect(producer, consumer, iv_next, live, forwarded, skipped, i + 1, next)
+                                collect(producer, consumer, iv_next, live, forwarded, skipped, index + 1, next)
                             },
                             slot >= live.length -> SsaForwardingSummary { valid: false, .. },
                             _ -> {
@@ -861,7 +868,7 @@ public machine plan_body2_ssa_forwarding(
                                     true -> count,
                                     false -> slot + 1
                                 };
-                                collect(producer, consumer, iv_next, live, forwarded, skipped, i + 1, next)
+                                collect(producer, consumer, iv_next, live, forwarded, skipped, index + 1, next)
                             }
                         }
                     }
@@ -876,18 +883,18 @@ public machine plan_body2_ssa_forwarding(
         live: @mutable [LiveForwardEntry],
         forwarded: @mutable [ForwardedPair],
         skipped: @mutable [u64],
-        i: u64,
+        index: u64,
         count: u64,
         pairs: u64,
         skips: u64
     ) -> SsaForwardingSummary
-        requires i <= consumer.length && count <= live.length && pairs <= forwarded.length && skips <= skipped.length
+        requires index <= consumer.length && count <= live.length && pairs <= forwarded.length && skips <= skipped.length
         ensures result.forwarded_count <= forwarded.length && result.skipped_count <= skipped.length
-        terminates by consumer.length - i {
-        transition i == consumer.length {
+        terminates by consumer.length - index {
+        transition index == consumer.length {
             true -> SsaForwardingSummary { valid: true, forwarded_count: pairs, skipped_count: skips },
             false -> {
-                let row: BodyOpForwardingRow = consumer[i];
+                let row: BodyOpForwardingRow = consumer[index];
                 let slot: u64 = match row.op_kind == BODY_OP_OTHER {
                     true -> count,
                     false -> find_write(@live[..count], row.root_place, 0)
@@ -902,7 +909,7 @@ public machine plan_body2_ssa_forwarding(
                                     pair: ForwardedPair {
                                         read_value: id,
                                         forwarded_value: live[slot].written_value,
-                                        op_index: i
+                                        op_index: index
                                     }
                                 },
                             _ -> ConsumerAction::Keep
@@ -919,23 +926,23 @@ public machine plan_body2_ssa_forwarding(
                                     true -> invalidate(live, count, slot),
                                     false -> count
                                 };
-                                scan(consumer, iv_next, live, forwarded, skipped, i + 1, next, pairs, skips)
+                                scan(consumer, iv_next, live, forwarded, skipped, index + 1, next, pairs, skips)
                             }
                         }
                     },
                     skips >= skipped.length -> SsaForwardingSummary { valid: false, .. },
                     _ -> {
-                        skipped[skips] = i;
+                        skipped[skips] = index;
                         transition action {
                             ConsumerAction::Forward { pair } ->
                                 match pairs < forwarded.length {
                                     false -> SsaForwardingSummary { valid: false, .. },
                                     true -> {
                                         forwarded[pairs] = pair;
-                                        scan(consumer, iv_next, live, forwarded, skipped, i + 1, count, pairs + 1, skips + 1)
+                                        scan(consumer, iv_next, live, forwarded, skipped, index + 1, count, pairs + 1, skips + 1)
                                     }
                                 },
-                            _ -> scan(consumer, iv_next, live, forwarded, skipped, i + 1, count, pairs, skips + 1)
+                            _ -> scan(consumer, iv_next, live, forwarded, skipped, index + 1, count, pairs, skips + 1)
                         }
                     }
                 }
@@ -1124,20 +1131,21 @@ public data Body2PureOpRow [copy] {
 
 // 1:1 with `recognize_single_loop_machine` in `loop_fusion.rs`.
 public machine recognize_single_loop_machine_candidate(
-    c: SingleLoopMachineCandidate
+    count: SingleLoopMachineCandidate
 ) -> bool8 {
-    let exit_ok: bool8 = match c.exit_kind == MACHINE_EXIT_RETURN_UNIT {
-        true -> c.exit_cleanup_empty,
+    let exit_ok: bool8 = match count.exit_kind == MACHINE_EXIT_RETURN_UNIT {
+        true -> count.exit_cleanup_empty,
         false ->
-            match c.exit_kind == MACHINE_EXIT_TAIL_CALL {
-                true -> c.exit_cleanup_empty && c.tail_call_unit_clean,
+            match count.exit_kind == MACHINE_EXIT_TAIL_CALL {
+                true -> count.exit_cleanup_empty && count.tail_call_unit_clean,
                 false -> false
             }
     };
-    c.result_is_unit && c.block_entry_claims_empty && c.entry_ops_pure && c.entry_cleanup_empty && c.header_distinct_from_entry && c.header_pred_count == 2u64
-        && c.header_ops_pure && c.header_cond_is_iv_lt_bound && c.header_cleanups_only_retire_home && c.body_is_header_pred && c.body_distinct_from_entry_and_header
-        && c.body_backedge_targets_header && c.body_backedge_cleanup_only_retire_home && c.body_ops_allowed && c.iv_step_is_plus_one && c.other_scalar_params_invariant
-        && c.structural_params_invariant && c.exit_chain_hops >= 1u64 && c.exit_chain_hops <= MAX_EXIT_CHAIN_HOPS && exit_ok
+    count.result_is_unit && count.block_entry_claims_empty && count.entry_ops_pure && count.entry_cleanup_empty && count.header_distinct_from_entry
+        && count.header_pred_count == 2u64 && count.header_ops_pure && count.header_cond_is_iv_lt_bound && count.header_cleanups_only_retire_home
+        && count.body_is_header_pred && count.body_distinct_from_entry_and_header && count.body_backedge_targets_header && count.body_backedge_cleanup_only_retire_home
+        && count.body_ops_allowed && count.iv_step_is_plus_one && count.other_scalar_params_invariant && count.structural_params_invariant && count.exit_chain_hops >= 1u64
+        && count.exit_chain_hops <= MAX_EXIT_CHAIN_HOPS && exit_ok
 }
 
 // 1:1 with `is_noop_return_unit_machine` in `loop_fusion.rs`.
@@ -1167,15 +1175,15 @@ machine flat_set_strictly_sorted(
     machine step(
         items: @[u64],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= items.length && idx >= 1u64 && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= items.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match items[idx - 1u64] < items[idx] {
-                    true -> step(items, count, idx + 1u64),
+                match items[index - 1u64] < items[index] {
+                    true -> step(items, count, index + 1u64),
                     false -> false
                 }
         }
@@ -1206,11 +1214,11 @@ public machine flat_set_contains(
             false -> false,
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u64 = items[mid];
-                match cur == key {
+                let current: u64 = items[mid];
+                match current == key {
                     true -> true,
                     false ->
-                        match cur < key {
+                        match current < key {
                             true -> {
                                 let next_lo: u64 = mid + 1u64;
                                 match next_lo <= hi && hi - next_lo < hi - lo {
@@ -1233,34 +1241,34 @@ public machine flat_set_contains(
 // 1:1 with `find_fusable_tail_chain` preconditions and structural aliasing check
 // in `loop_fusion.rs:2636-2730`.
 public machine check_tail_chain_fusion_legality(
-    c: TailChainCandidate,
+    count: TailChainCandidate,
     f1_caller_iv_starts_zero: @[bool8],
     call_struct_args: @[TailCallStructArgRow],
     used_f1_sidx_scratch: @mutable [u64]
 ) -> u8 {
-    match c.f1_machine_id == c.entry_machine_id || c.f1_address_taken {
+    match count.f1_machine_id == count.entry_machine_id || count.f1_address_taken {
         true -> TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN,
         false -> {
-            let f2_exits_cleanly: bool8 = match c.f2_exit_kind == MACHINE_EXIT_RETURN_UNIT {
+            let f2_exits_cleanly: bool8 = match count.f2_exit_kind == MACHINE_EXIT_RETURN_UNIT {
                 true -> true,
                 false ->
-                    match c.f2_exit_kind == MACHINE_EXIT_TAIL_CALL {
-                        true -> c.f2_tail_call_arg_count == 0u64 && c.f2_tail_call_struct_arg_count == 0u64 && c.f2_tail_callee_is_noop,
+                    match count.f2_exit_kind == MACHINE_EXIT_TAIL_CALL {
+                        true -> count.f2_tail_call_arg_count == 0u64 && count.f2_tail_call_struct_arg_count == 0u64 && count.f2_tail_callee_is_noop,
                         false -> false
                     }
             };
-            match c.f2_machine_id == c.f1_machine_id || !f2_exits_cleanly {
+            match count.f2_machine_id == count.f1_machine_id || !f2_exits_cleanly {
                 true -> TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT,
                 false -> {
-                    let iv_and_bound_ok: bool8 = c.f1_iv_type_tag == c.f2_iv_type_tag && c.f1_iv_bits == c.f2_iv_bits && c.f2_init_arg_is_zero_const
-                        && c.f2_bound_arg_equals_f1_bound_header;
+                    let iv_and_bound_ok: bool8 = count.f1_iv_type_tag == count.f2_iv_type_tag && count.f1_iv_bits == count.f2_iv_bits && count.f2_init_arg_is_zero_const
+                        && count.f2_bound_arg_equals_f1_bound_header;
                     match !iv_and_bound_ok {
                         true -> TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH,
                         false ->
                             match f1_caller_iv_starts_zero.length == 0u64 || !all_callers_zero(f1_caller_iv_starts_zero, 0u64) {
                                 true -> TAIL_CHAIN_ERR_CALLERS_NOT_ZERO,
                                 false ->
-                                    match call_struct_args.length != c.f2_struct_param_count {
+                                    match call_struct_args.length != count.f2_struct_param_count {
                                         true -> TAIL_CHAIN_ERR_STRUCT_ALIASING,
                                         false ->
                                             match check_struct_args(call_struct_args, 0u64, used_f1_sidx_scratch, 0u64) {
@@ -1277,15 +1285,15 @@ public machine check_tail_chain_fusion_legality(
 
     machine all_callers_zero(
         callers: @[bool8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= callers.length
-        terminates by callers.length - idx {
-        transition idx < callers.length {
+        requires index <= callers.length
+        terminates by callers.length - index {
+        transition index < callers.length {
             false -> true,
             true ->
-                match callers[idx] {
-                    true -> all_callers_zero(callers, idx + 1u64),
+                match callers[index] {
+                    true -> all_callers_zero(callers, index + 1u64),
                     false -> false
                 }
         }
@@ -1293,23 +1301,23 @@ public machine check_tail_chain_fusion_legality(
 
     machine check_struct_args(
         args: @[TailCallStructArgRow],
-        idx: u64,
+        index: u64,
         used_set: @mutable [u64],
         used_count: u64
     ) -> bool8
-        requires idx <= args.length && used_count <= used_set.length
-        terminates by args.length - idx {
-        transition idx < args.length {
+        requires index <= args.length && used_count <= used_set.length
+        terminates by args.length - index {
+        transition index < args.length {
             false -> true,
             true -> {
-                let row: TailCallStructArgRow = args[idx];
+                let row: TailCallStructArgRow = args[index];
                 match !row.path_is_empty || !row.maps_to_f1_struct_param {
                     true -> false,
                     false -> {
                         let ins: FlatSetInsertResult = flat_set_insert(used_set, used_count, row.f1_struct_idx);
                         match !ins.ok || !ins.inserted {
                             true -> false,
-                            false -> check_struct_args(args, idx + 1u64, used_set, ins.new_count)
+                            false -> check_struct_args(args, index + 1u64, used_set, ins.new_count)
                         }
                     }
                 }
@@ -1345,32 +1353,32 @@ public machine mark_dead_pure_b2_ops(
         transition remaining > 0u64 {
             false -> true,
             true -> {
-                let idx: u64 = remaining - 1u64;
-                match skip_flags[idx] {
-                    true -> walk_rev(ops, skip_flags, live_scratch, live_count, idx),
+                let index: u64 = remaining - 1u64;
+                match skip_flags[index] {
+                    true -> walk_rev(ops, skip_flags, live_scratch, live_count, index),
                     false -> {
-                        let op: Body2PureOpRow = ops[idx];
-                        let dead_pure: bool8 = op.is_pure && op.has_def && !flat_set_contains(@live_scratch[..], live_count, op.def_val);
+                        let operation: Body2PureOpRow = ops[index];
+                        let dead_pure: bool8 = operation.is_pure && operation.has_def && !flat_set_contains(@live_scratch[..], live_count, operation.def_val);
                         match dead_pure {
                             true -> {
-                                skip_flags[idx] = true;
-                                walk_rev(ops, skip_flags, live_scratch, live_count, idx)
+                                skip_flags[index] = true;
+                                walk_rev(ops, skip_flags, live_scratch, live_count, index)
                             },
                             false -> {
-                                let step0: FlatSetInsertResult = match op.has_use0 {
-                                    true -> flat_set_insert(live_scratch, live_count, op.use0),
+                                let step0: FlatSetInsertResult = match operation.has_use0 {
+                                    true -> flat_set_insert(live_scratch, live_count, operation.use0),
                                     false -> FlatSetInsertResult { ok: true, inserted: false, new_count: live_count }
                                 };
                                 match step0.ok {
                                     false -> false,
                                     true -> {
-                                        let step1: FlatSetInsertResult = match op.has_use1 {
-                                            true -> flat_set_insert(live_scratch, step0.new_count, op.use1),
+                                        let step1: FlatSetInsertResult = match operation.has_use1 {
+                                            true -> flat_set_insert(live_scratch, step0.new_count, operation.use1),
                                             false -> FlatSetInsertResult { ok: true, inserted: false, new_count: step0.new_count }
                                         };
                                         match step1.ok {
                                             false -> false,
-                                            true -> walk_rev(ops, skip_flags, live_scratch, step1.new_count, idx)
+                                            true -> walk_rev(ops, skip_flags, live_scratch, step1.new_count, index)
                                         }
                                     }
                                 }

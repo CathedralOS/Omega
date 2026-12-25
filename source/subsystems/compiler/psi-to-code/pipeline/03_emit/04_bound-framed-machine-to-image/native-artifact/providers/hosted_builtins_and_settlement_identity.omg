@@ -319,23 +319,23 @@ public machine bind_hosted_scalar_form(
 }
 
 machine bytes_range_eq_loop(
-    a: @[u8],
+    left_slice: @[u8],
     a_off: u64,
-    b: @[u8],
+    bytes: @[u8],
     b_off: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires a_off <= a.length && len <= a.length - a_off
-    requires b_off <= b.length && len <= b.length - b_off
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires a_off <= left_slice.length && byte_length <= left_slice.length - a_off
+    requires b_off <= bytes.length && byte_length <= bytes.length - b_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true ->
-            match a[a_off + idx] == b[b_off + idx] {
+            match left_slice[a_off + index] == bytes[b_off + index] {
                 false -> false,
-                true -> bytes_range_eq_loop(a, a_off, b, b_off, len, idx + 1u64)
+                true -> bytes_range_eq_loop(left_slice, a_off, bytes, b_off, byte_length, index + 1u64)
             }
     }
 }
@@ -344,17 +344,17 @@ machine text_relocation_intersects_loop(
     relocs: @[TextRelocationSpan],
     span_start: u64,
     span_end: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= relocs.length
-    terminates by relocs.length - idx {
-    transition idx < relocs.length {
+    requires index <= relocs.length
+    terminates by relocs.length - index {
+    transition index < relocs.length {
         false -> false,
         true -> {
-            let r: TextRelocationSpan = relocs[idx];
-            match r.start < span_end && span_start < r.end {
+            let range_value: TextRelocationSpan = relocs[index];
+            match range_value.start < span_end && span_start < range_value.end {
                 true -> true,
-                false -> text_relocation_intersects_loop(relocs, span_start, span_end, idx + 1u64)
+                false -> text_relocation_intersects_loop(relocs, span_start, span_end, index + 1u64)
             }
         }
     }

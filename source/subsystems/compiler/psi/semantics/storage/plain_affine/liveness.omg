@@ -3,10 +3,10 @@
 // `psi/semantics/src/storage/plain_affine/walk/liveness.rs`.
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         false -> 0u64
     }
 }
@@ -76,21 +76,21 @@ public machine compute_live_entries_csr(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        b: u64
+        right: u64
     ) -> bool8
-        requires block_count < succ_offsets.length && b <= block_count
-        terminates by block_count - b {
-        transition b < block_count {
+        requires block_count < succ_offsets.length && right <= block_count
+        terminates by block_count - right {
+        transition right < block_count {
             false -> true,
             true -> {
-                let start: u64 = succ_offsets[b];
-                let end_pos: u64 = succ_offsets[b + 1u64];
+                let start: u64 = succ_offsets[right];
+                let end_pos: u64 = succ_offsets[right + 1u64];
                 match start <= end_pos && end_pos <= succ_targets.length {
                     false -> false,
                     true ->
                         match validate_span(block_count, succ_targets, start, end_pos) {
                             false -> false,
-                            true -> validate_csr(block_count, succ_offsets, succ_targets, b + 1u64)
+                            true -> validate_csr(block_count, succ_offsets, succ_targets, right + 1u64)
                         }
                 }
             }
@@ -100,14 +100,14 @@ public machine compute_live_entries_csr(
     machine zero_live_csr(
         block_count: u64,
         live_out: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires block_count <= live_out.length && i <= block_count
-        terminates by block_count - i {
-        transition i < block_count {
+        requires block_count <= live_out.length && index <= block_count
+        terminates by block_count - index {
+        transition index < block_count {
             true -> {
-                live_out[i] = 0u64;
-                zero_live_csr(block_count, live_out, i + 1u64)
+                live_out[index] = 0u64;
+                zero_live_csr(block_count, live_out, index + 1u64)
             },
             false -> {}
         }
@@ -119,17 +119,17 @@ public machine compute_live_entries_csr(
         live_out: @[u64],
         cursor: u64,
         end_pos: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires block_count <= live_out.length && cursor <= end_pos && end_pos <= succ_targets.length
         terminates by end_pos - cursor {
         transition cursor < end_pos {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let target: u64 = succ_targets[cursor];
                 let next_acc: u64 = match target < block_count {
-                    true -> acc | live_out[target],
-                    false -> acc
+                    true -> accumulator | live_out[target],
+                    false -> accumulator
                 };
                 union_succs_csr(block_count, succ_targets, live_out, cursor + 1u64, end_pos, next_acc)
             }
@@ -155,17 +155,17 @@ public machine compute_live_entries_csr(
         transition remaining == 0u64 {
             true -> changed,
             false -> {
-                let b: u64 = remaining - 1u64;
-                let start: u64 = succ_offsets[b];
-                let end_pos: u64 = succ_offsets[b + 1u64];
+                let right: u64 = remaining - 1u64;
+                let start: u64 = succ_offsets[right];
+                let end_pos: u64 = succ_offsets[right + 1u64];
                 let out_union: u64 = match start <= end_pos && end_pos <= succ_targets.length {
                     true -> union_succs_csr(block_count, succ_targets, @live_out[..], start, end_pos, 0u64),
                     false -> 0u64
                 };
-                let before: u64 = (out_union & ~def_masks[b]) | uses_masks[b];
-                let did_change: bool8 = live_out[b] != before;
-                live_out[b] = before;
-                sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, b, changed || did_change)
+                let before: u64 = (out_union & ~def_masks[right]) | uses_masks[right];
+                let did_change: bool8 = live_out[right] != before;
+                live_out[right] = before;
+                sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, right, changed || did_change)
             }
         }
     }

@@ -14,44 +14,46 @@ public machine candidates(
     length: u64,
     name: u32,
     rows: @mutable [|bindings|::MachineBindingCandidate],
-    i: u64
+    index: u64
 )
     requires 2 <= rows.length
-    requires i <= |symbols|::MAX_SYMBOLS
-    terminates by |symbols|::MAX_SYMBOLS - i {
+    requires index <= |symbols|::MAX_SYMBOLS
+    terminates by |symbols|::MAX_SYMBOLS - index {
     transition {
-        i >= (product.symbol_count as u64) || i == |symbols|::MAX_SYMBOLS || rows[1].in_scope -> {},
+        index >= (product.symbol_count as u64) || index == |symbols|::MAX_SYMBOLS || rows[1].in_scope -> {},
         _ -> {
             // An unrelated module with the same spelling is not a hidden
             // member of this file. Preserve same-file visibility failures.
-            match product.symbol_name[i] == name && product.symbol_kind[i] == |symbols|::KIND_MACHINE && (product.symbol_parent[i] == scope || product.machine_name_spans[i].source_id == source_id) {
+            match product.symbol_name[index] == name && product.symbol_kind[index] == |symbols|::KIND_MACHINE && (product.symbol_parent[index] == scope
+                    || product.machine_name_spans[index].source_id == source_id) {
                 true -> {
-                    let selected: bool8 = product.machine_name_spans[i].source_id == source_id && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
-                        && product.machine_name_spans[i].span.end <= length;
-                    let visible: bool8 = selected && product.symbol_parent[i] == scope && product.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION
-                        && product.machine_overloads[i].free && !product.installed_machine_header[i] && product.machine_attached_data[i] == |symbols|::SYMBOL_NONE;
+                    let selected: bool8 = product.machine_name_spans[index].source_id == source_id && product.machine_name_spans[index].span.start < product.machine_name_spans[index].span.end
+                        && product.machine_name_spans[index].span.end <= length;
+                    let visible: bool8 = selected && product.symbol_parent[index] == scope && product.symbol_decl_index[index] != |symbols|::NO_ROOT_DECLARATION
+                        && product.machine_overloads[index].free && !product.installed_machine_header[index] && product.machine_attached_data[index] == |symbols|::SYMBOL_NONE;
                     let row: |bindings|::MachineBindingCandidate = |bindings|::MachineBindingCandidate {
-                        symbol_id: i + 1,
+                        symbol_id: index + 1,
                         is_selected: selected,
                         in_scope: visible,
                         display_path_id: name as u64,
                         name_id: name as u64
                     };
                     match (!rows[0].in_scope) {
-    true -> {
+                        true -> {
                             rows[0] = row;
                         },
-    false -> match (visible) {
-    true -> {
-                            rows[1] = row;
-                        },
-    false -> {}
-}
-}
+                        false ->
+                            match (visible) {
+                                true -> {
+                                    rows[1] = row;
+                                },
+                                false -> {}
+                            }
+                    }
                 },
                 false -> {}
             };
-            candidates(product, scope, source_id, length, name, rows, i + 1)
+            candidates(product, scope, source_id, length, name, rows, index + 1)
         }
     }
 }

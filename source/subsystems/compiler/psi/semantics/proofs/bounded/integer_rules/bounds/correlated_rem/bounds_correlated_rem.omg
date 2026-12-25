@@ -435,24 +435,24 @@ public machine direct_remainder_subcase(
 }
 
 machine succ_applied_steps_loop(
-    n: u64,
-    acc: u64
+    count: u64,
+    accumulator: u64
 ) -> u64
-    requires acc <= 128u64
-    terminates by 128u64 - acc {
-    transition acc >= 128u64 {
-        true -> acc,
+    requires accumulator <= 128u64
+    terminates by 128u64 - accumulator {
+    transition accumulator >= 128u64 {
+        true -> accumulator,
         false -> {
-            transition n == 0u64 {
+            transition count == 0u64 {
                 true -> {
-                    acc + 1u64
+                    accumulator + 1u64
                 },
                 false -> {
-                    transition (n & 1u64) == 0u64 {
+                    transition (count & 1u64) == 0u64 {
                         true -> {
-                            acc + 1u64
+                            accumulator + 1u64
                         },
-                        false -> succ_applied_steps_loop(n >> 1u64, acc + 1u64)
+                        false -> succ_applied_steps_loop(count >> 1u64, accumulator + 1u64)
                     }
                 }
             }
@@ -461,9 +461,9 @@ machine succ_applied_steps_loop(
 }
 
 public machine succ_applied_steps(
-    n: u64
+    count: u64
 ) -> u64 {
-    succ_applied_steps_loop(n, 0u64)
+    succ_applied_steps_loop(count, 0u64)
 }
 
 machine add_carry_cost(
@@ -484,27 +484,27 @@ machine add_carry_cost(
 }
 
 machine add_applied_steps_loop(
-    a: u64,
-    b: u64,
-    acc: u64
+    left: u64,
+    right: u64,
+    accumulator: u64
 ) -> u64
-    terminates by a {
-    transition acc >= 4096u64 {
-        true -> acc,
+    terminates by left {
+    transition accumulator >= 4096u64 {
+        true -> accumulator,
         false -> {
-            transition a == 0u64 || b == 0u64 {
+            transition left == 0u64 || right == 0u64 {
                 true -> {
-                    acc + 1u64
+                    accumulator + 1u64
                 },
                 false -> {
-                    let ah: u64 = a / 2u64;
-                    let bh: u64 = b / 2u64;
-                    let ra: u64 = a & 1u64;
-                    let rb: u64 = b & 1u64;
+                    let ah: u64 = left / 2u64;
+                    let bh: u64 = right / 2u64;
+                    let ra: u64 = left & 1u64;
+                    let rb: u64 = right & 1u64;
                     let carry_cost: u64 = add_carry_cost(ra, rb, ah, bh);
                     transition carry_cost < 256u64 {
-                        true -> add_applied_steps_loop(ah, bh, acc + 1u64 + carry_cost),
-                        false -> add_applied_steps_loop(ah, bh, acc + 1u64)
+                        true -> add_applied_steps_loop(ah, bh, accumulator + 1u64 + carry_cost),
+                        false -> add_applied_steps_loop(ah, bh, accumulator + 1u64)
                     }
                 }
             }
@@ -513,41 +513,41 @@ machine add_applied_steps_loop(
 }
 
 public machine add_applied_steps(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    add_applied_steps_loop(a, b, 0u64)
+    add_applied_steps_loop(left, right, 0u64)
 }
 
 public machine mul_step_plan(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     can_swap: bool8
 ) -> u64 {
-    transition a == 0u64 {
+    transition left == 0u64 {
         true -> MUL_STEP_ZERO_LEFT,
         false -> {
-            transition b == 0u64 {
+            transition right == 0u64 {
                 true -> MUL_STEP_ZERO_RIGHT,
                 false -> {
-                    transition a == 1u64 {
+                    transition left == 1u64 {
                         true -> MUL_STEP_ONE_LEFT,
                         false -> {
-                            transition b == 1u64 {
+                            transition right == 1u64 {
                                 true -> MUL_STEP_ONE_RIGHT,
                                 false -> {
-                                    let wa: u64 = naf_weight_u64(a);
-                                    let wb: u64 = naf_weight_u64(b);
-                                    let ba: u64 = bit_length_u64(a);
-                                    let bb: u64 = bit_length_u64(b);
+                                    let wa: u64 = naf_weight_u64(left);
+                                    let wb: u64 = naf_weight_u64(right);
+                                    let ba: u64 = bit_length_u64(left);
+                                    let bb: u64 = bit_length_u64(right);
                                     let should_swap: bool8 = can_swap && (wa > wb || (wa == wb && ba > bb));
                                     transition should_swap {
                                         true -> MUL_STEP_SWAP,
                                         false -> {
-                                            transition trailing_ones_u64(a) >= 3u64 {
+                                            transition trailing_ones_u64(left) >= 3u64 {
                                                 true -> MUL_STEP_NAF_COLLAPSE,
                                                 false -> {
-                                                    transition (a & 1u64) == 0u64 {
+                                                    transition (left & 1u64) == 0u64 {
                                                         true -> MUL_STEP_DOUBLE,
                                                         false -> MUL_STEP_ODD
                                                     }
@@ -566,23 +566,23 @@ public machine mul_step_plan(
 }
 
 machine mul_naf_add_count_loop(
-    a: u64,
-    acc: u64,
+    left: u64,
+    accumulator: u64,
     remaining_steps: u64
 ) -> u64
     terminates by remaining_steps {
-    transition remaining_steps == 0u64 || acc >= 128u64 {
-        true -> acc,
+    transition remaining_steps == 0u64 || accumulator >= 128u64 {
+        true -> accumulator,
         false -> {
-            transition a <= 1u64 {
-                true -> acc,
+            transition left <= 1u64 {
+                true -> accumulator,
                 false -> {
-                    transition trailing_ones_u64(a) >= 3u64 && a < 18446744073709551615u64 {
-                        true -> mul_naf_add_count_loop(a + 1u64, acc + 1u64, remaining_steps - 1u64),
+                    transition trailing_ones_u64(left) >= 3u64 && left < 18446744073709551615u64 {
+                        true -> mul_naf_add_count_loop(left + 1u64, accumulator + 1u64, remaining_steps - 1u64),
                         false -> {
-                            transition (a & 1u64) == 0u64 {
-                                true -> mul_naf_add_count_loop(a >> 1u64, acc, remaining_steps - 1u64),
-                                false -> mul_naf_add_count_loop(a >> 1u64, acc + 1u64, remaining_steps - 1u64)
+                            transition (left & 1u64) == 0u64 {
+                                true -> mul_naf_add_count_loop(left >> 1u64, accumulator, remaining_steps - 1u64),
+                                false -> mul_naf_add_count_loop(left >> 1u64, accumulator + 1u64, remaining_steps - 1u64)
                             }
                         }
                     }
@@ -593,7 +593,7 @@ machine mul_naf_add_count_loop(
 }
 
 public machine mul_naf_add_count(
-    a: u64
+    left: u64
 ) -> u64 {
-    mul_naf_add_count_loop(a, 0u64, 256u64)
+    mul_naf_add_count_loop(left, 0u64, 256u64)
 }

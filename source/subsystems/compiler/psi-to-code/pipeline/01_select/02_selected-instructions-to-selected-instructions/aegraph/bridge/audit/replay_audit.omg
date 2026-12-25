@@ -320,17 +320,17 @@ machine stage_order_is_sorted_loop(
     plans: @[StagePlanRecord],
     stage_order: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= stage_order.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match stage_less_than(plans, stage_order[idx], stage_order[idx - 1u64]) {
+            match stage_less_than(plans, stage_order[index], stage_order[index - 1u64]) {
                 true -> false,
-                false -> stage_order_is_sorted_loop(plans, stage_order, count, idx + 1u64)
+                false -> stage_order_is_sorted_loop(plans, stage_order, count, index + 1u64)
             }
     }
 }
@@ -473,17 +473,17 @@ machine output_order_is_sorted_loop(
     outputs: @[FunctionObservationRecord],
     output_order: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= output_order.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match output_obs_less_than(outputs, output_order[idx], output_order[idx - 1u64]) {
+            match output_obs_less_than(outputs, output_order[index], output_order[index - 1u64]) {
                 true -> false,
-                false -> output_order_is_sorted_loop(outputs, output_order, count, idx + 1u64)
+                false -> output_order_is_sorted_loop(outputs, output_order, count, index + 1u64)
             }
     }
 }
@@ -1075,17 +1075,17 @@ machine compare_contract_origin(
     right: ContractRecord,
     right_hops: @[InlineHop]
 ) -> i8 {
-    let k: i8 = cmp_u8(left.root_site_kind, right.root_site_kind);
-    match k != 0i8 {
-        true -> k,
+    let key: i8 = cmp_u8(left.root_site_kind, right.root_site_kind);
+    match key != 0i8 {
+        true -> key,
         false -> {
-            let o: i8 = cmp_u64(left.root_owner_id, right.root_owner_id);
-            match o != 0i8 {
-                true -> o,
+            let offset: i8 = cmp_u64(left.root_owner_id, right.root_owner_id);
+            match offset != 0i8 {
+                true -> offset,
                 false -> {
-                    let e: i8 = cmp_u32(left.root_extra, right.root_extra);
-                    match e != 0i8 {
-                        true -> e,
+                    let entry: i8 = cmp_u32(left.root_extra, right.root_extra);
+                    match entry != 0i8 {
+                        true -> entry,
                         false -> compare_hop_slices_loop(left_hops, left.path_start, left.path_len, right_hops, right.path_start, right.path_len, 0u64)
                     }
                 }
@@ -1104,13 +1104,13 @@ machine contract_less_than(
         true -> {
             let left: ContractRecord = contracts[left_index];
             let right: ContractRecord = contracts[right_index];
-            let s: i8 = cmp_u64(left.serial, right.serial);
-            match s != 0i8 {
-                true -> s < 0i8,
+            let state: i8 = cmp_u64(left.serial, right.serial);
+            match state != 0i8 {
+                true -> state < 0i8,
                 false -> {
-                    let m: i8 = cmp_u64(left.machine_id, right.machine_id);
-                    match m != 0i8 {
-                        true -> m < 0i8,
+                    let mask: i8 = cmp_u64(left.machine_id, right.machine_id);
+                    match mask != 0i8 {
+                        true -> mask < 0i8,
                         false -> compare_contract_origin(left, hops, right, hops) < 0i8
                     }
                 }
@@ -1141,17 +1141,17 @@ machine contract_order_is_sorted_loop(
     hops: @[InlineHop],
     order: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= order.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match contract_less_than(contracts, hops, order[idx], order[idx - 1u64]) {
+            match contract_less_than(contracts, hops, order[index], order[index - 1u64]) {
                 true -> false,
-                false -> contract_order_is_sorted_loop(contracts, hops, order, count, idx + 1u64)
+                false -> contract_order_is_sorted_loop(contracts, hops, order, count, index + 1u64)
             }
     }
 }
@@ -1244,18 +1244,18 @@ machine sort_contract_order_loop(
     slot_index: u64
 )
     requires slot_index <= count {
-    let n: u64 = match count <= order.length {
+    let total_count: u64 = match count <= order.length {
         true -> count,
         false -> order.length
     };
-    match n <= 1u64 {
+    match total_count <= 1u64 {
         true -> {},
         false ->
-            match contract_order_is_sorted_loop(contracts, hops, @order[..], n, 1u64) {
+            match contract_order_is_sorted_loop(contracts, hops, @order[..], total_count, 1u64) {
                 true -> {},
                 false -> {
-                    contract_order_heapify_loop(contracts, hops, order, n, n / 2u64);
-                    contract_order_extract_loop(contracts, hops, order, n);
+                    contract_order_heapify_loop(contracts, hops, order, total_count, total_count / 2u64);
+                    contract_order_extract_loop(contracts, hops, order, total_count);
                 }
             }
     }
@@ -1853,17 +1853,17 @@ machine pass_order_is_sorted_loop(
     passes: @[VisitPassRecord],
     pass_order: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= pass_order.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match pass_less_than(passes, pass_order[idx], pass_order[idx - 1u64]) {
+            match pass_less_than(passes, pass_order[index], pass_order[index - 1u64]) {
                 true -> false,
-                false -> pass_order_is_sorted_loop(passes, pass_order, count, idx + 1u64)
+                false -> pass_order_is_sorted_loop(passes, pass_order, count, index + 1u64)
             }
     }
 }
@@ -1952,18 +1952,18 @@ machine sort_pass_order_loop(
     slot_index: u64
 )
     requires slot_index <= pass_count {
-    let n: u64 = match pass_count <= pass_order.length {
+    let count: u64 = match pass_count <= pass_order.length {
         true -> pass_count,
         false -> pass_order.length
     };
-    match n <= 1u64 {
+    match count <= 1u64 {
         true -> {},
         false ->
-            match pass_order_is_sorted_loop(passes, @pass_order[..], n, 1u64) {
+            match pass_order_is_sorted_loop(passes, @pass_order[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    pass_order_heapify_loop(passes, pass_order, n, n / 2u64);
-                    pass_order_extract_loop(passes, pass_order, n);
+                    pass_order_heapify_loop(passes, pass_order, count, count / 2u64);
+                    pass_order_extract_loop(passes, pass_order, count);
                 }
             }
     }

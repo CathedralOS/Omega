@@ -57,7 +57,7 @@ public machine encode_u32(
     }
 
     machine step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         write_cursor: u64,
         remaining_value: u32,
         remaining_bytes: u64
@@ -66,7 +66,7 @@ public machine encode_u32(
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
-                match write_cursor < buf.length {
+                match write_cursor < buffer.length {
                     false -> EncodeResult {
                             status: CODEC_ERR_BUFFER_TOO_SMALL,
                             next_cursor: write_cursor
@@ -78,11 +78,11 @@ public machine encode_u32(
                             true -> low_seven,
                             _ -> low_seven | 0x80u8
                         };
-                        buf[write_cursor] = encoded;
+                        buffer[write_cursor] = encoded;
                         let next_cursor: u64 = write_cursor + 1u64;
                         transition shifted == 0u32 {
                             true -> EncodeResult { status: CODEC_OK, next_cursor: next_cursor },
-                            _ -> step(buf, next_cursor, shifted, remaining_bytes - 1u64)
+                            _ -> step(buffer, next_cursor, shifted, remaining_bytes - 1u64)
                         }
                     }
                 }
@@ -111,7 +111,7 @@ public machine encode_u64(
     }
 
     machine step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         write_cursor: u64,
         remaining_value: u64,
         remaining_bytes: u64
@@ -120,7 +120,7 @@ public machine encode_u64(
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
-                match write_cursor < buf.length {
+                match write_cursor < buffer.length {
                     false -> EncodeResult {
                             status: CODEC_ERR_BUFFER_TOO_SMALL,
                             next_cursor: write_cursor
@@ -132,11 +132,11 @@ public machine encode_u64(
                             true -> low_seven,
                             _ -> low_seven | 0x80u8
                         };
-                        buf[write_cursor] = encoded;
+                        buffer[write_cursor] = encoded;
                         let next_cursor: u64 = write_cursor + 1u64;
                         transition shifted == 0u64 {
                             true -> EncodeResult { status: CODEC_OK, next_cursor: next_cursor },
-                            _ -> step(buf, next_cursor, shifted, remaining_bytes - 1u64)
+                            _ -> step(buffer, next_cursor, shifted, remaining_bytes - 1u64)
                         }
                     }
                 }
@@ -153,7 +153,7 @@ public machine encode_i32_bits(
     step(out_bytes, start_cursor, value_bits, 5u64)
 
     machine step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         write_cursor: u64,
         remaining_bits: u32,
         remaining_bytes: u64
@@ -162,7 +162,7 @@ public machine encode_i32_bits(
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
-                match write_cursor < buf.length {
+                match write_cursor < buffer.length {
                     false -> EncodeResult {
                             status: CODEC_ERR_BUFFER_TOO_SMALL,
                             next_cursor: write_cursor
@@ -179,11 +179,11 @@ public machine encode_i32_bits(
                             true -> low_seven,
                             _ -> low_seven | 0x80u8
                         };
-                        buf[write_cursor] = encoded;
+                        buffer[write_cursor] = encoded;
                         let next_cursor: u64 = write_cursor + 1u64;
                         transition done {
                             true -> EncodeResult { status: CODEC_OK, next_cursor: next_cursor },
-                            _ -> step(buf, next_cursor, shifted, remaining_bytes - 1u64)
+                            _ -> step(buffer, next_cursor, shifted, remaining_bytes - 1u64)
                         }
                     }
                 }
@@ -200,7 +200,7 @@ public machine encode_i64_bits(
     step(out_bytes, start_cursor, value_bits, 10u64)
 
     machine step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         write_cursor: u64,
         remaining_bits: u64,
         remaining_bytes: u64
@@ -209,7 +209,7 @@ public machine encode_i64_bits(
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
-                match write_cursor < buf.length {
+                match write_cursor < buffer.length {
                     false -> EncodeResult {
                             status: CODEC_ERR_BUFFER_TOO_SMALL,
                             next_cursor: write_cursor
@@ -226,11 +226,11 @@ public machine encode_i64_bits(
                             true -> low_seven,
                             _ -> low_seven | 0x80u8
                         };
-                        buf[write_cursor] = encoded;
+                        buffer[write_cursor] = encoded;
                         let next_cursor: u64 = write_cursor + 1u64;
                         transition done {
                             true -> EncodeResult { status: CODEC_OK, next_cursor: next_cursor },
-                            _ -> step(buf, next_cursor, shifted, remaining_bytes - 1u64)
+                            _ -> step(buffer, next_cursor, shifted, remaining_bytes - 1u64)
                         }
                     }
                 }
@@ -258,20 +258,20 @@ machine copy_bytes_slice(
     }
 
     machine copy_step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         base_offset: u64,
-        src: @[u8],
+        source: @[u8],
         byte_index: u64
     ) -> EncodeResult
-        requires base_offset <= buf.length
-        requires (buf.length - base_offset) >= src.length
-        requires byte_index <= src.length
-        terminates by src.length - byte_index {
-        transition byte_index >= src.length {
-            true -> EncodeResult { status: CODEC_OK, next_cursor: base_offset + src.length },
+        requires base_offset <= buffer.length
+        requires (buffer.length - base_offset) >= source.length
+        requires byte_index <= source.length
+        terminates by source.length - byte_index {
+        transition byte_index >= source.length {
+            true -> EncodeResult { status: CODEC_OK, next_cursor: base_offset + source.length },
             _ -> {
-                buf[base_offset + byte_index] = src[byte_index];
-                copy_step(buf, base_offset, src, byte_index + 1u64)
+                buffer[base_offset + byte_index] = source[byte_index];
+                copy_step(buffer, base_offset, source, byte_index + 1u64)
             }
         }
     }
@@ -410,7 +410,7 @@ public machine decode_u32(
     }
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         read_cursor: u64,
         accum: u32,
         byte_index: u32,
@@ -425,14 +425,14 @@ public machine decode_u32(
                     next_cursor: read_cursor
                 },
             _ ->
-                match read_cursor >= buf.length {
+                match read_cursor >= buffer.length {
                     true -> DecodeU32Result {
                             status: CODEC_ERR_UNEXPECTED_EOF,
                             value: 0u32,
                             next_cursor: read_cursor
                         },
                     _ -> {
-                        let cur_byte: u8 = buf[read_cursor];
+                        let cur_byte: u8 = buffer[read_cursor];
                         let next_cursor: u64 = read_cursor + 1u64;
                         match (byte_index == 4u32) && ((cur_byte & 0x80u8) != 0u8) {
                             true -> DecodeU32Result {
@@ -456,7 +456,7 @@ public machine decode_u32(
                                                     value: next_accum,
                                                     next_cursor: next_cursor
                                                 },
-                                            _ -> step(buf, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
+                                            _ -> step(buffer, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
                                         }
                                     }
                                 }
@@ -491,7 +491,7 @@ public machine decode_u64(
     }
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         read_cursor: u64,
         accum: u64,
         byte_index: u32,
@@ -506,14 +506,14 @@ public machine decode_u64(
                     next_cursor: read_cursor
                 },
             _ ->
-                match read_cursor >= buf.length {
+                match read_cursor >= buffer.length {
                     true -> DecodeU64Result {
                             status: CODEC_ERR_UNEXPECTED_EOF,
                             value: 0u64,
                             next_cursor: read_cursor
                         },
                     _ -> {
-                        let cur_byte: u8 = buf[read_cursor];
+                        let cur_byte: u8 = buffer[read_cursor];
                         let next_cursor: u64 = read_cursor + 1u64;
                         match (byte_index == 9u32) && ((cur_byte & 0x80u8) != 0u8) {
                             true -> DecodeU64Result {
@@ -537,7 +537,7 @@ public machine decode_u64(
                                                     value: next_accum,
                                                     next_cursor: next_cursor
                                                 },
-                                            _ -> step(buf, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
+                                            _ -> step(buffer, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
                                         }
                                     }
                                 }
@@ -555,7 +555,7 @@ public machine decode_i32_bits(
     step(in_bytes, start_cursor, 0u32, 0u32, 5u64)
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         read_cursor: u64,
         accum: u32,
         byte_index: u32,
@@ -570,14 +570,14 @@ public machine decode_i32_bits(
                     next_cursor: read_cursor
                 },
             _ ->
-                match read_cursor >= buf.length {
+                match read_cursor >= buffer.length {
                     true -> DecodeU32Result {
                             status: CODEC_ERR_UNEXPECTED_EOF,
                             value: 0u32,
                             next_cursor: read_cursor
                         },
                     _ -> {
-                        let cur_byte: u8 = buf[read_cursor];
+                        let cur_byte: u8 = buffer[read_cursor];
                         let next_cursor: u64 = read_cursor + 1u64;
                         match (byte_index == 4u32) && ((cur_byte & 0x80u8) != 0u8) {
                             true -> DecodeU32Result {
@@ -617,7 +617,7 @@ public machine decode_i32_bits(
                                             }
                                         }
                                     },
-                                    _ -> step(buf, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
+                                    _ -> step(buffer, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
                                 }
                             }
                         }
@@ -634,7 +634,7 @@ public machine decode_i64_bits(
     step(in_bytes, start_cursor, 0u64, 0u32, 10u64)
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         read_cursor: u64,
         accum: u64,
         byte_index: u32,
@@ -649,14 +649,14 @@ public machine decode_i64_bits(
                     next_cursor: read_cursor
                 },
             _ ->
-                match read_cursor >= buf.length {
+                match read_cursor >= buffer.length {
                     true -> DecodeU64Result {
                             status: CODEC_ERR_UNEXPECTED_EOF,
                             value: 0u64,
                             next_cursor: read_cursor
                         },
                     _ -> {
-                        let cur_byte: u8 = buf[read_cursor];
+                        let cur_byte: u8 = buffer[read_cursor];
                         let next_cursor: u64 = read_cursor + 1u64;
                         match (byte_index == 9u32) && ((cur_byte & 0x80u8) != 0u8) {
                             true -> DecodeU64Result {
@@ -696,7 +696,7 @@ public machine decode_i64_bits(
                                             }
                                         }
                                     },
-                                    _ -> step(buf, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
+                                    _ -> step(buffer, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
                                 }
                             }
                         }
@@ -713,7 +713,7 @@ public machine decode_i33_bits(
     step(in_bytes, start_cursor, 0u64, 0u32, 5u64)
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         read_cursor: u64,
         accum: u64,
         byte_index: u32,
@@ -728,14 +728,14 @@ public machine decode_i33_bits(
                     next_cursor: read_cursor
                 },
             _ ->
-                match read_cursor >= buf.length {
+                match read_cursor >= buffer.length {
                     true -> DecodeU64Result {
                             status: CODEC_ERR_UNEXPECTED_EOF,
                             value: 0u64,
                             next_cursor: read_cursor
                         },
                     _ -> {
-                        let cur_byte: u8 = buf[read_cursor];
+                        let cur_byte: u8 = buffer[read_cursor];
                         let next_cursor: u64 = read_cursor + 1u64;
                         match (byte_index == 4u32) && ((cur_byte & 0x80u8) != 0u8) {
                             true -> DecodeU64Result {
@@ -775,7 +775,7 @@ public machine decode_i33_bits(
                                             }
                                         }
                                     },
-                                    _ -> step(buf, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
+                                    _ -> step(buffer, next_cursor, next_accum, byte_index + 1u32, remaining_bytes - 1u64)
                                 }
                             }
                         }
@@ -792,27 +792,27 @@ public machine validate_utf8_bytes(
     step(bytes, 0u64)
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= buf.length
-        terminates by buf.length - byte_index {
-        transition byte_index >= buf.length {
+        requires byte_index <= buffer.length
+        terminates by buffer.length - byte_index {
+        transition byte_index >= buffer.length {
             true -> true,
             _ -> {
-                let lead: u8 = buf[byte_index];
-                let idx1: u64 = byte_index + 1u64;
+                let lead: u8 = buffer[byte_index];
+                let second_index: u64 = byte_index + 1u64;
                 match lead < 0x80u8 {
-                    true -> step(buf, idx1),
+                    true -> step(buffer, second_index),
                     _ ->
                         match (lead >= 0xC2u8) && (lead <= 0xDFu8) {
                             true ->
-                                match idx1 < buf.length {
+                                match second_index < buffer.length {
                                     false -> false,
                                     _ -> {
-                                        let b1: u8 = buf[idx1];
+                                        let b1: u8 = buffer[second_index];
                                         match (b1 & 0xC0u8) == 0x80u8 {
-                                            true -> step(buf, idx1 + 1u64),
+                                            true -> step(buffer, second_index + 1u64),
                                             _ -> false
                                         }
                                     }
@@ -820,15 +820,15 @@ public machine validate_utf8_bytes(
                             _ ->
                                 match (lead >= 0xE0u8) && (lead <= 0xEFu8) {
                                     true ->
-                                        match idx1 < buf.length {
+                                        match second_index < buffer.length {
                                             false -> false,
                                             _ -> {
-                                                let idx2: u64 = idx1 + 1u64;
-                                                match idx2 < buf.length {
+                                                let idx2: u64 = second_index + 1u64;
+                                                match idx2 < buffer.length {
                                                     false -> false,
                                                     _ -> {
-                                                        let b1: u8 = buf[idx1];
-                                                        let b2: u8 = buf[idx2];
+                                                        let b1: u8 = buffer[second_index];
+                                                        let b2: u8 = buffer[idx2];
                                                         let b1_ok: bool8 = match lead == 0xE0u8 {
                                                             true -> (b1 >= 0xA0u8) && (b1 <= 0xBFu8),
                                                             _ ->
@@ -838,7 +838,7 @@ public machine validate_utf8_bytes(
                                                                 }
                                                         };
                                                         match b1_ok && ((b2 & 0xC0u8) == 0x80u8) {
-                                                            true -> step(buf, idx2 + 1u64),
+                                                            true -> step(buffer, idx2 + 1u64),
                                                             _ -> false
                                                         }
                                                     }
@@ -848,20 +848,20 @@ public machine validate_utf8_bytes(
                                     _ ->
                                         match (lead >= 0xF0u8) && (lead <= 0xF4u8) {
                                             true ->
-                                                match idx1 < buf.length {
+                                                match second_index < buffer.length {
                                                     false -> false,
                                                     _ -> {
-                                                        let idx2: u64 = idx1 + 1u64;
-                                                        match idx2 < buf.length {
+                                                        let idx2: u64 = second_index + 1u64;
+                                                        match idx2 < buffer.length {
                                                             false -> false,
                                                             _ -> {
                                                                 let idx3: u64 = idx2 + 1u64;
-                                                                match idx3 < buf.length {
+                                                                match idx3 < buffer.length {
                                                                     false -> false,
                                                                     _ -> {
-                                                                        let b1: u8 = buf[idx1];
-                                                                        let b2: u8 = buf[idx2];
-                                                                        let b3: u8 = buf[idx3];
+                                                                        let b1: u8 = buffer[second_index];
+                                                                        let b2: u8 = buffer[idx2];
+                                                                        let b3: u8 = buffer[idx3];
                                                                         let b1_ok: bool8 = match lead == 0xF0u8 {
                                                                             true -> (b1 >= 0x90u8) && (b1 <= 0xBFu8),
                                                                             _ ->
@@ -871,7 +871,7 @@ public machine validate_utf8_bytes(
                                                                                 }
                                                                         };
                                                                         match b1_ok && ((b2 & 0xC0u8) == 0x80u8) && ((b3 & 0xC0u8) == 0x80u8) {
-                                                                            true -> step(buf, idx3 + 1u64),
+                                                                            true -> step(buffer, idx3 + 1u64),
                                                                             _ -> false
                                                                         }
                                                                     }

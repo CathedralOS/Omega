@@ -66,16 +66,16 @@ public data MathFieldEntry [copy] {
 machine find_binder_index(
     binders: @[u64],
     symbol: u64,
-    idx: u64
+    index: u64
 ) -> LevelValue
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx < binders.length && idx <= LEVEL_LIMIT {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match index < binders.length && index <= LEVEL_LIMIT {
         false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
         true ->
-            match binders[idx] == symbol {
-                true -> LevelValue { kind: LEVEL_PARAMETER, value: idx },
-                false -> find_binder_index(binders, symbol, idx + 1u64)
+            match binders[index] == symbol {
+                true -> LevelValue { kind: LEVEL_PARAMETER, value: index },
+                false -> find_binder_index(binders, symbol, index + 1u64)
             }
     }
 }
@@ -157,12 +157,12 @@ machine eval_level_stack(
         _ -> {
             let top: u64 = sp - 1u64;
             let frame: LevelFrame = work[top];
-            let idx: u64 = frame.index;
-            match idx < exprs.length {
+            let entry_index: u64 = frame.index;
+            match entry_index < exprs.length {
                 false -> false,
                 true -> {
-                    let node: LevelExpr = exprs[idx];
-                    let kind: u64 = vals[idx].kind;
+                    let node: LevelExpr = exprs[entry_index];
+                    let kind: u64 = vals[entry_index].kind;
                     match {
                         !frame.finish && kind == LEVEL_ACTIVE -> false,
                         !frame.finish && kind != LEVEL_INVALID -> eval_level_stack(exprs, binders, work, top, vals, steps - 1u128),
@@ -170,8 +170,8 @@ machine eval_level_stack(
                             match sp < work.length {
                                 false -> false,
                                 true -> {
-                                    vals[idx] = LevelValue { kind: LEVEL_ACTIVE, value: 0u64 };
-                                    work[top] = LevelFrame { index: idx, finish: true };
+                                    vals[entry_index] = LevelValue { kind: LEVEL_ACTIVE, value: 0u64 };
+                                    work[top] = LevelFrame { index: entry_index, finish: true };
                                     work[sp] = LevelFrame { index: node.arg0, finish: false };
                                     let next: u64 = sp + 1u64;
                                     match {
@@ -187,7 +187,7 @@ machine eval_level_stack(
                         },
                         _ -> {
                             let value: LevelValue = fold_level(node, binders, vals);
-                            vals[idx] = value;
+                            vals[entry_index] = value;
                             match value.kind == LEVEL_INVALID {
                                 true -> false,
                                 false -> eval_level_stack(exprs, binders, work, top, vals, steps - 1u128)
@@ -240,18 +240,18 @@ public machine type_reference_sort_with_levels(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_slice(buf, count, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_slice(buffer, count, index + 1u64)
         }
     }
 }
@@ -271,13 +271,13 @@ machine is_math_term_loop(
         false -> false,
         true -> {
             let top: u64 = sp - 1u64;
-            let idx: u64 = stack[top];
+            let index: u64 = stack[top];
             match {
-                idx >= nodes.length -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128),
-                visited[idx] -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128),
+                index >= nodes.length -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128),
+                visited[index] -> is_math_term_loop(nodes, stack, top, visited, steps - 1u128),
                 _ -> {
-                    visited[idx] = true;
-                    let node: MathTermNode = nodes[idx];
+                    visited[index] = true;
+                    let node: MathTermNode = nodes[index];
                     match {
                         (node.kind == TERM_NAME || node.kind == TERM_MEMBER) && node.is_address_bound -> true,
                         (node.kind == TERM_NAME || node.kind == TERM_CALL) && node.is_math_call_or_def -> true,
@@ -320,17 +320,17 @@ public machine is_mathematical_term(
 
 machine count_leading_levels(
     binder_kinds: @[u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= binder_kinds.length
+    requires index <= binder_kinds.length
     ensures result <= binder_kinds.length
-    terminates by binder_kinds.length - idx {
-    match idx < binder_kinds.length {
-        false -> idx,
+    terminates by binder_kinds.length - index {
+    match index < binder_kinds.length {
+        false -> index,
         true ->
-            match binder_kinds[idx] == BINDER_LEVEL {
-                true -> count_leading_levels(binder_kinds, idx + 1u64),
-                false -> idx
+            match binder_kinds[index] == BINDER_LEVEL {
+                true -> count_leading_levels(binder_kinds, index + 1u64),
+                false -> index
             }
     }
 }
@@ -377,17 +377,17 @@ public machine check_level_argument(
 machine witness_record_loop(
     entries: @[MathFieldEntry],
     record_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index < entries.length {
         false -> false,
         true -> {
-            let e: MathFieldEntry = entries[idx];
-            match e.is_witness && e.record_id == record_id {
+            let entry: MathFieldEntry = entries[index];
+            match entry.is_witness && entry.record_id == record_id {
                 true -> true,
-                false -> witness_record_loop(entries, record_id, idx + 1u64)
+                false -> witness_record_loop(entries, record_id, index + 1u64)
             }
         }
     }
@@ -417,12 +417,12 @@ public machine address_bound_shift_bits(
 
 machine pow2_u128_loop(
     remaining: u8,
-    acc: u128
+    accumulator: u128
 ) -> u128
     terminates by remaining {
     match remaining == 0u8 {
-        true -> acc,
-        false -> pow2_u128_loop(remaining - 1u8, acc +| acc)
+        true -> accumulator,
+        false -> pow2_u128_loop(remaining - 1u8, accumulator +| accumulator)
     }
 }
 
@@ -527,12 +527,13 @@ public machine admit_rational_integer_op(
     right_reduced_denominator: u64
 ) -> u8 {
     match (left_reduced_denominator == 0u64 || right_reduced_denominator == 0u64) {
-    true -> RAT_ERR_DIV_BY_ZERO,
-    false -> match (is_integer_only_op && (left_reduced_denominator != 1u64 || right_reduced_denominator != 1u64)) {
-    true -> RAT_ERR_NARROW_TO_INT,
-    false -> RAT_OK
-}
-}
+        true -> RAT_ERR_DIV_BY_ZERO,
+        false ->
+            match (is_integer_only_op && (left_reduced_denominator != 1u64 || right_reduced_denominator != 1u64)) {
+                true -> RAT_ERR_NARROW_TO_INT,
+                false -> RAT_OK
+            }
+    }
 }
 
 // Mirrors `#24540` `lower_rational_math_comparison`:

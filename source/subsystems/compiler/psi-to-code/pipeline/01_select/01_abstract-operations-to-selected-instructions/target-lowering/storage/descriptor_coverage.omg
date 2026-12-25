@@ -21,22 +21,22 @@ public data CoverageResult [copy] {
 }
 
 machine interval_lt(
-    a: ByteInterval,
-    b: ByteInterval
+    left: ByteInterval,
+    right: ByteInterval
 ) -> bool8 {
-    match a.start != b.start {
-        true -> a.start < b.start,
-        _ -> a.end < b.end
+    match left.start != right.start {
+        true -> left.start < right.start,
+        _ -> left.end < right.end
     }
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -128,31 +128,31 @@ machine sort_intervals_heapsort(
 
 machine merge_sorted_intervals_loop(
     intervals: @mutable [ByteInterval],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     written: u64
 ) -> u64
-    requires len <= intervals.length && idx <= len && written <= idx
-    ensures result <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= intervals.length && index <= byte_length && written <= index
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let cur: ByteInterval = intervals[idx];
+            let current: ByteInterval = intervals[index];
             match written == 0u64 {
                 true -> {
-                    intervals[0u64] = cur;
-                    merge_sorted_intervals_loop(intervals, len, idx + 1u64, 1u64)
+                    intervals[0u64] = current;
+                    merge_sorted_intervals_loop(intervals, byte_length, index + 1u64, 1u64)
                 },
                 _ -> {
                     let prev: ByteInterval = intervals[written - 1u64];
-                    match cur.start <= prev.end {
+                    match current.start <= prev.end {
                         true -> {
-                            intervals[written - 1u64] = ByteInterval { start: prev.start, end: max_u32(prev.end, cur.end) };
-                            merge_sorted_intervals_loop(intervals, len, idx + 1u64, written)
+                            intervals[written - 1u64] = ByteInterval { start: prev.start, end: max_u32(prev.end, current.end) };
+                            merge_sorted_intervals_loop(intervals, byte_length, index + 1u64, written)
                         },
                         _ -> {
-                            intervals[written] = cur;
-                            merge_sorted_intervals_loop(intervals, len, idx + 1u64, written + 1u64)
+                            intervals[written] = current;
+                            merge_sorted_intervals_loop(intervals, byte_length, index + 1u64, written + 1u64)
                         }
                     }
                 }
@@ -165,15 +165,15 @@ machine merge_sorted_intervals_loop(
 // Sort and coalesce overlapping or abutting byte intervals in place.
 public machine merge_byte_intervals(
     intervals: @mutable [ByteInterval],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= intervals.length
-    ensures result <= len {
-    match len <= 1u64 {
-        true -> len,
+    requires byte_length <= intervals.length
+    ensures result <= byte_length {
+    match byte_length <= 1u64 {
+        true -> byte_length,
         _ -> {
-            sort_intervals_heapsort(intervals, len);
-            merge_sorted_intervals_loop(intervals, len, 0u64, 0u64)
+            sort_intervals_heapsort(intervals, byte_length);
+            merge_sorted_intervals_loop(intervals, byte_length, 0u64, 0u64)
         }
     }
 }
@@ -223,25 +223,25 @@ public machine expand_repetition_interval(
 }
 
 machine row_key_lt(
-    a: PrefixRepetitionRow,
-    b: PrefixRepetitionRow
+    left: PrefixRepetitionRow,
+    right: PrefixRepetitionRow
 ) -> bool8 {
-    match a.group_key != b.group_key {
-        true -> a.group_key < b.group_key,
+    match left.group_key != right.group_key {
+        true -> left.group_key < right.group_key,
         _ -> {
-            match a.byte_stride != b.byte_stride {
-                true -> a.byte_stride < b.byte_stride,
-                _ -> a.rep_length < b.rep_length
+            match left.byte_stride != right.byte_stride {
+                true -> left.byte_stride < right.byte_stride,
+                _ -> left.rep_length < right.rep_length
             }
         }
     }
 }
 
 machine same_rep_group(
-    a: PrefixRepetitionRow,
-    b: PrefixRepetitionRow
+    left: PrefixRepetitionRow,
+    right: PrefixRepetitionRow
 ) -> bool8 {
-    a.group_key == b.group_key && a.byte_stride == b.byte_stride && a.rep_length == b.rep_length
+    left.group_key == right.group_key && left.byte_stride == right.byte_stride && left.rep_length == right.rep_length
 }
 
 machine sift_down_rows(
@@ -332,41 +332,41 @@ machine sort_rows_heapsort(
 
 machine find_group_end(
     rows: @[PrefixRepetitionRow],
-    len: u64,
+    byte_length: u64,
     start: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires len <= rows.length && start < len && start < idx && idx <= len
-    ensures result > start && result <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= rows.length && start < byte_length && start < index && index <= byte_length
+    ensures result > start && result <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match same_rep_group(rows[start], rows[idx]) {
-                true -> find_group_end(rows, len, start, idx + 1u64),
-                _ -> idx
+            match same_rep_group(rows[start], rows[index]) {
+                true -> find_group_end(rows, byte_length, start, index + 1u64),
+                _ -> index
             }
         },
-        _ -> idx
+        _ -> index
     }
 }
 
 machine collect_group_intervals(
     rows: @[PrefixRepetitionRow],
     end: u64,
-    idx: u64,
+    index: u64,
     scratch: @mutable [ByteInterval],
     written: u64
 ) -> CoverageResult
-    requires end <= rows.length && idx <= end && written <= scratch.length
+    requires end <= rows.length && index <= end && written <= scratch.length
     ensures result.count <= scratch.length
-    terminates by end - idx {
-    transition idx < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let r: PrefixRepetitionRow = rows[idx];
-            match r.offset <= 4294967295u32 - r.bytes && written < scratch.length {
+            let row: PrefixRepetitionRow = rows[index];
+            match row.offset <= 4294967295u32 - row.bytes && written < scratch.length {
                 true -> {
-                    scratch[written] = ByteInterval { start: r.offset, end: r.offset + r.bytes };
-                    collect_group_intervals(rows, end, idx + 1u64, scratch, written + 1u64)
+                    scratch[written] = ByteInterval { start: row.offset, end: row.offset + row.bytes };
+                    collect_group_intervals(rows, end, index + 1u64, scratch, written + 1u64)
                 },
                 _ -> CoverageResult { ok: false, count: written }
             }
@@ -380,20 +380,20 @@ machine emit_expanded_group(
     group_len: u64,
     stride: u32,
     rep_len: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [ByteInterval],
     out_written: u64
 ) -> CoverageResult
-    requires group_len <= scratch.length && idx <= group_len && out_written <= out.length
+    requires group_len <= scratch.length && index <= group_len && out_written <= out.length
     ensures result.count <= out.length
-    terminates by group_len - idx {
-    transition idx < group_len {
+    terminates by group_len - index {
+    transition index < group_len {
         true -> {
-            let exp: ByteInterval = expand_repetition_interval(scratch[idx], stride, rep_len);
+            let exp: ByteInterval = expand_repetition_interval(scratch[index], stride, rep_len);
             match exp.start <= exp.end && out_written < out.length {
                 true -> {
                     out[out_written] = exp;
-                    emit_expanded_group(scratch, group_len, stride, rep_len, idx + 1u64, out, out_written + 1u64)
+                    emit_expanded_group(scratch, group_len, stride, rep_len, index + 1u64, out, out_written + 1u64)
                 },
                 _ -> CoverageResult { ok: false, count: out_written }
             }
@@ -404,26 +404,26 @@ machine emit_expanded_group(
 
 machine process_groups_loop(
     rows: @[PrefixRepetitionRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     scratch: @mutable [ByteInterval],
     out: @mutable [ByteInterval],
     out_written: u64
 ) -> CoverageResult
-    requires len <= rows.length && idx <= len && out_written <= out.length
+    requires byte_length <= rows.length && index <= byte_length && out_written <= out.length
     ensures result.count <= out.length
-    terminates by len - idx {
-    transition idx < len {
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let head: PrefixRepetitionRow = rows[idx];
-            let next_idx: u64 = find_group_end(rows, len, idx, idx + 1u64);
-            transition len - next_idx < len - idx {
+            let head: PrefixRepetitionRow = rows[index];
+            let next_idx: u64 = find_group_end(rows, byte_length, index, index + 1u64);
+            transition byte_length - next_idx < byte_length - index {
                 false -> CoverageResult { ok: false, count: out_written },
                 true ->
                     match head.rep_length == 0u64 {
-                        true -> process_groups_loop(rows, len, next_idx, scratch, out, out_written),
+                        true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, out_written),
                         _ -> {
-                            let collected: CoverageResult = collect_group_intervals(rows, next_idx, idx, scratch, 0u64);
+                            let collected: CoverageResult = collect_group_intervals(rows, next_idx, index, scratch, 0u64);
                             match collected.ok {
                                 true -> {
                                     let merged_group: u64 = merge_byte_intervals(scratch, collected.count);
@@ -437,7 +437,7 @@ machine process_groups_loop(
                                         out_written
                                     );
                                     match emitted.ok {
-                                        true -> process_groups_loop(rows, len, next_idx, scratch, out, emitted.count),
+                                        true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, emitted.count),
                                         _ -> emitted
                                     }
                                 },
@@ -455,19 +455,19 @@ machine process_groups_loop(
 // without any BTreeMap or per-recipe path Vec cloning.
 public machine compute_repetition_coverage(
     rows: @mutable [PrefixRepetitionRow],
-    len: u64,
+    byte_length: u64,
     scratch: @mutable [ByteInterval],
     out: @mutable [ByteInterval]
 ) -> CoverageResult
-    requires len <= rows.length
+    requires byte_length <= rows.length
     ensures result.count <= out.length {
-    match len > 1u64 {
+    match byte_length > 1u64 {
         true -> {
-            sort_rows_heapsort(rows, len);
+            sort_rows_heapsort(rows, byte_length);
         },
         false -> {}
     };
-    let grouped: CoverageResult = process_groups_loop(rows, len, 0u64, scratch, out, 0u64);
+    let grouped: CoverageResult = process_groups_loop(rows, byte_length, 0u64, scratch, out, 0u64);
     match grouped.ok {
         true -> CoverageResult { ok: true, count: merge_byte_intervals(out, grouped.count) },
         _ -> grouped

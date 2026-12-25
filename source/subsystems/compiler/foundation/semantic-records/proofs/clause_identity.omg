@@ -59,10 +59,10 @@ public data RawFloatIdentityResult [copy] {
 }
 
 public machine clause_carrier_eq(
-    a: ClauseCarrier,
-    b: ClauseCarrier
+    left: ClauseCarrier,
+    right: ClauseCarrier
 ) -> bool8 {
-    a.kind == b.kind && a.id_or_format == b.id_or_format
+    left.kind == right.kind && left.id_or_format == right.id_or_format
 }
 
 // Bit-exact port of `ClauseDeclaration::selected`: SHA-256 domain commitment over
@@ -74,45 +74,8 @@ public machine clause_declaration_selected_digest(
     realization: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 39] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        112u8,
-        115u8,
-        105u8,
-        46u8,
-        115u8,
-        101u8,
-        108u8,
-        101u8,
-        99u8,
-        116u8,
-        101u8,
-        100u8,
-        45u8,
-        99u8,
-        108u8,
-        97u8,
-        117u8,
-        115u8,
-        101u8,
-        45u8,
-        111u8,
-        112u8,
-        101u8,
-        114u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 112u8, 115u8, 105u8, 46u8, 115u8, 101u8, 108u8, 101u8, 99u8, 116u8, 101u8, 100u8, 45u8, 99u8, 108u8, 97u8,
+        117u8, 115u8, 101u8, 45u8, 111u8, 112u8, 101u8, 114u8, 97u8, 116u8, 105u8, 111u8, 110u8, 46u8, 118u8, 49u8, 0u8
     ];
     |dde|::dde_init(enc, @domain[..]);
     |dde|::dde_bytes(enc, supplier);
@@ -128,13 +91,13 @@ machine is_scalar_carrier(
 }
 
 machine value_is_portable(
-    v: ClauseValueEntry
+    value: ClauseValueEntry
 ) -> bool8 {
-    match v.operand_kind {
-        1u8 -> v.carrier.kind == CARRIER_STRUCTURAL,
-        4u8 -> (is_scalar_carrier(v.carrier.kind) || v.carrier.kind == CARRIER_STRUCTURAL) && v.decl_kind == DECL_SELECTED,
-        0u8 -> is_scalar_carrier(v.carrier.kind),
-        6u8 -> v.carrier.kind == CARRIER_FLOAT_MEANING,
+    match value.operand_kind {
+        1u8 -> value.carrier.kind == CARRIER_STRUCTURAL,
+        4u8 -> (is_scalar_carrier(value.carrier.kind) || value.carrier.kind == CARRIER_STRUCTURAL) && value.decl_kind == DECL_SELECTED,
+        0u8 -> is_scalar_carrier(value.carrier.kind),
+        6u8 -> value.carrier.kind == CARRIER_FLOAT_MEANING,
         _ -> false
     }
 }
@@ -149,8 +112,8 @@ machine has_abstract_loop(
     match entry_index < count {
         false -> false,
         true -> {
-            let v: ClauseValueEntry = values[entry_index];
-            match v.operand_kind == OPERAND_APPLICATION && v.decl_kind == DECL_SOURCE_ABSTRACT {
+            let value: ClauseValueEntry = values[entry_index];
+            match value.operand_kind == OPERAND_APPLICATION && value.decl_kind == DECL_SOURCE_ABSTRACT {
                 true -> true,
                 false -> has_abstract_loop(values, count, entry_index + 1u64)
             }
@@ -249,18 +212,18 @@ public machine clause_raw_float_literal_identity(
 }
 
 machine args_are_topological(
-    v: ClauseValueEntry,
-    pos: u64
+    value: ClauseValueEntry,
+    position: u64
 ) -> bool8 {
-    match v.arg_count <= 2u8 {
+    match value.arg_count <= 2u8 {
         false -> false,
         true -> {
-            let ok0: bool8 = match v.arg_count >= 1u8 {
-                true -> (v.arg0 as u64) < pos,
+            let ok0: bool8 = match value.arg_count >= 1u8 {
+                true -> (value.arg0 as u64) < position,
                 false -> true
             };
-            let ok1: bool8 = match v.arg_count >= 2u8 {
-                true -> (v.arg1 as u64) < pos,
+            let ok1: bool8 = match value.arg_count >= 2u8 {
+                true -> (value.arg1 as u64) < position,
                 false -> true
             };
             ok0 && ok1
@@ -278,48 +241,49 @@ machine validate_clause_loop(
     match entry_index < count {
         false -> CLAUSE_OK,
         true -> {
-            let v: ClauseValueEntry = values[entry_index];
-            match v.carrier.kind > CARRIER_SCALAR_ADDRESS {
+            let value: ClauseValueEntry = values[entry_index];
+            match value.carrier.kind > CARRIER_SCALAR_ADDRESS {
                 true -> CLAUSE_ERR_INVALID,
                 false ->
-                    match v.carrier.kind == CARRIER_FLOAT_MEANING || v.operand_kind == OPERAND_FLOAT_MEANING {
+                    match value.carrier.kind == CARRIER_FLOAT_MEANING || value.operand_kind == OPERAND_FLOAT_MEANING {
                         true -> CLAUSE_ERR_MIXED_FLOAT_MEANING,
                         false -> {
-                            let step_status: u8 = match v.operand_kind {
+                            let step_status: u8 = match value.operand_kind {
                                 0u8 ->
-                                    match v.scalar_matches_carrier {
+                                    match value.scalar_matches_carrier {
                                         true -> CLAUSE_OK,
                                         false -> CLAUSE_ERR_CARRIER_MISMATCH
                                     },
                                 1u8 -> CLAUSE_OK,
                                 2u8 ->
-                                    match v.carrier.kind == CARRIER_STRUCTURAL && v.projected_has_index && !v.projected_has_extent_or_align && v.projected_indices_valid {
+                                    match value.carrier.kind == CARRIER_STRUCTURAL && value.projected_has_index && !value.projected_has_extent_or_align
+                                            && value.projected_indices_valid {
                                         true -> CLAUSE_OK,
                                         false -> CLAUSE_ERR_INVALID
                                     },
                                 3u8 -> CLAUSE_OK,
                                 4u8 ->
-                                    match v.decl_kind <= DECL_SELECTED {
+                                    match value.decl_kind <= DECL_SELECTED {
                                         false -> CLAUSE_ERR_INVALID,
                                         true ->
-                                            match args_are_topological(v, entry_index) {
+                                            match args_are_topological(value, entry_index) {
                                                 true -> CLAUSE_OK,
                                                 false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
                                             }
                                     },
                                 5u8 ->
-                                    match args_are_topological(v, entry_index) {
+                                    match args_are_topological(value, entry_index) {
                                         true -> CLAUSE_OK,
                                         false -> CLAUSE_ERR_NON_TOPOLOGICAL_ARG
                                     },
                                 7u8 ->
-                                    match v.carrier.kind == CARRIER_STRUCTURAL && args_are_topological(v, entry_index) {
+                                    match value.carrier.kind == CARRIER_STRUCTURAL && args_are_topological(value, entry_index) {
                                         true -> CLAUSE_OK,
                                         false -> CLAUSE_ERR_INVALID
                                     },
                                 8u8 -> {
-                                    let subj: u64 = v.subject as u64;
-                                    match v.carrier.kind == CARRIER_SCALAR_BOOL && subj < entry_index {
+                                    let subj: u64 = value.subject as u64;
+                                    match value.carrier.kind == CARRIER_SCALAR_BOOL && subj < entry_index {
                                         false -> CLAUSE_ERR_INVALID,
                                         true ->
                                             match values[subj].carrier.kind == CARRIER_STRUCTURAL {

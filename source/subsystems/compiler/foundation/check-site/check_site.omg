@@ -19,18 +19,18 @@ public machine check_site_withheld_message(
 }
 
 machine equal_file_bytes(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64,
-    n: u64
+    count: u64
 ) -> bool8
-    requires byte_index <= n && n <= a.length && n <= b.length
-    terminates by n - byte_index {
-    transition byte_index < n {
+    requires byte_index <= count && count <= left_slice.length && count <= bytes.length
+    terminates by count - byte_index {
+    transition byte_index < count {
         true -> {
-            transition a[byte_index] != b[byte_index] {
+            transition left_slice[byte_index] != bytes[byte_index] {
                 true -> false,
-                false -> equal_file_bytes(a, b, byte_index + 1u64, n)
+                false -> equal_file_bytes(left_slice, bytes, byte_index + 1u64, count)
             }
         },
         false -> true
@@ -39,51 +39,51 @@ machine equal_file_bytes(
 
 machine append_bytes_slice(
     out: @mutable [u8],
-    pos: u64,
-    src: @[u8],
+    position: u64,
+    source: @[u8],
     src_index: u64
 ) -> u64
-    requires pos <= out.length && src_index <= src.length
+    requires position <= out.length && src_index <= source.length
     ensures result <= out.length
-    terminates by src.length - src_index {
-    transition src_index < src.length && pos < out.length {
+    terminates by source.length - src_index {
+    transition src_index < source.length && position < out.length {
         true -> {
-            out[pos] = src[src_index];
-            append_bytes_slice(out, pos + 1u64, src, src_index + 1u64)
+            out[position] = source[src_index];
+            append_bytes_slice(out, position + 1u64, source, src_index + 1u64)
         },
-        false -> pos
+        false -> position
     }
 }
 
 machine append_byte_slice(
     out: @mutable [u8],
-    pos: u64,
-    b: u8
+    position: u64,
+    byte: u8
 ) -> u64
-    requires pos <= out.length
+    requires position <= out.length
     ensures result <= out.length {
-    match pos < out.length {
+    match position < out.length {
         true -> {
-            out[pos] = b;
-            pos + 1u64
+            out[position] = byte;
+            position + 1u64
         },
-        false -> pos
+        false -> position
     }
 }
 
 machine extract_u32_decimal_digits(
-    rem: u32,
+    remaining: u32,
     digits: @mutable [u8],
     count: u64
 ) -> u64
     requires count <= digits.length
     ensures result <= digits.length
     terminates by digits.length - count {
-    transition rem > 0u32 && count < digits.length {
+    transition remaining > 0u32 && count < digits.length {
         true -> {
-            let d: u32 = rem % 10u32;
-            digits[count] = (48u32 + d) as u8;
-            extract_u32_decimal_digits(rem / 10u32, digits, count + 1u64)
+            let depth: u32 = remaining % 10u32;
+            digits[count] = (48u32 + depth) as u8;
+            extract_u32_decimal_digits(remaining / 10u32, digits, count + 1u64)
         },
         false -> count
     }
@@ -91,20 +91,20 @@ machine extract_u32_decimal_digits(
 
 machine append_reverse_digits_slice(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     digits: @[u8],
     remaining: u64
 ) -> u64
-    requires pos <= out.length && remaining <= digits.length
+    requires position <= out.length && remaining <= digits.length
     ensures result <= out.length
     terminates by remaining {
-    transition remaining > 0u64 && pos < out.length {
+    transition remaining > 0u64 && position < out.length {
         true -> {
             let digit_index: u64 = remaining - 1u64;
-            out[pos] = digits[digit_index];
-            append_reverse_digits_slice(out, pos + 1u64, digits, digit_index)
+            out[position] = digits[digit_index];
+            append_reverse_digits_slice(out, position + 1u64, digits, digit_index)
         },
-        false -> pos
+        false -> position
     }
 }
 
@@ -137,12 +137,12 @@ public machine check_site_format_slice(
     ensures result.written <= out.length {
     transition reveal_sites {
         false -> {
-            let msg: @[u8] = check_site_withheld_message();
-            let written: u64 = append_bytes_slice(out, 0u64, msg, 0u64);
+            let message: @[u8] = check_site_withheld_message();
+            let written: u64 = append_bytes_slice(out, 0u64, message, 0u64);
             CheckSiteFormatOutcome {
-                ok: msg.length <= out.length,
+                ok: message.length <= out.length,
                 written: written,
-                required: msg.length
+                required: message.length
             }
         },
         true -> {

@@ -75,16 +75,16 @@ public machine places_may_touch(
     left: @mutable [|path|::DescriptorPathSegment],
     right: @mutable [|path|::DescriptorPathSegment]
 ) -> Relation {
-    let a: Lineage = lineage(places, subject, 0u64);
-    let b: Lineage = lineage(places, written, 0u64);
+    let first: Lineage = lineage(places, subject, 0u64);
+    let second: Lineage = lineage(places, written, 0u64);
     let overlaps: [|path|::FieldOverlapPair; 0] = [];
     transition {
-        !a.valid || !b.valid -> Relation::Invalid,
-        a.root != b.root -> Relation::Disjoint,
-        subject == written || a.depth == 0u64 || b.depth == 0u64 -> Relation::Overlap,
-        a.depth > left.length || b.depth > right.length -> Relation::Overlap,
-        !write_path(places, subject, left, a.depth) || !write_path(places, written, right, b.depth) -> Relation::Invalid,
-        |path|::may_overlap(@overlaps[..], 0u64, @left[..], a.depth, @right[..], b.depth) -> Relation::Overlap,
+        !first.valid || !second.valid -> Relation::Invalid,
+        first.root != second.root -> Relation::Disjoint,
+        subject == written || first.depth == 0u64 || second.depth == 0u64 -> Relation::Overlap,
+        first.depth > left.length || second.depth > right.length -> Relation::Overlap,
+        !write_path(places, subject, left, first.depth) || !write_path(places, written, right, second.depth) -> Relation::Invalid,
+        |path|::may_overlap(@overlaps[..], 0u64, @left[..], first.depth, @right[..], second.depth) -> Relation::Overlap,
         _ -> Relation::Disjoint
     }
 }

@@ -15,9 +15,9 @@ public machine shift_and_forbidden_root_solve_affine(
 public machine shift_and_forbidden_root_eval_affine(
     coeff: i64,
     offset: i64,
-    x: i64
+    first_value: i64
 ) -> |forbidden_root|::AffineForm {
-    |forbidden_root|::eval_affine(coeff, offset, x)
+    |forbidden_root|::eval_affine(coeff, offset, first_value)
 }
 
 public machine shift_and_forbidden_root_is_fixed_native_bits(

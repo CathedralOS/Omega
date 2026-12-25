@@ -29,46 +29,46 @@ public machine range_new(
 }
 
 public machine min_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 public machine max_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (left >= right) {
+        true -> left,
+        false -> right
     }
 }
 
 public machine range_intersect(
-    a: ValueRange,
-    b: ValueRange
+    left: ValueRange,
+    right: ValueRange
 ) -> ValueRange {
-    transition (a.has && b.has) {
+    transition (left.has && right.has) {
         false -> range_none(),
         true -> {
-            let lo: i64 = max_i64(a.min_v, b.min_v);
-            let hi: i64 = min_i64(a.max_v, b.max_v);
+            let lo: i64 = max_i64(left.min_v, right.min_v);
+            let hi: i64 = min_i64(left.max_v, right.max_v);
             range_new(lo, hi)
         }
     }
 }
 
 public machine range_union(
-    a: ValueRange,
-    b: ValueRange
+    left: ValueRange,
+    right: ValueRange
 ) -> ValueRange {
-    transition (a.has && b.has) {
+    transition (left.has && right.has) {
         false -> range_none(),
-        true -> range_new(min_i64(a.min_v, b.min_v), max_i64(a.max_v, b.max_v))
+        true -> range_new(min_i64(left.min_v, right.min_v), max_i64(left.max_v, right.max_v))
     }
 }
 
@@ -123,18 +123,18 @@ public machine uf_find_const(
 
 machine uf_find_const_loop(
     parent: @[u64],
-    cur: u64,
+    current: u64,
     depth: u64
 ) -> u64
     requires depth <= parent.length
     terminates by parent.length - depth {
-    transition (depth >= parent.length || cur >= parent.length) {
-        true -> cur,
+    transition (depth >= parent.length || current >= parent.length) {
+        true -> current,
         false -> {
-            let p: u64 = parent[cur];
-            transition (p == cur) {
-                true -> cur,
-                false -> uf_find_const_loop(parent, p, depth + 1u64)
+            let position: u64 = parent[current];
+            transition (position == current) {
+                true -> current,
+                false -> uf_find_const_loop(parent, position, depth + 1u64)
             }
         }
     }
@@ -151,21 +151,21 @@ public machine uf_find(
 
 machine uf_compress_loop(
     parent: @mutable [u64],
-    cur: u64,
+    current: u64,
     root: u64,
     depth: u64
 ) -> u64
     requires depth <= parent.length
     terminates by parent.length - depth {
-    transition (depth >= parent.length || cur >= parent.length) {
+    transition (depth >= parent.length || current >= parent.length) {
         true -> root,
         false -> {
-            let p: u64 = parent[cur];
-            transition (p == root) {
+            let position: u64 = parent[current];
+            transition (position == root) {
                 true -> root,
                 false -> {
-                    parent[cur] = root;
-                    uf_compress_loop(parent, p, root, depth + 1u64)
+                    parent[current] = root;
+                    uf_compress_loop(parent, position, root, depth + 1u64)
                 }
             }
         }
@@ -174,12 +174,12 @@ machine uf_compress_loop(
 
 machine select_u64(
     cond: bool8,
-    t: u64,
-    f: u64
+    target: u64,
+    field_value: u64
 ) -> u64 {
     transition cond {
-        true -> t,
-        false -> f
+        true -> target,
+        false -> field_value
     }
 }
 
@@ -227,15 +227,15 @@ public machine hashcons_clear(
 
 machine hashcons_clear_loop(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition (idx >= slots.length) {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition (index >= slots.length) {
         true -> 0u64,
         false -> {
-            slots[idx] = |en|::EMPTY_SLOT;
-            hashcons_clear_loop(slots, idx + 1u64)
+            slots[index] = |en|::EMPTY_SLOT;
+            hashcons_clear_loop(slots, index + 1u64)
         }
     }
 }
@@ -263,22 +263,22 @@ machine hashcons_lookup_loop(
     node_count: u64,
     needle: |en|::ENode,
     mask: u64,
-    idx: u64,
+    index: u64,
     probe: u64
 ) -> u64
     requires probe <= slots.length
     terminates by slots.length - probe {
-    transition (probe >= slots.length || idx >= slots.length) {
+    transition (probe >= slots.length || index >= slots.length) {
         true -> |en|::EMPTY_SLOT,
         false -> {
-            let slot: u64 = slots[idx];
+            let slot: u64 = slots[index];
             transition (slot == |en|::EMPTY_SLOT) {
                 true -> |en|::EMPTY_SLOT,
                 false -> {
                     transition (slot < node_count && slot < nodes.length && |en|::enode_eq(nodes[slot], needle)) {
                         true -> slot,
                         false -> {
-                            let next_idx: u64 = (idx + 1u64) & mask;
+                            let next_idx: u64 = (index + 1u64) & mask;
                             hashcons_lookup_loop(slots, nodes, node_count, needle, mask, next_idx, probe + 1u64)
                         }
                     }
@@ -345,25 +345,25 @@ machine hashcons_try_insert_loop(
     node_id: u64,
     needle: |en|::ENode,
     mask: u64,
-    idx: u64,
+    index: u64,
     probe: u64
 ) -> HashConsInsertResult
     requires probe <= slots.length
     terminates by slots.length - probe {
-    transition (probe >= slots.length || idx >= slots.length) {
+    transition (probe >= slots.length || index >= slots.length) {
         true -> HashConsInsertResult { status: HASHCONS_FULL, existing_nid: |en|::EMPTY_SLOT },
         false -> {
-            let slot: u64 = slots[idx];
+            let slot: u64 = slots[index];
             transition (slot == |en|::EMPTY_SLOT) {
                 true -> {
-                    slots[idx] = node_id;
+                    slots[index] = node_id;
                     HashConsInsertResult { status: HASHCONS_INSERTED, existing_nid: |en|::EMPTY_SLOT }
                 },
                 false -> {
                     transition (slot < node_count && slot < nodes.length && |en|::enode_eq(nodes[slot], needle)) {
                         true -> HashConsInsertResult { status: HASHCONS_DUPLICATE, existing_nid: slot },
                         false -> {
-                            let next_idx: u64 = (idx + 1u64) & mask;
+                            let next_idx: u64 = (index + 1u64) & mask;
                             hashcons_try_insert_loop(slots, nodes, node_count, node_id, needle, mask, next_idx, probe + 1u64)
                         }
                     }
@@ -386,7 +386,7 @@ data PushMarkResult [copy] {
 }
 
 machine push_if_unmarked(
-    c: u64,
+    count: u64,
     epoch: u64,
     marks: @mutable [u64],
     stack: @mutable [u64],
@@ -394,17 +394,17 @@ machine push_if_unmarked(
 ) -> PushMarkResult
     requires sp <= stack.length
     ensures result.sp >= sp && result.sp <= stack.length {
-    transition c < marks.length {
+    transition count < marks.length {
         false -> PushMarkResult { overflow: true, sp: sp },
         true -> {
-            transition marks[c] == epoch {
+            transition marks[count] == epoch {
                 true -> PushMarkResult { overflow: false, sp: sp },
                 false -> {
                     transition sp < stack.length {
                         false -> PushMarkResult { overflow: true, sp: sp },
                         true -> {
-                            marks[c] = epoch;
-                            stack[sp] = c;
+                            marks[count] = epoch;
+                            stack[sp] = count;
                             PushMarkResult { overflow: false, sp: sp + 1u64 }
                         }
                     }
@@ -433,15 +433,15 @@ machine reaches_dfs_loop(
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
-            let cur: u64 = stack[next_sp];
-            transition (cur >= class_head.length) {
+            let current: u64 = stack[next_sp];
+            transition (current >= class_head.length) {
                 true -> true,
                 false -> {
-                    let res: ScanHit = scan_class_children_for_targets(
+                    let outcome: ScanHit = scan_class_children_for_targets(
                         parent,
                         nodes,
                         node_next,
-                        class_head[cur],
+                        class_head[current],
                         target1,
                         target2,
                         epoch,
@@ -450,18 +450,18 @@ machine reaches_dfs_loop(
                         next_sp,
                         0u64
                     );
-                    transition (res.hit) {
+                    transition (outcome.hit) {
                         true -> true,
                         false -> {
-                            transition (res.sp >= next_sp && res.sp <= stack.length && res.sp <= 1048576u64) {
+                            transition (outcome.sp >= next_sp && outcome.sp <= stack.length && outcome.sp <= 1048576u64) {
                                 false -> true,
                                 true -> {
-                                    let added: u64 = res.sp - next_sp;
+                                    let added: u64 = outcome.sp - next_sp;
                                     transition (added <= rem_unmarked) {
                                         false -> true,
                                         true -> {
                                             let next_rem: u64 = rem_unmarked - added;
-                                            transition (2u64 * next_rem + res.sp < 2u64 * rem_unmarked + sp) {
+                                            transition (2u64 * next_rem + outcome.sp < 2u64 * rem_unmarked + sp) {
                                                 true ->
                                                     reaches_dfs_loop(
                                                         parent,
@@ -473,7 +473,7 @@ machine reaches_dfs_loop(
                                                         epoch,
                                                         marks,
                                                         stack,
-                                                        res.sp,
+                                                        outcome.sp,
                                                         next_rem
                                                     ),
                                                 false -> true
@@ -497,7 +497,7 @@ data ScanHit [copy] {
 
 machine push_if_unmarked_when(
     cond: bool8,
-    c: u64,
+    count: u64,
     epoch: u64,
     marks: @mutable [u64],
     stack: @mutable [u64],
@@ -506,22 +506,22 @@ machine push_if_unmarked_when(
     requires sp <= stack.length
     ensures result.sp >= sp && result.sp <= stack.length {
     transition cond {
-        true -> push_if_unmarked(c, epoch, marks, stack, sp),
+        true -> push_if_unmarked(count, epoch, marks, stack, sp),
         false -> PushMarkResult { overflow: false, sp: sp }
     }
 }
 
 machine clear_marks_loop(
     marks: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= marks.length
-    terminates by marks.length - idx {
-    transition idx >= marks.length {
+    requires index <= marks.length
+    terminates by marks.length - index {
+    transition index >= marks.length {
         true -> 0u64,
         false -> {
-            marks[idx] = 0u64;
-            clear_marks_loop(marks, idx + 1u64)
+            marks[index] = 0u64;
+            clear_marks_loop(marks, index + 1u64)
         }
     }
 }
@@ -562,27 +562,27 @@ machine scan_class_children_for_targets(
             transition (visited >= nodes.length || nid >= nodes.length || nid >= node_next.length) {
                 true -> ScanHit { hit: true, sp: sp },
                 false -> {
-                    let n: |en|::ENode = nodes[nid];
-                    let arity: u8 = |en|::enode_arity(n.kind);
-                    let ca: u64 = uf_find_const_if(arity >= 1u8, parent, n.a, |en|::EMPTY_SLOT);
+                    let count: |en|::ENode = nodes[nid];
+                    let arity: u8 = |en|::enode_arity(count.kind);
+                    let ca: u64 = uf_find_const_if(arity >= 1u8, parent, count.a, |en|::EMPTY_SLOT);
                     let hit_a: bool8 = arity >= 1u8 && (ca == target1 || ca == target2);
                     transition (hit_a) {
                         true -> ScanHit { hit: true, sp: sp },
                         false -> {
-                            let p1: PushMarkResult = push_if_unmarked_when(arity >= 1u8, ca, epoch, marks, stack, sp);
-                            transition p1.overflow {
-                                true -> ScanHit { hit: true, sp: p1.sp },
+                            let second_param: PushMarkResult = push_if_unmarked_when(arity >= 1u8, ca, epoch, marks, stack, sp);
+                            transition second_param.overflow {
+                                true -> ScanHit { hit: true, sp: second_param.sp },
                                 false -> {
-                                    let cb: u64 = uf_find_const_if(arity >= 2u8, parent, n.b, |en|::EMPTY_SLOT);
+                                    let cb: u64 = uf_find_const_if(arity >= 2u8, parent, count.b, |en|::EMPTY_SLOT);
                                     let hit_b: bool8 = arity >= 2u8 && (cb == target1 || cb == target2);
                                     transition (hit_b) {
-                                        true -> ScanHit { hit: true, sp: p1.sp },
+                                        true -> ScanHit { hit: true, sp: second_param.sp },
                                         false -> {
-                                            let p2: PushMarkResult = push_if_unmarked_when(arity >= 2u8, cb, epoch, marks, stack, p1.sp);
+                                            let p2: PushMarkResult = push_if_unmarked_when(arity >= 2u8, cb, epoch, marks, stack, second_param.sp);
                                             transition p2.overflow {
                                                 true -> ScanHit { hit: true, sp: p2.sp },
                                                 false -> {
-                                                    let cc: u64 = uf_find_const_if(arity >= 3u8, parent, n.c, |en|::EMPTY_SLOT);
+                                                    let cc: u64 = uf_find_const_if(arity >= 3u8, parent, count.c, |en|::EMPTY_SLOT);
                                                     let hit_c: bool8 = arity >= 3u8 && (cc == target1 || cc == target2);
                                                     transition (hit_c) {
                                                         true -> ScanHit { hit: true, sp: p2.sp },
@@ -645,15 +645,27 @@ public machine reaches_either(
             transition (marks_cap > 1048576u64 || stack_cap > 1048576u64) {
                 true -> ReachResult { reached: true, epoch: next_epoch },
                 false -> {
-                    let p0: PushMarkResult = push_if_unmarked(rs, next_epoch, marks, stack, 0u64);
-                    transition p0.overflow {
+                    let first_param: PushMarkResult = push_if_unmarked(rs, next_epoch, marks, stack, 0u64);
+                    transition first_param.overflow {
                         true -> ReachResult { reached: true, epoch: next_epoch },
                         false -> {
-                            let rem: u64 = match p0.sp <= marks_cap {
-                                true -> marks_cap - p0.sp,
+                            let remaining: u64 = match first_param.sp <= marks_cap {
+                                true -> marks_cap - first_param.sp,
                                 false -> 0u64
                             };
-                            let hit: bool8 = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, p0.sp, rem);
+                            let hit: bool8 = reaches_dfs_loop(
+                                parent,
+                                nodes,
+                                class_head,
+                                node_next,
+                                rt1,
+                                rt2,
+                                next_epoch,
+                                marks,
+                                stack,
+                                first_param.sp,
+                                remaining
+                            );
                             ReachResult { reached: hit, epoch: next_epoch }
                         }
                     }
@@ -693,11 +705,11 @@ public machine children_reach_target(
                     transition (marks_cap > 1048576u64 || stack_cap > 1048576u64) {
                         true -> ReachResult { reached: true, epoch: next_epoch },
                         false -> {
-                            let p1: PushMarkResult = push_if_unmarked(ca, next_epoch, marks, stack, 0u64);
-                            transition p1.overflow {
+                            let second_param: PushMarkResult = push_if_unmarked(ca, next_epoch, marks, stack, 0u64);
+                            transition second_param.overflow {
                                 true -> ReachResult { reached: true, epoch: next_epoch },
                                 false -> {
-                                    let p2: PushMarkResult = push_if_unmarked_when(arity >= 2u8, cb, next_epoch, marks, stack, p1.sp);
+                                    let p2: PushMarkResult = push_if_unmarked_when(arity >= 2u8, cb, next_epoch, marks, stack, second_param.sp);
                                     transition p2.overflow {
                                         true -> ReachResult { reached: true, epoch: next_epoch },
                                         false -> {
@@ -705,7 +717,7 @@ public machine children_reach_target(
                                             transition p3.overflow {
                                                 true -> ReachResult { reached: true, epoch: next_epoch },
                                                 false -> {
-                                                    let rem: u64 = match p3.sp <= marks_cap {
+                                                    let remaining: u64 = match p3.sp <= marks_cap {
                                                         true -> marks_cap - p3.sp,
                                                         false -> 0u64
                                                     };
@@ -720,7 +732,7 @@ public machine children_reach_target(
                                                         marks,
                                                         stack,
                                                         p3.sp,
-                                                        rem
+                                                        remaining
                                                     );
                                                     ReachResult { reached: hit, epoch: next_epoch }
                                                 }
@@ -760,10 +772,10 @@ machine pow2_minus_one_i64(
         32u64 -> 4294967295i64,
         63u64 -> 9223372036854775807i64,
         _ -> {
-            let p: i64 = pow2_loop(1i64, bits);
-            transition (p > 0i64) {
+            let position: i64 = pow2_loop(1i64, bits);
+            transition (position > 0i64) {
                 true -> {
-                    p - 1i64
+                    position - 1i64
                 },
                 false -> 0i64
             }
@@ -772,13 +784,13 @@ machine pow2_minus_one_i64(
 }
 
 machine pow2_loop(
-    acc: i64,
-    rem: u64
+    accumulator: i64,
+    remaining: u64
 ) -> i64
-    terminates by rem {
-    transition (rem == 0u64 || acc >= 4611686018427387904i64 || acc < 0i64) {
-        true -> acc,
-        false -> pow2_loop(acc + acc, rem - 1u64)
+    terminates by remaining {
+    transition (remaining == 0u64 || accumulator >= 4611686018427387904i64 || accumulator < 0i64) {
+        true -> accumulator,
+        false -> pow2_loop(accumulator + accumulator, remaining - 1u64)
     }
 }
 
@@ -878,8 +890,8 @@ public machine derive_node_range(
             // ENODE_CONST: representable in i64 when <= i64::MAX.
             transition (node.imm <= 9223372036854775807u64) {
                 true -> {
-                    let v: i64 = node.imm as i64;
-                    range_new(v, v)
+                    let value: i64 = node.imm as i64;
+                    range_new(value, value)
                 },
                 false -> range_none()
             }
@@ -1127,11 +1139,11 @@ public machine aegraph_union_acyclic(
     ranges: @mutable [ValueRange],
     reach_marks: @mutable [u64],
     reach_stack: @mutable [u64],
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> MutBoolResult {
-    let ra: u64 = uf_find(parent, a);
-    let rb: u64 = uf_find(parent, b);
+    let ra: u64 = uf_find(parent, left);
+    let rb: u64 = uf_find(parent, right);
     transition (ra == rb || ra >= parent.length || rb >= parent.length) {
         true -> MutBoolResult { changed: false, meta: meta },
         false -> {
@@ -1191,13 +1203,13 @@ public machine aegraph_union_acyclic(
 }
 
 machine set_u64_if(
-    idx: u64,
-    val: u64,
-    buf: @mutable [u64]
+    index: u64,
+    value: u64,
+    buffer: @mutable [u64]
 ) -> u64 {
-    transition idx < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
+            buffer[index] = value;
             1u64
         },
         false -> 0u64
@@ -1207,14 +1219,14 @@ machine set_u64_if(
 machine take_class_head(
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
-    c: u64
+    count: u64
 ) -> u64 {
-    transition (c < class_head.length && c < class_tail.length) {
+    transition (count < class_head.length && count < class_tail.length) {
         true -> {
-            let h: u64 = class_head[c];
-            class_head[c] = |en|::EMPTY_SLOT;
-            class_tail[c] = |en|::EMPTY_SLOT;
-            h
+            let handle: u64 = class_head[count];
+            class_head[count] = |en|::EMPTY_SLOT;
+            class_tail[count] = |en|::EMPTY_SLOT;
+            handle
         },
         false -> |en|::EMPTY_SLOT
     }
@@ -1239,12 +1251,12 @@ machine copy_const_fact_if(
 
 machine set_bool_if(
     cond: bool8,
-    idx: u64,
-    buf: @mutable [bool8]
+    index: u64,
+    buffer: @mutable [bool8]
 ) -> u64 {
-    transition (cond && idx < buf.length) {
+    transition (cond && index < buffer.length) {
         true -> {
-            buf[idx] = true;
+            buffer[index] = true;
             1u64
         },
         false -> 0u64
@@ -1383,11 +1395,11 @@ machine node_children_reach_either(
     transition (arity == 0u8) {
         true -> ReachResult { reached: false, epoch: epoch },
         false -> {
-            let r1: ReachResult = reaches_either(parent, nodes, class_head, node_next, node.a, keep, drop, epoch, reach_marks, reach_stack);
-            transition (r1.reached || arity < 2u8) {
-                true -> r1,
+            let second_value: ReachResult = reaches_either(parent, nodes, class_head, node_next, node.a, keep, drop, epoch, reach_marks, reach_stack);
+            transition (second_value.reached || arity < 2u8) {
+                true -> second_value,
                 false -> {
-                    let r2: ReachResult = reaches_either(parent, nodes, class_head, node_next, node.b, keep, drop, r1.epoch, reach_marks, reach_stack);
+                    let r2: ReachResult = reaches_either(parent, nodes, class_head, node_next, node.b, keep, drop, second_value.epoch, reach_marks, reach_stack);
                     transition (r2.reached || arity < 3u8) {
                         true -> r2,
                         false -> reaches_either(parent, nodes, class_head, node_next, node.c, keep, drop, r2.epoch, reach_marks, reach_stack)
@@ -1401,14 +1413,14 @@ machine node_children_reach_either(
 machine set_const_val_if(
     cond: bool8,
     target: u64,
-    val: u64,
+    value: u64,
     const_has: @mutable [bool8],
     const_val: @mutable [u64]
 ) -> u64 {
     transition (cond && target < const_has.length && target < const_val.length) {
         true -> {
             const_has[target] = true;
-            const_val[target] = val;
+            const_val[target] = value;
             1u64
         },
         false -> 0u64
@@ -1763,36 +1775,36 @@ public machine aegraph_topological_order(
 
 machine clear_state_loop(
     state: @mutable [u8],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> u64
-    requires idx <= state.length
-    terminates by state.length - idx {
-    transition (idx >= limit || idx >= state.length) {
+    requires index <= state.length
+    terminates by state.length - index {
+    transition (index >= limit || index >= state.length) {
         true -> 0u64,
         false -> {
-            state [idx] = 0u8;
-            clear_state_loop(state, idx + 1u64, limit)
+            state [index] = 0u8;
+            clear_state_loop(state, index + 1u64, limit)
         }
     }
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    let rem: u64 = max_u64 - a;
-    transition (b <= rem) {
+    let remaining: u64 = max_u64 - left;
+    transition (right <= remaining) {
         true -> {
-            a + b
+            left + right
         },
         false -> max_u64
     }
 }
 
 machine topo_start_dfs(
-    c: u64,
+    count: u64,
     class_count: u64,
     parent: @[u64],
     nodes: @[|en|::ENode],
@@ -1808,21 +1820,21 @@ machine topo_start_dfs(
     let dc_cap: u64 = dfs_class.length;
     let dn_cap: u64 = dfs_nid.length;
     let n_cap: u64 = nodes.length;
-    let can_push: bool8 = c < st_cap && c < class_head.length && dc_cap > 0u64 && dn_cap > 0u64 && st_cap <= 1048576u64 && dc_cap <= 1048576u64
+    let can_push: bool8 = count < st_cap && count < class_head.length && dc_cap > 0u64 && dn_cap > 0u64 && st_cap <= 1048576u64 && dc_cap <= 1048576u64
         && n_cap <= 1048576u64;
     transition can_push {
         false -> out_len,
         true -> {
-            state [c] = 1u8;
-            dfs_class[0u64] = c;
-            dfs_nid[0u64] = class_head[c];
+            state [count] = 1u8;
+            dfs_class[0u64] = count;
+            dfs_nid[0u64] = class_head[count];
             topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, 1u64, out_len, st_cap - 1u64, n_cap)
         }
     }
 }
 
 machine topo_outer_loop(
-    c: u64,
+    count: u64,
     class_count: u64,
     parent: @[u64],
     nodes: @[|en|::ENode],
@@ -1834,16 +1846,16 @@ machine topo_outer_loop(
     out_order: @mutable [u64],
     out_len: u64
 ) -> u64
-    requires c <= parent.length
-    terminates by parent.length - c {
-    transition (c >= class_count || c >= parent.length || c >= state.length || c >= class_head.length) {
+    requires count <= parent.length
+    terminates by parent.length - count {
+    transition (count >= class_count || count >= parent.length || count >= state.length || count >= class_head.length) {
         true -> out_len,
         false -> {
-            transition (parent[c] != c || state [c] != 0u8) {
-                true -> topo_outer_loop(c + 1u64, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, out_len),
+            transition (parent[count] != count || state [count] != 0u8) {
+                true -> topo_outer_loop(count + 1u64, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, out_len),
                 false -> {
-                    let new_len: u64 = topo_start_dfs(c, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, out_len);
-                    topo_outer_loop(c + 1u64, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, new_len)
+                    let new_len: u64 = topo_start_dfs(count, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, out_len);
+                    topo_outer_loop(count + 1u64, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, new_len)
                 }
             }
         }
@@ -1859,11 +1871,11 @@ data TopoChildStep [copy] {
 machine topo_emit_out(
     out_order: @mutable [u64],
     out_len: u64,
-    cur: u64
+    current: u64
 ) -> u64 {
     transition out_len < out_order.length {
         true -> {
-            out_order[out_len] = cur;
+            out_order[out_len] = current;
             out_len + 1u64
         },
         false -> out_len
@@ -1905,7 +1917,7 @@ machine topo_try_push_child(
 }
 
 machine topo_try_push_first_unvisited(
-    n: |en|::ENode,
+    count: |en|::ENode,
     arity: u8,
     parent: @[u64],
     class_head: @[u64],
@@ -1916,27 +1928,27 @@ machine topo_try_push_first_unvisited(
 ) -> TopoChildStep
     requires sp <= dfs_class.length && sp <= dfs_nid.length
     ensures result.sp >= sp && result.sp <= dfs_class.length && result.sp <= dfs_nid.length {
-    let s1: TopoChildStep = topo_try_push_child(arity >= 1u8, n.a, parent, class_head, state, dfs_class, dfs_nid, sp);
+    let s1: TopoChildStep = topo_try_push_child(arity >= 1u8, count.a, parent, class_head, state, dfs_class, dfs_nid, sp);
     transition s1.pushed || s1.overflow {
         true -> s1,
         false -> {
-            let s2: TopoChildStep = topo_try_push_child(arity >= 2u8, n.b, parent, class_head, state, dfs_class, dfs_nid, sp);
+            let s2: TopoChildStep = topo_try_push_child(arity >= 2u8, count.b, parent, class_head, state, dfs_class, dfs_nid, sp);
             transition s2.pushed || s2.overflow {
                 true -> s2,
-                false -> topo_try_push_child(arity >= 3u8, n.c, parent, class_head, state, dfs_class, dfs_nid, sp)
+                false -> topo_try_push_child(arity >= 3u8, count.c, parent, class_head, state, dfs_class, dfs_nid, sp)
             }
         }
     }
 }
 
 machine set_u8_if(
-    idx: u64,
-    val: u8,
-    buf: @mutable [u8]
+    index: u64,
+    value: u8,
+    buffer: @mutable [u8]
 ) -> u64 {
-    transition idx < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
+            buffer[index] = value;
             1u64
         },
         false -> 0u64
@@ -1963,21 +1975,21 @@ machine topo_dfs_loop(
         true -> out_len,
         false -> {
             let top: u64 = sp - 1u64;
-            let cur: u64 = dfs_class[top];
+            let current: u64 = dfs_class[top];
             let nid: u64 = dfs_nid[top];
             transition (nid == |en|::EMPTY_SLOT || nid >= nodes.length || nid >= node_next.length) {
                 true -> {
-                    _ = set_u8_if(cur, 2u8, state);
-                    let next_out: u64 = topo_emit_out(out_order, out_len, cur);
+                    _ = set_u8_if(current, 2u8, state);
+                    let next_out: u64 = topo_emit_out(out_order, out_len, current);
                     topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, top, next_out, rem_unvisited, rem_edges)
                 },
                 false -> {
                     // Descend one edge at a time. A sibling may depend on this
                     // child, so marking all siblings visiting can place a consumer
                     // before its input.
-                    let n: |en|::ENode = nodes[nid];
-                    let arity: u8 = |en|::enode_arity(n.kind);
-                    let step: TopoChildStep = topo_try_push_first_unvisited(n, arity, parent, class_head, state, dfs_class, dfs_nid, sp);
+                    let count: |en|::ENode = nodes[nid];
+                    let arity: u8 = |en|::enode_arity(count.kind);
+                    let step: TopoChildStep = topo_try_push_first_unvisited(count, arity, parent, class_head, state, dfs_class, dfs_nid, sp);
                     transition step.overflow {
                         true -> out_len,
                         false -> {
@@ -2093,7 +2105,7 @@ public machine aegraph_rebuild(
 }
 
 machine rebuild_classes_loop(
-    c: u64,
+    count: u64,
     class_count: u64,
     node_count: u64,
     parent: @[u64],
@@ -2105,19 +2117,20 @@ machine rebuild_classes_loop(
     hc_slots: @mutable [u64],
     state: RebuildState
 ) -> RebuildState
-    requires c <= parent.length
-    terminates by parent.length - c {
-    transition (c >= class_count || c >= parent.length || c >= class_head.length || c >= class_tail.length) {
+    requires count <= parent.length
+    terminates by parent.length - count {
+    transition (count >= class_count || count >= parent.length || count >= class_head.length || count >= class_tail.length) {
         true -> state,
         false -> {
-            transition (parent[c] != c) {
-                true -> rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, state),
+            transition (parent[count] != count) {
+                true ->
+                    rebuild_classes_loop(count + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, state),
                 false -> {
-                    let old_head: u64 = class_head[c];
-                    class_head[c] = |en|::EMPTY_SLOT;
-                    class_tail[c] = |en|::EMPTY_SLOT;
+                    let old_head: u64 = class_head[count];
+                    class_head[count] = |en|::EMPTY_SLOT;
+                    class_tail[count] = |en|::EMPTY_SLOT;
                     let next_state: RebuildState = rebuild_one_class(
-                        c,
+                        count,
                         old_head,
                         node_count,
                         parent,
@@ -2130,7 +2143,19 @@ machine rebuild_classes_loop(
                         state,
                         0u64
                     );
-                    rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_state)
+                    rebuild_classes_loop(
+                        count + 1u64,
+                        class_count,
+                        node_count,
+                        parent,
+                        nodes,
+                        node_class,
+                        node_next,
+                        class_head,
+                        class_tail,
+                        hc_slots,
+                        next_state
+                    )
                 }
             }
         }
@@ -2139,7 +2164,7 @@ machine rebuild_classes_loop(
 
 machine rebuild_keep_node(
     self_ref: bool8,
-    c: u64,
+    count: u64,
     nid: u64,
     canon: |en|::ENode,
     node_count: u64,
@@ -2151,11 +2176,11 @@ machine rebuild_keep_node(
     hc_slots: @mutable [u64],
     state: RebuildState
 ) -> RebuildState {
-    transition (self_ref || nid >= nodes.length || nid >= node_class.length || c >= class_head.length) {
+    transition (self_ref || nid >= nodes.length || nid >= node_class.length || count >= class_head.length) {
         true -> state,
         false -> {
             nodes[nid] = canon;
-            node_class[nid] = c;
+            node_class[nid] = count;
             let hash: u64 = |en|::enode_fast_hash(canon);
             let ins: HashConsInsertResult = hashcons_try_insert_with_existing(hc_slots, nodes, node_count, nid, hash);
             transition ins.status == HASHCONS_DUPLICATE {
@@ -2163,8 +2188,8 @@ machine rebuild_keep_node(
                     // A different owner can need the same expression for its own
                     // demanded output and exact arithmetic proof. Only drop duplicates
                     // within the same class.
-                    let same_class: bool8 = (ins.existing_nid < node_class.length && node_class[ins.existing_nid] == c) || class_contains_canon_node(
-                        class_head[c],
+                    let same_class: bool8 = (ins.existing_nid < node_class.length && node_class[ins.existing_nid] == count) || class_contains_canon_node(
+                        class_head[count],
                         nodes,
                         node_next,
                         canon,
@@ -2173,13 +2198,13 @@ machine rebuild_keep_node(
                     transition same_class {
                         true -> state,
                         false -> {
-                            _ = append_node_to_class(class_head, class_tail, node_next, c, nid);
+                            _ = append_node_to_class(class_head, class_tail, node_next, count, nid);
                             RebuildState { hc_count: state.hc_count, has_shared_actions: true }
                         }
                     }
                 },
                 false -> {
-                    _ = append_node_to_class(class_head, class_tail, node_next, c, nid);
+                    _ = append_node_to_class(class_head, class_tail, node_next, count, nid);
                     RebuildState {
                         hc_count: select_u64(ins.status == HASHCONS_INSERTED, sat_add_u64(state.hc_count, 1u64), state.hc_count),
                         has_shared_actions: state.has_shared_actions
@@ -2191,7 +2216,7 @@ machine rebuild_keep_node(
 }
 
 machine rebuild_one_class(
-    c: u64,
+    count: u64,
     nid: u64,
     node_count: u64,
     parent: @[u64],
@@ -2212,10 +2237,10 @@ machine rebuild_one_class(
             let next_nid: u64 = node_next[nid];
             let canon: |en|::ENode = enode_canonicalize_const(parent, nodes[nid]);
             let arity: u8 = |en|::enode_arity(canon.kind);
-            let self_ref: bool8 = (arity >= 1u8 && canon.a == c) || (arity >= 2u8 && canon.b == c) || (arity >= 3u8 && canon.c == c);
+            let self_ref: bool8 = (arity >= 1u8 && canon.a == count) || (arity >= 2u8 && canon.b == count) || (arity >= 3u8 && canon.c == count);
             let next_state: RebuildState = rebuild_keep_node(
                 self_ref,
-                c,
+                count,
                 nid,
                 canon,
                 node_count,
@@ -2227,23 +2252,23 @@ machine rebuild_one_class(
                 hc_slots,
                 state
             );
-            rebuild_one_class(c, next_nid, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_state, visited + 1u64)
+            rebuild_one_class(count, next_nid, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_state, visited + 1u64)
         }
     }
 }
 
 machine update_one_class_range(
-    c: u64,
+    count: u64,
     parent: @[u64],
     nodes: @[|en|::ENode],
     class_head: @[u64],
     node_next: @[u64],
     ranges: @mutable [ValueRange]
 ) -> u64 {
-    transition (c < class_head.length && c < ranges.length) {
+    transition (count < class_head.length && count < ranges.length) {
         true -> {
-            let merged: ValueRange = fold_class_ranges(class_head[c], parent, nodes, node_next, ranges, ranges[c], 0u64);
-            ranges[c] = merged;
+            let merged: ValueRange = fold_class_ranges(class_head[count], parent, nodes, node_next, ranges, ranges[count], 0u64);
+            ranges[count] = merged;
             1u64
         },
         false -> 0u64
@@ -2251,7 +2276,7 @@ machine update_one_class_range(
 }
 
 machine propagate_ranges_loop(
-    idx: u64,
+    index: u64,
     order_len: u64,
     topo_out: @[u64],
     parent: @[u64],
@@ -2260,14 +2285,14 @@ machine propagate_ranges_loop(
     node_next: @[u64],
     ranges: @mutable [ValueRange]
 ) -> u64
-    requires idx <= topo_out.length
-    terminates by topo_out.length - idx {
-    transition (idx >= order_len || idx >= topo_out.length) {
+    requires index <= topo_out.length
+    terminates by topo_out.length - index {
+    transition (index >= order_len || index >= topo_out.length) {
         true -> 0u64,
         false -> {
-            let c: u64 = topo_out[idx];
-            _ = update_one_class_range(c, parent, nodes, class_head, node_next, ranges);
-            propagate_ranges_loop(idx + 1u64, order_len, topo_out, parent, nodes, class_head, node_next, ranges)
+            let count: u64 = topo_out[index];
+            _ = update_one_class_range(count, parent, nodes, class_head, node_next, ranges);
+            propagate_ranges_loop(index + 1u64, order_len, topo_out, parent, nodes, class_head, node_next, ranges)
         }
     }
 }
@@ -2278,16 +2303,16 @@ machine fold_class_ranges(
     nodes: @[|en|::ENode],
     node_next: @[u64],
     ranges: @[ValueRange],
-    acc: ValueRange,
+    accumulator: ValueRange,
     visited: u64
 ) -> ValueRange
     requires visited <= nodes.length
     terminates by nodes.length - visited {
     transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length) {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let derived: ValueRange = derive_node_range(parent, ranges, nodes[nid]);
-            let next_acc: ValueRange = range_refine(acc, derived);
+            let next_acc: ValueRange = range_refine(accumulator, derived);
             fold_class_ranges(node_next[nid], parent, nodes, node_next, ranges, next_acc, visited + 1u64)
         }
     }

@@ -27,13 +27,13 @@ public data ClauseCheckOut [copy] {
 }
 
 machine sat_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match a > max_u64 - b {
+    match left > max_u64 - right {
         true -> max_u64,
-        false -> a + b
+        false -> left + right
     }
 }
 
@@ -41,23 +41,23 @@ machine slices_equal_loop(
     pool: @[u64],
     a_start: u64,
     b_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires a_start <= pool.length
-    requires len <= pool.length - a_start
+    requires byte_length <= pool.length - a_start
     requires b_start <= pool.length
-    requires len <= pool.length - b_start
-    requires offset <= len
-    terminates by len - offset {
-    match offset >= len {
+    requires byte_length <= pool.length - b_start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset >= byte_length {
         true -> true,
         false -> {
             let av: u64 = pool[a_start + offset];
             let bv: u64 = pool[b_start + offset];
             match av == bv {
                 false -> false,
-                true -> slices_equal_loop(pool, a_start, b_start, len, offset + 1u64)
+                true -> slices_equal_loop(pool, a_start, b_start, byte_length, offset + 1u64)
             }
         }
     }
@@ -88,32 +88,32 @@ public machine empty_checkpoint_header(
 machine zero_words_loop(
     words: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= words.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= words.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            words[idx] = 0u64;
-            zero_words_loop(words, count, idx + 1u64)
+            words[index] = 0u64;
+            zero_words_loop(words, count, index + 1u64)
         }
     }
 }
 
 machine copy_words_loop(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_words_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_words_loop(source, destination, count, index + 1u64)
         }
     }
 }
@@ -127,8 +127,8 @@ machine restore_active_words_from_slab(
     requires word_offset <= checkpoint_words.length
     requires words_per_checkpoint <= checkpoint_words.length - word_offset
     requires words_per_checkpoint <= active_words.length {
-    let src: @[u64] = @checkpoint_words[word_offset..word_offset + words_per_checkpoint];
-    copy_words_loop(src, active_words, words_per_checkpoint, 0u64)
+    let source: @[u64] = @checkpoint_words[word_offset..word_offset + words_per_checkpoint];
+    copy_words_loop(source, active_words, words_per_checkpoint, 0u64)
 }
 
 machine save_active_words_to_slab(
@@ -140,8 +140,8 @@ machine save_active_words_to_slab(
     requires words_per_checkpoint <= active_words.length
     requires word_offset <= checkpoint_words.length
     requires words_per_checkpoint <= checkpoint_words.length - word_offset {
-    let dst: @mutable [u64] = @mutable checkpoint_words[word_offset..word_offset + words_per_checkpoint];
-    copy_words_loop(active_words, dst, words_per_checkpoint, 0u64)
+    let destination: @mutable [u64] = @mutable checkpoint_words[word_offset..word_offset + words_per_checkpoint];
+    copy_words_loop(active_words, destination, words_per_checkpoint, 0u64)
 }
 
 machine call_matches_checkpoint_header(
@@ -199,7 +199,7 @@ machine unwind_checkpoint_headers_loop(
 machine eval_remainder_slices_loop(
     pool: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     at_completion: bool8,
     completion_only_min: u64,
@@ -208,11 +208,11 @@ machine eval_remainder_slices_loop(
     evaluated: u64
 ) -> EvalPremisesSlicesOut
     requires start <= pool.length
-    requires len <= pool.length - start
-    requires offset <= len
+    requires byte_length <= pool.length - start
+    requires offset <= byte_length
     requires words_per_checkpoint <= active_words.length
-    terminates by len - offset {
-    match offset >= len {
+    terminates by byte_length - offset {
+    match offset >= byte_length {
         true -> EvalPremisesSlicesOut { ok: true, evaluated: evaluated },
         false -> {
             let pid: u64 = pool[start + offset];
@@ -229,7 +229,7 @@ machine eval_remainder_slices_loop(
                     eval_remainder_slices_loop(
                         pool,
                         start,
-                        len,
+                        byte_length,
                         offset + 1u64,
                         at_completion,
                         completion_only_min,
@@ -346,7 +346,7 @@ machine check_calls_slices_loop(
     pool: @[u64],
     completion_only_min: u64,
     words_per_checkpoint: u64,
-    pos: u64,
+    position: u64,
     active_words: @mutable [u64],
     checkpoints: @mutable [ClauseCheckpointHeader],
     checkpoint_words: @mutable [u64],
@@ -355,11 +355,11 @@ machine check_calls_slices_loop(
     checkpoints_pushed: u64
 ) -> ClauseCheckOut
     requires call_count <= calls.length
-    requires pos <= call_count
+    requires position <= call_count
     requires words_per_checkpoint <= active_words.length
     requires cp_len <= checkpoints.length
-    terminates by call_count - pos {
-    match pos >= call_count {
+    terminates by call_count - position {
+    match position >= call_count {
         true -> ClauseCheckOut {
                 ok: true,
                 failed_call_index: 0u64,
@@ -367,7 +367,7 @@ machine check_calls_slices_loop(
                 checkpoints_pushed: checkpoints_pushed
             },
         false -> {
-            let call: ClauseCallRow = calls[pos];
+            let call: ClauseCallRow = calls[position];
             let active_cp: u64 = unwind_checkpoint_headers_loop(pool, call, @checkpoints[..], cp_len);
             let mut_prefix_and_offset_ok: bool8 = match active_cp == 0u64 {
                 true -> {
@@ -386,9 +386,10 @@ machine check_calls_slices_loop(
                 }
             };
             match mut_prefix_and_offset_ok {
-                false -> ClauseCheckOut {
+                false ->
+                    ClauseCheckOut {
                         ok: false,
-                        failed_call_index: pos,
+                        failed_call_index: position,
                         premises_evaluated: premises_evaluated,
                         checkpoints_pushed: checkpoints_pushed
                     },
@@ -417,9 +418,10 @@ machine check_calls_slices_loop(
                     );
                     let next_eval: u64 = sat_add(premises_evaluated, eval_out.evaluated);
                     match eval_out.ok {
-                        false -> ClauseCheckOut {
+                        false ->
+                            ClauseCheckOut {
                                 ok: false,
-                                failed_call_index: pos,
+                                failed_call_index: position,
                                 premises_evaluated: next_eval,
                                 checkpoints_pushed: checkpoints_pushed
                             },
@@ -430,7 +432,7 @@ machine check_calls_slices_loop(
                             };
                             let next_cp: u64 = maybe_push_checkpoint_slices(
                                 call,
-                                pos,
+                                position,
                                 call_count,
                                 rem_len,
                                 words_per_checkpoint,
@@ -452,9 +454,10 @@ machine check_calls_slices_loop(
                                     words_per_checkpoint,
                                     @active_words[..]
                                 ) {
-                                false -> ClauseCheckOut {
+                                false ->
+                                    ClauseCheckOut {
                                         ok: false,
-                                        failed_call_index: pos,
+                                        failed_call_index: position,
                                         premises_evaluated: next_eval,
                                         checkpoints_pushed: next_pushed
                                     },
@@ -465,7 +468,7 @@ machine check_calls_slices_loop(
                                         pool,
                                         completion_only_min,
                                         words_per_checkpoint,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         active_words,
                                         checkpoints,
                                         checkpoint_words,

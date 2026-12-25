@@ -196,7 +196,7 @@ machine val_poly_combine(
     }
 
     machine step(
-        acc: ValPoly,
+        accumulator: ValPoly,
         right: ValPoly,
         scale: i128,
         index: u64
@@ -204,8 +204,8 @@ machine val_poly_combine(
         requires index <= MAX_VAL_TERMS && scale >= -1000000000000i128 && scale <= 1000000000000i128
         terminates by MAX_VAL_TERMS - index {
         let count: u64 = right.term_count as u64;
-        transition !acc.valid || index >= count || index >= MAX_VAL_TERMS {
-            true -> acc,
+        transition !accumulator.valid || index >= count || index >= MAX_VAL_TERMS {
+            true -> accumulator,
             false -> {
                 let term: |flow|::ValMonomial = right.terms[index];
                 let limit: i128 = 1000000000000000i128;
@@ -217,7 +217,7 @@ machine val_poly_combine(
                             first: term.first,
                             second: term.second
                         };
-                        step(val_poly_add_term(acc, scaled), right, scale, index + 1u64)
+                        step(val_poly_add_term(accumulator, scaled), right, scale, index + 1u64)
                     }
                 }
             }
@@ -265,7 +265,7 @@ machine val_poly_multiply(
     }
 
     machine outer(
-        acc: ValPoly,
+        accumulator: ValPoly,
         left: ValPoly,
         right: ValPoly,
         left_index: u64
@@ -273,14 +273,14 @@ machine val_poly_multiply(
         requires left_index <= MAX_VAL_TERMS
         terminates by MAX_VAL_TERMS - left_index {
         let left_count: u64 = left.term_count as u64;
-        transition !acc.valid || left_index >= left_count || left_index >= MAX_VAL_TERMS {
-            true -> acc,
-            false -> outer(inner(acc, left.terms[left_index], right, 0u64), left, right, left_index + 1u64)
+        transition !accumulator.valid || left_index >= left_count || left_index >= MAX_VAL_TERMS {
+            true -> accumulator,
+            false -> outer(inner(accumulator, left.terms[left_index], right, 0u64), left, right, left_index + 1u64)
         }
     }
 
     machine inner(
-        acc: ValPoly,
+        accumulator: ValPoly,
         left_term: |flow|::ValMonomial,
         right: ValPoly,
         right_index: u64
@@ -288,9 +288,9 @@ machine val_poly_multiply(
         requires right_index <= MAX_VAL_TERMS
         terminates by MAX_VAL_TERMS - right_index {
         let right_count: u64 = right.term_count as u64;
-        transition !acc.valid || right_index >= right_count || right_index >= MAX_VAL_TERMS {
-            true -> acc,
-            false -> inner(val_poly_combine(acc, mul_single(left_term, right.terms[right_index]), 1i128), left_term, right, right_index + 1u64)
+        transition !accumulator.valid || right_index >= right_count || right_index >= MAX_VAL_TERMS {
+            true -> accumulator,
+            false -> inner(val_poly_combine(accumulator, mul_single(left_term, right.terms[right_index]), 1i128), left_term, right, right_index + 1u64)
         }
     }
 }
@@ -320,7 +320,7 @@ machine val_poly_substitute(
     }
 
     machine step(
-        acc: ValPoly,
+        accumulator: ValPoly,
         poly: ValPoly,
         target: |flow|::ValAtom,
         replacement: ValPoly,
@@ -329,19 +329,19 @@ machine val_poly_substitute(
         requires index <= MAX_VAL_TERMS
         terminates by MAX_VAL_TERMS - index {
         let count: u64 = poly.term_count as u64;
-        transition !acc.valid || index >= count || index >= MAX_VAL_TERMS {
-            true -> acc,
+        transition !accumulator.valid || index >= count || index >= MAX_VAL_TERMS {
+            true -> accumulator,
             false -> {
                 let term: |flow|::ValMonomial = poly.terms[index];
                 let hit_a: bool8 = val_atom_cmp(term.first, target) == 0i32;
                 let hit_b: bool8 = val_atom_cmp(term.second, target) == 0i32;
                 let next_acc: ValPoly = match !hit_a && !hit_b {
-                    true -> val_poly_add_term(acc, term),
+                    true -> val_poly_add_term(accumulator, term),
                     false -> {
                         let poly_a: ValPoly = factor_poly(term.first, target, replacement);
                         let poly_b: ValPoly = factor_poly(term.second, target, replacement);
                         let prod: ValPoly = val_poly_multiply(poly_a, poly_b);
-                        val_poly_combine(acc, prod, term.coeff)
+                        val_poly_combine(accumulator, prod, term.coeff)
                     }
                 };
                 step(next_acc, poly, target, replacement, index + 1u64)
@@ -356,11 +356,11 @@ machine layout_poly(
     is_align: bool8,
     queried_ty: u32
 ) -> ValPoly {
-    let op: u8 = match is_align {
+    let operation: u8 = match is_align {
         true -> |ir|::OP_ALIGN_OF,
         false -> |ir|::OP_SIZE_OF
     };
-    let iv: |checks|::Interval = |layout_queries|::layout_query_interval(program, @facts.pool, op, queried_ty);
+    let iv: |checks|::Interval = |layout_queries|::layout_query_interval(program, @facts.pool, operation, queried_ty);
     match iv.known && iv.minimum == iv.maximum && iv.minimum >= 0i128 {
         true -> val_poly_const(iv.minimum),
         false ->
@@ -387,9 +387,9 @@ machine struct_init_field_arg(
     transition init_inst.op != |ir|::OP_STRUCT_INIT || field_zero_based >= count || base > 1048576u64 || count > 1048576u64 {
         true -> 0u32,
         false -> {
-            let pos: u64 = base + field_zero_based;
-            match pos < (program.arg_count as u64) && pos < program.args.length {
-                true -> program.args[pos],
+            let position: u64 = base + field_zero_based;
+            match position < (program.arg_count as u64) && position < program.args.length {
+                true -> program.args[position],
                 false -> 0u32
             }
         }
@@ -428,9 +428,9 @@ machine unique_local_store(
         transition block_idx >= block_end || block_idx >= program.blocks.length {
             true -> found,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[block_idx];
-                let inst_start: u64 = blk.inst_start as u64;
-                let inst_end: u64 = inst_start + (blk.inst_count as u64);
+                let block: |ir|::LoweredBlock = program.blocks[block_idx];
+                let inst_start: u64 = block.inst_start as u64;
+                let inst_end: u64 = inst_start + (block.inst_count as u64);
                 let next_found: u32 = scan_insts(program, local, inst_start, inst_end, found);
                 transition next_found == 4294967295u32 {
                     true -> 0u32,
@@ -521,9 +521,9 @@ machine canonical_record_val(
     transition row.op != |ir|::OP_FIELD_READ || base_key == 0u64 || machine_idx == 0u32 || m_slot >= program.machines.length {
         true -> val_id,
         false -> {
-            let m: |ir|::LoweredMachine = program.machines[m_slot];
-            let b_start: u64 = m.block_start as u64;
-            let b_end: u64 = b_start +| (m.block_count as u64);
+            let machine_entry: |ir|::LoweredMachine = program.machines[m_slot];
+            let b_start: u64 = machine_entry.block_start as u64;
+            let b_end: u64 = b_start +| (machine_entry.block_count as u64);
             let found: u32 = scan_blocks(program, machine_idx, b_start, b_end, base_key, row.arg_b, row.imm_u64, val_id);
             match found != 0u32 {
                 true -> found,
@@ -546,9 +546,9 @@ machine canonical_record_val(
         transition b_idx >= b_end || b_idx >= program.blocks.length {
             true -> 0u32,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[b_idx];
-                let i_start: u64 = blk.inst_start as u64;
-                let i_end: u64 = i_start +| (blk.inst_count as u64);
+                let block: |ir|::LoweredBlock = program.blocks[b_idx];
+                let i_start: u64 = block.inst_start as u64;
+                let i_end: u64 = i_start +| (block.inst_count as u64);
                 let hit: u32 = scan_insts(program, machine_idx, i_start, i_end, base_key, field_off, variant, limit_val);
                 transition hit != 0u32 {
                     true -> hit,
@@ -604,27 +604,27 @@ machine value_to_poly(
     work_loop(program, facts, verdict, machine_idx, @mutable stack[..], 1u64, ValPoly { valid: true,.. }, fuel)
 
     machine add_signed_poly(
-        acc: ValPoly,
+        accumulator: ValPoly,
         item: ValPoly,
         negate: bool8
     ) -> ValPoly {
         match negate {
-            true -> val_poly_combine(acc, item, -1i128),
-            false -> val_poly_combine(acc, item, 1i128)
+            true -> val_poly_combine(accumulator, item, -1i128),
+            false -> val_poly_combine(accumulator, item, 1i128)
         }
     }
 
     machine push_one(
         stack: @mutable [ValWorkItem],
         top: u64,
-        val: u32,
+        item_value: u32,
         negate: bool8
     ) -> u64
         requires top <= stack.length
         ensures result <= stack.length {
         match top < stack.length {
             true -> {
-                stack[top] = ValWorkItem { value: val, negate: negate };
+                stack[top] = ValWorkItem { value: item_value, negate: negate };
                 top + 1u64
             },
             false -> top
@@ -638,15 +638,15 @@ machine value_to_poly(
         machine_idx: u32,
         stack: @mutable [ValWorkItem],
         top: u64,
-        acc: ValPoly,
+        accumulator: ValPoly,
         fuel: u64
     ) -> ValPoly
         requires top <= stack.length
         terminates by fuel {
-        transition !acc.valid || top == 0u64 || fuel == 0u64 {
+        transition !accumulator.valid || top == 0u64 || fuel == 0u64 {
             true ->
                 match top == 0u64 {
-                    true -> acc,
+                    true -> accumulator,
                     false -> ValPoly { valid: false, .. }
                 },
             false -> {
@@ -670,7 +670,7 @@ machine value_to_poly(
                                     machine_idx,
                                     stack,
                                     popped,
-                                    add_signed_poly(acc, val_poly_const(|checks|::value_range_at(verdict, raw_id - 1u64).minimum), item.negate),
+                                    add_signed_poly(accumulator, val_poly_const(|checks|::value_range_at(verdict, raw_id - 1u64).minimum), item.negate),
                                     fuel - 1u64
                                 ),
                             false -> {
@@ -684,7 +684,7 @@ machine value_to_poly(
                                             machine_idx,
                                             stack,
                                             popped,
-                                            add_signed_poly(acc, val_poly_const(row.imm_u64 as i128), item.negate),
+                                            add_signed_poly(accumulator, val_poly_const(row.imm_u64 as i128), item.negate),
                                             fuel - 1u64
                                         ),
                                     row.op == |ir|::OP_SIZE_OF ->
@@ -695,7 +695,7 @@ machine value_to_poly(
                                             machine_idx,
                                             stack,
                                             popped,
-                                            add_signed_poly(acc, layout_poly(program, facts, false, row.arg_a), item.negate),
+                                            add_signed_poly(accumulator, layout_poly(program, facts, false, row.arg_a), item.negate),
                                             fuel - 1u64
                                         ),
                                     row.op == |ir|::OP_ALIGN_OF ->
@@ -706,18 +706,18 @@ machine value_to_poly(
                                             machine_idx,
                                             stack,
                                             popped,
-                                            add_signed_poly(acc, layout_poly(program, facts, true, row.arg_a), item.negate),
+                                            add_signed_poly(accumulator, layout_poly(program, facts, true, row.arg_a), item.negate),
                                             fuel - 1u64
                                         ),
                                     row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && stack.length >= 2u64 && popped <= stack.length - 2u64 -> {
                                         let t1: u64 = push_one(stack, popped, row.arg_b, item.negate);
                                         let t2: u64 = push_one(stack, t1, row.arg_a, item.negate);
-                                        work_loop(program, facts, verdict, machine_idx, stack, t2, acc, fuel - 1u64)
+                                        work_loop(program, facts, verdict, machine_idx, stack, t2, accumulator, fuel - 1u64)
                                     },
                                     row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && stack.length >= 2u64 && popped <= stack.length - 2u64 -> {
                                         let t1: u64 = push_one(stack, popped, row.arg_b, !item.negate);
                                         let t2: u64 = push_one(stack, t1, row.arg_a, item.negate);
-                                        work_loop(program, facts, verdict, machine_idx, stack, t2, acc, fuel - 1u64)
+                                        work_loop(program, facts, verdict, machine_idx, stack, t2, accumulator, fuel - 1u64)
                                     },
                                     row.op == |ir|::OP_COLLECTION_LENGTH -> {
                                         let recv_local: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
@@ -725,10 +725,31 @@ machine value_to_poly(
                                             true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: recv_local, field: 0u32 }),
                                             false -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: raw, field: 0u32 })
                                         };
-                                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, item.negate), fuel - 1u64)
+                                        work_loop(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            stack,
+                                            popped,
+                                            add_signed_poly(accumulator, atom_p, item.negate),
+                                            fuel - 1u64
+                                        )
                                     },
                                     row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM ->
-                                        step_load_local(program, facts, verdict, machine_idx, stack, popped, acc, item.negate, row.arg_a, raw, fuel - 1u64),
+                                        step_load_local(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            stack,
+                                            popped,
+                                            accumulator,
+                                            item.negate,
+                                            row.arg_a,
+                                            raw,
+                                            fuel - 1u64
+                                        ),
                                     row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 ->
                                         step_field_read(
                                             program,
@@ -737,7 +758,7 @@ machine value_to_poly(
                                             machine_idx,
                                             stack,
                                             popped,
-                                            acc,
+                                            accumulator,
                                             item.negate,
                                             row.arg_a,
                                             row.arg_b,
@@ -746,7 +767,16 @@ machine value_to_poly(
                                         ),
                                     _ -> {
                                         let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: raw, field: 0u32 });
-                                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, item.negate), fuel - 1u64)
+                                        work_loop(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            stack,
+                                            popped,
+                                            add_signed_poly(accumulator, atom_p, item.negate),
+                                            fuel - 1u64
+                                        )
                                     }
                                 }
                             }
@@ -764,7 +794,7 @@ machine value_to_poly(
         machine_idx: u32,
         stack: @mutable [ValWorkItem],
         popped: u64,
-        acc: ValPoly,
+        accumulator: ValPoly,
         negate: bool8,
         local: u32,
         fallback_val: u32,
@@ -775,31 +805,31 @@ machine value_to_poly(
         transition local_id == 0u64 || local_id > program.locals.length {
             true -> {
                 let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: fallback_val, field: 0u32 });
-                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
             },
             false -> {
                 let info: |ir|::LoweredLocal = program.locals[local_id - 1u64];
                 match {
                     info.is_param && !info.is_mutable -> {
                         let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: local, field: 0u32 });
-                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                     },
                     !info.is_mutable -> {
                         let init_val: u32 = unique_local_store(program, machine_idx, local);
                         match init_val != 0u32 && popped < stack.length {
                             true -> {
                                 let next_top: u64 = push_one(stack, popped, init_val, negate);
-                                work_loop(program, facts, verdict, machine_idx, stack, next_top, acc, fuel)
+                                work_loop(program, facts, verdict, machine_idx, stack, next_top, accumulator, fuel)
                             },
                             false -> {
                                 let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: local, field: 0u32 });
-                                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                             }
                         }
                     },
                     _ -> {
                         let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: fallback_val, field: 0u32 });
-                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                     }
                 }
             }
@@ -813,7 +843,7 @@ machine value_to_poly(
         machine_idx: u32,
         stack: @mutable [ValWorkItem],
         popped: u64,
-        acc: ValPoly,
+        accumulator: ValPoly,
         negate: bool8,
         receiver: u32,
         field_off: u32,
@@ -826,7 +856,7 @@ machine value_to_poly(
         transition init_arg != 0u32 && popped < stack.length {
             true -> {
                 let next_top: u64 = push_one(stack, popped, init_arg, negate);
-                work_loop(program, facts, verdict, machine_idx, stack, next_top, acc, fuel)
+                work_loop(program, facts, verdict, machine_idx, stack, next_top, accumulator, fuel)
             },
             false -> {
                 let deref_inst: |ir|::LoweredInst = match recv_inst.op == |ir|::OP_DEREF {
@@ -852,15 +882,15 @@ machine value_to_poly(
                         match {
                             unique_field != 0u32 && popped < stack.length -> {
                                 let next_top: u64 = push_one(stack, popped, unique_field, negate);
-                                work_loop(program, facts, verdict, machine_idx, stack, next_top, acc, fuel)
+                                work_loop(program, facts, verdict, machine_idx, stack, next_top, accumulator, fuel)
                             },
                             unique_init != 0u32 -> {
                                 let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: unique_init, field: safe_field });
-                                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                             },
                             _ -> {
                                 let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: recv_local, field: safe_field });
-                                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                                work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                             }
                         }
                     },
@@ -870,7 +900,7 @@ machine value_to_poly(
                             true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: canon_recv, field: safe_field }),
                             false -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: fallback_val, field: 0u32 })
                         };
-                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
+                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                     }
                 }
             }
@@ -1073,7 +1103,7 @@ machine instantiate_equation(
     step(ValPoly { valid: true,.. }, program, facts, verdict, caller_machine_idx, mode, callee_id, arg_base, result_val, init_inst, eq, 0u64)
 
     machine step(
-        acc: ValPoly,
+        accumulator: ValPoly,
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
@@ -1089,8 +1119,8 @@ machine instantiate_equation(
         requires index <= |ir|::MAX_EMBED_TERMS
         terminates by |ir|::MAX_EMBED_TERMS - index {
         let count: u64 = eq.term_count as u64;
-        transition !acc.valid || index >= count || index >= |ir|::MAX_EMBED_TERMS {
-            true -> acc,
+        transition !accumulator.valid || index >= count || index >= |ir|::MAX_EMBED_TERMS {
+            true -> accumulator,
             false -> {
                 let term: |ir|::EmbedMonomial = eq.terms[index];
                 let poly_a: ValPoly = instantiate_atom(
@@ -1119,7 +1149,7 @@ machine instantiate_equation(
                 );
                 let prod: ValPoly = val_poly_multiply(poly_a, poly_b);
                 step(
-                    val_poly_combine(acc, prod, term.coeff as i128),
+                    val_poly_combine(accumulator, prod, term.coeff as i128),
                     program,
                     facts,
                     verdict,
@@ -1200,7 +1230,7 @@ machine branch_proves_bool_field_true(
         machine_idx: u32,
         record_val: u32,
         field_one_based: u32,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         is_positive: bool8,
@@ -1210,7 +1240,7 @@ machine branch_proves_bool_field_true(
         mutable ops: [u8; 16];
         mutable rhs_q: [u32; 16];
         queue[0] = left_val;
-        ops[0] = op;
+        ops[0] = operation;
         rhs_q[0] = right_val;
         let fuel: u64 = match depth < 16u64 {
             true -> 16u64,
@@ -1236,22 +1266,22 @@ machine branch_proves_bool_field_true(
         transition top == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = top - 1u64;
-                let cur_op: u8 = ops[idx];
-                let cur_l: u32 = lhs_q[idx];
-                let cur_r: u32 = rhs_q[idx];
+                let index: u64 = top - 1u64;
+                let cur_op: u8 = ops[index];
+                let cur_l: u32 = lhs_q[index];
+                let cur_r: u32 = rhs_q[index];
                 let left_inst: |ir|::LoweredInst = inst_of(program, cur_l);
                 let right_inst: |ir|::LoweredInst = inst_of(program, cur_r);
                 let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
-                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                transition split && ops.length >= 2u64 && index <= ops.length - 2u64 {
                     true -> {
-                        ops[idx] = left_inst.op;
-                        lhs_q[idx] = left_inst.arg_a;
-                        rhs_q[idx] = left_inst.arg_b;
-                        ops[idx + 1u64] = right_inst.op;
-                        lhs_q[idx + 1u64] = right_inst.arg_a;
-                        rhs_q[idx + 1u64] = right_inst.arg_b;
-                        walk_edge(program, machine_idx, record_val, field_one_based, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64)
+                        ops[index] = left_inst.op;
+                        lhs_q[index] = left_inst.arg_a;
+                        rhs_q[index] = left_inst.arg_b;
+                        ops[index + 1u64] = right_inst.op;
+                        lhs_q[index + 1u64] = right_inst.arg_a;
+                        rhs_q[index + 1u64] = right_inst.arg_b;
+                        walk_edge(program, machine_idx, record_val, field_one_based, is_positive, ops, lhs_q, rhs_q, index + 2u64, fuel - 1u64)
                     },
                     false -> {
                         let matched: bool8 = match {
@@ -1269,7 +1299,7 @@ machine branch_proves_bool_field_true(
                         };
                         transition matched {
                             true -> true,
-                            false -> walk_edge(program, machine_idx, record_val, field_one_based, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64)
+                            false -> walk_edge(program, machine_idx, record_val, field_one_based, is_positive, ops, lhs_q, rhs_q, index, fuel - 1u64)
                         }
                     }
                 }
@@ -1529,7 +1559,7 @@ machine collect_active_polys(
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         machine_idx: u32,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         is_positive: bool8,
@@ -1539,7 +1569,7 @@ machine collect_active_polys(
         mutable ops: [u8; 16];
         mutable lhs_q: [u32; 16];
         mutable rhs_q: [u32; 16];
-        ops[0] = op;
+        ops[0] = operation;
         lhs_q[0] = left_val;
         rhs_q[0] = right_val;
         let fuel: u64 = match depth < 16u64 {
@@ -1567,22 +1597,22 @@ machine collect_active_polys(
         transition top == 0u64 || fuel == 0u64 {
             true -> {},
             false -> {
-                let idx: u64 = top - 1u64;
-                let cur_op: u8 = ops[idx];
-                let cur_l: u32 = lhs_q[idx];
-                let cur_r: u32 = rhs_q[idx];
+                let index: u64 = top - 1u64;
+                let cur_op: u8 = ops[index];
+                let cur_l: u32 = lhs_q[index];
+                let cur_r: u32 = rhs_q[index];
                 let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
-                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                transition split && ops.length >= 2u64 && index <= ops.length - 2u64 {
                     true -> {
                         let left_inst: |ir|::LoweredInst = inst_of(program, cur_l);
                         let right_inst: |ir|::LoweredInst = inst_of(program, cur_r);
-                        ops[idx] = left_inst.op;
-                        lhs_q[idx] = left_inst.arg_a;
-                        rhs_q[idx] = left_inst.arg_b;
-                        ops[idx + 1u64] = right_inst.op;
-                        lhs_q[idx + 1u64] = right_inst.arg_a;
-                        rhs_q[idx + 1u64] = right_inst.arg_b;
-                        walk_collect(program, facts, verdict, machine_idx, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64, active)
+                        ops[index] = left_inst.op;
+                        lhs_q[index] = left_inst.arg_a;
+                        rhs_q[index] = left_inst.arg_b;
+                        ops[index + 1u64] = right_inst.op;
+                        lhs_q[index + 1u64] = right_inst.arg_a;
+                        rhs_q[index + 1u64] = right_inst.arg_b;
+                        walk_collect(program, facts, verdict, machine_idx, is_positive, ops, lhs_q, rhs_q, index + 2u64, fuel - 1u64, active)
                     },
                     false -> {
                         match (is_positive && cur_op == |ir|::OP_EQ) || (!is_positive && cur_op == |ir|::OP_NE) {
@@ -1593,7 +1623,7 @@ machine collect_active_polys(
                             },
                             false -> {}
                         };
-                        walk_collect(program, facts, verdict, machine_idx, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64, active)
+                        walk_collect(program, facts, verdict, machine_idx, is_positive, ops, lhs_q, rhs_q, index, fuel - 1u64, active)
                     }
                 }
             }
@@ -1698,7 +1728,7 @@ machine extract_linear_rule(
     }
 
     machine copy_others(
-        acc: ValPoly,
+        accumulator: ValPoly,
         poly: ValPoly,
         pivot: u64,
         sign: i128,
@@ -1707,11 +1737,11 @@ machine extract_linear_rule(
         requires index <= MAX_VAL_TERMS
         terminates by MAX_VAL_TERMS - index {
         let count: u64 = poly.term_count as u64;
-        transition !acc.valid || index >= count || index >= MAX_VAL_TERMS {
-            true -> acc,
+        transition !accumulator.valid || index >= count || index >= MAX_VAL_TERMS {
+            true -> accumulator,
             false -> {
                 let next_acc: ValPoly = match index == pivot {
-                    true -> acc,
+                    true -> accumulator,
                     false -> {
                         let term: |flow|::ValMonomial = poly.terms[index];
                         let safe_limit: i128 = 1000000000000000000000000000i128;
@@ -1722,7 +1752,7 @@ machine extract_linear_rule(
                                     true -> -term.coeff,
                                     false -> term.coeff
                                 };
-                                val_poly_add_term(acc, |flow|::ValMonomial { coeff: flipped, first: term.first, second: term.second })
+                                val_poly_add_term(accumulator, |flow|::ValMonomial { coeff: flipped, first: term.first, second: term.second })
                             }
                         }
                     }
@@ -2103,7 +2133,7 @@ machine proves_poly_le(
         verdict: @|checks|::CheckedProgramVerdict,
         machine_idx: u32,
         diff: ValPoly,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         is_positive: bool8,
@@ -2113,7 +2143,7 @@ machine proves_poly_le(
         mutable ops: [u8; 16];
         mutable lhs_q: [u32; 16];
         mutable rhs_q: [u32; 16];
-        ops[0] = op;
+        ops[0] = operation;
         lhs_q[0] = left_val;
         rhs_q[0] = right_val;
         let fuel: u64 = match depth < 16u64 {
@@ -2142,22 +2172,22 @@ machine proves_poly_le(
         transition top == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = top - 1u64;
-                let cur_op: u8 = ops[idx];
-                let cur_l: u32 = lhs_q[idx];
-                let cur_r: u32 = rhs_q[idx];
+                let index: u64 = top - 1u64;
+                let cur_op: u8 = ops[index];
+                let cur_l: u32 = lhs_q[index];
+                let cur_r: u32 = rhs_q[index];
                 let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
-                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                transition split && ops.length >= 2u64 && index <= ops.length - 2u64 {
                     true -> {
                         let left_inst: |ir|::LoweredInst = inst_of(program, cur_l);
                         let right_inst: |ir|::LoweredInst = inst_of(program, cur_r);
-                        ops[idx] = left_inst.op;
-                        lhs_q[idx] = left_inst.arg_a;
-                        rhs_q[idx] = left_inst.arg_b;
-                        ops[idx + 1u64] = right_inst.op;
-                        lhs_q[idx + 1u64] = right_inst.arg_a;
-                        rhs_q[idx + 1u64] = right_inst.arg_b;
-                        walk_le(program, facts, verdict, machine_idx, diff, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64, active)
+                        ops[index] = left_inst.op;
+                        lhs_q[index] = left_inst.arg_a;
+                        rhs_q[index] = left_inst.arg_b;
+                        ops[index + 1u64] = right_inst.op;
+                        lhs_q[index + 1u64] = right_inst.arg_a;
+                        rhs_q[index + 1u64] = right_inst.arg_b;
+                        walk_le(program, facts, verdict, machine_idx, diff, is_positive, ops, lhs_q, rhs_q, index + 2u64, fuel - 1u64, active)
                     },
                     false -> {
                         let ok: bool8 = match {
@@ -2189,7 +2219,7 @@ machine proves_poly_le(
                         };
                         transition ok {
                             true -> true,
-                            false -> walk_le(program, facts, verdict, machine_idx, diff, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64, active)
+                            false -> walk_le(program, facts, verdict, machine_idx, diff, is_positive, ops, lhs_q, rhs_q, index, fuel - 1u64, active)
                         }
                     }
                 }
@@ -2520,7 +2550,7 @@ machine proves_mod_zero(
         machine_idx: u32,
         val_poly: ValPoly,
         align_poly: ValPoly,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         is_positive: bool8,
@@ -2530,7 +2560,7 @@ machine proves_mod_zero(
         mutable ops: [u8; 16];
         mutable lhs_q: [u32; 16];
         mutable rhs_q: [u32; 16];
-        ops[0] = op;
+        ops[0] = operation;
         lhs_q[0] = left_val;
         rhs_q[0] = right_val;
         let fuel: u64 = match depth < 16u64 {
@@ -2574,22 +2604,22 @@ machine proves_mod_zero(
         transition top == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = top - 1u64;
-                let cur_op: u8 = ops[idx];
-                let cur_l: u32 = lhs_q[idx];
-                let cur_r: u32 = rhs_q[idx];
+                let index: u64 = top - 1u64;
+                let cur_op: u8 = ops[index];
+                let cur_l: u32 = lhs_q[index];
+                let cur_r: u32 = rhs_q[index];
                 let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
-                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                transition split && ops.length >= 2u64 && index <= ops.length - 2u64 {
                     true -> {
                         let left_inst: |ir|::LoweredInst = inst_of(program, cur_l);
                         let right_inst: |ir|::LoweredInst = inst_of(program, cur_r);
-                        ops[idx] = left_inst.op;
-                        lhs_q[idx] = left_inst.arg_a;
-                        rhs_q[idx] = left_inst.arg_b;
-                        ops[idx + 1u64] = right_inst.op;
-                        lhs_q[idx + 1u64] = right_inst.arg_a;
-                        rhs_q[idx + 1u64] = right_inst.arg_b;
-                        walk_mod(program, facts, verdict, machine_idx, val_poly, align_poly, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64, active)
+                        ops[index] = left_inst.op;
+                        lhs_q[index] = left_inst.arg_a;
+                        rhs_q[index] = left_inst.arg_b;
+                        ops[index + 1u64] = right_inst.op;
+                        lhs_q[index + 1u64] = right_inst.arg_a;
+                        rhs_q[index + 1u64] = right_inst.arg_b;
+                        walk_mod(program, facts, verdict, machine_idx, val_poly, align_poly, is_positive, ops, lhs_q, rhs_q, index + 2u64, fuel - 1u64, active)
                     },
                     false -> {
                         let ok: bool8 = ((is_positive && cur_op == |ir|::OP_EQ) || (!is_positive && cur_op == |ir|::OP_NE)) && (check_mod_pair(
@@ -2606,7 +2636,7 @@ machine proves_mod_zero(
                         transition ok {
                             true -> true,
                             false ->
-                                walk_mod(program, facts, verdict, machine_idx, val_poly, align_poly, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64, active)
+                                walk_mod(program, facts, verdict, machine_idx, val_poly, align_poly, is_positive, ops, lhs_q, rhs_q, index, fuel - 1u64, active)
                         }
                     }
                 }
@@ -2727,7 +2757,7 @@ machine proves_poly_gt_zero(
         verdict: @|checks|::CheckedProgramVerdict,
         machine_idx: u32,
         poly: ValPoly,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         is_positive: bool8,
@@ -2736,7 +2766,7 @@ machine proves_poly_gt_zero(
         mutable ops: [u8; 16];
         mutable lhs_q: [u32; 16];
         mutable rhs_q: [u32; 16];
-        ops[0] = op;
+        ops[0] = operation;
         lhs_q[0] = left_val;
         rhs_q[0] = right_val;
         walk_gt(program, facts, verdict, machine_idx, poly, is_positive, @mutable ops[..], @mutable lhs_q[..], @mutable rhs_q[..], 1u64, 16u64, active)
@@ -2761,22 +2791,22 @@ machine proves_poly_gt_zero(
         transition top == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = top - 1u64;
-                let cur_op: u8 = ops[idx];
-                let cur_l: u32 = lhs_q[idx];
-                let cur_r: u32 = rhs_q[idx];
+                let index: u64 = top - 1u64;
+                let cur_op: u8 = ops[index];
+                let cur_l: u32 = lhs_q[index];
+                let cur_r: u32 = rhs_q[index];
                 let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
-                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                transition split && ops.length >= 2u64 && index <= ops.length - 2u64 {
                     true -> {
                         let left_inst: |ir|::LoweredInst = inst_of(program, cur_l);
                         let right_inst: |ir|::LoweredInst = inst_of(program, cur_r);
-                        ops[idx] = left_inst.op;
-                        lhs_q[idx] = left_inst.arg_a;
-                        rhs_q[idx] = left_inst.arg_b;
-                        ops[idx + 1u64] = right_inst.op;
-                        lhs_q[idx + 1u64] = right_inst.arg_a;
-                        rhs_q[idx + 1u64] = right_inst.arg_b;
-                        walk_gt(program, facts, verdict, machine_idx, poly, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64, active)
+                        ops[index] = left_inst.op;
+                        lhs_q[index] = left_inst.arg_a;
+                        rhs_q[index] = left_inst.arg_b;
+                        ops[index + 1u64] = right_inst.op;
+                        lhs_q[index + 1u64] = right_inst.arg_a;
+                        rhs_q[index + 1u64] = right_inst.arg_b;
+                        walk_gt(program, facts, verdict, machine_idx, poly, is_positive, ops, lhs_q, rhs_q, index + 2u64, fuel - 1u64, active)
                     },
                     false -> {
                         let ok: bool8 = match {
@@ -2800,7 +2830,7 @@ machine proves_poly_gt_zero(
                         };
                         match ok {
                             true -> true,
-                            false -> walk_gt(program, facts, verdict, machine_idx, poly, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64, active)
+                            false -> walk_gt(program, facts, verdict, machine_idx, poly, is_positive, ops, lhs_q, rhs_q, index, fuel - 1u64, active)
                         }
                     }
                 }
@@ -2895,9 +2925,9 @@ machine owning_block_one_based(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> 0u32,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
-                let start: u64 = blk.inst_start as u64;
-                let end: u64 = start + (blk.inst_count as u64);
+                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let start: u64 = block.inst_start as u64;
+                let end: u64 = start + (block.inst_count as u64);
                 match inst_zero >= start && inst_zero < end {
                     true -> (block_start + rel_block + 1u64) as u32,
                     false -> scan(program, block_start, block_count, rel_block + 1u64, inst_zero)
@@ -3028,9 +3058,9 @@ machine proves_split_adj(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> saw_pred,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
-                let bad_branch: bool8 = blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_blk || blk.term_target_false == join_blk);
-                let is_jump: bool8 = blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_blk;
+                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let bad_branch: bool8 = block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_blk || block.term_target_false == join_blk);
+                let is_jump: bool8 = block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_blk;
                 transition {
                     bad_branch -> false,
                     !is_jump ->
@@ -3051,11 +3081,11 @@ machine proves_split_adj(
                             r_len_p,
                             saw_pred
                         ),
-                    blk.term_val_a == 0u32 -> false,
+                    block.term_val_a == 0u32 -> false,
                     _ -> {
                         mutable pred_active: ActivePolySet;
                         collect_active_polys(program, facts, verdict, workspace, machine_idx, rel_block, @mutable pred_active);
-                        let incoming: ValPoly = value_to_poly(program, facts, verdict, machine_idx, blk.term_val_a, 5u64);
+                        let incoming: ValPoly = value_to_poly(program, facts, verdict, machine_idx, block.term_val_a, 5u64);
                         let target_atom: |flow|::ValAtom = |flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: bp_val, field: 0u32 };
                         let subst_r_base: ValPoly = val_poly_substitute(r_base_p, target_atom, incoming);
                         transition check_at_block(
@@ -3983,9 +4013,9 @@ public machine proves_record_init(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> saw_store,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
-                let inst_start: u64 = blk.inst_start as u64;
-                let inst_end: u64 = inst_start + (blk.inst_count as u64);
+                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let inst_start: u64 = block.inst_start as u64;
+                let inst_end: u64 = inst_start + (block.inst_count as u64);
                 let blk_res: i32 = check_block_stores(
                     program,
                     facts,
@@ -4170,9 +4200,9 @@ public machine proves_record_init(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> saw_pred,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
-                let bad_branch: bool8 = blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_blk || blk.term_target_false == join_blk);
-                let is_jump: bool8 = blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_blk;
+                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let bad_branch: bool8 = block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_blk || block.term_target_false == join_blk);
+                let is_jump: bool8 = block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_blk;
                 transition {
                     bad_branch -> false,
                     !is_jump ->
@@ -4191,11 +4221,11 @@ public machine proves_record_init(
                             body_poly,
                             saw_pred
                         ),
-                    blk.term_val_a == 0u32 -> false,
+                    block.term_val_a == 0u32 -> false,
                     _ -> {
                         mutable pred_active: ActivePolySet;
                         collect_active_polys(program, facts, verdict, workspace, machine_idx, rel_block, @mutable pred_active);
-                        let incoming: ValPoly = value_to_poly(program, facts, verdict, machine_idx, blk.term_val_a, 5u64);
+                        let incoming: ValPoly = value_to_poly(program, facts, verdict, machine_idx, block.term_val_a, 5u64);
                         let target_atom: |flow|::ValAtom = |flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: bp_val, field: 0u32 };
                         let subst_body: ValPoly = val_poly_substitute(body_poly, target_atom, incoming);
                         let ok: bool8 = proves_poly_zero(subst_body, @mutable pred_active) || proves_poly_zero_or_squeeze(

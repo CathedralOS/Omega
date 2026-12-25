@@ -355,16 +355,16 @@ public machine build_dedup_predecessor_csr(
 
     machine edges_grouped_by_pred(
         edges: @[ControlFlowEdge],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= edges.length
-        terminates by edges.length - idx {
-        transition idx < edges.length {
+        requires index >= 1u64 && index <= edges.length
+        terminates by edges.length - index {
+        transition index < edges.length {
             false -> true,
             true -> {
-                match edges[idx - 1u64].predecessor_block > edges[idx].predecessor_block {
+                match edges[index - 1u64].predecessor_block > edges[index].predecessor_block {
                     true -> false,
-                    false -> edges_grouped_by_pred(edges, idx + 1u64)
+                    false -> edges_grouped_by_pred(edges, index + 1u64)
                 }
             }
         }
@@ -666,16 +666,16 @@ public machine admit_establish_record_fields(
 
     machine check_no_duplicate_fields(
         fields: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= fields.length
-        terminates by fields.length - idx {
-        transition idx < fields.length {
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
             false -> true,
             true -> {
-                match field_seen_earlier(fields, idx, fields[idx], 0u64) {
+                match field_seen_earlier(fields, index, fields[index], 0u64) {
                     true -> false,
-                    false -> check_no_duplicate_fields(fields, idx + 1u64)
+                    false -> check_no_duplicate_fields(fields, index + 1u64)
                 }
             }
         }

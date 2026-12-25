@@ -74,9 +74,9 @@ machine sift_down_machine_slots(
             };
             transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && entries[largest_child].id > entries[root_index].id {
                 true -> {
-                    let tmp: MachineSlotEntry = entries[root_index];
+                    let temporary: MachineSlotEntry = entries[root_index];
                     entries[root_index] = entries[largest_child];
-                    entries[largest_child] = tmp;
+                    entries[largest_child] = temporary;
                     sift_down_machine_slots(entries, heap_len, largest_child)
                 },
                 false -> {}
@@ -290,16 +290,16 @@ machine binary_search_slot_loop(
 machine entries_strictly_sorted_loop(
     by_id: @[MachineSlotEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= by_id.length
-    requires idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match by_id[idx - 1u64].id < by_id[idx].id {
-                true -> entries_strictly_sorted_loop(by_id, count, idx + 1u64),
+            match by_id[index - 1u64].id < by_id[index].id {
+                true -> entries_strictly_sorted_loop(by_id, count, index + 1u64),
                 false -> false
             }
     }

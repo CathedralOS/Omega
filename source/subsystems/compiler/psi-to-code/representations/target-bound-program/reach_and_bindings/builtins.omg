@@ -44,20 +44,20 @@ data MatchLeafOutcome [copy] {
 machine find_direct_leaf_iter(
     leaves: @[DirectBoundaryLeafSummary],
     plan_digest: |pi|::ProviderPlanDigest,
-    idx: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> MatchLeafOutcome
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    transition (idx >= leaves.length) {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    transition (index >= leaves.length) {
         true -> MatchLeafOutcome { count: count, first_idx: first_idx },
         false -> {
-            transition (!|pi|::same_plan(leaves[idx].plan_digest, plan_digest)) {
-                true -> find_direct_leaf_iter(leaves, plan_digest, idx + 1u64, count, first_idx),
+            transition (!|pi|::same_plan(leaves[index].plan_digest, plan_digest)) {
+                true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, count, first_idx),
                 false -> {
                     transition (count == 0u64) {
-                        true -> find_direct_leaf_iter(leaves, plan_digest, idx + 1u64, 1u64, idx),
+                        true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, 1u64, index),
                         false -> MatchLeafOutcome { count: 2u64, first_idx: first_idx }
                     }
                 }

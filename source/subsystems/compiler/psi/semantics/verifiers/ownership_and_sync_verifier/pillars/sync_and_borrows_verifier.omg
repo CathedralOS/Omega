@@ -71,21 +71,21 @@ machine all_surviving_births_emitted(
     surviving: @[|suspension_loans|::SurvivingEntry],
     birth_emitted: @[bool8],
     birth_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires birth_count <= birth_emitted.length
-    requires idx <= surviving.length
-    terminates by surviving.length - idx {
-    transition idx == surviving.length {
+    requires index <= surviving.length
+    terminates by surviving.length - index {
+    transition index == surviving.length {
         true -> true,
         false -> {
-            let b_idx: u64 = surviving[idx].birth_idx;
+            let b_idx: u64 = surviving[index].birth_idx;
             transition b_idx < birth_count {
                 false -> false,
                 true -> {
                     transition birth_emitted[b_idx] {
                         false -> false,
-                        true -> all_surviving_births_emitted(surviving, birth_emitted, birth_count, idx + 1u64)
+                        true -> all_surviving_births_emitted(surviving, birth_emitted, birth_count, index + 1u64)
                     }
                 }
             }

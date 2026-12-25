@@ -308,28 +308,29 @@ public machine make_region_var(
 }
 
 public machine region_key_eq(
-    a: RegionKey,
-    b: RegionKey
+    left: RegionKey,
+    right: RegionKey
 ) -> bool8 {
-    a.tag == b.tag && a.machine_id == b.machine_id && a.arena_index == b.arena_index && a.generation == b.generation && a.ordinal == b.ordinal
+    left.tag == right.tag && left.machine_id == right.machine_id && left.arena_index == right.arena_index && left.generation == right.generation
+        && left.ordinal == right.ordinal
 }
 
 public machine region_key_lt(
-    a: RegionKey,
-    b: RegionKey
+    left: RegionKey,
+    right: RegionKey
 ) -> bool8 {
-    match a.tag != b.tag {
-        true -> a.tag < b.tag,
+    match left.tag != right.tag {
+        true -> left.tag < right.tag,
         false ->
-            match a.machine_id != b.machine_id {
-                true -> a.machine_id < b.machine_id,
+            match left.machine_id != right.machine_id {
+                true -> left.machine_id < right.machine_id,
                 false ->
-                    match a.arena_index != b.arena_index {
-                        true -> a.arena_index < b.arena_index,
+                    match left.arena_index != right.arena_index {
+                        true -> left.arena_index < right.arena_index,
                         false ->
-                            match a.generation != b.generation {
-                                true -> a.generation < b.generation,
-                                false -> a.ordinal < b.ordinal
+                            match left.generation != right.generation {
+                                true -> left.generation < right.generation,
+                                false -> left.ordinal < right.ordinal
                             }
                     }
             }
@@ -363,16 +364,16 @@ public machine path_push(
 }
 
 machine path_eq_loop(
-    a: @StructuralPath,
-    b: @StructuralPath,
-    idx: u64
+    left: @StructuralPath,
+    right: @StructuralPath,
+    index: u64
 ) -> bool8
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    match idx < a.len && idx < 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    match index < left.len && index < 8u64 {
         true ->
-            match a.seg_kind[idx] == b.seg_kind[idx] && a.seg_id[idx] == b.seg_id[idx] {
-                true -> path_eq_loop(a, b, idx + 1u64),
+            match left.seg_kind[index] == right.seg_kind[index] && left.seg_id[index] == right.seg_id[index] {
+                true -> path_eq_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
@@ -380,26 +381,26 @@ machine path_eq_loop(
 }
 
 public machine path_eq(
-    a: @StructuralPath,
-    b: @StructuralPath
+    left: @StructuralPath,
+    right: @StructuralPath
 ) -> bool8 {
-    match a.len != b.len {
+    match left.len != right.len {
         true -> false,
-        false -> path_eq_loop(a, b, 0u64)
+        false -> path_eq_loop(left, right, 0u64)
     }
 }
 
 machine path_has_fixed_index_loop(
-    p: @StructuralPath,
-    idx: u64
+    path: @StructuralPath,
+    index: u64
 ) -> bool8
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    match idx < p.len && idx < 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    match index < path.len && index < 8u64 {
         true ->
-            match p.seg_kind[idx] == seg_fixed_index() {
+            match path.seg_kind[index] == seg_fixed_index() {
                 true -> true,
-                false -> path_has_fixed_index_loop(p, idx + 1u64)
+                false -> path_has_fixed_index_loop(path, index + 1u64)
             },
         false -> false
     }
@@ -407,32 +408,32 @@ machine path_has_fixed_index_loop(
 
 machine rewrite_fixed_index_loop(
     out: @mutable StructuralPath,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    match idx < out.len && idx < 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    match index < out.len && index < 8u64 {
         true -> {
-            match out.seg_kind[idx] == seg_fixed_index() {
+            match out.seg_kind[index] == seg_fixed_index() {
                 true -> {
-                    out.seg_kind[idx] = seg_all_elements();
-                    out.seg_id[idx] = 0u64;
+                    out.seg_kind[index] = seg_all_elements();
+                    out.seg_id[index] = 0u64;
                 },
                 false -> {}
             };
-            rewrite_fixed_index_loop(out, idx + 1u64)
+            rewrite_fixed_index_loop(out, index + 1u64)
         },
         false -> true
     }
 }
 
 public machine declared_storage_path(
-    p: StructuralPath
+    path: StructuralPath
 ) -> StructuralPath {
-    match path_has_fixed_index_loop(@p, 0u64) {
-        false -> p,
+    match path_has_fixed_index_loop(@path, 0u64) {
+        false -> path,
         true -> {
-            mutable out: StructuralPath = p;
+            mutable out: StructuralPath = path;
             _ = rewrite_fixed_index_loop(@mutable out, 0u64);
             out
         }
@@ -440,16 +441,16 @@ public machine declared_storage_path(
 }
 
 machine writable_path_valid_loop(
-    p: @StructuralPath,
-    idx: u64
+    path: @StructuralPath,
+    index: u64
 ) -> bool8
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    match idx < p.len && idx < 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    match index < path.len && index < 8u64 {
         true -> {
-            let k: u64 = p.seg_kind[idx];
-            match k == seg_field() || k == seg_case() || k == seg_fixed_index() {
-                true -> writable_path_valid_loop(p, idx + 1u64),
+            let key: u64 = path.seg_kind[index];
+            match key == seg_field() || key == seg_case() || key == seg_fixed_index() {
+                true -> writable_path_valid_loop(path, index + 1u64),
                 false -> false
             }
         },
@@ -459,20 +460,20 @@ machine writable_path_valid_loop(
 
 machine find_sub_rev_loop(
     subs: @[RegionSubEntry],
-    rem: u64,
+    remaining: u64,
     param: RegionKey
 ) -> RegionResolveResult
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> RegionResolveResult { status: rl_ok(), known: false, region: param },
         false -> {
-            let idx: u64 = rem - 1u64;
-            match idx < subs.length {
+            let index: u64 = remaining - 1u64;
+            match index < subs.length {
                 true -> {
-                    let e: RegionSubEntry = subs[idx];
-                    match e.param_arena == param.arena_index && e.param_gen == param.generation && e.param_ordinal == param.ordinal {
-                        true -> RegionResolveResult { status: rl_ok(), known: true, region: e.target },
-                        false -> find_sub_rev_loop(subs, idx, param)
+                    let entry: RegionSubEntry = subs[index];
+                    match entry.param_arena == param.arena_index && entry.param_gen == param.generation && entry.param_ordinal == param.ordinal {
+                        true -> RegionResolveResult { status: rl_ok(), known: true, region: entry.target },
+                        false -> find_sub_rev_loop(subs, index, param)
                     }
                 },
                 false -> RegionResolveResult { status: rl_ok(), known: false, region: param }
@@ -526,17 +527,17 @@ public machine resolve_region(
 
 machine member_has_region_loop(
     members: @[MemberEntry],
-    idx: u64,
+    index: u64,
     end: u64,
     target: RegionKey
 ) -> bool8
-    requires idx <= members.length
-    terminates by members.length - idx {
-    match idx < end && idx < members.length {
+    requires index <= members.length
+    terminates by members.length - index {
+    match index < end && index < members.length {
         true ->
-            match region_key_eq(members[idx].region, target) {
+            match region_key_eq(members[index].region, target) {
                 true -> true,
-                false -> member_has_region_loop(members, idx + 1u64, end, target)
+                false -> member_has_region_loop(members, index + 1u64, end, target)
             },
         false -> false
     }
@@ -545,32 +546,32 @@ machine member_has_region_loop(
 machine append_erased_regions_loop(
     regions: @[RegionKey],
     limit: u64,
-    idx: u64,
+    index: u64,
     members_before: u64,
     path: StructuralPath,
     members: @mutable [MemberEntry],
     member_count: @mutable u64
 ) -> bool8
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    match idx < limit && idx < regions.length {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    match index < limit && index < regions.length {
         false -> true,
         true -> {
-            let cur: u64 = $member_count;
-            let r: RegionKey = regions[idx];
+            let current: u64 = $member_count;
+            let register: RegionKey = regions[index];
             let start_member: u64 = match members_before <= members.length {
                 true -> members_before,
                 false -> members.length
             };
-            match member_has_region_loop(@members[..], start_member, cur, r) {
-                true -> append_erased_regions_loop(regions, limit, idx + 1u64, members_before, path, members, member_count),
+            match member_has_region_loop(@members[..], start_member, current, register) {
+                true -> append_erased_regions_loop(regions, limit, index + 1u64, members_before, path, members, member_count),
                 false ->
-                    match cur < members.length {
+                    match current < members.length {
                         false -> false,
                         true -> {
-                            members[cur] = MemberEntry { region: r, path: path, access: access_shared() };
-                            $member_count = cur + 1u64;
-                            append_erased_regions_loop(regions, limit, idx + 1u64, members_before, path, members, member_count)
+                            members[current] = MemberEntry { region: register, path: path, access: access_shared() };
+                            $member_count = current + 1u64;
+                            append_erased_regions_loop(regions, limit, index + 1u64, members_before, path, members, member_count)
                         }
                     }
             }
@@ -581,23 +582,23 @@ machine append_erased_regions_loop(
 machine push_borrowing_opaque_members_loop(
     regions: @[RegionKey],
     count: u64,
-    idx: u64,
+    index: u64,
     path: StructuralPath,
     members: @mutable [MemberEntry],
     member_count: @mutable u64
 ) -> bool8
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    match idx < count && idx < regions.length {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    match index < count && index < regions.length {
         false -> true,
         true -> {
-            let cur: u64 = $member_count;
-            match cur < members.length {
+            let current: u64 = $member_count;
+            match current < members.length {
                 false -> false,
                 true -> {
-                    members[cur] = MemberEntry { region: regions[idx], path: path, access: access_mutable() };
-                    $member_count = cur + 1u64;
-                    push_borrowing_opaque_members_loop(regions, count, idx + 1u64, path, members, member_count)
+                    members[current] = MemberEntry { region: regions[index], path: path, access: access_mutable() };
+                    $member_count = current + 1u64;
+                    push_borrowing_opaque_members_loop(regions, count, index + 1u64, path, members, member_count)
                 }
             }
         }
@@ -605,35 +606,35 @@ machine push_borrowing_opaque_members_loop(
 }
 
 machine copy_region_window(
-    src: @[RegionKey],
+    source: @[RegionKey],
     start: u64,
     count: u64,
-    dst: @mutable [RegionKey],
-    idx: u64
+    destination: @mutable [RegionKey],
+    index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    match idx < count && idx < dst.length && start <= src.length && idx < src.length - start {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    match index < count && index < destination.length && start <= source.length && index < source.length - start {
         false -> {},
         true -> {
-            dst[idx] = src[start + idx];
-            copy_region_window(src, start, count, dst, idx + 1u64)
+            destination[index] = source[start + index];
+            copy_region_window(source, start, count, destination, index + 1u64)
         }
     }
 }
 
 machine shift_regions_tail(
-    src: @[RegionKey],
+    source: @[RegionKey],
     count: u64
 ) -> [RegionKey; 4] {
-    mutable dst: [RegionKey; 4];
+    mutable destination: [RegionKey; 4];
     match count > 1u64 {
         true -> {
-            copy_region_window(src, 1u64, count - 1u64, @mutable dst[..], 0u64);
+            copy_region_window(source, 1u64, count - 1u64, @mutable destination[..], 0u64);
         },
         false -> {}
     };
-    dst
+    destination
 }
 
 machine push_record_fields_rev_loop(
@@ -642,29 +643,29 @@ machine push_record_fields_rev_loop(
     base_path: StructuralPath,
     parent_regions: @[RegionKey],
     parent_region_count: u64,
-    rem: u64,
+    remaining: u64,
     stack: @mutable [WorkFrame],
     sp: @mutable u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false -> {
-            let idx: u64 = rem - 1u64;
-            match idx < 4u64 {
+            let index: u64 = remaining - 1u64;
+            match index < 4u64 {
                 false -> false,
                 true ->
-                    match shape.field_erased[idx] {
-                        true -> push_record_fields_rev_loop(shape, seg_kind, base_path, parent_regions, parent_region_count, idx, stack, sp),
+                    match shape.field_erased[index] {
+                        true -> push_record_fields_rev_loop(shape, seg_kind, base_path, parent_regions, parent_region_count, index, stack, sp),
                         false -> {
                             let cur_sp: u64 = $sp;
                             match cur_sp < stack.length {
                                 false -> false,
                                 true -> {
-                                    let fpath: StructuralPath = path_push(base_path, seg_kind, shape.field_ids[idx]);
+                                    let fpath: StructuralPath = path_push(base_path, seg_kind, shape.field_ids[index]);
                                     mutable fregs: [RegionKey; 4];
-                                    let fstart: u64 = shape.field_region_start[idx];
-                                    let fcnt: u64 = shape.field_region_count[idx];
+                                    let fstart: u64 = shape.field_region_start[index];
+                                    let fcnt: u64 = shape.field_region_count[index];
                                     let avail_regs: u64 = match parent_region_count <= parent_regions.length {
                                         true -> parent_region_count,
                                         false -> parent_regions.length
@@ -675,7 +676,7 @@ machine push_record_fields_rev_loop(
                                             copy_region_window(@parent_regions[0u64..avail_regs], fstart, fcnt, @mutable fregs[..], 0u64);
                                             stack[cur_sp] = WorkFrame {
                                                 is_erased_check: false,
-                                                record_id: shape.field_types[idx],
+                                                record_id: shape.field_types[index],
                                                 path: fpath,
                                                 region_count: fcnt,
                                                 regions: fregs,
@@ -683,7 +684,7 @@ machine push_record_fields_rev_loop(
                                                 own_declared_count: 0u64
                                             };
                                             $sp = cur_sp + 1u64;
-                                            push_record_fields_rev_loop(shape, seg_kind, base_path, parent_regions, parent_region_count, idx, stack, sp)
+                                            push_record_fields_rev_loop(shape, seg_kind, base_path, parent_regions, parent_region_count, index, stack, sp)
                                         }
                                     }
                                 }
@@ -703,7 +704,7 @@ machine step_composite_frame(
     frame: @WorkFrame,
     ty: @TypeShapeEntry
 ) -> u64 {
-    let k: u64 = ty.shape_kind;
+    let key: u64 = ty.shape_kind;
     let members_before: u64 = $member_count;
     let erased_ok: bool8 = match ty.has_erased_lifetimes {
         false -> true,
@@ -730,7 +731,7 @@ machine step_composite_frame(
     match !erased_ok {
         true -> err_capacity(),
         false ->
-            match k == shape_fixed_array() {
+            match key == shape_fixed_array() {
                 true ->
                     match ty.zero_length_array {
                         true -> rl_ok(),
@@ -755,7 +756,7 @@ machine step_composite_frame(
                         }
                     },
                 false ->
-                    match k == shape_element_view() {
+                    match key == shape_element_view() {
                         true ->
                             match ty.has_access && frame.region_count == 0u64 {
                                 true -> err_missing_outer_region(),
@@ -810,7 +811,7 @@ machine step_composite_frame(
                             match !ty.canonical_matches_shape {
                                 true -> err_shape_changed(),
                                 false -> {
-                                    let sk: u64 = match k == shape_sum() {
+                                    let sk: u64 = match key == shape_sum() {
                                         true -> seg_case(),
                                         false -> seg_field()
                                     };
@@ -842,11 +843,11 @@ machine step_one_frame(
             let frame: WorkFrame = stack[top_idx];
             match frame.is_erased_check {
                 true -> {
-                    let lim: u64 = match frame.own_declared_count < frame.region_count {
+                    let limit: u64 = match frame.own_declared_count < frame.region_count {
                         true -> frame.own_declared_count,
                         false -> frame.region_count
                     };
-                    match append_erased_regions_loop(@frame.regions[..], lim, 0u64, frame.members_before, frame.path, members, member_count) {
+                    match append_erased_regions_loop(@frame.regions[..], limit, 0u64, frame.members_before, frame.path, members, member_count) {
                         true -> rl_ok(),
                         false -> err_capacity()
                     }
@@ -856,18 +857,18 @@ machine step_one_frame(
                         true -> err_shape_changed(),
                         false -> {
                             let ty: TypeShapeEntry = types[frame.record_id];
-                            let k: u64 = ty.shape_kind;
-                            match k == shape_scalar() {
+                            let key: u64 = ty.shape_kind;
+                            match key == shape_scalar() {
                                 true -> rl_ok(),
                                 false ->
-                                    match k == shape_rigid() {
+                                    match key == shape_rigid() {
                                         true ->
                                             match allow_rigid_non_reference {
                                                 true -> rl_ok(),
                                                 false -> 100u64
                                             },
                                         false ->
-                                            match k == shape_reference() {
+                                            match key == shape_reference() {
                                                 true ->
                                                     match frame.region_count == 0u64 {
                                                         true -> err_missing_outer_region(),
@@ -909,7 +910,7 @@ machine step_one_frame(
                                                         }
                                                     },
                                                 false ->
-                                                    match k == shape_byte_view() {
+                                                    match key == shape_byte_view() {
                                                         true ->
                                                             match frame.region_count > 0u64 && ty.has_access {
                                                                 false -> 100u64,
@@ -930,14 +931,14 @@ machine step_one_frame(
                                                                 }
                                                             },
                                                         false ->
-                                                            match k == shape_opaque() {
+                                                            match key == shape_opaque() {
                                                                 true ->
                                                                     match frame.region_count == 0u64 {
                                                                         true -> rl_ok(),
                                                                         false -> 100u64
                                                                     },
                                                                 false ->
-                                                                    match k == shape_borrowing_opaque() {
+                                                                    match key == shape_borrowing_opaque() {
                                                                         true ->
                                                                             match ty.own_region_count != ty.lifetime_count {
                                                                                 true -> err_opaque_lifetime_count(),
@@ -1002,22 +1003,22 @@ machine frame_weight(
 machine stack_potential(
     stack: @[WorkFrame],
     sp: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= stack.length
-    requires acc <= 1000000000u64
-    terminates by stack.length - idx {
-    match idx < sp && idx < stack.length {
-        false -> acc,
+    requires index <= stack.length
+    requires accumulator <= 1000000000u64
+    terminates by stack.length - index {
+    match index < sp && index < stack.length {
+        false -> accumulator,
         true -> {
-            let f: WorkFrame = stack[idx];
-            let w: u64 = frame_weight(f.is_erased_check, f.path.len);
-            let next_acc: u64 = match w <= 1000000000u64 - acc {
-                true -> acc + w,
+            let field_value: WorkFrame = stack[index];
+            let width: u64 = frame_weight(field_value.is_erased_check, field_value.path.len);
+            let next_acc: u64 = match width <= 1000000000u64 - accumulator {
+                true -> accumulator + width,
                 false -> 1000000000u64
             };
-            stack_potential(stack, sp, idx + 1u64, next_acc)
+            stack_potential(stack, sp, index + 1u64, next_acc)
         }
     }
 }
@@ -1145,29 +1146,29 @@ public machine walk_frontier_slice(
 machine find_matching_stored_count_loop(
     inputs: @[InputDependency],
     input_count: u64,
-    idx: u64,
+    index: u64,
     position: u64,
     family: @StructuralPath,
     found_count: u64,
     found_region: RegionKey
 ) -> RegionResolveResult
-    requires idx <= inputs.length
-    terminates by inputs.length - idx {
-    match idx < input_count && idx < inputs.length {
+    requires index <= inputs.length
+    terminates by inputs.length - index {
+    match index < input_count && index < inputs.length {
         true -> {
-            let inp: InputDependency = inputs[idx];
+            let inp: InputDependency = inputs[index];
             let hit: bool8 = inp.is_stored && inp.arg_index == position && path_eq(@inp.path, family);
             match hit {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_matching_stored_count_loop(inputs, input_count, idx + 1u64, position, family, 1u64, inp.region),
+                        true -> find_matching_stored_count_loop(inputs, input_count, index + 1u64, position, family, 1u64, inp.region),
                         false -> RegionResolveResult {
                                 status: err_no_unique_lifetime(),
                                 known: false,
                                 region: found_region
                             }
                     },
-                false -> find_matching_stored_count_loop(inputs, input_count, idx + 1u64, position, family, found_count, found_region)
+                false -> find_matching_stored_count_loop(inputs, input_count, index + 1u64, position, family, found_count, found_region)
             }
         },
         false ->
@@ -1185,21 +1186,21 @@ machine find_matching_stored_count_loop(
 machine count_readable_anchors_loop(
     inputs: @[InputDependency],
     input_count: u64,
-    idx: u64,
+    index: u64,
     region: RegionKey,
     count: u64
 ) -> u64
-    requires idx <= inputs.length
-    terminates by inputs.length - idx {
-    match idx < input_count && idx < inputs.length {
+    requires index <= inputs.length
+    terminates by inputs.length - index {
+    match index < input_count && index < inputs.length {
         true -> {
-            let inp: InputDependency = inputs[idx];
+            let inp: InputDependency = inputs[index];
             let keep: bool8 = region_key_eq(inp.region, region) && (!inp.is_stored || inp.access != access_write_only());
             let next_count: u64 = match keep && count < 18446744073709551615u64 {
                 true -> count + 1u64,
                 false -> count
             };
-            count_readable_anchors_loop(inputs, input_count, idx + 1u64, region, next_count)
+            count_readable_anchors_loop(inputs, input_count, index + 1u64, region, next_count)
         },
         false -> count
     }
@@ -1208,28 +1209,28 @@ machine count_readable_anchors_loop(
 machine eval_ref_outputs_loop(
     slots: @[OutputSlotInput],
     slot_count: u64,
-    idx: u64,
+    index: u64,
     inputs: @[InputDependency],
     input_count: u64,
     out_entries: @mutable [RefOutputEntry]
 ) -> u64
     requires slot_count <= slots.length
     requires slot_count <= out_entries.length
-    requires idx <= slot_count
-    terminates by slot_count - idx {
-    match idx == slot_count {
+    requires index <= slot_count
+    terminates by slot_count - index {
+    match index == slot_count {
         true -> rl_ok(),
         false -> {
-            let s: OutputSlotInput = slots[idx];
-            match !writable_path_valid_loop(@s.path, 0u64) {
+            let slot: OutputSlotInput = slots[index];
+            match !writable_path_valid_loop(@slot.path, 0u64) {
                 true -> err_bad_writable_path(),
                 false -> {
-                    let family: StructuralPath = declared_storage_path(s.path);
+                    let family: StructuralPath = declared_storage_path(slot.path);
                     let unique: RegionResolveResult = find_matching_stored_count_loop(
                         inputs,
                         input_count,
                         0u64,
-                        s.position,
+                        slot.position,
                         @family,
                         0u64,
                         make_region_fixed(0u32)
@@ -1241,13 +1242,13 @@ machine eval_ref_outputs_loop(
                             match dep_cnt == 0u64 {
                                 true -> err_no_readable_anchor(),
                                 false -> {
-                                    out_entries[idx] = RefOutputEntry {
-                                        position: s.position,
-                                        path: s.path,
-                                        access: s.descriptor_access,
+                                    out_entries[index] = RefOutputEntry {
+                                        position: slot.position,
+                                        path: slot.path,
+                                        access: slot.descriptor_access,
                                         dep_count: dep_cnt
                                     };
-                                    eval_ref_outputs_loop(slots, slot_count, idx + 1u64, inputs, input_count, out_entries)
+                                    eval_ref_outputs_loop(slots, slot_count, index + 1u64, inputs, input_count, out_entries)
                                 }
                             }
                         }

@@ -680,20 +680,20 @@ machine planned_row_less_than(
 
 machine planned_is_non_decreasing_slice(
     rows: @[PlannedEntryRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     reaches none
-    requires len <= rows.length
-    requires len >= 2u64
-    requires idx <= len - 1u64
-    terminates by len - idx {
-    match idx < len - 1u64 {
+    requires byte_length <= rows.length
+    requires byte_length >= 2u64
+    requires index <= byte_length - 1u64
+    terminates by byte_length - index {
+    match index < byte_length - 1u64 {
         false -> true,
         true ->
-            match field_key_less_than(rows[idx + 1u64].key, rows[idx].key) {
+            match field_key_less_than(rows[index + 1u64].key, rows[index].key) {
                 true -> false,
-                false -> planned_is_non_decreasing_slice(rows, len, idx + 1u64)
+                false -> planned_is_non_decreasing_slice(rows, byte_length, index + 1u64)
             }
     }
 }
@@ -723,9 +723,9 @@ machine planned_sift_down_slice(
             };
             match largest < heap_len && heap_len - largest < heap_len - root && planned_row_less_than(rows[root], rows[largest]) {
                 true -> {
-                    let tmp: PlannedEntryRow = rows[root];
+                    let temporary: PlannedEntryRow = rows[root];
                     rows[root] = rows[largest];
-                    rows[largest] = tmp;
+                    rows[largest] = temporary;
                     planned_sift_down_slice(rows, heap_len, largest)
                 },
                 false -> {}
@@ -765,9 +765,9 @@ machine planned_extract_heap_slice(
     match end_len > 1u64 {
         true -> {
             let last: u64 = end_len - 1u64;
-            let tmp: PlannedEntryRow = rows[0u64];
+            let temporary: PlannedEntryRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             planned_sift_down_slice(rows, last, 0u64);
             planned_extract_heap_slice(rows, last)
         },
@@ -778,21 +778,21 @@ machine planned_extract_heap_slice(
 machine planned_fill_rows_slice(
     layout: @[LayoutMemberSpec],
     rows: @mutable [PlannedEntryRow],
-    idx: u64
+    index: u64
 )
     reaches none
     requires layout.length <= rows.length
     requires layout.length <= 4294967296u64
-    requires idx <= layout.length
-    terminates by layout.length - idx {
-    match idx < layout.length {
+    requires index <= layout.length
+    terminates by layout.length - index {
+    match index < layout.length {
         true -> {
-            let entry: LayoutMemberSpec = layout[idx];
-            rows[idx] = PlannedEntryRow {
+            let entry: LayoutMemberSpec = layout[index];
+            rows[index] = PlannedEntryRow {
                 key: mr_field_key(entry.name_id, entry.has_identity, entry.member_identity),
-                entry_index: idx as u32
+                entry_index: index as u32
             };
-            planned_fill_rows_slice(layout, rows, idx + 1u64)
+            planned_fill_rows_slice(layout, rows, index + 1u64)
         },
         false -> {}
     }
@@ -807,18 +807,18 @@ public machine mr_planned_entries_by_key_slice(
     rows: @mutable [PlannedEntryRow]
 ) -> u8
     reaches none {
-    let n: u64 = layout.length;
-    match n > rows.length || n > 4294967296u64 {
+    let count: u64 = layout.length;
+    match count > rows.length || count > 4294967296u64 {
         true -> MR_ERR_OVERFLOW,
         false -> {
             planned_fill_rows_slice(layout, rows, 0u64);
-            match n > 1u64 {
+            match count > 1u64 {
                 true -> {
-                    match planned_is_non_decreasing_slice(@rows[..], n, 0u64) {
+                    match planned_is_non_decreasing_slice(@rows[..], count, 0u64) {
                         true -> MR_OK,
                         false -> {
-                            planned_build_heap_slice(rows, n, n / 2u64);
-                            planned_extract_heap_slice(rows, n);
+                            planned_build_heap_slice(rows, count, count / 2u64);
+                            planned_extract_heap_slice(rows, count);
                             MR_OK
                         }
                     }
@@ -878,36 +878,36 @@ public machine mr_planned_entries_range_slice(
     target: FieldIdentityKey
 ) -> PlannedEntryRange
     reaches none {
-    let n: u64 = rows.length;
-    match n == 0u64 {
+    let count: u64 = rows.length;
+    match count == 0u64 {
         true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
         false -> {
             let first_key: FieldIdentityKey = rows[0u64].key;
             match field_key_less_than(target, first_key) {
                 true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
                 false -> {
-                    let last_key: FieldIdentityKey = rows[n - 1u64].key;
+                    let last_key: FieldIdentityKey = rows[count - 1u64].key;
                     match field_key_less_than(last_key, target) {
-                        true -> PlannedEntryRange { found: false, start: n, end: n },
+                        true -> PlannedEntryRange { found: false, start: count, end: count },
                         false -> {
                             let start: u64 = match mr_key_eq(first_key, target) {
                                 true -> 0u64,
-                                false -> planned_bound_slice(rows, 0u64, n, target, false)
+                                false -> planned_bound_slice(rows, 0u64, count, target, false)
                             };
-                            match start < n {
-                                false -> PlannedEntryRange { found: false, start: n, end: n },
+                            match start < count {
+                                false -> PlannedEntryRange { found: false, start: count, end: count },
                                 true ->
                                     match mr_key_eq(rows[start].key, target) {
                                         false -> PlannedEntryRange { found: false, start: start, end: start },
                                         true -> {
                                             let next_index: u64 = start + 1u64;
-                                            match next_index < n {
+                                            match next_index < count {
                                                 false -> PlannedEntryRange { found: true, start: start, end: next_index },
                                                 true ->
                                                     match mr_key_eq(rows[next_index].key, target) {
                                                         false -> PlannedEntryRange { found: true, start: start, end: next_index },
                                                         true -> {
-                                                            let end: u64 = planned_bound_slice(rows, next_index, n - next_index, target, true);
+                                                            let end: u64 = planned_bound_slice(rows, next_index, count - next_index, target, true);
                                                             PlannedEntryRange { found: start < end, start: start, end: end }
                                                         }
                                                     }

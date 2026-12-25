@@ -104,10 +104,10 @@ public machine exit_obs_wasm_trap(
 }
 
 public machine exit_obs_eq(
-    a: ProcessExitObservation,
-    b: ProcessExitObservation
+    left: ProcessExitObservation,
+    right: ProcessExitObservation
 ) -> bool8 {
-    a.kind == b.kind && (a.kind == EXIT_OBS_TERMINATED || a.kind == EXIT_OBS_WASM_TRAP || a.value == b.value)
+    left.kind == right.kind && (left.kind == EXIT_OBS_TERMINATED || left.kind == EXIT_OBS_WASM_TRAP || left.value == right.value)
 }
 
 public machine exit_obs_code(
@@ -154,8 +154,8 @@ public machine matches_host_presentation(
         true -> semantic_status & 255i32,
         _ -> semantic_status
     };
-    let c: OptI32 = exit_obs_code(obs);
-    transition !c.some || c.value != presented {
+    let count: OptI32 = exit_obs_code(obs);
+    transition !count.some || count.value != presented {
         true -> MATCH_FALSE,
         _ -> {
             match presented == semantic_status {

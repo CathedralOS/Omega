@@ -9,28 +9,28 @@ public data WriteNameResult [copy] {
 }
 
 public machine copy_bytes(
-    dst: @mutable [u8],
-    src: @[u8],
-    i: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
 )
-    requires src.length <= dst.length
-    requires i <= src.length
-    terminates by src.length - i {
+    requires source.length <= destination.length
+    requires index <= source.length
+    terminates by source.length - index {
     transition {
-        src.length >= 32u64 && i <= src.length - 32u64 -> {
-            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
-            |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
-            |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
-            |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
-            copy_bytes(dst, src, i + 32u64)
+        source.length >= 32u64 && index <= source.length - 32u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+            |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+            |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            copy_bytes(destination, source, index + 32u64)
         },
-        src.length >= 8u64 && i <= src.length - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
-            copy_bytes(dst, src, i + 8u64)
+        source.length >= 8u64 && index <= source.length - 8u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes(destination, source, index + 8u64)
         },
-        i < src.length -> {
-            dst[i] = src[i];
-            copy_bytes(dst, src, i + 1u64)
+        index < source.length -> {
+            destination[index] = source[index];
+            copy_bytes(destination, source, index + 1u64)
         },
         _ -> done()
     }
@@ -40,45 +40,45 @@ public machine copy_bytes(
 }
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
+    match left_slice.length == bytes.length {
         false -> false,
-        true -> loop_eq(a, b, 0u64)
+        true -> loop_eq(left_slice, bytes, 0u64)
     }
 
     machine loop_eq(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length
-        requires i <= a.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires left_slice.length == bytes.length
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true -> {
                 transition {
-                    a.length >= 32u64 && i <= a.length - 32u64 ->
-                        match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) && |byte_obs|::load_u64_le(a, i + 8u64) == |byte_obs|::load_u64_le(
-                                b,
-                                i + 8u64
-                            ) && |byte_obs|::load_u64_le(a, i + 16u64) == |byte_obs|::load_u64_le(b, i + 16u64) && |byte_obs|::load_u64_le(a, i + 24u64) == |byte_obs|::load_u64_le(
-                                b,
-                                i + 24u64
-                            ) {
-                            true -> loop_eq(a, b, i + 32u64),
+                    left_slice.length >= 32u64 && index <= left_slice.length - 32u64 ->
+                        match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) && |byte_obs|::load_u64_le(
+                                left_slice,
+                                index + 8u64
+                            ) == |byte_obs|::load_u64_le(bytes, index + 8u64) && |byte_obs|::load_u64_le(left_slice, index + 16u64) == |byte_obs|::load_u64_le(
+                                bytes,
+                                index + 16u64
+                            ) && |byte_obs|::load_u64_le(left_slice, index + 24u64) == |byte_obs|::load_u64_le(bytes, index + 24u64) {
+                            true -> loop_eq(left_slice, bytes, index + 32u64),
                             false -> false
                         },
-                    a.length >= 8u64 && i <= a.length - 8u64 ->
-                        match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
-                            true -> loop_eq(a, b, i + 8u64),
+                    left_slice.length >= 8u64 && index <= left_slice.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
+                            true -> loop_eq(left_slice, bytes, index + 8u64),
                             false -> false
                         },
                     _ ->
-                        match a[i] == b[i] {
-                            true -> loop_eq(a, b, i + 1u64),
+                        match left_slice[index] == bytes[index] {
+                            true -> loop_eq(left_slice, bytes, index + 1u64),
                             false -> false
                         }
                 }

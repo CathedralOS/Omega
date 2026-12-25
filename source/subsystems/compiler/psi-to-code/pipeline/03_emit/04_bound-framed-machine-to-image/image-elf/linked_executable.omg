@@ -1125,8 +1125,8 @@ public machine emit_versioned_calls(
     match alloc_buffers(requests.length) {
         LinkedElfBuffersOutcome::Failed -> bad,
         LinkedElfBuffersOutcome::Ok { buffers as bufs } -> {
-            mutable b: LinkedElfBuffers = move bufs;
-            let res: |exe|::DynamicEmitResult = emit_versioned_calls_with_bufs(
+            mutable buffer: LinkedElfBuffers = move bufs;
+            let outcome: |exe|::DynamicEmitResult = emit_versioned_calls_with_bufs(
                 arch,
                 entry,
                 text,
@@ -1137,33 +1137,33 @@ public machine emit_versioned_calls(
                 calls,
                 text_scratch,
                 workspace,
-                |dyn|::as_mut_slice::<|versions|::VersionPair>(@mutable b.pairs),
-                |dyn|::as_mut_slice::<u16>(@mutable b.versions),
-                |dyn|::as_mut_slice::<|dt|::ElfVersionNeed>(@mutable b.needs),
-                |dyn|::as_mut_slice::<|dt|::ElfVersionNeedAuxiliary>(@mutable b.aux),
-                |dyn|::as_mut_slice::<u32>(@mutable b.providers),
-                |dyn|::as_mut_slice::<|dt|::NameSpan>(@mutable b.names),
-                |dyn|::as_mut_slice::<|dt|::ElfDynamicSymbol>(@mutable b.symbols),
-                |dyn|::as_mut_slice::<u32>(@mutable b.sysv_buckets),
-                |dyn|::as_mut_slice::<u32>(@mutable b.sysv_chains),
-                |dyn|::as_mut_slice::<u32>(@mutable b.sysv_tails),
-                |dyn|::as_mut_slice::<u32>(@mutable b.gnu_chains),
-                |dyn|::as_mut_slice::<|rel|::ElfRelaEntry>(@mutable b.relocs),
-                |dyn|::as_mut_slice::<u64>(@mutable b.offsets),
-                |dyn|::as_mut_slice::<u64>(@mutable b.references),
-                |dyn|::as_mut_slice::<u8>(@mutable b.symbol_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.sysv_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.gnu_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.version_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.need_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.dynamic_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.rela_bytes),
-                |dyn|::as_mut_slice::<u8>(@mutable b.plt),
-                |dyn|::as_mut_slice::<u8>(@mutable b.got_slots),
+                |dyn|::as_mut_slice::<|versions|::VersionPair>(@mutable buffer.pairs),
+                |dyn|::as_mut_slice::<u16>(@mutable buffer.versions),
+                |dyn|::as_mut_slice::<|dt|::ElfVersionNeed>(@mutable buffer.needs),
+                |dyn|::as_mut_slice::<|dt|::ElfVersionNeedAuxiliary>(@mutable buffer.aux),
+                |dyn|::as_mut_slice::<u32>(@mutable buffer.providers),
+                |dyn|::as_mut_slice::<|dt|::NameSpan>(@mutable buffer.names),
+                |dyn|::as_mut_slice::<|dt|::ElfDynamicSymbol>(@mutable buffer.symbols),
+                |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_buckets),
+                |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_chains),
+                |dyn|::as_mut_slice::<u32>(@mutable buffer.sysv_tails),
+                |dyn|::as_mut_slice::<u32>(@mutable buffer.gnu_chains),
+                |dyn|::as_mut_slice::<|rel|::ElfRelaEntry>(@mutable buffer.relocs),
+                |dyn|::as_mut_slice::<u64>(@mutable buffer.offsets),
+                |dyn|::as_mut_slice::<u64>(@mutable buffer.references),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.symbol_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.sysv_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.gnu_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.version_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.need_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.dynamic_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.rela_bytes),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.plt),
+                |dyn|::as_mut_slice::<u8>(@mutable buffer.got_slots),
                 output
             );
-            release_buffers(move b);
-            res
+            release_buffers(move buffer);
+            outcome
         }
     }
 }
@@ -1352,12 +1352,12 @@ public machine emit_versioned_image(
         identities,
         requests
     );
-    let n: u64 = admitted.request_count;
+    let total_count: u64 = admitted.request_count;
     transition {
-        admitted.status != |imp|::ELF_IMPORT_OK || n == 0 || n > 1048576u64 -> bad,
-        !index_requests(@requests[..n], slots, 0) -> bad,
+        admitted.status != |imp|::ELF_IMPORT_OK || total_count == 0 || total_count > 1048576u64 -> bad,
+        !index_requests(@requests[..total_count], slots, 0) -> bad,
         _ -> {
-            let sites: Placement = place_calls(arch, symbols, relocations, slots, @requests[..n], calls, 0, 0, true);
+            let sites: Placement = place_calls(arch, symbols, relocations, slots, @requests[..total_count], calls, 0, 0, true);
             transition sites.ok {
                 false -> bad,
                 true -> {
@@ -1368,7 +1368,19 @@ public machine emit_versioned_image(
                             order_calls(@mutable calls[..sites.count], sites.count);
                         }
                     };
-                    emit_versioned_calls(arch, entry, text, data, interpreter, strings, @requests[..n], @calls[..sites.count], text_scratch, workspace, output)
+                    emit_versioned_calls(
+                        arch,
+                        entry,
+                        text,
+                        data,
+                        interpreter,
+                        strings,
+                        @requests[..total_count],
+                        @calls[..sites.count],
+                        text_scratch,
+                        workspace,
+                        output
+                    )
                 }
             }
         }

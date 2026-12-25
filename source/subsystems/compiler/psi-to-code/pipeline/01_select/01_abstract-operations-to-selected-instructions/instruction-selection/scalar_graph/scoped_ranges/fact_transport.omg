@@ -183,12 +183,12 @@ public data FactTransportResult [copy] {
 // =========================================================================
 
 public machine register_semantic_source_value(
-    reg: VirtualRegisterSpec
+    register: VirtualRegisterSpec
 ) -> SemanticValueLookup {
-    match reg.origin_kind {
-        VRegOriginKind::EntryParameter -> SemanticValueLookup { present: true, value_id: reg.source_value },
-        VRegOriginKind::BlockParameter -> SemanticValueLookup { present: true, value_id: reg.source_value },
-        VRegOriginKind::InstructionResult -> SemanticValueLookup { present: true, value_id: reg.source_value },
+    match register.origin_kind {
+        VRegOriginKind::EntryParameter -> SemanticValueLookup { present: true, value_id: register.source_value },
+        VRegOriginKind::BlockParameter -> SemanticValueLookup { present: true, value_id: register.source_value },
+        VRegOriginKind::InstructionResult -> SemanticValueLookup { present: true, value_id: register.source_value },
         VRegOriginKind::Other -> SemanticValueLookup { present: false, value_id: 0u64 }
     }
 }
@@ -216,24 +216,24 @@ public machine is_ranged_selected_scalar(
 }
 
 machine scalar_type_eq(
-    a: VirtualRegisterSpec,
-    b: VirtualRegisterSpec
+    left: VirtualRegisterSpec,
+    right: VirtualRegisterSpec
 ) -> bool8 {
-    match a.scalar_kind {
+    match left.scalar_kind {
         ScalarTypeKind::Boolean ->
-            match b.scalar_kind {
+            match right.scalar_kind {
                 ScalarTypeKind::Boolean -> true,
                 ScalarTypeKind::Integer -> false,
                 ScalarTypeKind::Other -> false
             },
         ScalarTypeKind::Integer ->
-            match b.scalar_kind {
-                ScalarTypeKind::Integer -> a.int_bits == b.int_bits && a.int_signed == b.int_signed,
+            match right.scalar_kind {
+                ScalarTypeKind::Integer -> left.int_bits == right.int_bits && left.int_signed == right.int_signed,
                 ScalarTypeKind::Boolean -> false,
                 ScalarTypeKind::Other -> false
             },
         ScalarTypeKind::Other ->
-            match b.scalar_kind {
+            match right.scalar_kind {
                 ScalarTypeKind::Other -> true,
                 ScalarTypeKind::Boolean -> false,
                 ScalarTypeKind::Integer -> false
@@ -299,27 +299,27 @@ public machine instruction_strictly_normalizes_narrow_scalar(
 }
 
 public machine verified_single_def_source_value(
-    reg: VirtualRegisterSpec,
+    register: VirtualRegisterSpec,
     summary: RegisterDefSummary
 ) -> SemanticValueLookup {
     let none: SemanticValueLookup = SemanticValueLookup { present: false, value_id: 0u64 };
-    match reg.origin_kind {
+    match register.origin_kind {
         VRegOriginKind::EntryParameter ->
             match !summary.entry_defined || summary.instruction_def_count != 0u64 || summary.has_edge_target_block {
                 true -> none,
-                false -> SemanticValueLookup { present: true, value_id: reg.source_value }
+                false -> SemanticValueLookup { present: true, value_id: register.source_value }
             },
         VRegOriginKind::BlockParameter ->
             match summary.entry_defined || summary.instruction_def_count != 0u64 || summary.multiple_edge_targets || !summary.has_edge_target_block
-                    || summary.edge_target_block != reg.origin_block {
+                    || summary.edge_target_block != register.origin_block {
                 true -> none,
-                false -> SemanticValueLookup { present: true, value_id: reg.source_value }
+                false -> SemanticValueLookup { present: true, value_id: register.source_value }
             },
         VRegOriginKind::InstructionResult ->
-            match summary.entry_defined || summary.instruction_def_count != 1u64 || !summary.has_defining_instruction || summary.defining_instruction != reg.origin_instruction
+            match summary.entry_defined || summary.instruction_def_count != 1u64 || !summary.has_defining_instruction || summary.defining_instruction != register.origin_instruction
                     || summary.has_edge_target_block {
                 true -> none,
-                false -> SemanticValueLookup { present: true, value_id: reg.source_value }
+                false -> SemanticValueLookup { present: true, value_id: register.source_value }
             },
         VRegOriginKind::Other -> none
     }
@@ -333,28 +333,28 @@ machine seed_canonical_defs_loop(
     defs: @[ValueDefPair],
     vregs: @[VirtualRegisterSpec],
     canonical: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= defs.length
-    terminates by defs.length - idx {
-    match idx >= defs.length {
+    requires index <= defs.length
+    terminates by defs.length - index {
+    match index >= defs.length {
         true -> {},
         false -> {
-            let d: ValueDefPair = defs[idx];
-            match d.register_id < vregs.length && d.register_id < canonical.length {
+            let depth: ValueDefPair = defs[index];
+            match depth.register_id < vregs.length && depth.register_id < canonical.length {
                 true -> {
-                    let r: VirtualRegisterSpec = vregs[d.register_id];
-                    let sem: SemanticValueLookup = register_semantic_source_value(r);
-                    match r.id == d.register_id && sem.present && sem.value_id == d.value_id {
+                    let register: VirtualRegisterSpec = vregs[depth.register_id];
+                    let sem: SemanticValueLookup = register_semantic_source_value(register);
+                    match register.id == depth.register_id && sem.present && sem.value_id == depth.value_id {
                         true -> {
-                            canonical[d.register_id] = true;
+                            canonical[depth.register_id] = true;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            seed_canonical_defs_loop(defs, vregs, canonical, idx + 1u64)
+            seed_canonical_defs_loop(defs, vregs, canonical, index + 1u64)
         }
     }
 }
@@ -362,25 +362,25 @@ machine seed_canonical_defs_loop(
 machine seed_canonical_entries_loop(
     vregs: @[VirtualRegisterSpec],
     canonical: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= vregs.length
-    terminates by vregs.length - idx {
-    match idx >= vregs.length {
+    requires index <= vregs.length
+    terminates by vregs.length - index {
+    match index >= vregs.length {
         true -> {},
         false -> {
-            let r: VirtualRegisterSpec = vregs[idx];
-            let ok_kind: bool8 = match r.origin_kind {
+            let register: VirtualRegisterSpec = vregs[index];
+            let ok_kind: bool8 = match register.origin_kind {
                 VRegOriginKind::EntryParameter -> true,
                 _ -> false
             };
-            match ok_kind && idx < canonical.length {
+            match ok_kind && index < canonical.length {
                 true -> {
-                    canonical[idx] = true;
+                    canonical[index] = true;
                 },
                 false -> {}
             };
-            seed_canonical_entries_loop(vregs, canonical, idx + 1u64)
+            seed_canonical_entries_loop(vregs, canonical, index + 1u64)
         }
     }
 }
@@ -396,40 +396,40 @@ public machine init_canonical_registers_from_definitions(
 
 machine contains_u64_loop(
     items: @[u64],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     target: u64
 ) -> bool8
-    requires len <= items.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= items.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> contains_u64_loop(items, len, idx + 1u64, target)
+                false -> contains_u64_loop(items, byte_length, index + 1u64, target)
             }
     }
 }
 
 public machine disqualify_refinement_block(
     disqualified: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     block_id: u64
 ) -> u64 {
-    match len > disqualified.length {
-        true -> len,
+    match byte_length > disqualified.length {
+        true -> byte_length,
         false ->
-            match contains_u64_loop(disqualified, len, 0u64, block_id) {
-                true -> len,
+            match contains_u64_loop(disqualified, byte_length, 0u64, block_id) {
+                true -> byte_length,
                 false ->
-                    match len < disqualified.length && len < 1000000000u64 {
+                    match byte_length < disqualified.length && byte_length < 1000000000u64 {
                         true -> {
-                            disqualified[len] = block_id;
-                            len + 1u64
+                            disqualified[byte_length] = block_id;
+                            byte_length + 1u64
                         },
-                        false -> len
+                        false -> byte_length
                     }
             }
     }
@@ -437,20 +437,20 @@ public machine disqualify_refinement_block(
 
 machine find_folded_target_loop(
     folded: @[FoldedTerminatorSource],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     block_id: u64
 ) -> u64
-    requires len <= folded.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= folded.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> block_id,
         false -> {
-            let entry: FoldedTerminatorSource = folded[idx];
+            let entry: FoldedTerminatorSource = folded[index];
             match entry.host_source_block == block_id {
                 true -> entry.folded_source_block,
-                false -> find_folded_target_loop(folded, len, idx + 1u64, block_id)
+                false -> find_folded_target_loop(folded, byte_length, index + 1u64, block_id)
             }
         }
     }
@@ -458,38 +458,38 @@ machine find_folded_target_loop(
 
 public machine resolve_terminator_source(
     folded: @[FoldedTerminatorSource],
-    len: u64,
+    byte_length: u64,
     block_id: u64
 ) -> u64 {
-    match len <= folded.length {
+    match byte_length <= folded.length {
         false -> block_id,
-        true -> find_folded_target_loop(folded, len, 0u64, block_id)
+        true -> find_folded_target_loop(folded, byte_length, 0u64, block_id)
     }
 }
 
 machine upsert_folded_loop(
     folded: @mutable [FoldedTerminatorSource],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     host_block: u64,
     resolved_target: u64
 ) -> bool8
-    requires len <= folded.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= folded.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false -> {
-            let entry: FoldedTerminatorSource = folded[idx];
+            let entry: FoldedTerminatorSource = folded[index];
             match entry.host_source_block == host_block {
                 true -> {
-                    folded[idx] = FoldedTerminatorSource {
+                    folded[index] = FoldedTerminatorSource {
                         host_source_block: host_block,
                         folded_source_block: resolved_target
                     };
                     true
                 },
-                false -> upsert_folded_loop(folded, len, idx + 1u64, host_block, resolved_target)
+                false -> upsert_folded_loop(folded, byte_length, index + 1u64, host_block, resolved_target)
             }
         }
     }
@@ -497,27 +497,27 @@ machine upsert_folded_loop(
 
 public machine record_folded_terminator_source(
     folded: @mutable [FoldedTerminatorSource],
-    len: u64,
+    byte_length: u64,
     host_source_block: u64,
     folded_source_block: u64
 ) -> u64 {
-    match len > folded.length {
-        true -> len,
+    match byte_length > folded.length {
+        true -> byte_length,
         false -> {
-            let resolved: u64 = find_folded_target_loop(folded, len, 0u64, folded_source_block);
-            let updated: bool8 = upsert_folded_loop(folded, len, 0u64, host_source_block, resolved);
+            let resolved: u64 = find_folded_target_loop(folded, byte_length, 0u64, folded_source_block);
+            let updated: bool8 = upsert_folded_loop(folded, byte_length, 0u64, host_source_block, resolved);
             match updated {
-                true -> len,
+                true -> byte_length,
                 false ->
-                    match len < folded.length && len < 1000000000u64 {
+                    match byte_length < folded.length && byte_length < 1000000000u64 {
                         true -> {
-                            folded[len] = FoldedTerminatorSource {
+                            folded[byte_length] = FoldedTerminatorSource {
                                 host_source_block: host_source_block,
                                 folded_source_block: resolved
                             };
-                            len + 1u64
+                            byte_length + 1u64
                         },
-                        false -> len
+                        false -> byte_length
                     }
             }
         }
@@ -540,8 +540,8 @@ machine operand_reads_reg_loop(
     match start >= end {
         true -> false,
         false -> {
-            let op: SelectedOperandSpec = operands[start];
-            match op.reads && op.virtual_register == reg_id {
+            let operation: SelectedOperandSpec = operands[start];
+            match operation.reads && operation.virtual_register == reg_id {
                 true -> true,
                 false -> operand_reads_reg_loop(operands, start + 1u64, end, reg_id)
             }
@@ -572,18 +572,18 @@ machine precedes_trapping_check_loop(
     insts: @[SelectedInstSpec],
     operands: @[SelectedOperandSpec],
     prov_vals: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     candidate_reg: u64,
     source_value: u64
 ) -> bool8
     requires end <= insts.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> false,
         false -> {
-            let later: SelectedInstSpec = insts[idx];
+            let later: SelectedInstSpec = insts[index];
             let is_trap: bool8 = match later.kind {
                 SelectedInstKind::TrappingInteger -> true,
                 _ -> false
@@ -598,7 +598,7 @@ machine precedes_trapping_check_loop(
             };
             match has_val {
                 true -> true,
-                false -> precedes_trapping_check_loop(insts, operands, prov_vals, idx + 1u64, end, candidate_reg, source_value)
+                false -> precedes_trapping_check_loop(insts, operands, prov_vals, index + 1u64, end, candidate_reg, source_value)
             }
         }
     }
@@ -607,34 +607,34 @@ machine precedes_trapping_check_loop(
 machine init_entry_summaries_loop(
     vregs: @[VirtualRegisterSpec],
     summaries: @mutable [RegisterDefSummary],
-    idx: u64
+    index: u64
 )
-    requires idx <= vregs.length
-    terminates by vregs.length - idx {
-    match idx >= vregs.length {
+    requires index <= vregs.length
+    terminates by vregs.length - index {
+    match index >= vregs.length {
         true -> {},
         false -> {
-            let r: VirtualRegisterSpec = vregs[idx];
-            match r.id < summaries.length {
+            let register: VirtualRegisterSpec = vregs[index];
+            match register.id < summaries.length {
                 true -> {
-                    let is_entry: bool8 = match r.origin_kind {
+                    let is_entry: bool8 = match register.origin_kind {
                         VRegOriginKind::EntryParameter -> true,
                         _ -> false
                     };
-                    let cur: RegisterDefSummary = summaries[r.id];
-                    summaries[r.id] = RegisterDefSummary {
-                        entry_defined: is_entry || r.has_entry_fixed_view,
-                        instruction_def_count: cur.instruction_def_count,
-                        has_defining_instruction: cur.has_defining_instruction,
-                        defining_instruction: cur.defining_instruction,
-                        has_edge_target_block: cur.has_edge_target_block,
-                        edge_target_block: cur.edge_target_block,
-                        multiple_edge_targets: cur.multiple_edge_targets
+                    let current: RegisterDefSummary = summaries[register.id];
+                    summaries[register.id] = RegisterDefSummary {
+                        entry_defined: is_entry || register.has_entry_fixed_view,
+                        instruction_def_count: current.instruction_def_count,
+                        has_defining_instruction: current.has_defining_instruction,
+                        defining_instruction: current.defining_instruction,
+                        has_edge_target_block: current.has_edge_target_block,
+                        edge_target_block: current.edge_target_block,
+                        multiple_edge_targets: current.multiple_edge_targets
                     };
                 },
                 false -> {}
             };
-            init_entry_summaries_loop(vregs, summaries, idx + 1u64)
+            init_entry_summaries_loop(vregs, summaries, index + 1u64)
         }
     }
 }
@@ -661,23 +661,23 @@ machine scan_inst_writes_loop(
     match op_idx >= op_end {
         true -> {},
         false -> {
-            let op: SelectedOperandSpec = operands[op_idx];
-            let slot: u64 = op.virtual_register;
-            match op.writes && slot < summaries.length {
+            let operation: SelectedOperandSpec = operands[op_idx];
+            let slot: u64 = operation.virtual_register;
+            match operation.writes && slot < summaries.length {
                 true -> {
-                    let cur: RegisterDefSummary = summaries[slot];
-                    let next_cnt: u64 = match cur.instruction_def_count < 1000000000u64 {
-                        true -> cur.instruction_def_count + 1u64,
-                        false -> cur.instruction_def_count
+                    let current: RegisterDefSummary = summaries[slot];
+                    let next_cnt: u64 = match current.instruction_def_count < 1000000000u64 {
+                        true -> current.instruction_def_count + 1u64,
+                        false -> current.instruction_def_count
                     };
                     summaries[slot] = RegisterDefSummary {
-                        entry_defined: cur.entry_defined,
+                        entry_defined: current.entry_defined,
                         instruction_def_count: next_cnt,
                         has_defining_instruction: true,
                         defining_instruction: inst_id,
-                        has_edge_target_block: cur.has_edge_target_block,
-                        edge_target_block: cur.edge_target_block,
-                        multiple_edge_targets: cur.multiple_edge_targets
+                        has_edge_target_block: current.has_edge_target_block,
+                        edge_target_block: current.edge_target_block,
+                        multiple_edge_targets: current.multiple_edge_targets
                     };
                     match check_trapping_after && slot < vregs.length && slot < pre_trap.length {
                         true -> {
@@ -774,33 +774,33 @@ machine scan_succ_bindings_writes_loop(
     match b_idx >= b_end {
         true -> {},
         false -> {
-            let b: EdgeBindingSpec = bindings[b_idx];
-            let slot: u64 = b.parameter_reg;
+            let right: EdgeBindingSpec = bindings[b_idx];
+            let slot: u64 = right.parameter_reg;
             match slot < summaries.length {
                 true -> {
-                    let cur: RegisterDefSummary = summaries[slot];
-                    match !cur.has_edge_target_block {
+                    let current: RegisterDefSummary = summaries[slot];
+                    match !current.has_edge_target_block {
                         true -> {
                             summaries[slot] = RegisterDefSummary {
-                                entry_defined: cur.entry_defined,
-                                instruction_def_count: cur.instruction_def_count,
-                                has_defining_instruction: cur.has_defining_instruction,
-                                defining_instruction: cur.defining_instruction,
+                                entry_defined: current.entry_defined,
+                                instruction_def_count: current.instruction_def_count,
+                                has_defining_instruction: current.has_defining_instruction,
+                                defining_instruction: current.defining_instruction,
                                 has_edge_target_block: true,
                                 edge_target_block: target_block,
-                                multiple_edge_targets: cur.multiple_edge_targets
+                                multiple_edge_targets: current.multiple_edge_targets
                             };
                         },
                         false ->
-                            match cur.edge_target_block != target_block {
+                            match current.edge_target_block != target_block {
                                 true -> {
                                     summaries[slot] = RegisterDefSummary {
-                                        entry_defined: cur.entry_defined,
-                                        instruction_def_count: cur.instruction_def_count,
-                                        has_defining_instruction: cur.has_defining_instruction,
-                                        defining_instruction: cur.defining_instruction,
-                                        has_edge_target_block: cur.has_edge_target_block,
-                                        edge_target_block: cur.edge_target_block,
+                                        entry_defined: current.entry_defined,
+                                        instruction_def_count: current.instruction_def_count,
+                                        has_defining_instruction: current.has_defining_instruction,
+                                        defining_instruction: current.defining_instruction,
+                                        has_edge_target_block: current.has_edge_target_block,
+                                        edge_target_block: current.edge_target_block,
                                         multiple_edge_targets: true
                                     };
                                 },
@@ -828,10 +828,10 @@ machine scan_block_succs_writes_loop(
     match s_idx >= s_end {
         true -> {},
         false -> {
-            let s: SelectedSuccessorSpec = succs[s_idx];
-            match s.bind_start <= bindings.length && s.bind_len <= bindings.length - s.bind_start {
+            let state: SelectedSuccessorSpec = succs[s_idx];
+            match state.bind_start <= bindings.length && state.bind_len <= bindings.length - state.bind_start {
                 true -> {
-                    scan_succ_bindings_writes_loop(bindings, s.bind_start, s.bind_start + s.bind_len, s.target_block, summaries);
+                    scan_succ_bindings_writes_loop(bindings, state.bind_start, state.bind_start + state.bind_len, state.target_block, summaries);
                 },
                 false -> {}
             };
@@ -859,16 +859,16 @@ machine scan_blocks_summaries_loop(
     match b_idx >= blocks.length {
         true -> {},
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+            let block: SelectedBlockSpec = blocks[b_idx];
+            match block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start {
                 true -> {
-                    scan_block_insts_loop(vregs, insts, operands, prov_vals, blk.inst_start, blk.inst_start + blk.inst_len, summaries, pre_trap);
+                    scan_block_insts_loop(vregs, insts, operands, prov_vals, block.inst_start, block.inst_start + block.inst_len, summaries, pre_trap);
                 },
                 false -> {}
             };
-            match blk.terminator_inst_idx < insts.length {
+            match block.terminator_inst_idx < insts.length {
                 true -> {
-                    let term: SelectedInstSpec = insts[blk.terminator_inst_idx];
+                    let term: SelectedInstSpec = insts[block.terminator_inst_idx];
                     match term.op_start <= operands.length && term.op_len <= operands.length - term.op_start {
                         true -> {
                             scan_inst_writes_loop(
@@ -891,9 +891,9 @@ machine scan_blocks_summaries_loop(
                 },
                 false -> {}
             };
-            match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
+            match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
                 true -> {
-                    scan_block_succs_writes_loop(succs, bindings, blk.succ_start, blk.succ_start + blk.succ_len, summaries);
+                    scan_block_succs_writes_loop(succs, bindings, block.succ_start, block.succ_start + block.succ_len, summaries);
                 },
                 false -> {}
             };
@@ -909,26 +909,26 @@ machine scan_blocks_summaries_loop(
 machine seed_taint_loop(
     vregs: @[VirtualRegisterSpec],
     unnormalized: @mutable [bool8],
-    idx: u64,
+    index: u64,
     any_seeded: bool8
 ) -> bool8
-    requires idx <= vregs.length
-    terminates by vregs.length - idx {
-    match idx >= vregs.length {
+    requires index <= vregs.length
+    terminates by vregs.length - index {
+    match index >= vregs.length {
         true -> any_seeded,
         false -> {
-            let r: VirtualRegisterSpec = vregs[idx];
-            let is_entry: bool8 = match r.origin_kind {
+            let register: VirtualRegisterSpec = vregs[index];
+            let is_entry: bool8 = match register.origin_kind {
                 VRegOriginKind::EntryParameter -> true,
                 _ -> false
             };
-            let hit: bool8 = is_entry && r.id < unnormalized.length && is_narrow_or_boolean_entry_scalar(r.scalar_kind, r.int_bits);
+            let hit: bool8 = is_entry && register.id < unnormalized.length && is_narrow_or_boolean_entry_scalar(register.scalar_kind, register.int_bits);
             match hit {
                 true -> {
-                    unnormalized[r.id] = true;
-                    seed_taint_loop(vregs, unnormalized, idx + 1u64, true)
+                    unnormalized[register.id] = true;
+                    seed_taint_loop(vregs, unnormalized, index + 1u64, true)
                 },
-                false -> seed_taint_loop(vregs, unnormalized, idx + 1u64, any_seeded)
+                false -> seed_taint_loop(vregs, unnormalized, index + 1u64, any_seeded)
             }
         }
     }
@@ -937,20 +937,20 @@ machine seed_taint_loop(
 machine inst_reads_tainted_loop(
     operands: @[SelectedOperandSpec],
     unnormalized: @[bool8],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
     requires end <= operands.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> false,
         false -> {
-            let op: SelectedOperandSpec = operands[idx];
-            let hit: bool8 = op.reads && op.virtual_register < unnormalized.length && unnormalized[op.virtual_register];
+            let operation: SelectedOperandSpec = operands[index];
+            let hit: bool8 = operation.reads && operation.virtual_register < unnormalized.length && unnormalized[operation.virtual_register];
             match hit {
                 true -> true,
-                false -> inst_reads_tainted_loop(operands, unnormalized, idx + 1u64, end)
+                false -> inst_reads_tainted_loop(operands, unnormalized, index + 1u64, end)
             }
         }
     }
@@ -959,24 +959,24 @@ machine inst_reads_tainted_loop(
 machine taint_inst_writes_loop(
     operands: @[SelectedOperandSpec],
     unnormalized: @mutable [bool8],
-    idx: u64,
+    index: u64,
     end: u64,
     changed: bool8
 ) -> bool8
     requires end <= operands.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> changed,
         false -> {
-            let op: SelectedOperandSpec = operands[idx];
-            let slot: u64 = op.virtual_register;
-            match op.writes && slot < unnormalized.length && !unnormalized[slot] {
+            let operation: SelectedOperandSpec = operands[index];
+            let slot: u64 = operation.virtual_register;
+            match operation.writes && slot < unnormalized.length && !unnormalized[slot] {
                 true -> {
                     unnormalized[slot] = true;
-                    taint_inst_writes_loop(operands, unnormalized, idx + 1u64, end, true)
+                    taint_inst_writes_loop(operands, unnormalized, index + 1u64, end, true)
                 },
-                false -> taint_inst_writes_loop(operands, unnormalized, idx + 1u64, end, changed)
+                false -> taint_inst_writes_loop(operands, unnormalized, index + 1u64, end, changed)
             }
         }
     }
@@ -1009,45 +1009,45 @@ machine taint_block_insts_loop(
     insts: @[SelectedInstSpec],
     operands: @[SelectedOperandSpec],
     vregs: @[VirtualRegisterSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     unnormalized: @mutable [bool8],
     changed: bool8
 ) -> bool8
     requires end <= insts.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> changed,
         false -> {
-            let c: bool8 = taint_one_inst(insts[idx], operands, vregs, unnormalized);
-            taint_block_insts_loop(insts, operands, vregs, idx + 1u64, end, unnormalized, changed || c)
+            let count: bool8 = taint_one_inst(insts[index], operands, vregs, unnormalized);
+            taint_block_insts_loop(insts, operands, vregs, index + 1u64, end, unnormalized, changed || count)
         }
     }
 }
 
 machine taint_bindings_loop(
     bindings: @[EdgeBindingSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     unnormalized: @mutable [bool8],
     changed: bool8
 ) -> bool8
     requires end <= bindings.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> changed,
         false -> {
-            let b: EdgeBindingSpec = bindings[idx];
-            let hit: bool8 = b.is_register_transport && b.argument_reg < unnormalized.length && unnormalized[b.argument_reg] && b.parameter_reg < unnormalized.length
-                && !unnormalized[b.parameter_reg];
+            let right: EdgeBindingSpec = bindings[index];
+            let hit: bool8 = right.is_register_transport && right.argument_reg < unnormalized.length && unnormalized[right.argument_reg] && right.parameter_reg < unnormalized.length
+                && !unnormalized[right.parameter_reg];
             match hit {
                 true -> {
-                    unnormalized[b.parameter_reg] = true;
-                    taint_bindings_loop(bindings, idx + 1u64, end, unnormalized, true)
+                    unnormalized[right.parameter_reg] = true;
+                    taint_bindings_loop(bindings, index + 1u64, end, unnormalized, true)
                 },
-                false -> taint_bindings_loop(bindings, idx + 1u64, end, unnormalized, changed)
+                false -> taint_bindings_loop(bindings, index + 1u64, end, unnormalized, changed)
             }
         }
     }
@@ -1056,23 +1056,24 @@ machine taint_bindings_loop(
 machine taint_succs_loop(
     succs: @[SelectedSuccessorSpec],
     bindings: @[EdgeBindingSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     unnormalized: @mutable [bool8],
     changed: bool8
 ) -> bool8
     requires end <= succs.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> changed,
         false -> {
-            let s: SelectedSuccessorSpec = succs[idx];
-            let c: bool8 = match s.bind_start <= bindings.length && s.bind_len <= bindings.length - s.bind_start {
-                true -> taint_bindings_loop(bindings, s.bind_start, s.bind_start + s.bind_len, unnormalized, false),
-                false -> false
-            };
-            taint_succs_loop(succs, bindings, idx + 1u64, end, unnormalized, changed || c)
+            let state: SelectedSuccessorSpec = succs[index];
+            let count: bool8 = match
+            state.bind_start <= bindings.length && state.bind_len <= bindings.length - state.bind_start {
+                true -> taint_bindings_loop(bindings, state.bind_start, state.bind_start + state.bind_len, unnormalized, false), false -> false
+            }
+            ;
+            taint_succs_loop(succs, bindings, index + 1u64, end, unnormalized, changed || count)
         }
     }
 }
@@ -1095,17 +1096,17 @@ machine taint_blocks_pass_loop(
     match b_idx >= blocks.length {
         true -> changed,
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            let c1: bool8 = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
-                true -> taint_block_insts_loop(insts, operands, vregs, blk.inst_start, blk.inst_start + blk.inst_len, unnormalized, false),
+            let block: SelectedBlockSpec = blocks[b_idx];
+            let c1: bool8 = match block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start {
+                true -> taint_block_insts_loop(insts, operands, vregs, block.inst_start, block.inst_start + block.inst_len, unnormalized, false),
                 false -> false
             };
-            let c2: bool8 = match blk.terminator_inst_idx < insts.length {
-                true -> taint_one_inst(insts[blk.terminator_inst_idx], operands, vregs, unnormalized),
+            let c2: bool8 = match block.terminator_inst_idx < insts.length {
+                true -> taint_one_inst(insts[block.terminator_inst_idx], operands, vregs, unnormalized),
                 false -> false
             };
-            let c3: bool8 = match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
-                true -> taint_succs_loop(succs, bindings, blk.succ_start, blk.succ_start + blk.succ_len, unnormalized, false),
+            let c3: bool8 = match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
+                true -> taint_succs_loop(succs, bindings, block.succ_start, block.succ_start + block.succ_len, unnormalized, false),
                 false -> false
             };
             taint_blocks_pass_loop(blocks, insts, operands, vregs, succs, bindings, b_idx + 1u64, unnormalized, changed || c1 || c2 || c3)
@@ -1166,33 +1167,33 @@ public machine compute_unnormalized_entry_taint(
 
 machine count_param_incoming_bindings_loop(
     bindings: @[EdgeBindingSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     reg_count: u64,
     offsets: @mutable [u64]
 )
     requires end <= bindings.length
-    requires idx <= end
+    requires index <= end
     requires reg_count < offsets.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let b: EdgeBindingSpec = bindings[idx];
-            let slot: u64 = b.parameter_reg;
-            match b.is_register_transport && slot < reg_count {
+            let right: EdgeBindingSpec = bindings[index];
+            let slot: u64 = right.parameter_reg;
+            match right.is_register_transport && slot < reg_count {
                 true -> {
-                    let cur: u64 = offsets[slot + 1u64];
-                    match cur < 1000000000u64 {
+                    let current: u64 = offsets[slot + 1u64];
+                    match current < 1000000000u64 {
                         true -> {
-                            offsets[slot + 1u64] = cur + 1u64;
+                            offsets[slot + 1u64] = current + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            count_param_incoming_bindings_loop(bindings, idx + 1u64, end, reg_count, offsets)
+            count_param_incoming_bindings_loop(bindings, index + 1u64, end, reg_count, offsets)
         }
     }
 }
@@ -1200,26 +1201,26 @@ machine count_param_incoming_bindings_loop(
 machine count_param_incoming_succs_loop(
     succs: @[SelectedSuccessorSpec],
     bindings: @[EdgeBindingSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     reg_count: u64,
     offsets: @mutable [u64]
 )
     requires end <= succs.length
-    requires idx <= end
+    requires index <= end
     requires reg_count < offsets.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let s: SelectedSuccessorSpec = succs[idx];
-            match s.bind_start <= bindings.length && s.bind_len <= bindings.length - s.bind_start {
+            let state: SelectedSuccessorSpec = succs[index];
+            match state.bind_start <= bindings.length && state.bind_len <= bindings.length - state.bind_start {
                 true -> {
-                    count_param_incoming_bindings_loop(bindings, s.bind_start, s.bind_start + s.bind_len, reg_count, offsets);
+                    count_param_incoming_bindings_loop(bindings, state.bind_start, state.bind_start + state.bind_len, reg_count, offsets);
                 },
                 false -> {}
             };
-            count_param_incoming_succs_loop(succs, bindings, idx + 1u64, end, reg_count, offsets)
+            count_param_incoming_succs_loop(succs, bindings, index + 1u64, end, reg_count, offsets)
         }
     }
 }
@@ -1240,10 +1241,10 @@ machine count_param_incoming_blocks_loop(
     match b_idx >= blocks.length {
         true -> {},
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
+            let block: SelectedBlockSpec = blocks[b_idx];
+            match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
                 true -> {
-                    count_param_incoming_succs_loop(succs, bindings, blk.succ_start, blk.succ_start + blk.succ_len, reg_count, offsets);
+                    count_param_incoming_succs_loop(succs, bindings, block.succ_start, block.succ_start + block.succ_len, reg_count, offsets);
                 },
                 false -> {}
             };
@@ -1254,22 +1255,22 @@ machine count_param_incoming_blocks_loop(
 
 machine prefix_sum_offsets_loop(
     offsets: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64,
     running: u64
 ) -> u64
     requires count <= offsets.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> running,
         false -> {
-            let cur: u64 = offsets[idx];
-            match cur <= 1000000000u64 && running <= 1000000000u64 {
+            let current: u64 = offsets[index];
+            match current <= 1000000000u64 && running <= 1000000000u64 {
                 true -> {
-                    let next_run: u64 = running + cur;
-                    offsets[idx] = next_run;
-                    prefix_sum_offsets_loop(offsets, idx + 1u64, count, next_run)
+                    let next_run: u64 = running + current;
+                    offsets[index] = next_run;
+                    prefix_sum_offsets_loop(offsets, index + 1u64, count, next_run)
                 },
                 false -> running
             }
@@ -1280,53 +1281,53 @@ machine prefix_sum_offsets_loop(
 machine copy_cursors_loop(
     offsets: @[u64],
     cursors: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
     requires count <= offsets.length
     requires count <= cursors.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            cursors[idx] = offsets[idx];
-            copy_cursors_loop(offsets, cursors, idx + 1u64, count)
+            cursors[index] = offsets[index];
+            copy_cursors_loop(offsets, cursors, index + 1u64, count)
         }
     }
 }
 
 machine scatter_param_incoming_bindings_loop(
     bindings: @[EdgeBindingSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     reg_count: u64,
     cursors: @mutable [u64],
     args_out: @mutable [u64]
 )
     requires end <= bindings.length
-    requires idx <= end
+    requires index <= end
     requires reg_count <= cursors.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let b: EdgeBindingSpec = bindings[idx];
-            let slot: u64 = b.parameter_reg;
-            match b.is_register_transport && slot < reg_count {
+            let right: EdgeBindingSpec = bindings[index];
+            let slot: u64 = right.parameter_reg;
+            match right.is_register_transport && slot < reg_count {
                 true -> {
-                    let cur: u64 = cursors[slot];
-                    match cur < args_out.length && cur < 1000000000u64 {
+                    let current: u64 = cursors[slot];
+                    match current < args_out.length && current < 1000000000u64 {
                         true -> {
-                            args_out[cur] = b.argument_reg;
-                            cursors[slot] = cur + 1u64;
+                            args_out[current] = right.argument_reg;
+                            cursors[slot] = current + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            scatter_param_incoming_bindings_loop(bindings, idx + 1u64, end, reg_count, cursors, args_out)
+            scatter_param_incoming_bindings_loop(bindings, index + 1u64, end, reg_count, cursors, args_out)
         }
     }
 }
@@ -1334,27 +1335,27 @@ machine scatter_param_incoming_bindings_loop(
 machine scatter_param_incoming_succs_loop(
     succs: @[SelectedSuccessorSpec],
     bindings: @[EdgeBindingSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     reg_count: u64,
     cursors: @mutable [u64],
     args_out: @mutable [u64]
 )
     requires end <= succs.length
-    requires idx <= end
+    requires index <= end
     requires reg_count <= cursors.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let s: SelectedSuccessorSpec = succs[idx];
-            match s.bind_start <= bindings.length && s.bind_len <= bindings.length - s.bind_start {
+            let state: SelectedSuccessorSpec = succs[index];
+            match state.bind_start <= bindings.length && state.bind_len <= bindings.length - state.bind_start {
                 true -> {
-                    scatter_param_incoming_bindings_loop(bindings, s.bind_start, s.bind_start + s.bind_len, reg_count, cursors, args_out);
+                    scatter_param_incoming_bindings_loop(bindings, state.bind_start, state.bind_start + state.bind_len, reg_count, cursors, args_out);
                 },
                 false -> {}
             };
-            scatter_param_incoming_succs_loop(succs, bindings, idx + 1u64, end, reg_count, cursors, args_out)
+            scatter_param_incoming_succs_loop(succs, bindings, index + 1u64, end, reg_count, cursors, args_out)
         }
     }
 }
@@ -1376,10 +1377,10 @@ machine scatter_param_incoming_blocks_loop(
     match b_idx >= blocks.length {
         true -> {},
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
+            let block: SelectedBlockSpec = blocks[b_idx];
+            match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
                 true -> {
-                    scatter_param_incoming_succs_loop(succs, bindings, blk.succ_start, blk.succ_start + blk.succ_len, reg_count, cursors, args_out);
+                    scatter_param_incoming_succs_loop(succs, bindings, block.succ_start, block.succ_start + block.succ_len, reg_count, cursors, args_out);
                 },
                 false -> {}
             };
@@ -1394,18 +1395,18 @@ machine propagate_copy_insts_loop(
     vregs: @[VirtualRegisterSpec],
     summaries: @[RegisterDefSummary],
     pre_trap: @[bool8],
-    idx: u64,
+    index: u64,
     end: u64,
     canonical: @mutable [bool8],
     changed: bool8
 ) -> bool8
     requires end <= insts.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> changed,
         false -> {
-            let inst: SelectedInstSpec = insts[idx];
+            let inst: SelectedInstSpec = insts[index];
             let is_copy: bool8 = match inst.kind {
                 SelectedInstKind::CopyI64 -> true,
                 _ -> false
@@ -1451,7 +1452,7 @@ machine propagate_copy_insts_loop(
                     }
                 }
             };
-            propagate_copy_insts_loop(insts, operands, vregs, summaries, pre_trap, idx + 1u64, end, canonical, next_changed)
+            propagate_copy_insts_loop(insts, operands, vregs, summaries, pre_trap, index + 1u64, end, canonical, next_changed)
         }
     }
 }
@@ -1474,19 +1475,30 @@ machine propagate_copy_blocks_loop(
     match b_idx >= blocks.length {
         true -> changed,
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            let c: bool8 = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
-                true -> propagate_copy_insts_loop(insts, operands, vregs, summaries, pre_trap, blk.inst_start, blk.inst_start + blk.inst_len, canonical, false),
+            let block: SelectedBlockSpec = blocks[b_idx];
+            let count: bool8 = match block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start {
+                true ->
+                    propagate_copy_insts_loop(
+                        insts,
+                        operands,
+                        vregs,
+                        summaries,
+                        pre_trap,
+                        block.inst_start,
+                        block.inst_start + block.inst_len,
+                        canonical,
+                        false
+                    ),
                 false -> false
             };
-            propagate_copy_blocks_loop(blocks, insts, operands, vregs, summaries, pre_trap, b_idx + 1u64, canonical, changed || c)
+            propagate_copy_blocks_loop(blocks, insts, operands, vregs, summaries, pre_trap, b_idx + 1u64, canonical, changed || count)
         }
     }
 }
 
 machine all_incoming_canonical_loop(
     args: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     vregs: @[VirtualRegisterSpec],
     canonical: @[bool8],
@@ -1494,12 +1506,12 @@ machine all_incoming_canonical_loop(
     source_value: u64
 ) -> bool8
     requires end <= args.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> true,
         false -> {
-            let arg_slot: u64 = args[idx];
+            let arg_slot: u64 = args[index];
             let ok_arg: bool8 = arg_slot < canonical.length && canonical[arg_slot] && arg_slot < vregs.length;
             match !ok_arg {
                 true -> false,
@@ -1507,7 +1519,7 @@ machine all_incoming_canonical_loop(
                     let arg_reg: VirtualRegisterSpec = vregs[arg_slot];
                     let sem: SemanticValueLookup = register_semantic_source_value(arg_reg);
                     match scalar_type_eq(arg_reg, param_reg) && sem.present && sem.value_id == source_value {
-                        true -> all_incoming_canonical_loop(args, idx + 1u64, end, vregs, canonical, param_reg, source_value),
+                        true -> all_incoming_canonical_loop(args, index + 1u64, end, vregs, canonical, param_reg, source_value),
                         false -> false
                     }
                 }
@@ -1521,18 +1533,18 @@ machine propagate_block_params_loop(
     summaries: @[RegisterDefSummary],
     param_offsets: @[u64],
     param_args: @[u64],
-    idx: u64,
+    index: u64,
     canonical: @mutable [bool8],
     changed: bool8
 ) -> bool8
-    requires idx <= vregs.length
-    terminates by vregs.length - idx {
-    match idx >= vregs.length {
+    requires index <= vregs.length
+    terminates by vregs.length - index {
+    match index >= vregs.length {
         true -> changed,
         false -> {
-            let r: VirtualRegisterSpec = vregs[idx];
-            let slot: u64 = r.id;
-            let is_bp: bool8 = match r.origin_kind {
+            let register: VirtualRegisterSpec = vregs[index];
+            let slot: u64 = register.id;
+            let is_bp: bool8 = match register.origin_kind {
                 VRegOriginKind::BlockParameter -> true,
                 _ -> false
             };
@@ -1540,13 +1552,13 @@ machine propagate_block_params_loop(
                     || slot >= param_offsets.length - 1u64 {
                 true -> changed,
                 false -> {
-                    let verified: SemanticValueLookup = verified_single_def_source_value(r, summaries[slot]);
+                    let verified: SemanticValueLookup = verified_single_def_source_value(register, summaries[slot]);
                     let start: u64 = param_offsets[slot];
                     let end: u64 = param_offsets[slot + 1u64];
                     match !verified.present || start >= end || end > param_args.length {
                         true -> changed,
                         false ->
-                            match all_incoming_canonical_loop(param_args, start, end, vregs, canonical, r, r.source_value) {
+                            match all_incoming_canonical_loop(param_args, start, end, vregs, canonical, register, register.source_value) {
                                 true -> {
                                     canonical[slot] = true;
                                     true
@@ -1556,7 +1568,7 @@ machine propagate_block_params_loop(
                     }
                 }
             };
-            propagate_block_params_loop(vregs, summaries, param_offsets, param_args, idx + 1u64, canonical, next_changed)
+            propagate_block_params_loop(vregs, summaries, param_offsets, param_args, index + 1u64, canonical, next_changed)
         }
     }
 }
@@ -1591,19 +1603,19 @@ machine copy_seeded_canonical_loop(
     seeded: @[bool8],
     pre_trap: @[bool8],
     canonical: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
     requires count <= seeded.length
     requires count <= pre_trap.length
     requires count <= canonical.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            canonical[idx] = seeded[idx] && !pre_trap[idx];
-            copy_seeded_canonical_loop(seeded, pre_trap, canonical, idx + 1u64, count)
+            canonical[index] = seeded[index] && !pre_trap[index];
+            copy_seeded_canonical_loop(seeded, pre_trap, canonical, index + 1u64, count)
         }
     }
 }
@@ -1614,32 +1626,32 @@ machine copy_seeded_canonical_loop(
 
 machine count_pred_succs_loop(
     succs: @[SelectedSuccessorSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     block_count: u64,
     offsets: @mutable [u64]
 )
     requires end <= succs.length
-    requires idx <= end
+    requires index <= end
     requires block_count < offsets.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let s: SelectedSuccessorSpec = succs[idx];
-            match s.target_block < block_count {
+            let state: SelectedSuccessorSpec = succs[index];
+            match state.target_block < block_count {
                 true -> {
-                    let cur: u64 = offsets[s.target_block + 1u64];
-                    match cur < 1000000000u64 {
+                    let current: u64 = offsets[state.target_block + 1u64];
+                    match current < 1000000000u64 {
                         true -> {
-                            offsets[s.target_block + 1u64] = cur + 1u64;
+                            offsets[state.target_block + 1u64] = current + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            count_pred_succs_loop(succs, idx + 1u64, end, block_count, offsets)
+            count_pred_succs_loop(succs, index + 1u64, end, block_count, offsets)
         }
     }
 }
@@ -1659,10 +1671,10 @@ machine count_pred_blocks_loop(
     match b_idx >= blocks.length {
         true -> {},
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
+            let block: SelectedBlockSpec = blocks[b_idx];
+            match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
                 true -> {
-                    count_pred_succs_loop(succs, blk.succ_start, blk.succ_start + blk.succ_len, block_count, offsets);
+                    count_pred_succs_loop(succs, block.succ_start, block.succ_start + block.succ_len, block_count, offsets);
                 },
                 false -> {}
             };
@@ -1673,7 +1685,7 @@ machine count_pred_blocks_loop(
 
 machine scatter_pred_succs_loop(
     succs: @[SelectedSuccessorSpec],
-    idx: u64,
+    index: u64,
     end: u64,
     pred_block_id: u64,
     block_count: u64,
@@ -1681,33 +1693,33 @@ machine scatter_pred_succs_loop(
     edges_out: @mutable [SelectedIncomingEdge]
 )
     requires end <= succs.length
-    requires idx <= end
+    requires index <= end
     requires block_count <= cursors.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let s: SelectedSuccessorSpec = succs[idx];
-            match s.target_block < block_count {
+            let state: SelectedSuccessorSpec = succs[index];
+            match state.target_block < block_count {
                 true -> {
-                    let cur: u64 = cursors[s.target_block];
-                    match cur < edges_out.length && cur < 1000000000u64 {
+                    let current: u64 = cursors[state.target_block];
+                    match current < edges_out.length && current < 1000000000u64 {
                         true -> {
-                            edges_out[cur] = SelectedIncomingEdge {
+                            edges_out[current] = SelectedIncomingEdge {
                                 predecessor: pred_block_id,
-                                has_psi_edge: s.has_psi_edge,
-                                psi_edge: s.psi_edge,
-                                role: s.role,
-                                source_target: s.source_target
+                                has_psi_edge: state.has_psi_edge,
+                                psi_edge: state.psi_edge,
+                                role: state.role,
+                                source_target: state.source_target
                             };
-                            cursors[s.target_block] = cur + 1u64;
+                            cursors[state.target_block] = current + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            scatter_pred_succs_loop(succs, idx + 1u64, end, pred_block_id, block_count, cursors, edges_out)
+            scatter_pred_succs_loop(succs, index + 1u64, end, pred_block_id, block_count, cursors, edges_out)
         }
     }
 }
@@ -1728,10 +1740,10 @@ machine scatter_pred_blocks_loop(
     match b_idx >= blocks.length {
         true -> {},
         false -> {
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
+            let block: SelectedBlockSpec = blocks[b_idx];
+            match block.succ_start <= succs.length && block.succ_len <= succs.length - block.succ_start {
                 true -> {
-                    scatter_pred_succs_loop(succs, blk.succ_start, blk.succ_start + blk.succ_len, blk.id, block_count, cursors, edges_out);
+                    scatter_pred_succs_loop(succs, block.succ_start, block.succ_start + block.succ_len, block.id, block_count, cursors, edges_out);
                 },
                 false -> {}
             };
@@ -1742,28 +1754,28 @@ machine scatter_pred_blocks_loop(
 
 machine count_source_block_occurrences_loop(
     blocks: @[SelectedBlockSpec],
-    idx: u64,
+    index: u64,
     source_block_id: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <=
+    requires index <=
     blocks.length
-    requires acc <= idx
+    requires accumulator <= index
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
-        true -> acc,
+    blocks.length - index {
+    match index >= blocks.length {
+        true -> accumulator,
         false -> {
-            let blk: SelectedBlockSpec = blocks[idx];
-            let is_src: bool8 = match blk.origin_kind {
-                SelectedBlockOriginKind::Source -> blk.origin_source_block == source_block_id,
+            let block: SelectedBlockSpec = blocks[index];
+            let is_src: bool8 = match block.origin_kind {
+                SelectedBlockOriginKind::Source -> block.origin_source_block == source_block_id,
                 _ -> false
             };
             let next_acc: u64 = match is_src {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_source_block_occurrences_loop(blocks, idx + 1u64, source_block_id, next_acc)
+            count_source_block_occurrences_loop(blocks, index + 1u64, source_block_id, next_acc)
         }
     }
 }
@@ -1786,20 +1798,20 @@ machine source_block_is_unique_and_undisqualified(
 
 machine has_source_edge_loop(
     source_edges: @[SourceEdgeSpec],
-    idx: u64,
+    index: u64,
     from_block: u64,
     edge_id: u64,
     to_block: u64
 ) -> bool8
-    requires idx <= source_edges.length
-    terminates by source_edges.length - idx {
-    match idx >= source_edges.length {
+    requires index <= source_edges.length
+    terminates by source_edges.length - index {
+    match index >= source_edges.length {
         true -> false,
         false -> {
-            let e: SourceEdgeSpec = source_edges[idx];
-            match e.from_block == from_block && e.edge_id == edge_id && e.to_block == to_block {
+            let edge: SourceEdgeSpec = source_edges[index];
+            match edge.from_block == from_block && edge.edge_id == edge_id && edge.to_block == to_block {
                 true -> true,
-                false -> has_source_edge_loop(source_edges, idx + 1u64, from_block, edge_id, to_block)
+                false -> has_source_edge_loop(source_edges, index + 1u64, from_block, edge_id, to_block)
             }
         }
     }
@@ -1833,16 +1845,16 @@ machine verify_incoming_edges_loop(
     pred_offsets: @[u64],
     pred_edges: @[SelectedIncomingEdge],
     source_block_id: u64,
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
     requires end <= pred_edges.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> true,
         false -> {
-            let inc: SelectedIncomingEdge = pred_edges[idx];
+            let inc: SelectedIncomingEdge = pred_edges[index];
             match inc.source_target != source_block_id || inc.predecessor >= blocks.length {
                 true -> false,
                 false -> {
@@ -1906,7 +1918,7 @@ machine verify_incoming_edges_loop(
                                 pred_offsets,
                                 pred_edges,
                                 source_block_id,
-                                idx + 1u64,
+                                index + 1u64,
                                 end
                             ),
                         false -> false
@@ -1966,21 +1978,21 @@ public machine block_refinement_cfg_is_sound(
 
 machine lookup_def_range_loop(
     def_ranges: @[DefValueRange],
-    idx: u64,
+    index: u64,
     value_id: u64
 ) -> |sr|::OptionalInterval
-    requires idx <= def_ranges.length
-    terminates by def_ranges.length - idx {
-    match idx >= def_ranges.length {
+    requires index <= def_ranges.length
+    terminates by def_ranges.length - index {
+    match index >= def_ranges.length {
         true -> |sr|::OptionalInterval {
                 present: false,
                 interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
             },
         false -> {
-            let entry: DefValueRange = def_ranges[idx];
+            let entry: DefValueRange = def_ranges[index];
             match entry.value_id == value_id {
                 true -> |sr|::OptionalInterval { present: true, interval: entry.range },
-                false -> lookup_def_range_loop(def_ranges, idx + 1u64, value_id)
+                false -> lookup_def_range_loop(def_ranges, index + 1u64, value_id)
             }
         }
     }
@@ -1988,21 +2000,21 @@ machine lookup_def_range_loop(
 
 machine register_range_equals_loop(
     reg_ranges: @[RegisterRangeEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     register_id: u64,
     candidate: |sr|::ClosedInterval
 ) -> bool8
-    requires len <= reg_ranges.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= reg_ranges.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false -> {
-            let e: RegisterRangeEntry = reg_ranges[idx];
-            match e.register_id == register_id {
-                true -> e.range.min_value == candidate.min_value && e.range.max_value == candidate.max_value,
-                false -> register_range_equals_loop(reg_ranges, len, idx + 1u64, register_id, candidate)
+            let entry: RegisterRangeEntry = reg_ranges[index];
+            match entry.register_id == register_id {
+                true -> entry.range.min_value == candidate.min_value && entry.range.max_value == candidate.max_value,
+                false -> register_range_equals_loop(reg_ranges, byte_length, index + 1u64, register_id, candidate)
             }
         }
     }
@@ -2012,20 +2024,20 @@ machine register_range_equals_loop(
 // intersecting if register_id already exists.
 machine find_block_slice_pos_loop(
     entries: @[RegisterRangeEntry],
-    idx: u64,
+    index: u64,
     end: u64,
     register_id: u64
 ) -> u64
     requires end <= entries.length
-    requires idx <= end
-    ensures result >= idx && result <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    ensures result >= index && result <= end
+    terminates by end - index {
+    match index >= end {
         true -> end,
         false ->
-            match entries[idx].register_id >= register_id {
-                true -> idx,
-                false -> find_block_slice_pos_loop(entries, idx + 1u64, end, register_id)
+            match entries[index].register_id >= register_id {
+                true -> index,
+                false -> find_block_slice_pos_loop(entries, index + 1u64, end, register_id)
             }
     }
 }
@@ -2058,13 +2070,13 @@ machine upsert_block_refinement_entry(
     requires slice_start <= slice_end
     requires slice_end <= entries.length
     ensures result >= slice_end && result <= entries.length {
-    let pos: u64 = find_block_slice_pos_loop(entries, slice_start, slice_end, register_id);
-    match pos < slice_end && entries[pos].register_id == register_id {
+    let position: u64 = find_block_slice_pos_loop(entries, slice_start, slice_end, register_id);
+    match position < slice_end && entries[position].register_id == register_id {
         true -> {
-            let merged: |sr|::OptionalInterval = |sr|::range_intersect(entries[pos].range, refined);
+            let merged: |sr|::OptionalInterval = |sr|::range_intersect(entries[position].range, refined);
             match merged.present {
                 true -> {
-                    entries[pos] = RegisterRangeEntry { register_id: register_id, range: merged.interval };
+                    entries[position] = RegisterRangeEntry { register_id: register_id, range: merged.interval };
                 },
                 false -> {}
             };
@@ -2074,8 +2086,8 @@ machine upsert_block_refinement_entry(
             match slice_end < entries.length {
                 false -> slice_end,
                 true -> {
-                    shift_block_entries_right_loop(entries, pos, slice_end);
-                    entries[pos] = RegisterRangeEntry { register_id: register_id, range: refined };
+                    shift_block_entries_right_loop(entries, position, slice_end);
+                    entries[position] = RegisterRangeEntry { register_id: register_id, range: refined };
                     slice_end + 1u64
                 }
             }
@@ -2232,8 +2244,8 @@ machine project_blocks_refinements_loop(
         },
         false -> {
             block_offsets[b_idx] = entry_len;
-            let blk: SelectedBlockSpec = blocks[b_idx];
-            let is_src: bool8 = match blk.origin_kind {
+            let block: SelectedBlockSpec = blocks[b_idx];
+            let is_src: bool8 = match block.origin_kind {
                 SelectedBlockOriginKind::Source -> true,
                 _ -> false
             };
@@ -2241,8 +2253,8 @@ machine project_blocks_refinements_loop(
                     blocks,
                     selected_entry_block,
                     source_entry_block,
-                    blk.id,
-                    blk.origin_source_block,
+                    block.id,
+                    block.origin_source_block,
                     disqualified,
                     disqualified_len,
                     source_edges,
@@ -2253,7 +2265,7 @@ machine project_blocks_refinements_loop(
                     apply_block_refinements_loop(
                         refinements,
                         0u64,
-                        blk.origin_source_block,
+                        block.origin_source_block,
                         single_defs,
                         single_def_len,
                         vregs,
@@ -2297,41 +2309,41 @@ machine collect_register_ranges_loop(
     unnormalized: @[bool8],
     normalize_entry_integers: bool8,
     def_ranges: @[DefValueRange],
-    idx: u64,
+    index: u64,
     single_defs: @mutable [SingleDefReg],
     single_def_len: @mutable u64,
     reg_ranges: @mutable [RegisterRangeEntry],
     reg_range_len: @mutable u64
 )
-    requires idx <= vregs.length
-    terminates by vregs.length - idx {
-    match idx >= vregs.length {
+    requires index <= vregs.length
+    terminates by vregs.length - index {
+    match index >= vregs.length {
         true -> {},
         false -> {
-            let r: VirtualRegisterSpec = vregs[idx];
-            let slot: u64 = r.id;
+            let register: VirtualRegisterSpec = vregs[index];
+            let slot: u64 = register.id;
             let in_bounds: bool8 = slot < summaries.length && slot < canonical.length && slot < pre_trap.length && slot < unnormalized.length;
             match in_bounds && canonical[slot] && !pre_trap[slot] && !(normalize_entry_integers && unnormalized[slot]) {
                 true -> {
-                    let verified: SemanticValueLookup = verified_single_def_source_value(r, summaries[slot]);
+                    let verified: SemanticValueLookup = verified_single_def_source_value(register, summaries[slot]);
                     match verified.present {
                         true -> {
                             let sd_pos: u64 = $single_def_len;
                             match sd_pos < single_defs.length && sd_pos < 1000000000u64 {
                                 true -> {
-                                    single_defs[sd_pos] = SingleDefReg { register_id: r.id, source_value: verified.value_id };
+                                    single_defs[sd_pos] = SingleDefReg { register_id: register.id, source_value: verified.value_id };
                                     $single_def_len = sd_pos + 1u64;
                                 },
                                 false -> {}
                             };
-                            match is_ranged_selected_scalar(r.scalar_kind, r.int_bits) {
+                            match is_ranged_selected_scalar(register.scalar_kind, register.int_bits) {
                                 true -> {
                                     let found: |sr|::OptionalInterval = lookup_def_range_loop(def_ranges, 0u64, verified.value_id);
                                     let rr_pos: u64 = $reg_range_len;
                                     match found.present && found.interval.min_value <= found.interval.max_value && rr_pos < reg_ranges.length
                                             && rr_pos < 1000000000u64 {
                                         true -> {
-                                            reg_ranges[rr_pos] = RegisterRangeEntry { register_id: r.id, range: found.interval };
+                                            reg_ranges[rr_pos] = RegisterRangeEntry { register_id: register.id, range: found.interval };
                                             $reg_range_len = rr_pos + 1u64;
                                         },
                                         false -> {}
@@ -2353,7 +2365,7 @@ machine collect_register_ranges_loop(
                 unnormalized,
                 normalize_entry_integers,
                 def_ranges,
-                idx + 1u64,
+                index + 1u64,
                 single_defs,
                 single_def_len,
                 reg_ranges,
@@ -2365,22 +2377,22 @@ machine collect_register_ranges_loop(
 
 machine count_true_loop(
     flags: @[bool8],
-    idx: u64,
+    index: u64,
     limit: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires limit <= flags.length
-    requires idx <= limit
-    requires acc <= idx
-    terminates by limit - idx {
-    match idx >= limit {
-        true -> acc,
+    requires index <= limit
+    requires accumulator <= index
+    terminates by limit - index {
+    match index >= limit {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match flags[idx] {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match flags[index] {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_true_loop(flags, idx + 1u64, limit, next_acc)
+            count_true_loop(flags, index + 1u64, limit, next_acc)
         }
     }
 }
@@ -2400,33 +2412,33 @@ machine empty_fact_transport_result(
 }
 
 machine clear_bool_prefix_loop(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_prefix_loop(buf, len, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_prefix_loop(buffer, byte_length, index + 1u64)
         }
     }
 }
 
 machine clear_u64_prefix_loop(
-    buf: @mutable [u64],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            clear_u64_prefix_loop(buf, len, idx + 1u64)
+            buffer[index] = 0u64;
+            clear_u64_prefix_loop(buffer, byte_length, index + 1u64)
         }
     }
 }

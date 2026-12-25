@@ -109,29 +109,29 @@ machine bytes32_is_zero(
 }
 
 machine domain_matches(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> bool8
-    requires buf.length >= OBS_DOMAIN_LEN {
+    requires buffer.length >= OBS_DOMAIN_LEN {
     let expected: [u8; 37] = obs_domain_bytes();
-    cmp(buf, @expected[..], 0u64)
+    cmp(buffer, @expected[..], 0u64)
 
     machine cmp(
-        buf: @[u8],
+        buffer: @[u8],
         expected: @[u8],
         byte_index: u64
     ) -> bool8
-        requires buf.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
+        requires buffer.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
         terminates by OBS_DOMAIN_LEN - byte_index {
         transition {
             byte_index <= OBS_DOMAIN_LEN - 8u64 ->
-                match |byte_obs|::load_u64_le(buf, byte_index) != |byte_obs|::load_u64_le(expected, byte_index) {
+                match |byte_obs|::load_u64_le(buffer, byte_index) != |byte_obs|::load_u64_le(expected, byte_index) {
                     true -> false,
-                    false -> cmp(buf, expected, byte_index + 8u64)
+                    false -> cmp(buffer, expected, byte_index + 8u64)
                 },
             byte_index < OBS_DOMAIN_LEN ->
-                match buf[byte_index] != expected[byte_index] {
+                match buffer[byte_index] != expected[byte_index] {
                     true -> false,
-                    false -> cmp(buf, expected, byte_index + 1u64)
+                    false -> cmp(buffer, expected, byte_index + 1u64)
                 },
             _ -> true
         }
@@ -139,66 +139,66 @@ machine domain_matches(
 }
 
 machine copy_domain(
-    dst: @mutable [u8],
-    src: @[u8],
+    destination: @mutable [u8],
+    source: @[u8],
     byte_index: u64
 )
-    requires dst.length == OBS_DOMAIN_LEN && src.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
+    requires destination.length == OBS_DOMAIN_LEN && source.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
     terminates by OBS_DOMAIN_LEN - byte_index {
     transition {
         byte_index <= OBS_DOMAIN_LEN - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, byte_index, |byte_obs|::load_u64_le(src, byte_index));
-            copy_domain(dst, src, byte_index + 8u64)
+            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+            copy_domain(destination, source, byte_index + 8u64)
         },
         byte_index < OBS_DOMAIN_LEN -> {
-            dst[byte_index] = src[byte_index];
-            copy_domain(dst, src, byte_index + 1u64)
+            destination[byte_index] = source[byte_index];
+            copy_domain(destination, source, byte_index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine copy_fp_out(
-    dst: @mutable [u8],
-    src: @[u8; 32],
+    destination: @mutable [u8],
+    source: @[u8; 32],
     byte_index: u64
 )
-    requires dst.length == 32u64 && byte_index <= 32u64
+    requires destination.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition {
         byte_index == 0u64 -> {
-            let src_slice: @[u8] = @src[..];
-            |byte_obs|::store_u64_le(dst, 0u64, |byte_obs|::load_u64_le(src_slice, 0u64));
-            |byte_obs|::store_u64_le(dst, 8u64, |byte_obs|::load_u64_le(src_slice, 8u64));
-            |byte_obs|::store_u64_le(dst, 16u64, |byte_obs|::load_u64_le(src_slice, 16u64));
-            |byte_obs|::store_u64_le(dst, 24u64, |byte_obs|::load_u64_le(src_slice, 24u64));
+            let src_slice: @[u8] = @source[..];
+            |byte_obs|::store_u64_le(destination, 0u64, |byte_obs|::load_u64_le(src_slice, 0u64));
+            |byte_obs|::store_u64_le(destination, 8u64, |byte_obs|::load_u64_le(src_slice, 8u64));
+            |byte_obs|::store_u64_le(destination, 16u64, |byte_obs|::load_u64_le(src_slice, 16u64));
+            |byte_obs|::store_u64_le(destination, 24u64, |byte_obs|::load_u64_le(src_slice, 24u64));
         },
         byte_index < 32u64 -> {
-            dst[byte_index] = src[byte_index];
-            copy_fp_out(dst, src, byte_index + 1u64)
+            destination[byte_index] = source[byte_index];
+            copy_fp_out(destination, source, byte_index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine copy_fp_in(
-    dst: @mutable [u8; 32],
-    src: @[u8],
+    destination: @mutable [u8; 32],
+    source: @[u8],
     byte_index: u64
 )
-    requires src.length == 32u64 && byte_index <= 32u64
+    requires source.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition {
         byte_index == 0u64 -> {
-            let dst_slice: @mutable [u8] = @mutable dst[..];
-            |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(src, 0u64));
-            |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(src, 8u64));
-            |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(src, 16u64));
-            |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(src, 24u64));
+            let dst_slice: @mutable [u8] = @mutable destination[..];
+            |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+            |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
+            |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
+            |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
         },
         byte_index < 32u64 -> {
-            dst[byte_index] = src[byte_index];
-            copy_fp_in(dst, src, byte_index + 1u64)
+            destination[byte_index] = source[byte_index];
+            copy_fp_in(destination, source, byte_index + 1u64)
         },
         _ -> {}
     }
@@ -207,9 +207,9 @@ machine copy_fp_in(
 // Encode the 73-byte `omega.terminal.observation-profile.v2` wire header.
 public machine obs_encode_header(
     identity: |wire|::TerminalPsiIdentity,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8
-    requires dst.length >= OBS_HEADER_LEN {
+    requires destination.length >= OBS_HEADER_LEN {
     match identity.vocabulary_marker != OBS_VOCABULARY_MARKER_CURRENT {
         true -> OBS_ERR_INVALID_VOCABULARY,
         false ->
@@ -217,12 +217,12 @@ public machine obs_encode_header(
                 true -> OBS_ERR_ZERO_COMMITMENT,
                 false -> {
                     let dom: [u8; 37] = obs_domain_bytes();
-                    copy_domain(@mutable dst[0u64..37u64], @dom[..], 0u64);
-                    dst[37] = (OBS_SCHEMA_VERSION & 255u16) as u8;
-                    dst[38] = ((OBS_SCHEMA_VERSION >> 8u16) & 255u16) as u8;
-                    dst[39] = (identity.vocabulary_marker & 255u16) as u8;
-                    dst[40] = ((identity.vocabulary_marker >> 8u16) & 255u16) as u8;
-                    copy_fp_out(@mutable dst[41u64..73u64], @identity.program_fingerprint, 0u64);
+                    copy_domain(@mutable destination[0u64..37u64], @dom[..], 0u64);
+                    destination[37] = (OBS_SCHEMA_VERSION & 255u16) as u8;
+                    destination[38] = ((OBS_SCHEMA_VERSION >> 8u16) & 255u16) as u8;
+                    destination[39] = (identity.vocabulary_marker & 255u16) as u8;
+                    destination[40] = ((identity.vocabulary_marker >> 8u16) & 255u16) as u8;
+                    copy_fp_out(@mutable destination[41u64..73u64], @identity.program_fingerprint, 0u64);
                     OBS_OK
                 }
             }
@@ -364,24 +364,26 @@ public machine obs_is_port_write_arguments(
 }
 
 public machine edge_site_lt(
-    a: ObservationEdgeSite,
-    b: ObservationEdgeSite
+    left: ObservationEdgeSite,
+    right: ObservationEdgeSite
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.block_id < b.block_id || (a.block_id == b.block_id && a.edge_id < b.edge_id)))
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.block_id < right.block_id || (left.block_id == right.block_id
+        && left.edge_id < right.edge_id)))
 }
 
 public machine op_site_lt(
-    a: ObservationOperationSite,
-    b: ObservationOperationSite
+    left: ObservationOperationSite,
+    right: ObservationOperationSite
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.block_id < b.block_id || (a.block_id == b.block_id && a.operation_id < b.operation_id)))
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.block_id < right.block_id || (left.block_id == right.block_id
+        && left.operation_id < right.operation_id)))
 }
 
 public machine op_site_eq(
-    a: ObservationOperationSite,
-    b: ObservationOperationSite
+    left: ObservationOperationSite,
+    right: ObservationOperationSite
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.block_id == b.block_id && a.operation_id == b.operation_id
+    left.machine_id == right.machine_id && left.block_id == right.block_id && left.operation_id == right.operation_id
 }
 
 public machine crash_sites_strictly_increasing(
@@ -426,8 +428,8 @@ public machine boundary_crash_keys_strictly_increasing(
         transition key_index < keys.length {
             true -> {
                 let prev: ObservationBoundaryCrashKey = keys[key_index - 1u64];
-                let cur: ObservationBoundaryCrashKey = keys[key_index];
-                let ordered: bool8 = op_site_lt(prev.site, cur.site) || (op_site_eq(prev.site, cur.site) && prev.cause < cur.cause);
+                let current: ObservationBoundaryCrashKey = keys[key_index];
+                let ordered: bool8 = op_site_lt(prev.site, current.site) || (op_site_eq(prev.site, current.site) && prev.cause < current.cause);
                 match ordered {
                     true -> check(keys, key_index + 1u64),
                     false -> false

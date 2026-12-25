@@ -24,74 +24,74 @@ public data TestFileExpectationEntry [copy] {
 }
 
 machine write_bounded_tag(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     tag: u8,
     max_tag: u8
 ) -> |lim|::RecordStatus {
     match tag <= max_tag {
-        true -> |rw|::rw_write_u8(w, out, tag),
-        false -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, w.pos)
+        true -> |rw|::rw_write_u8(writer, out, tag),
+        false -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, writer.pos)
     }
 }
 
 public machine write_test_engine_policy(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     policy: u8
 ) -> |lim|::RecordStatus {
-    write_bounded_tag(w, out, policy, ENGINE_POLICY_DISABLED)
+    write_bounded_tag(writer, out, policy, ENGINE_POLICY_DISABLED)
 }
 
 public machine write_subject_validation(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     validation: u8
 ) -> |lim|::RecordStatus {
-    write_bounded_tag(w, out, validation, |cfg|::SUBJECT_CHECKED)
+    write_bounded_tag(writer, out, validation, |cfg|::SUBJECT_CHECKED)
 }
 
 machine write_byte_range(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     pool: @[u8],
     range: ByteRange
 ) -> |lim|::RecordStatus {
-    let off: u64 = range.offset;
-    let len: u64 = range.len;
-    match off <= pool.length {
+    let byte_offset: u64 = range.offset;
+    let byte_length: u64 = range.len;
+    match byte_offset <= pool.length {
         true ->
-            match len <= pool.length - off {
+            match byte_length <= pool.length - byte_offset {
                 true -> {
-                    let st_len: |lim|::RecordStatus = |rw|::rw_sequence(w, out, len);
+                    let st_len: |lim|::RecordStatus = |rw|::rw_sequence(writer, out, byte_length);
                     match st_len.code == |lim|::REC_OK {
-                        true -> |rw|::rw_extend(w, out, @pool[off..off + len]),
+                        true -> |rw|::rw_extend(writer, out, @pool[byte_offset..byte_offset + byte_length]),
                         false -> st_len
                     }
                 },
-                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
+                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos)
             },
-        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
+        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos)
     }
 }
 
 machine write_one_file_expectation(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     pool: @[u8],
     entry: TestFileExpectationEntry
 ) -> |lim|::RecordStatus {
-    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(writer);
     match enter.code == |lim|::REC_OK {
         true -> {
-            let st_path: |lim|::RecordStatus = write_byte_range(w, out, pool, entry.path);
-            let res: |lim|::RecordStatus = match st_path.code == |lim|::REC_OK {
+            let st_path: |lim|::RecordStatus = write_byte_range(writer, out, pool, entry.path);
+            let outcome: |lim|::RecordStatus = match st_path.code == |lim|::REC_OK {
                 true -> {
-                    let st_tag: |lim|::RecordStatus = write_bounded_tag(w, out, entry.kind, FILE_EXPECT_BYTES);
+                    let st_tag: |lim|::RecordStatus = write_bounded_tag(writer, out, entry.kind, FILE_EXPECT_BYTES);
                     match st_tag.code == |lim|::REC_OK {
                         true ->
                             match entry.kind == FILE_EXPECT_BYTES {
-                                true -> write_byte_range(w, out, pool, entry.bytes),
+                                true -> write_byte_range(writer, out, pool, entry.bytes),
                                 false -> st_tag
                             },
                         false -> st_tag
@@ -99,15 +99,15 @@ machine write_one_file_expectation(
                 },
                 false -> st_path
             };
-            |rw|::rw_leave_record(w);
-            res
+            |rw|::rw_leave_record(writer);
+            outcome
         },
         false -> enter
     }
 }
 
 machine write_expectations_loop(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     pool: @[u8],
     entries: @[TestFileExpectationEntry],
@@ -117,52 +117,52 @@ machine write_expectations_loop(
     terminates by entries.length - entry_index {
     match entry_index < entries.length {
         true -> {
-            let st: |lim|::RecordStatus = write_one_file_expectation(w, out, pool, entries[entry_index]);
+            let st: |lim|::RecordStatus = write_one_file_expectation(writer, out, pool, entries[entry_index]);
             match st.code == |lim|::REC_OK {
-                true -> write_expectations_loop(w, out, pool, entries, entry_index + 1u64),
+                true -> write_expectations_loop(writer, out, pool, entries, entry_index + 1u64),
                 false -> st
             }
         },
-        false -> |lim|::status_ok(w.pos)
+        false -> |lim|::status_ok(writer.pos)
     }
 }
 
 // These fields append bytes and charge record depth and element budgets.
 // If a field fails, the preceding identity prefix remains the only output.
 machine finish_field(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     start: |rw|::RecordWriterHeader,
     result: |lim|::RecordStatus
 ) -> |lim|::RecordStatus {
     transition result.code == |lim|::REC_OK {
         true -> result,
         false -> {
-            w.pos = start.pos;
-            w.remaining_elements = start.remaining_elements;
-            w.remaining_depth = start.remaining_depth;
+            writer.pos = start.pos;
+            writer.remaining_elements = start.remaining_elements;
+            writer.remaining_depth = start.remaining_depth;
             result
         }
     }
 }
 
 public machine write_test_file_expectations(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     pool: @[u8],
     entries: @[TestFileExpectationEntry]
 ) -> |lim|::RecordStatus {
-    let start: |rw|::RecordWriterHeader = |rw|::rw_header_of(w);
-    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+    let start: |rw|::RecordWriterHeader = |rw|::rw_header_of(writer);
+    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(writer);
     transition enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
-            let size: |lim|::RecordStatus = |rw|::rw_sequence(w, out, entries.length);
+            let size: |lim|::RecordStatus = |rw|::rw_sequence(writer, out, entries.length);
             let result: |lim|::RecordStatus = match size.code == |lim|::REC_OK {
-                true -> write_expectations_loop(w, out, pool, entries, 0),
+                true -> write_expectations_loop(writer, out, pool, entries, 0),
                 false -> size
             };
-            |rw|::rw_leave_record(w);
-            finish_field(w, start, result)
+            |rw|::rw_leave_record(writer);
+            finish_field(writer, start, result)
         }
     }
 }
@@ -170,55 +170,55 @@ public machine write_test_file_expectations(
 // TestGroupConfiguration begins with a Boolean and a sequence of UTF-8
 // strings. Even a group with no tags writes its sequence length.
 public machine write_test_group_header(
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     disabled: bool8,
     pool: @[u8],
     tags: @[ByteRange]
 ) -> |lim|::RecordStatus {
-    let start: |rw|::RecordWriterHeader = |rw|::rw_header_of(w);
-    let flag: |lim|::RecordStatus = |rw|::rw_write_bool(w, out, disabled);
+    let start: |rw|::RecordWriterHeader = |rw|::rw_header_of(writer);
+    let flag: |lim|::RecordStatus = |rw|::rw_write_bool(writer, out, disabled);
     let result: |lim|::RecordStatus = match flag.code != |lim|::REC_OK {
         true -> flag,
         false -> {
-            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(writer);
             match enter.code != |lim|::REC_OK {
                 true -> enter,
                 false -> {
-                    let size: |lim|::RecordStatus = |rw|::rw_sequence(w, out, tags.length);
+                    let size: |lim|::RecordStatus = |rw|::rw_sequence(writer, out, tags.length);
                     let written: |lim|::RecordStatus = match size.code == |lim|::REC_OK {
-                        true -> write_tags(w, out, pool, tags, 0),
+                        true -> write_tags(writer, out, pool, tags, 0),
                         false -> size
                     };
-                    |rw|::rw_leave_record(w);
+                    |rw|::rw_leave_record(writer);
                     written
                 }
             }
         }
     };
-    finish_field(w, start, result)
+    finish_field(writer, start, result)
 
     machine write_tags(
-        w: @mutable |rw|::RecordWriter,
+        writer: @mutable |rw|::RecordWriter,
         out: @mutable [u8],
         pool: @[u8],
         tags: @[ByteRange],
-        i: u64
+        index: u64
     ) -> |lim|::RecordStatus
-        requires i <= tags.length
-        terminates by tags.length - i {
-        transition i < tags.length {
-            false -> |lim|::status_ok(w.pos),
+        requires index <= tags.length
+        terminates by tags.length - index {
+        transition index < tags.length {
+            false -> |lim|::status_ok(writer.pos),
             true -> {
-                let tag: ByteRange = tags[i];
+                let tag: ByteRange = tags[index];
                 transition {
-                    tag.offset > pool.length || tag.len > pool.length - tag.offset -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos),
-                    tag.len == 0 || !|tag_bytes|::no_nul(@pool[tag.offset..tag.offset + tag.len]) -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, w.pos),
-                    !|lim|::is_valid_utf8(pool, tag.offset, tag.offset + tag.len) -> |lim|::status_err(|lim|::REC_ERR_INVALID_UTF8, w.pos),
+                    tag.offset > pool.length || tag.len > pool.length - tag.offset -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos),
+                    tag.len == 0 || !|tag_bytes|::no_nul(@pool[tag.offset..tag.offset + tag.len]) -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, writer.pos),
+                    !|lim|::is_valid_utf8(pool, tag.offset, tag.offset + tag.len) -> |lim|::status_err(|lim|::REC_ERR_INVALID_UTF8, writer.pos),
                     _ -> {
-                        let status: |lim|::RecordStatus = |rw|::rw_write_str(w, out, @pool[tag.offset..tag.offset + tag.len]);
+                        let status: |lim|::RecordStatus = |rw|::rw_write_str(writer, out, @pool[tag.offset..tag.offset + tag.len]);
                         transition status.code == |lim|::REC_OK {
-                            true -> write_tags(w, out, pool, tags, i + 1),
+                            true -> write_tags(writer, out, pool, tags, index + 1),
                             false -> status
                         }
                     }

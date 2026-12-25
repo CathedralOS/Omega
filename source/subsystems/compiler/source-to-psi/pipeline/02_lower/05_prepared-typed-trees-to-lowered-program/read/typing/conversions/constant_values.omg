@@ -88,19 +88,19 @@ machine find_app_loop(
     rows: @[ScalarApplicationRow],
     count: u64,
     needle: ScalarApplicationRow,
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= count
+    requires position <= count
     requires count <= rows.length
     ensures result <= count
-    terminates by count - pos {
-    match pos >= count {
+    terminates by count - position {
+    match position >= count {
         true -> count,
         false -> {
-            let row: ScalarApplicationRow = rows[pos];
+            let row: ScalarApplicationRow = rows[position];
             match row.kind == needle.kind && row.subject_or_entry == needle.subject_or_entry && row.measurement == needle.measurement && row.scalar_type_id == needle.scalar_type_id {
-                true -> pos,
-                false -> find_app_loop(rows, count, needle, pos + 1u64)
+                true -> position,
+                false -> find_app_loop(rows, count, needle, position + 1u64)
             }
         }
     }
@@ -113,9 +113,9 @@ public machine register_scalar_application(
 ) -> RegisterAppResult
     requires count <= rows.length
     ensures result.new_count <= rows.length {
-    let pos: u64 = find_app_loop(rows, count, source, 0u64);
-    match pos < count {
-        true -> RegisterAppResult { status: STATUS_OK, app_id: pos + 1u64, new_count: count },
+    let position: u64 = find_app_loop(rows, count, source, 0u64);
+    match position < count {
+        true -> RegisterAppResult { status: STATUS_OK, app_id: position + 1u64, new_count: count },
         false ->
             match count < rows.length && count < 18446744073709551615u64 {
                 false -> RegisterAppResult {
@@ -220,53 +220,54 @@ public machine check_subject_constant(
 machine any_child_selects_loop(
     has_callable: @[bool8],
     start: u64,
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> bool8
-    requires pos <= len
+    requires position <= byte_length
     requires start <= has_callable.length
-    requires len <= has_callable.length - start
-    terminates by len - pos {
-    match pos >= len {
+    requires byte_length <= has_callable.length - start
+    terminates by byte_length - position {
+    match position >= byte_length {
         true -> false,
         false ->
-            match has_callable[start + pos] {
+            match has_callable[start + position] {
                 true -> true,
-                false -> any_child_selects_loop(has_callable, start, len, pos + 1u64)
+                false -> any_child_selects_loop(has_callable, start, byte_length, position + 1u64)
             }
     }
 }
 
 machine selects_callable_arena_loop(
     nodes: @[ConstNodeRow],
-    pos: u64,
+    position: u64,
     out_flags: @mutable [bool8]
 ) -> bool8
-    requires pos <= nodes.length
+    requires position <= nodes.length
     requires nodes.length <= out_flags.length
-    terminates by nodes.length - pos {
-    match pos >= nodes.length {
+    terminates by nodes.length - position {
+    match position >= nodes.length {
         true ->
             match nodes.length > 0u64 {
                 true -> out_flags[nodes.length - 1u64],
                 false -> false
             },
         false -> {
-            let n: ConstNodeRow = nodes[pos];
-            let flag: bool8 = match n.kind == CONST_STATIC_CALLABLE {
+            let count: ConstNodeRow = nodes[position];
+            let flag: bool8 = match count.kind == CONST_STATIC_CALLABLE {
                 true -> true,
                 false ->
-                    match n.kind == CONST_ARRAY || n.kind == CONST_RECORD || n.kind == CONST_VARIANT {
+                    match count.kind == CONST_ARRAY || count.kind == CONST_RECORD || count.kind == CONST_VARIANT {
                         true ->
-                            match n.child_start <= pos && n.child_len <= pos - n.child_start && n.child_start <= out_flags.length && n.child_len <= out_flags.length - n.child_start {
-                                true -> any_child_selects_loop(out_flags, n.child_start, n.child_len, 0u64),
+                            match count.child_start <= position && count.child_len <= position - count.child_start && count.child_start <= out_flags.length
+                                    && count.child_len <= out_flags.length - count.child_start {
+                                true -> any_child_selects_loop(out_flags, count.child_start, count.child_len, 0u64),
                                 false -> false
                             },
                         false -> false
                     }
             };
-            out_flags[pos] = flag;
-            selects_callable_arena_loop(nodes, pos + 1u64, out_flags)
+            out_flags[position] = flag;
+            selects_callable_arena_loop(nodes, position + 1u64, out_flags)
         }
     }
 }

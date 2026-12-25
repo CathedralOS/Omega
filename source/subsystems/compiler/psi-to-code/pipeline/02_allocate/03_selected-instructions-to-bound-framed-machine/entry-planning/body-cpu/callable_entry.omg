@@ -126,20 +126,20 @@ public machine plan_entry_transport(
 
 machine fill_worker_ordinals_step(
     param_count: u64,
-    idx: u64,
+    index: u64,
     out_ordinals: @mutable [u32]
 ) -> FillOrdinalsResult
     requires param_count <= out_ordinals.length
-    requires idx <= param_count
-    terminates by param_count - idx {
-    match idx < param_count {
+    requires index <= param_count
+    terminates by param_count - index {
+    match index < param_count {
         false -> FillOrdinalsResult { status: ENTRY_STATUS_OK, count: param_count },
         true -> {
-            match idx <= 4294967295u64 {
-                false -> FillOrdinalsResult { status: ENTRY_STATUS_ORDINAL_OVERFLOW, count: idx },
+            match index <= 4294967295u64 {
+                false -> FillOrdinalsResult { status: ENTRY_STATUS_ORDINAL_OVERFLOW, count: index },
                 true -> {
-                    out_ordinals[idx] = idx as u32;
-                    fill_worker_ordinals_step(param_count, idx + 1u64, out_ordinals)
+                    out_ordinals[index] = index as u32;
+                    fill_worker_ordinals_step(param_count, index + 1u64, out_ordinals)
                 }
             }
         }

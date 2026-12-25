@@ -32,9 +32,9 @@ public machine get_route(
     pool: @RoutePool,
     slot: u16
 ) -> RoutePredicates {
-    let idx: u64 = slot as u64;
-    match idx != 0u64 && idx <= pool.count && idx <= pool.rows.length {
-        true -> pool.rows[idx - 1u64],
+    let index: u64 = slot as u64;
+    match index != 0u64 && index <= pool.count && index <= pool.rows.length {
+        true -> pool.rows[index - 1u64],
         false -> RoutePredicates { .. }
     }
 }
@@ -89,21 +89,21 @@ public machine same(
 // into an unconditional grant.
 public machine read(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
     routes: @mutable RoutePredicates
 ) -> u8 {
-    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     routes.trap = RoutePredicate { .. };
     routes.abort = RoutePredicate { .. };
     transition {
         !count.ok || count.value > 2 -> 255,
-        _ -> buckets(bytes, pos, locals, routes, count.value as u64, 0, 0)
+        _ -> buckets(bytes, cursor_position, locals, routes, count.value as u64, 0, 0)
     }
 
     machine buckets(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         locals: @|local_records|::Locals,
         routes: @mutable RoutePredicates,
         remaining: u64,
@@ -114,24 +114,24 @@ public machine read(
         transition remaining == 0 {
             true -> mask,
             false -> {
-                let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
                 transition {
-                    !cause.ok || cause.value <= prev || cause.value > 2 || !single_guard(bytes, pos) -> 255,
+                    !cause.ok || cause.value <= prev || cause.value > 2 || !single_guard(bytes, cursor_position) -> 255,
                     _ -> {
-                        let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                        let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
                         let predicate: RoutePredicate = match tag.value == 1 {
-                            true -> decode(|conditions|::read(bytes, locals, locals.count, pos), locals),
+                            true -> decode(|conditions|::read(bytes, locals, locals.count, cursor_position), locals),
                             false -> RoutePredicate { .. }
                         };
                         transition {
                             !tag.ok || tag.value > 1 || (tag.value == 1 && predicate.subject in |conditions|::Term::Invalid) -> 255,
                             cause.value == 1 -> {
                                 routes.trap = predicate;
-                                buckets(bytes, pos, locals, routes, remaining - 1, cause.value, mask | |scalar|::CRASH_MASK_TRAP)
+                                buckets(bytes, cursor_position, locals, routes, remaining - 1, cause.value, mask | |scalar|::CRASH_MASK_TRAP)
                             },
                             _ -> {
                                 routes.abort = predicate;
-                                buckets(bytes, pos, locals, routes, remaining - 1, cause.value, mask | |scalar|::CRASH_MASK_ABORT)
+                                buckets(bytes, cursor_position, locals, routes, remaining - 1, cause.value, mask | |scalar|::CRASH_MASK_ABORT)
                             }
                         }
                     }
@@ -180,8 +180,8 @@ public machine read(
 
 machine single_guard(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
+    cursor_position: @mutable |cursor|::Cursor
 ) -> bool8 {
-    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     count.ok && count.value == 1
 }

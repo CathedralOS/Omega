@@ -79,13 +79,13 @@ public machine validate_outcome_ensures_contract(
 }
 
 machine write_u32_at(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     index: u64,
     value: u32
 ) {
-    transition index < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[index] = value;
+            buffer[index] = value;
         },
         false -> {}
     }
@@ -193,11 +193,11 @@ machine advance_origin_cursor(
     match remaining == 0u64 || cursor >= count {
         true -> cursor,
         false -> {
-            let idx: u64 = cursor as u64;
-            match idx < origin_offsets.length {
+            let index: u64 = cursor as u64;
+            match index < origin_offsets.length {
                 false -> cursor,
                 true ->
-                    match origin_offsets[idx] < target_index {
+                    match origin_offsets[index] < target_index {
                         true -> advance_origin_cursor(origin_offsets, cursor + 1u32, count, target_index, remaining - 1u64),
                         false -> cursor
                     }
@@ -217,14 +217,18 @@ public machine match_statement_origin_at_cursor(
         true -> (count - cursor) as u64,
         false -> 0u64
     };
-    let pos: u32 = advance_origin_cursor(origin_offsets, cursor, count, target_index, budget);
-    let idx: u64 = pos as u64;
-    match pos < count && idx < origin_offsets.length && idx < origin_ids.length {
-        false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: pos },
+    let position: u32 = advance_origin_cursor(origin_offsets, cursor, count, target_index, budget);
+    let index: u64 = position as u64;
+    match position < count && index < origin_offsets.length && index < origin_ids.length {
+        false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: position },
         true ->
-            match origin_offsets[idx] == target_index {
-                true -> OriginMatchResult { matched: true, origin_id: origin_ids[idx], next_cursor: pos },
-                false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: pos }
+            match origin_offsets[index] == target_index {
+                true -> OriginMatchResult {
+                        matched: true,
+                        origin_id: origin_ids[index],
+                        next_cursor: position
+                    },
+                false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: position }
             }
     }
 }

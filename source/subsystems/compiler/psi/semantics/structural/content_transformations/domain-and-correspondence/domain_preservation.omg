@@ -7,20 +7,20 @@ public data WriteStep [copy] {
 
 machine write_has_indirection_loop(
     steps: @[WriteStep],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= steps.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= steps.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            let k: u64 = steps[idx].kind;
+            let key: u64 = steps[index].kind;
             // Only Field (0) and FixedIndex (1) are direct; Referent, RepresentationView, and unknown kinds are treated as indirection.
-            transition (k != 0u64 && k != 1u64) {
+            transition (key != 0u64 && key != 1u64) {
                 true -> true,
-                false -> write_has_indirection_loop(steps, len, idx + 1u64)
+                false -> write_has_indirection_loop(steps, byte_length, index + 1u64)
             }
         }
     }
@@ -28,28 +28,28 @@ machine write_has_indirection_loop(
 
 public machine write_has_indirection(
     steps: @[WriteStep],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= steps.length {
-    write_has_indirection_loop(steps, len, 0u64)
+    requires byte_length <= steps.length {
+    write_has_indirection_loop(steps, byte_length, 0u64)
 }
 
 // Mirrors visit_scalar_fields Natural literal validation:
 // non-empty ASCII digits, and no leading '0' unless length == 1.
 machine all_ascii_digits_loop(
     bytes: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= bytes.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= bytes.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            let b: u64 = bytes[idx];
-            transition (b >= 48u64 && b <= 57u64) {
-                true -> all_ascii_digits_loop(bytes, len, idx + 1u64),
+            let right: u64 = bytes[index];
+            transition (right >= 48u64 && right <= 57u64) {
+                true -> all_ascii_digits_loop(bytes, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -58,14 +58,14 @@ machine all_ascii_digits_loop(
 
 public machine natural_literal_valid(
     bytes: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= bytes.length {
-    transition (len == 0u64) {
+    requires byte_length <= bytes.length {
+    transition (byte_length == 0u64) {
         true -> false,
         false -> {
-            let digits_ok: bool8 = all_ascii_digits_loop(bytes, len, 0u64);
-            let leading_ok: bool8 = len == 1u64 || bytes[0u64] != 48u64;
+            let digits_ok: bool8 = all_ascii_digits_loop(bytes, byte_length, 0u64);
+            let leading_ok: bool8 = byte_length == 1u64 || bytes[0u64] != 48u64;
             digits_ok && leading_ok
         }
     }
@@ -79,20 +79,20 @@ public data ShortPath2 [copy] {
 }
 
 public machine short_paths_overlap(
-    a: ShortPath2,
-    b: ShortPath2
+    left: ShortPath2,
+    right: ShortPath2
 ) -> bool8 {
     // ShortPath2 only carries two segments; treat overlong lengths conservatively as overlapping.
-    transition (a.len > 2u64 || b.len > 2u64 || a.len == 0u64 || b.len == 0u64) {
+    transition (left.len > 2u64 || right.len > 2u64 || left.len == 0u64 || right.len == 0u64) {
         true -> true,
         false -> {
-            transition (a.s0 != b.s0) {
+            transition (left.s0 != right.s0) {
                 true -> false,
                 false -> {
-                    transition (a.len == 1u64 || b.len == 1u64) {
+                    transition (left.len == 1u64 || right.len == 1u64) {
                         true -> true,
                         false -> {
-                            a.s1 == b.s1
+                            left.s1 == right.s1
                         }
                     }
                 }
@@ -104,18 +104,18 @@ public machine short_paths_overlap(
 machine deps_all_disjoint_loop(
     deps: @[ShortPath2],
     dep_len: u64,
-    idx: u64,
+    index: u64,
     write: ShortPath2
 ) -> bool8
     requires dep_len <= deps.length
-    requires idx <= dep_len
-    terminates by dep_len - idx {
-    transition (idx >= dep_len) {
+    requires index <= dep_len
+    terminates by dep_len - index {
+    transition (index >= dep_len) {
         true -> true,
         false -> {
-            transition (short_paths_overlap(deps[idx], write)) {
+            transition (short_paths_overlap(deps[index], write)) {
                 true -> false,
-                false -> deps_all_disjoint_loop(deps, dep_len, idx + 1u64, write)
+                false -> deps_all_disjoint_loop(deps, dep_len, index + 1u64, write)
             }
         }
     }
@@ -159,18 +159,18 @@ public data ProjectedQualRow [copy] {
 
 machine rows_paths_valid_loop(
     rows: @[ProjectedQualRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (rows[idx].path.len > 2u64) {
+            transition (rows[index].path.len > 2u64) {
                 true -> false,
-                false -> rows_paths_valid_loop(rows, len, idx + 1u64)
+                false -> rows_paths_valid_loop(rows, byte_length, index + 1u64)
             }
         }
     }
@@ -178,24 +178,24 @@ machine rows_paths_valid_loop(
 
 machine ancestors_preserved_loop(
     rows: @[ProjectedQualRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     target: ShortPath2
 ) -> bool8
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            let row: ProjectedQualRow = rows[idx];
+            let row: ProjectedQualRow = rows[index];
             transition (row.path.len > 2u64) {
                 true -> false,
                 false -> {
                     let is_overlapping_ancestor: bool8 = row.path.len < target.len && short_paths_overlap(row.path, target);
                     transition (is_overlapping_ancestor && !row.preserves_write) {
                         true -> false,
-                        false -> ancestors_preserved_loop(rows, len, idx + 1u64, target)
+                        false -> ancestors_preserved_loop(rows, byte_length, index + 1u64, target)
                     }
                 }
             }
@@ -209,17 +209,17 @@ public machine reference_preserves_ancestor_qualifications(
     access: u64,
     whole_preserved: bool8,
     rows: @[ProjectedQualRow],
-    len: u64,
+    byte_length: u64,
     target: ShortPath2
 ) -> bool8
-    requires len <= rows.length {
-    transition (access > 2u64 || target.len > 2u64 || !rows_paths_valid_loop(rows, len, 0u64)) {
+    requires byte_length <= rows.length {
+    transition (access > 2u64 || target.len > 2u64 || !rows_paths_valid_loop(rows, byte_length, 0u64)) {
         true -> false,
         false -> {
             transition (access == 1u64 || target.len == 0u64) {
                 true -> true,
                 false -> {
-                    whole_preserved && ancestors_preserved_loop(rows, len, 0u64, target)
+                    whole_preserved && ancestors_preserved_loop(rows, byte_length, 0u64, target)
                 }
             }
         }

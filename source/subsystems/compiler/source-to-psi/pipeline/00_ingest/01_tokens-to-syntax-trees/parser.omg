@@ -597,14 +597,14 @@ machine resolve_root_operands(
         items: @[Root],
         name: @[u8],
         include_alias: bool8,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= items.length
-        terminates by items.length - i {
-        transition i == items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index == items.length {
             true -> false,
             false -> {
-                let item: Root = items[i];
+                let item: Root = items[index];
                 let found: bool8 = match item {
                     Root::Trait { declaration } -> |root_operands|::named(source, declaration.name, name),
                     Root::Conformance { declaration } -> include_alias && |root_operands|::named(source, declaration.alias, name),
@@ -612,7 +612,7 @@ machine resolve_root_operands(
                 };
                 transition found {
                     true -> true,
-                    false -> record(source, items, name, include_alias, i + 1)
+                    false -> record(source, items, name, include_alias, index + 1)
                 }
             }
         }
@@ -624,14 +624,14 @@ machine resolve_root_operands(
         tables: @|trees|::SyntaxTreeTables,
         named: bool8,
         rows: @mutable [|uses|::Occurrence],
-        i: u64
+        index: u64
     )
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> {},
             true -> {
-                let role: |uses|::QualifierUse = rows[i].role;
+                let role: |uses|::QualifierUse = rows[index].role;
                 match role {
                     |uses|::QualifierUse::RootOperand { schema } -> {
                         let name: |ids|::Identifier = |root_operands|::schema_name(tables, schema);
@@ -640,7 +640,7 @@ machine resolve_root_operands(
                         let local: bool8 = start < end && end <= source.length && record(source, items, @source[start..end], false, 0);
                         match named || local {
                             true -> {
-                                rows[i].role = |uses|::QualifierUse::Host;
+                                rows[index].role = |uses|::QualifierUse::Host;
                             },
                             false -> {}
                         };
@@ -650,7 +650,7 @@ machine resolve_root_operands(
                     |uses|::QualifierUse::Description -> {},
                     |uses|::QualifierUse::Service -> {}
                 };
-                resolve(source, items, tables, named, rows, i + 1)
+                resolve(source, items, tables, named, rows, index + 1)
             }
         }
     }

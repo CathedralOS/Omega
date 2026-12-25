@@ -30,28 +30,28 @@ public machine finish_reach(
 }
 
 machine is_non_decreasing_u64_arr(
-    arr: @[u64],
-    n: u64
+    array: @[u64],
+    count: u64
 ) -> bool8
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> true,
-        _ -> step(arr, n, 1u64)
+        _ -> step(array, count, 1u64)
     }
 
     machine step(
-        arr: @[u64],
-        n: u64,
-        idx: u64
+        array: @[u64],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= arr.length && idx >= 1u64 && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= array.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match arr[idx] < arr[idx - 1u64] {
+                match array[index] < array[index - 1u64] {
                     true -> false,
-                    _ -> step(arr, n, idx + 1u64)
+                    _ -> step(array, count, index + 1u64)
                 }
         }
     }
@@ -60,14 +60,14 @@ machine is_non_decreasing_u64_arr(
 // Candidate positions share the ordering used for emitted machine and boundary IDs.
 // Position zero is a valid catalogue index.
 public machine sort_ids(
-    arr: @mutable [u64]
+    array: @mutable [u64]
 ) {
-    let n: u64 = arr.length;
-    match n <= 1u64 || is_non_decreasing_u64_arr(@arr[..], n) {
+    let count: u64 = array.length;
+    match count <= 1u64 || is_non_decreasing_u64_arr(@array[..], count) {
         true -> {},
         false -> {
-            build_heap(arr, n / 2u64, n);
-            drain_heap(arr, n)
+            build_heap(array, count / 2u64, count);
+            drain_heap(array, count)
         }
     }
 
@@ -147,54 +147,54 @@ public machine sort_ids(
 // O(1) 1-based direct-index probe + O(log N) binary search over a sorted `u64`
 // identity slice mirroring `ExecutionReach::contains_{machine,boundary}`.
 public machine contains_id(
-    arr: @[u64],
-    n: u64,
+    array: @[u64],
+    count: u64,
     target: u64
 ) -> bool8 {
-    match n > arr.length {
+    match count > array.length {
         true -> false,
         false ->
             match target > 0u64 {
                 true -> {
                     let direct: u64 = target -1u64;
-                    match direct < n && arr[direct] == target {
+                    match direct < count && array[direct] == target {
                         true -> true,
-                        _ -> search(arr, 0u64, n, target)
+                        _ -> search(array, 0u64, count, target)
                     }
                 },
-                false -> search(arr, 0u64, n, target)
+                false -> search(array, 0u64, count, target)
             }
     }
 
     machine search(
-        arr: @[u64],
+        array: @[u64],
         low_index: u64,
         remaining_span: u64,
         target: u64
     ) -> bool8
-        requires low_index <= arr.length && remaining_span <= arr.length - low_index
+        requires low_index <= array.length && remaining_span <= array.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < arr.length - low_index {
+                transition half_span < remaining_span && half_span < array.length - low_index {
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let v: u64 = arr[mid];
-                        match v == target {
+                        let value: u64 = array[mid];
+                        match value == target {
                             true -> true,
                             _ ->
-                                match v < target {
+                                match value < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= arr.length && next_span <= arr.length - next_low && next_span < remaining_span {
-                                            true -> search(arr, next_low, next_span, target),
+                                        transition next_low <= array.length && next_span <= array.length - next_low && next_span < remaining_span {
+                                            true -> search(array, next_low, next_span, target),
                                             false -> false
                                         }
                                     },
-                                    _ -> search(arr, low_index, half_span, target)
+                                    _ -> search(array, low_index, half_span, target)
                                 }
                         }
                     }

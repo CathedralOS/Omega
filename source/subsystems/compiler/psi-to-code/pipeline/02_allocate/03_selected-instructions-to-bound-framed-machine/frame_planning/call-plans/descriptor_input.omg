@@ -62,16 +62,16 @@ data GuardScanHit [copy] {
 machine find_unique_inst_pos_step(
     insts: @[DescriptorBlockInst],
     target_id: u32,
-    idx: u64,
+    index: u64,
     hit: GuardScanHit
 ) -> GuardScanHit
-    requires idx <= insts.length && hit.count <= idx
-    terminates by insts.length - idx {
-    transition idx < insts.length {
+    requires index <= insts.length && hit.count <= index
+    terminates by insts.length - index {
+    transition index < insts.length {
         true ->
-            match insts[idx].instruction_id == target_id {
-                true -> find_unique_inst_pos_step(insts, target_id, idx + 1u64, GuardScanHit { count: hit.count + 1u64, position: idx }),
-                _ -> find_unique_inst_pos_step(insts, target_id, idx + 1u64, hit)
+            match insts[index].instruction_id == target_id {
+                true -> find_unique_inst_pos_step(insts, target_id, index + 1u64, GuardScanHit { count: hit.count + 1u64, position: index }),
+                _ -> find_unique_inst_pos_step(insts, target_id, index + 1u64, hit)
             },
         _ -> hit
     }
@@ -80,10 +80,10 @@ machine find_unique_inst_pos_step(
 machine find_inst_pos(
     insts: @[DescriptorBlockInst],
     target_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= insts.length {
-    let hit: GuardScanHit = find_unique_inst_pos_step(insts, target_id, idx, GuardScanHit { count: 0u64, position: 0u64 });
+    requires index <= insts.length {
+    let hit: GuardScanHit = find_unique_inst_pos_step(insts, target_id, index, GuardScanHit { count: 0u64, position: 0u64 });
     match hit.count == 1u64 {
         true -> hit.position,
         _ -> insts.length
@@ -95,20 +95,27 @@ machine scan_trapping_guards(
     carrier_type_tag: u64,
     operation: u64,
     count_value: u64,
-    idx: u64,
+    index: u64,
     hit: GuardScanHit
 ) -> GuardScanHit
-    requires idx <= prefix.length && hit.count <= idx
-    terminates by prefix.length - idx {
-    transition idx < prefix.length {
+    requires index <= prefix.length && hit.count <= index
+    terminates by prefix.length - index {
+    transition index < prefix.length {
         true -> {
-            let inst: DescriptorBlockInst = prefix[idx];
+            let inst: DescriptorBlockInst = prefix[index];
             let matches_guard: bool8 = inst.kind == DI_INST_TRAPPING_SUB && inst.carrier_type_tag == carrier_type_tag && inst.single_op && inst.op_id == operation
                 && inst.single_value && inst.value_id == count_value;
             match matches_guard {
                 true ->
-                    scan_trapping_guards(prefix, carrier_type_tag, operation, count_value, idx + 1u64, GuardScanHit { count: hit.count + 1u64, position: idx }),
-                _ -> scan_trapping_guards(prefix, carrier_type_tag, operation, count_value, idx + 1u64, hit)
+                    scan_trapping_guards(
+                        prefix,
+                        carrier_type_tag,
+                        operation,
+                        count_value,
+                        index + 1u64,
+                        GuardScanHit { count: hit.count + 1u64, position: index }
+                    ),
+                _ -> scan_trapping_guards(prefix, carrier_type_tag, operation, count_value, index + 1u64, hit)
             }
         },
         _ -> hit

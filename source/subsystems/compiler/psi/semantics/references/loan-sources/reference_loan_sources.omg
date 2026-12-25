@@ -69,17 +69,17 @@ public data CandidateScanResult [copy] {
 
 machine scan_candidates_loop(
     rows: @[CandidateLifetimeRow],
-    idx: u64,
+    index: u64,
     has_parent: bool8,
     parent_id: u32,
     alt_count: u64,
     joined_count: u64
 ) -> CandidateScanResult
-    requires idx <= rows.length
-    requires alt_count <= idx
-    requires joined_count <= idx
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    requires alt_count <= index
+    requires joined_count <= index
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> {
             match alt_count > 0u64 {
                 true -> {
@@ -107,7 +107,7 @@ machine scan_candidates_loop(
             }
         },
         true -> {
-            let row: CandidateLifetimeRow = rows[idx];
+            let row: CandidateLifetimeRow = rows[index];
             // Check authorized_at first: if authorized_at is true, authorized cannot be all-empty.
             match row.authorized_at {
                 true -> {
@@ -118,25 +118,25 @@ machine scan_candidates_loop(
                                 false -> alt_count + 1u64
                             };
                             // Note: alt_count <= idx + 1 holds since has_parent implies idx >= 1.
-                            match next_alt <= idx + 1u64 {
-                                true -> scan_candidates_loop(rows, idx + 1u64, true, parent_id, next_alt, joined_count),
+                            match next_alt <= index + 1u64 {
+                                true -> scan_candidates_loop(rows, index + 1u64, true, parent_id, next_alt, joined_count),
                                 false -> CandidateScanResult { kind: CAND_AMBIGUOUS, loan_id: 0u32, count: alt_count }
                             }
                         },
-                        false -> scan_candidates_loop(rows, idx + 1u64, true, row.obligation_id, alt_count, joined_count)
+                        false -> scan_candidates_loop(rows, index + 1u64, true, row.obligation_id, alt_count, joined_count)
                     }
                 },
                 false -> {
                     // Only inspect all_authorized_empty when surviving_at && !authorized_at.
                     match row.surviving_at {
-                        false -> scan_candidates_loop(rows, idx + 1u64, has_parent, parent_id, alt_count, joined_count),
+                        false -> scan_candidates_loop(rows, index + 1u64, has_parent, parent_id, alt_count, joined_count),
                         true -> {
                             match row.all_authorized_empty {
-                                true -> scan_candidates_loop(rows, idx + 1u64, has_parent, parent_id, alt_count, joined_count),
+                                true -> scan_candidates_loop(rows, index + 1u64, has_parent, parent_id, alt_count, joined_count),
                                 false -> {
                                     match row.live_at {
                                         false -> CandidateScanResult { kind: CAND_UNRESOLVED_SURVIVING, loan_id: 0u32, count: 0u64 },
-                                        true -> scan_candidates_loop(rows, idx + 1u64, has_parent, parent_id, alt_count, joined_count + 1u64)
+                                        true -> scan_candidates_loop(rows, index + 1u64, has_parent, parent_id, alt_count, joined_count + 1u64)
                                     }
                                 }
                             }
@@ -164,13 +164,13 @@ public data ProviderOriginRow [copy] {
 
 machine classify_provider_batch_loop(
     origins: @[ProviderOriginRow],
-    idx: u64,
+    index: u64,
     any_empty_inv: bool8,
     any_bad_proj: bool8
 ) -> u8
-    requires idx <= origins.length
-    terminates by origins.length - idx {
-    match idx < origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    match index < origins.length {
         false -> {
             match any_empty_inv {
                 true -> PROV_BATCH_ERR_EMPTY_INVOCATIONS,
@@ -183,13 +183,13 @@ machine classify_provider_batch_loop(
             }
         },
         true -> {
-            let row: ProviderOriginRow = origins[idx];
+            let row: ProviderOriginRow = origins[index];
             match row.is_provider {
                 false -> PROV_BATCH_NOT_ALL_PROVIDER,
                 true -> {
                     let next_empty: bool8 = any_empty_inv || !row.has_invocations;
                     let next_bad: bool8 = any_bad_proj || row.projection_indirect || !row.projection_path_empty;
-                    classify_provider_batch_loop(origins, idx + 1u64, next_empty, next_bad)
+                    classify_provider_batch_loop(origins, index + 1u64, next_empty, next_bad)
                 }
             }
         }
@@ -282,13 +282,13 @@ public data IncomingViewQueryResult [copy] {
 
 machine incoming_view_query_loop(
     origins: @[IncomingViewOriginRow],
-    idx: u64,
+    index: u64,
     has_original: bool8,
     original_key: u64
 ) -> IncomingViewQueryResult
-    requires idx <= origins.length
-    terminates by origins.length - idx {
-    match idx < origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    match index < origins.length {
         false -> {
             match has_original {
                 true -> IncomingViewQueryResult { status: VIEW_QUERY_OK, query_key: original_key },
@@ -296,7 +296,7 @@ machine incoming_view_query_loop(
             }
         },
         true -> {
-            let row: IncomingViewOriginRow = origins[idx];
+            let row: IncomingViewOriginRow = origins[index];
             let recognized: bool8 = (row.kind == VIEW_ORIG_ARGUMENT || row.kind == VIEW_ORIG_OWNER_BACKING || row.kind == VIEW_ORIG_INCOMING_SLOT
                 || row.kind == VIEW_ORIG_INCOMING_CONTENTS) && row.projection_valid;
             match recognized {
@@ -321,7 +321,7 @@ machine incoming_view_query_loop(
                                 true -> {
                                     match has_original && original_key != row.query_key {
                                         true -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_CONFLICTING_SOURCES, query_key: 0u64 },
-                                        false -> incoming_view_query_loop(origins, idx + 1u64, true, row.query_key)
+                                        false -> incoming_view_query_loop(origins, index + 1u64, true, row.query_key)
                                     }
                                 }
                             }
@@ -380,17 +380,17 @@ public data ContentsClassification [copy] {
 
 machine scan_open_storage_targets_loop(
     targets: @[ContentsTargetRow],
-    idx: u64,
+    index: u64,
     has_agreed: bool8,
     agreed_kind: u8,
     agreed_loan: u32,
     loan_count: u64,
     ambiguous: bool8
 ) -> ContentsClassification
-    requires idx <= targets.length
-    requires loan_count <= idx
-    terminates by targets.length - idx {
-    match idx < targets.length {
+    requires index <= targets.length
+    requires loan_count <= index
+    terminates by targets.length - index {
+    match index < targets.length {
         false -> {
             match ambiguous {
                 true -> {
@@ -432,13 +432,13 @@ machine scan_open_storage_targets_loop(
             }
         },
         true -> {
-            let row: ContentsTargetRow = targets[idx];
+            let row: ContentsTargetRow = targets[index];
             let next_loans: u64 = match row.resolved_source_kind == LOAN_SRC_LOAN {
                 true -> loan_count + 1u64,
                 false -> loan_count
             };
             let differs: bool8 = has_agreed && (agreed_kind != row.resolved_source_kind || (row.resolved_source_kind == LOAN_SRC_LOAN && agreed_loan != row.resolved_loan_id));
-            scan_open_storage_targets_loop(targets, idx + 1u64, true, row.resolved_source_kind, row.resolved_loan_id, next_loans, ambiguous || differs)
+            scan_open_storage_targets_loop(targets, index + 1u64, true, row.resolved_source_kind, row.resolved_loan_id, next_loans, ambiguous || differs)
         }
     }
 }
@@ -446,16 +446,16 @@ machine scan_open_storage_targets_loop(
 machine all_targets_have_kind_loop(
     targets: @[ContentsTargetRow],
     expected_kind: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= targets.length
-    terminates by targets.length - idx {
-    match idx < targets.length {
+    requires index <= targets.length
+    terminates by targets.length - index {
+    match index < targets.length {
         false -> true,
         true -> {
-            match targets[idx].target_kind == expected_kind {
+            match targets[index].target_kind == expected_kind {
                 false -> false,
-                true -> all_targets_have_kind_loop(targets, expected_kind, idx + 1u64)
+                true -> all_targets_have_kind_loop(targets, expected_kind, index + 1u64)
             }
         }
     }

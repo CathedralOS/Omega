@@ -264,17 +264,17 @@ machine sift_down_application_entry(
 machine heapify_application_entries(
     entries: @mutable [ApplicationIndexEntry],
     heap_len: u64,
-    rem: u64
+    remaining: u64
 )
     requires heap_len <= entries.length
-    requires rem <= heap_len
-    terminates by rem {
-    match rem == 0u64 {
+    requires remaining <= heap_len
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_application_entry(entries, heap_len, idx, heap_len);
-            heapify_application_entries(entries, heap_len, idx)
+            let index: u64 = remaining - 1u64;
+            sift_down_application_entry(entries, heap_len, index, heap_len);
+            heapify_application_entries(entries, heap_len, index)
         }
     }
 }

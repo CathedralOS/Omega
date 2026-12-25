@@ -212,12 +212,12 @@ machine count_defs_in_inst(
     transition op_index >= op_end {
         true -> UniqueDefResult { count: found_count, defined_operand: found_operand },
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            transition op.access != |cr|::ACCESS_USE && op.virtual_register == vreg {
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            transition operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
                 true -> {
                     transition found_count >= 1u8 {
                         true -> UniqueDefResult { count: 2u8, defined_operand: found_operand },
-                        _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, 1u8, op.operand)
+                        _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, 1u8, operation.operand)
                     }
                 },
                 _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, found_count, found_operand)
@@ -252,11 +252,11 @@ machine find_unique_producer(
         _ -> {
             let inst: ExtInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
-            let len: u64 = inst.operands_len as u64;
-            transition start > operands.length || len > operands.length - start {
+            let byte_length: u64 = inst.operands_len as u64;
+            transition start > operands.length || byte_length > operands.length - start {
                 true -> UniqueProducerResult { count: 2u8, inst_index: 0u64, defined_operand: 0u16 },
                 _ -> {
-                    let defs: UniqueDefResult = count_defs_in_inst(operands, start + len, start, vreg, 0u8, 0u16);
+                    let defs: UniqueDefResult = count_defs_in_inst(operands, start + byte_length, start, vreg, 0u8, 0u16);
                     transition defs.count == 0u8 {
                         true -> find_unique_producer(insts, operands, vreg, inst_index + 1u64, found_count, found_inst, found_op),
                         _ -> {
@@ -332,8 +332,8 @@ machine has_terminator_def_of_vreg(
     transition op_index >= terminator_operands.length {
         true -> false,
         _ -> {
-            let op: |cr|::SelectedOperand = terminator_operands[op_index];
-            transition op.access != |cr|::ACCESS_USE && op.virtual_register == vreg {
+            let operation: |cr|::SelectedOperand = terminator_operands[op_index];
+            transition operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
                 true -> true,
                 _ -> has_terminator_def_of_vreg(terminator_operands, vreg, op_index + 1u64)
             }
@@ -351,8 +351,8 @@ machine has_successor_param_def_of_vreg(
     transition binding_index >= successor_bindings.length {
         true -> false,
         _ -> {
-            let b: |cr|::SuccessorBinding = successor_bindings[binding_index];
-            transition b.has_parameter && b.parameter_vreg == vreg {
+            let right: |cr|::SuccessorBinding = successor_bindings[binding_index];
+            transition right.has_parameter && right.parameter_vreg == vreg {
                 true -> true,
                 _ -> has_successor_param_def_of_vreg(successor_bindings, vreg, binding_index + 1u64)
             }

@@ -109,24 +109,24 @@ public machine decide_bitwise_relation_into(
     machine tape_valid(
         tape: @[BitwiseOp],
         num_atoms: u8,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= tape.length
-        terminates by tape.length - i {
-        transition i < tape.length {
+        requires index <= tape.length
+        terminates by tape.length - index {
+        transition index < tape.length {
             true -> {
-                let op: BitwiseOp = tape[i];
-                let ok: bool8 = match op.kind {
-                    0u8 -> op.a < num_atoms,
+                let operation: BitwiseOp = tape[index];
+                let ok: bool8 = match operation.kind {
+                    0u8 -> operation.a < num_atoms,
                     1u8 -> true,
-                    2u8 -> (op.a as u64) < i,
-                    3u8 -> (op.a as u64) < i && (op.b as u64) < i,
-                    4u8 -> (op.a as u64) < i && (op.b as u64) < i,
-                    5u8 -> (op.a as u64) < i && (op.b as u64) < i,
+                    2u8 -> (operation.a as u64) < index,
+                    3u8 -> (operation.a as u64) < index && (operation.b as u64) < index,
+                    4u8 -> (operation.a as u64) < index && (operation.b as u64) < index,
+                    5u8 -> (operation.a as u64) < index && (operation.b as u64) < index,
                     _ -> false
                 };
                 match ok {
-                    true -> tape_valid(tape, num_atoms, i + 1u64),
+                    true -> tape_valid(tape, num_atoms, index + 1u64),
                     false -> false
                 }
             },
@@ -135,16 +135,16 @@ public machine decide_bitwise_relation_into(
     }
 
     machine zero_u64(
-        buf: @mutable [u64],
-        len: u64,
-        i: u64
+        buffer: @mutable [u64],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= buf.length && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                buf[i] = 0u64;
-                zero_u64(buf, len, i + 1u64)
+                buffer[index] = 0u64;
+                zero_u64(buffer, byte_length, index + 1u64)
             },
             false -> {}
         }
@@ -155,17 +155,17 @@ public machine decide_bitwise_relation_into(
         mask: u64,
         row: u64,
         values: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires tape.length >= 1u64 && tape.length <= values.length && i <= tape.length
-        terminates by tape.length - i {
-        transition i < tape.length {
+        requires tape.length >= 1u64 && tape.length <= values.length && index <= tape.length
+        terminates by tape.length - index {
+        transition index < tape.length {
             true -> {
-                let op: BitwiseOp = tape[i];
-                let val: u64 = match op.kind {
+                let operation: BitwiseOp = tape[index];
+                let value: u64 = match operation.kind {
                     0u8 -> {
-                        let bit: u32 = match op.a < 64u8 {
-                            true -> op.a as u32,
+                        let bit: u32 = match operation.a < 64u8 {
+                            true -> operation.a as u32,
                             false -> 0u32
                         };
                         match (row & (1u64 << bit)) == 0u64 {
@@ -173,50 +173,50 @@ public machine decide_bitwise_relation_into(
                             false -> mask
                         }
                     },
-                    1u8 -> op.const_val & mask,
+                    1u8 -> operation.const_val & mask,
                     2u8 -> {
-                        let ai: u64 = match (op.a as u64) < tape.length {
-                            true -> op.a as u64,
+                        let ai: u64 = match (operation.a as u64) < tape.length {
+                            true -> operation.a as u64,
                             false -> 0u64
                         };
                         (values[ai] ^ mask) & mask
                     },
                     3u8 -> {
-                        let ai: u64 = match (op.a as u64) < tape.length {
-                            true -> op.a as u64,
+                        let ai: u64 = match (operation.a as u64) < tape.length {
+                            true -> operation.a as u64,
                             false -> 0u64
                         };
-                        let bi: u64 = match (op.b as u64) < tape.length {
-                            true -> op.b as u64,
+                        let bi: u64 = match (operation.b as u64) < tape.length {
+                            true -> operation.b as u64,
                             false -> 0u64
                         };
                         values[ai] & values[bi]
                     },
                     4u8 -> {
-                        let ai: u64 = match (op.a as u64) < tape.length {
-                            true -> op.a as u64,
+                        let ai: u64 = match (operation.a as u64) < tape.length {
+                            true -> operation.a as u64,
                             false -> 0u64
                         };
-                        let bi: u64 = match (op.b as u64) < tape.length {
-                            true -> op.b as u64,
+                        let bi: u64 = match (operation.b as u64) < tape.length {
+                            true -> operation.b as u64,
                             false -> 0u64
                         };
                         values[ai] | values[bi]
                     },
                     _ -> {
-                        let ai: u64 = match (op.a as u64) < tape.length {
-                            true -> op.a as u64,
+                        let ai: u64 = match (operation.a as u64) < tape.length {
+                            true -> operation.a as u64,
                             false -> 0u64
                         };
-                        let bi: u64 = match (op.b as u64) < tape.length {
-                            true -> op.b as u64,
+                        let bi: u64 = match (operation.b as u64) < tape.length {
+                            true -> operation.b as u64,
                             false -> 0u64
                         };
                         values[ai] ^ values[bi]
                     }
                 };
-                values[i] = val;
-                eval_tape(tape, mask, row, values, i + 1u64)
+                values[index] = value;
+                eval_tape(tape, mask, row, values, index + 1u64)
             },
             false -> {}
         }
@@ -334,22 +334,24 @@ public machine decide_additive_dfa_into(
         terms: @[AdditiveOp],
         num_atoms: u8,
         state_mask: u16,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= terms.length
-        terminates by terms.length - i {
-        transition i < terms.length {
+        requires index <= terms.length
+        terminates by terms.length - index {
+        transition index < terms.length {
             true -> {
-                let op: AdditiveOp = terms[i];
-                let ok: bool8 = match op.kind {
-                    0u8 -> op.a < num_atoms,
+                let operation: AdditiveOp = terms[index];
+                let ok: bool8 = match operation.kind {
+                    0u8 -> operation.a < num_atoms,
                     1u8 -> true,
-                    2u8 -> (op.a as u64) < i && (op.b as u64) < i && op.carry_bit != 0u16 && (op.carry_bit & state_mask) == op.carry_bit,
-                    3u8 -> (op.a as u64) < i && (op.b as u64) < i && op.carry_bit != 0u16 && (op.carry_bit & state_mask) == op.carry_bit,
+                    2u8 ->
+                        (operation.a as u64) < index && (operation.b as u64) < index && operation.carry_bit != 0u16 && (operation.carry_bit & state_mask) == operation.carry_bit,
+                    3u8 ->
+                        (operation.a as u64) < index && (operation.b as u64) < index && operation.carry_bit != 0u16 && (operation.carry_bit & state_mask) == operation.carry_bit,
                     _ -> false
                 };
                 match ok {
-                    true -> terms_valid(terms, num_atoms, state_mask, i + 1u64),
+                    true -> terms_valid(terms, num_atoms, state_mask, index + 1u64),
                     false -> false
                 }
             },
@@ -361,16 +363,17 @@ public machine decide_additive_dfa_into(
         cmps: @[AdditiveCmp],
         terms_len: u64,
         state_mask: u16,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= cmps.length
-        terminates by cmps.length - i {
-        transition i < cmps.length {
+        requires index <= cmps.length
+        terminates by cmps.length - index {
+        transition index < cmps.length {
             true -> {
-                let c: AdditiveCmp = cmps[i];
-                let ok: bool8 = c.rel <= REL_LE && (c.left as u64) < terms_len && (c.right as u64) < terms_len && c.state_bit != 0u16 && (c.state_bit & state_mask) == c.state_bit;
+                let count: AdditiveCmp = cmps[index];
+                let ok: bool8 = count.rel <= REL_LE && (count.left as u64) < terms_len && (count.right as u64) < terms_len && count.state_bit != 0u16
+                    && (count.state_bit & state_mask) == count.state_bit;
                 match ok {
-                    true -> cmps_valid(cmps, terms_len, state_mask, i + 1u64),
+                    true -> cmps_valid(cmps, terms_len, state_mask, index + 1u64),
                     false -> false
                 }
             },
@@ -379,16 +382,16 @@ public machine decide_additive_dfa_into(
     }
 
     machine zero_bool(
-        buf: @mutable [bool8],
-        len: u64,
-        i: u64
+        buffer: @mutable [bool8],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= buf.length && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                buf[i] = false;
-                zero_bool(buf, len, i + 1u64)
+                buffer[index] = false;
+                zero_bool(buffer, byte_length, index + 1u64)
             },
             false -> {}
         }
@@ -396,26 +399,26 @@ public machine decide_additive_dfa_into(
 
     machine compute_initial_state(
         cmps: @[AdditiveCmp],
-        i: u64,
-        acc: u16
+        index: u64,
+        accumulator: u16
     ) -> u16
-        requires i <= cmps.length
-        terminates by cmps.length - i {
-        transition i < cmps.length {
+        requires index <= cmps.length
+        terminates by cmps.length - index {
+        transition index < cmps.length {
             true -> {
-                let c: AdditiveCmp = cmps[i];
-                let next_acc: u16 = match c.rel == REL_LT {
-                    true -> acc,
-                    false -> acc | c.state_bit
+                let count: AdditiveCmp = cmps[index];
+                let next_acc: u16 = match count.rel == REL_LT {
+                    true -> accumulator,
+                    false -> accumulator | count.state_bit
                 };
-                compute_initial_state(cmps, i + 1u64, next_acc)
+                compute_initial_state(cmps, index + 1u64, next_acc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 
     machine eval_step(
-        pos: u16,
+        position: u16,
         sign_bit: bool8,
         row: u64,
         before: u16,
@@ -423,61 +426,61 @@ public machine decide_additive_dfa_into(
         cmps: @[AdditiveCmp],
         vals: @mutable [bool8]
     ) -> u16
-        requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length {
-        let after_terms: u16 = eval_terms(pos, row, before, terms, vals, 0u64, 0u16);
+        requires position < 64u16 && terms.length >= 1u64 && terms.length <= vals.length {
+        let after_terms: u16 = eval_terms(position, row, before, terms, vals, 0u64, 0u16);
         eval_cmps(sign_bit, before, cmps, terms.length, vals, 0u64, after_terms)
 
         machine eval_terms(
-            pos: u16,
+            position: u16,
             row: u64,
             before: u16,
             terms: @[AdditiveOp],
             vals: @mutable [bool8],
-            i: u64,
+            index: u64,
             after: u16
         ) -> u16
-            requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length && i <= terms.length
-            terminates by terms.length - i {
-            transition i < terms.length {
+            requires position < 64u16 && terms.length >= 1u64 && terms.length <= vals.length && index <= terms.length
+            terminates by terms.length - index {
+            transition index < terms.length {
                 true -> {
-                    let op: AdditiveOp = terms[i];
-                    match op.kind {
+                    let operation: AdditiveOp = terms[index];
+                    match operation.kind {
                         0u8 -> {
-                            let bit: u32 = match op.a < 64u8 {
-                                true -> op.a as u32,
+                            let bit: u32 = match operation.a < 64u8 {
+                                true -> operation.a as u32,
                                 false -> 0u32
                             };
-                            vals[i] = (row & (1u64 << bit)) != 0u64;
-                            eval_terms(pos, row, before, terms, vals, i + 1u64, after)
+                            vals[index] = (row & (1u64 << bit)) != 0u64;
+                            eval_terms(position, row, before, terms, vals, index + 1u64, after)
                         },
                         1u8 -> {
-                            let sh: u32 = pos as u32;
-                            vals[i] = ((op.literal_val >> sh) & 1u64) != 0u64;
-                            eval_terms(pos, row, before, terms, vals, i + 1u64, after)
+                            let sh: u32 = position as u32;
+                            vals[index] = ((operation.literal_val >> sh) & 1u64) != 0u64;
+                            eval_terms(position, row, before, terms, vals, index + 1u64, after)
                         },
                         _ -> {
-                            let ai: u64 = match (op.a as u64) < terms.length {
-                                true -> op.a as u64,
+                            let ai: u64 = match (operation.a as u64) < terms.length {
+                                true -> operation.a as u64,
                                 false -> 0u64
                             };
-                            let bi: u64 = match (op.b as u64) < terms.length {
-                                true -> op.b as u64,
+                            let bi: u64 = match (operation.b as u64) < terms.length {
+                                true -> operation.b as u64,
                                 false -> 0u64
                             };
-                            let a: bool8 = vals[ai];
-                            let b: bool8 = vals[bi];
-                            let c: bool8 = (before & op.carry_bit) != 0u16;
-                            let ci: bool8 = match op.kind == ADD_WRAP_ADD {
-                                true -> a,
-                                false -> !a
+                            let left_flag: bool8 = vals[ai];
+                            let flag: bool8 = vals[bi];
+                            let count: bool8 = (before & operation.carry_bit) != 0u16;
+                            let ci: bool8 = match operation.kind == ADD_WRAP_ADD {
+                                true -> left_flag,
+                                false -> !left_flag
                             };
-                            let next_carry: bool8 = (ci && b) || ((ci != b) && c);
+                            let next_carry: bool8 = (ci && flag) || ((ci != flag) && count);
                             let next_after: u16 = match next_carry {
-                                true -> after | op.carry_bit,
+                                true -> after | operation.carry_bit,
                                 false -> after
                             };
-                            vals[i] = (a != b) != c;
-                            eval_terms(pos, row, before, terms, vals, i + 1u64, next_after)
+                            vals[index] = (left_flag != flag) != count;
+                            eval_terms(position, row, before, terms, vals, index + 1u64, next_after)
                         }
                     }
                 },
@@ -491,14 +494,14 @@ public machine decide_additive_dfa_into(
             cmps: @[AdditiveCmp],
             terms_len: u64,
             vals: @[bool8],
-            i: u64,
+            index: u64,
             after: u16
         ) -> u16
-            requires terms_len >= 1u64 && terms_len <= vals.length && i <= cmps.length
-            terminates by cmps.length - i {
-            transition i < cmps.length {
+            requires terms_len >= 1u64 && terms_len <= vals.length && index <= cmps.length
+            terminates by cmps.length - index {
+            transition index < cmps.length {
                 true -> {
-                    let cmp: AdditiveCmp = cmps[i];
+                    let cmp: AdditiveCmp = cmps[index];
                     let li: u64 = match (cmp.left as u64) < terms_len {
                         true -> cmp.left as u64,
                         false -> 0u64
@@ -507,22 +510,22 @@ public machine decide_additive_dfa_into(
                         true -> cmp.right as u64,
                         false -> 0u64
                     };
-                    let a: bool8 = vals[li] != sign_bit;
-                    let b: bool8 = vals[ri] != sign_bit;
+                    let left_flag: bool8 = vals[li] != sign_bit;
+                    let flag: bool8 = vals[ri] != sign_bit;
                     let prev: bool8 = (before & cmp.state_bit) != 0u16;
                     let yes: bool8 = match cmp.rel == REL_EQ {
-                        true -> prev && (a == b),
+                        true -> prev && (left_flag == flag),
                         false ->
-                            match a == b {
+                            match left_flag == flag {
                                 true -> prev,
-                                false -> b
+                                false -> flag
                             }
                     };
                     let next_after: u16 = match yes {
                         true -> after | cmp.state_bit,
                         false -> after
                     };
-                    eval_cmps(sign_bit, before, cmps, terms_len, vals, i + 1u64, next_after)
+                    eval_cmps(sign_bit, before, cmps, terms_len, vals, index + 1u64, next_after)
                 },
                 false -> after
             }
@@ -530,7 +533,7 @@ public machine decide_additive_dfa_into(
     }
 
     machine expand_rows(
-        pos: u16,
+        position: u16,
         sign_bit: bool8,
         before: u16,
         rows: u64,
@@ -542,27 +545,27 @@ public machine decide_additive_dfa_into(
         seen_bits: @mutable [u64],
         vals: @mutable [bool8]
     ) -> u64
-        requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
+        requires position < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
         requires next_states.length == 1024u64 && seen_bits.length == 16u64
         requires rows <= 64u64 && row <= rows && next_len <= 1024u64
         ensures result <= 1024u64
         terminates by rows - row {
         transition row < rows {
             true -> {
-                let after: u16 = eval_step(pos, sign_bit, row, before, terms, cmps, vals);
+                let after: u16 = eval_step(position, sign_bit, row, before, terms, cmps, vals);
                 let after_masked: u64 = (after as u64) & 1023u64;
                 let word_idx: u64 = after_masked >> 6u32;
                 let bit_mask: u64 = 1u64 << ((after_masked & 63u64) as u32);
                 match (seen_bits[word_idx] & bit_mask) != 0u64 {
-                    true -> expand_rows(pos, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals),
+                    true -> expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals),
                     false ->
                         match next_len < 1024u64 {
                             true -> {
                                 seen_bits[word_idx] = seen_bits[word_idx] | bit_mask;
                                 next_states[next_len] = after_masked as u16;
-                                expand_rows(pos, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len + 1u64, seen_bits, vals)
+                                expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len + 1u64, seen_bits, vals)
                             },
-                            false -> expand_rows(pos, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals)
+                            false -> expand_rows(position, sign_bit, before, rows, row + 1u64, terms, cmps, next_states, next_len, seen_bits, vals)
                         }
                 }
             },
@@ -571,50 +574,50 @@ public machine decide_additive_dfa_into(
     }
 
     machine expand_layer(
-        pos: u16,
+        position: u16,
         sign_bit: bool8,
         rows: u64,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
         cur_states: @[u16],
         cur_len: u64,
-        i: u64,
+        index: u64,
         next_states: @mutable [u16],
         next_len: u64,
         seen_bits: @mutable [u64],
         vals: @mutable [bool8]
     ) -> u64
-        requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
+        requires position < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
-        requires rows <= 64u64 && cur_len <= 1024u64 && i <= cur_len && next_len <= 1024u64
+        requires rows <= 64u64 && cur_len <= 1024u64 && index <= cur_len && next_len <= 1024u64
         ensures result <= 1024u64
-        terminates by cur_len - i {
-        transition i < cur_len {
+        terminates by cur_len - index {
+        transition index < cur_len {
             true -> {
-                let updated_len: u64 = expand_rows(pos, sign_bit, cur_states[i], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
-                expand_layer(pos, sign_bit, rows, terms, cmps, cur_states, cur_len, i + 1u64, next_states, updated_len, seen_bits, vals)
+                let updated_len: u64 = expand_rows(position, sign_bit, cur_states[index], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
+                expand_layer(position, sign_bit, rows, terms, cmps, cur_states, cur_len, index + 1u64, next_states, updated_len, seen_bits, vals)
             },
             false -> next_len
         }
     }
 
     machine copy_and_clear(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         seen_bits: @mutable [u64],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     )
-        requires src.length == 1024u64 && dst.length == 1024u64 && seen_bits.length == 16u64
-        requires len <= 1024u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires source.length == 1024u64 && destination.length == 1024u64 && seen_bits.length == 16u64
+        requires byte_length <= 1024u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let st: u16 = src[i];
-                dst[i] = st;
-                let w: u64 = ((st as u64) & 1023u64) >> 6u32;
-                seen_bits[w] = 0u64;
-                copy_and_clear(src, dst, seen_bits, len, i + 1u64)
+                let st: u16 = source[index];
+                destination[index] = st;
+                let width: u64 = ((st as u64) & 1023u64) >> 6u32;
+                seen_bits[width] = 0u64;
+                copy_and_clear(source, destination, seen_bits, byte_length, index + 1u64)
             },
             false -> {}
         }
@@ -622,19 +625,19 @@ public machine decide_additive_dfa_into(
 
     machine verify_final_states(
         states: @[u16],
-        len: u64,
-        i: u64,
+        byte_length: u64,
+        index: u64,
         required_mask: u16,
         goal_bit: u16
     ) -> u8
-        requires states.length == 1024u64 && len <= 1024u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires states.length == 1024u64 && byte_length <= 1024u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let s: u16 = states[i];
-                match (s & required_mask) == required_mask && (s & goal_bit) == 0u16 {
+                let state: u16 = states[index];
+                match (state & required_mask) == required_mask && (state & goal_bit) == 0u16 {
                     true -> KERNEL_DECIDE_FALSE,
-                    false -> verify_final_states(states, len, i + 1u64, required_mask, goal_bit)
+                    false -> verify_final_states(states, byte_length, index + 1u64, required_mask, goal_bit)
                 }
             },
             false -> KERNEL_DECIDE_TRUE
@@ -654,19 +657,19 @@ public machine decide_additive_dfa_into(
         next_states: @mutable [u16],
         seen_bits: @mutable [u64],
         vals: @mutable [bool8],
-        pos: u16
+        position: u16
     ) -> u8
-        requires width >= 1u16 && width <= 64u16 && pos <= width && rows <= 64u64
+        requires width >= 1u16 && width <= 64u16 && position <= width && rows <= 64u64
         requires terms.length >= 1u64 && terms.length <= vals.length
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
         requires cur_len <= 1024u64
-        terminates by width - pos {
-        transition pos < width {
+        terminates by width - position {
+        transition position < width {
             true -> {
-                let sign_bit: bool8 = (pos + 1u16 == width) && signed;
-                let nlen: u64 = expand_layer(pos, sign_bit, rows, terms, cmps, cur_states, cur_len, 0u64, next_states, 0u64, seen_bits, vals);
+                let sign_bit: bool8 = (position + 1u16 == width) && signed;
+                let nlen: u64 = expand_layer(position, sign_bit, rows, terms, cmps, cur_states, cur_len, 0u64, next_states, 0u64, seen_bits, vals);
                 copy_and_clear(next_states, cur_states, seen_bits, nlen, 0u64);
-                run_positions(width, signed, rows, terms, cmps, required_mask, goal_bit, cur_states, nlen, next_states, seen_bits, vals, pos + 1u16)
+                run_positions(width, signed, rows, terms, cmps, required_mask, goal_bit, cur_states, nlen, next_states, seen_bits, vals, position + 1u16)
             },
             false -> verify_final_states(cur_states, cur_len, 0u64, required_mask, goal_bit)
         }
@@ -674,13 +677,13 @@ public machine decide_additive_dfa_into(
 }
 
 machine abs_minus_one_i64(
-    d: i64
+    depth: i64
 ) -> i64
-    requires d != 0i64 && d > - 9223372036854775807i64
+    requires depth != 0i64 && depth > - 9223372036854775807i64
     ensures result >= 0i64 {
-    match d < 0i64 {
-        true -> (0i64 - d) - 1i64,
-        false -> d - 1i64
+    match depth < 0i64 {
+        true -> (0i64 - depth) - 1i64,
+        false -> depth - 1i64
     }
 }
 
@@ -751,17 +754,17 @@ public machine decide_quotient_or_remainder_implication(
                             match !ep.present || ep.value <= -9223372036854775807i64 {
                                 true -> false,
                                 false -> {
-                                    let q: i64 = ep.value / divisor;
+                                    let quotient: i64 = ep.value / divisor;
                                     match term_on_left {
                                         true ->
                                             match strict {
-                                                true -> q < bound,
-                                                false -> q <= bound
+                                                true -> quotient < bound,
+                                                false -> quotient <= bound
                                             },
                                         false ->
                                             match strict {
-                                                true -> bound < q,
-                                                false -> bound <= q
+                                                true -> bound < quotient,
+                                                false -> bound <= quotient
                                             }
                                     }
                                 }
@@ -888,14 +891,14 @@ machine no_reconstruction(
 
 machine imt_equal(
     nodes: @[IntMathTermNode],
-    a: u16,
-    b: u16,
+    first: u16,
+    second: u16,
     max_steps: u64
 ) -> bool8 {
     mutable stack_a: [u16; 32];
     mutable stack_b: [u16; 32];
-    stack_a[0u64] = a;
-    stack_b[0u64] = b;
+    stack_a[0u64] = first;
+    stack_b[0u64] = second;
     step(nodes, @mutable stack_a[..], @mutable stack_b[..], 1u64, max_steps)
 
     machine step(
@@ -977,56 +980,56 @@ machine imt_equal(
 }
 
 machine checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> ClosedEvalResult {
     let min_safe: i64 = -9223372036854775807i64;
     let max_safe: i64 = 9223372036854775807i64;
-    match a < min_safe || b < min_safe {
+    match left < min_safe || right < min_safe {
         true -> ClosedEvalResult { ok: false, value: 0i64 },
         false ->
-            match b > 0i64 && a > max_safe - b {
+            match right > 0i64 && left > max_safe - right {
                 true -> ClosedEvalResult { ok: false, value: 0i64 },
                 false ->
-                    match b < 0i64 && a < min_safe - b {
+                    match right < 0i64 && left < min_safe - right {
                         true -> ClosedEvalResult { ok: false, value: 0i64 },
-                        false -> ClosedEvalResult { ok: true, value: a + b }
+                        false -> ClosedEvalResult { ok: true, value: left + right }
                     }
             }
     }
 }
 
 machine checked_sub_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> ClosedEvalResult {
     let min_safe: i64 = -9223372036854775807i64;
-    match b < min_safe {
+    match right < min_safe {
         true -> ClosedEvalResult { ok: false, value: 0i64 },
-        false -> checked_add_i64(a, 0i64 - b)
+        false -> checked_add_i64(left, 0i64 - right)
     }
 }
 
 machine checked_mul_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> ClosedEvalResult {
     let min_safe: i64 = -9223372036854775807i64;
     let max_safe_u: u64 = 9223372036854775807u64;
-    match a < min_safe || b < min_safe {
+    match left < min_safe || right < min_safe {
         true -> ClosedEvalResult { ok: false, value: 0i64 },
         false ->
-            match a == 0i64 || b == 0i64 {
+            match left == 0i64 || right == 0i64 {
                 true -> ClosedEvalResult { ok: true, value: 0i64 },
                 false -> {
-                    let neg: bool8 = (a < 0i64) != (b < 0i64);
-                    let abs_a_i: i64 = match a < 0i64 {
-                        true -> 0i64 - a,
-                        false -> a
+                    let neg: bool8 = (left < 0i64) != (right < 0i64);
+                    let abs_a_i: i64 = match left < 0i64 {
+                        true -> 0i64 - left,
+                        false -> left
                     };
-                    let abs_b_i: i64 = match b < 0i64 {
-                        true -> 0i64 - b,
-                        false -> b
+                    let abs_b_i: i64 = match right < 0i64 {
+                        true -> 0i64 - right,
+                        false -> right
                     };
                     let abs_a: u64 = abs_a_i as u64;
                     let abs_b: u64 = abs_b_i as u64;
@@ -1084,11 +1087,11 @@ machine eval_closed_imt(
                     true -> ClosedEvalResult { ok: false, value: 0i64 },
                     false -> {
                         let top: u64 = sp - 1u64;
-                        let idx: u64 = fnodes[top] as u64;
-                        match idx < nodes.length {
+                        let index: u64 = fnodes[top] as u64;
+                        match index < nodes.length {
                             false -> ClosedEvalResult { ok: false, value: 0i64 },
                             true -> {
-                                let node: IntMathTermNode = nodes[idx];
+                                let node: IntMathTermNode = nodes[index];
                                 let stage: u8 = fstages[top];
                                 match stage == 0u8 {
                                     true ->
@@ -1135,7 +1138,7 @@ machine eval_closed_imt(
                                                     false -> {
                                                         let lhs: i64 = flhs[top];
                                                         let rhs: i64 = child_val;
-                                                        let res: ClosedEvalResult = match node.kind == IMT_ADD {
+                                                        let outcome: ClosedEvalResult = match node.kind == IMT_ADD {
                                                             true -> checked_add_i64(lhs, rhs),
                                                             false ->
                                                                 match node.kind == IMT_SUB {
@@ -1155,8 +1158,8 @@ machine eval_closed_imt(
                                                                         }
                                                                 }
                                                         };
-                                                        match res.ok {
-                                                            true -> step(nodes, fnodes, fstages, flhs, top, true, res.value, steps_left - 1u64),
+                                                        match outcome.ok {
+                                                            true -> step(nodes, fnodes, fstages, flhs, top, true, outcome.value, steps_left - 1u64),
                                                             false -> ClosedEvalResult { ok: false, value: 0i64 }
                                                         }
                                                     }

@@ -65,15 +65,15 @@ public data LastUseRow [copy] {
 public machine dominates(
     dom_matrix: @[bool8],
     block_count: u64,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    match a < block_count && b < block_count && block_count <= 4294967295u64 {
+    match left < block_count && right < block_count && block_count <= 4294967295u64 {
         false -> false,
         true -> {
-            let idx: u64 = a * block_count + b;
-            match idx < dom_matrix.length {
-                true -> dom_matrix[idx],
+            let index: u64 = left * block_count + right;
+            match index < dom_matrix.length {
+                true -> dom_matrix[index],
                 false -> false
             }
         }
@@ -98,27 +98,27 @@ machine stays_moved_ops_loop(
     dom_matrix: @[bool8],
     block_count: u64,
     ops: @[OpEventRow],
-    idx: u64,
+    index: u64,
     has_producer_def: bool8,
     producer_op: u64,
     first_blk: u64,
     first_ord: u64,
     defined: bool8
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> defined,
         true -> {
-            let op: OpEventRow = ops[idx];
-            let def_ok: bool8 = match op.defines_root {
+            let operation: OpEventRow = ops[index];
+            let def_ok: bool8 = match operation.defines_root {
                 false -> true,
                 true ->
-                    !defined && has_producer_def && op.op_id == producer_op && position_before(
+                    !defined && has_producer_def && operation.op_id == producer_op && position_before(
                         dom_matrix,
                         block_count,
-                        op.block_id,
-                        op.ordinal,
+                        operation.block_id,
+                        operation.ordinal,
                         first_blk,
                         first_ord
                     )
@@ -126,13 +126,13 @@ machine stays_moved_ops_loop(
             match def_ok {
                 false -> false,
                 true -> {
-                    let next_defined: bool8 = defined || op.defines_root;
-                    let safe_kind: bool8 = op.kind == OP_READ || op.kind == OP_OWNED_MOVE || (op.kind == OP_FIELD_STORE && !op.store_value_is_root
-                        && position_before(dom_matrix, block_count, op.block_id, op.ordinal, first_blk, first_ord));
-                    match !safe_kind && op.uses_root_non_owned {
+                    let next_defined: bool8 = defined || operation.defines_root;
+                    let safe_kind: bool8 = operation.kind == OP_READ || operation.kind == OP_OWNED_MOVE || (operation.kind == OP_FIELD_STORE && !operation.store_value_is_root
+                        && position_before(dom_matrix, block_count, operation.block_id, operation.ordinal, first_blk, first_ord));
+                    match !safe_kind && operation.uses_root_non_owned {
                         true -> false,
                         false ->
-                            stays_moved_ops_loop(dom_matrix, block_count, ops, idx + 1u64, has_producer_def, producer_op, first_blk, first_ord, next_defined)
+                            stays_moved_ops_loop(dom_matrix, block_count, ops, index + 1u64, has_producer_def, producer_op, first_blk, first_ord, next_defined)
                     }
                 }
             }
@@ -169,17 +169,21 @@ machine path_is_prefix_loop(
     paths: @[u64],
     a_start: u64,
     b_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len && a_start <= paths.length && len <= paths.length - a_start && b_start <= paths.length && len <= paths.length - b_start
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length
+        && a_start <= paths.length
+        && byte_length <= paths.length - a_start
+        && b_start <= paths.length
+        && byte_length <= paths.length - b_start
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match paths[a_start + idx] == paths[b_start + idx] {
+            match paths[a_start + index] == paths[b_start + index] {
                 false -> false,
-                true -> path_is_prefix_loop(paths, a_start, b_start, len, idx + 1u64)
+                true -> path_is_prefix_loop(paths, a_start, b_start, byte_length, index + 1u64)
             }
     }
 }
@@ -287,18 +291,18 @@ public machine find_second_transferred_move(
 // --- Backward place liveness fixpoint & borrowed address last-use queries (walk/liveness.rs) ---
 
 machine fill_u64_loop(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     limit: u64,
-    val: u64
+    value: u64
 )
-    requires idx <= limit && limit <= buf.length
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit && limit <= buffer.length
+    terminates by limit - index {
+    match index < limit {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_u64_loop(buf, idx + 1u64, limit, val)
+            buffer[index] = value;
+            fill_u64_loop(buffer, index + 1u64, limit, value)
         }
     }
 }
@@ -315,21 +319,21 @@ data SweepStepResult [copy] {
 
 machine union_succs_loop(
     succs: @[u64],
-    idx: u64,
+    index: u64,
     end: u64,
     live: @[u64],
     block_count: u64,
-    acc: u64
+    accumulator: u64
 ) -> UnionSuccsResult
-    requires idx <= end && end <= succs.length && block_count <= live.length
-    terminates by end - idx {
-    match idx < end {
-        false -> UnionSuccsResult { mask: acc, ok: true },
+    requires index <= end && end <= succs.length && block_count <= live.length
+    terminates by end - index {
+    match index < end {
+        false -> UnionSuccsResult { mask: accumulator, ok: true },
         true -> {
-            let target: u64 = succs[idx];
+            let target: u64 = succs[index];
             match target < block_count && target < live.length {
-                false -> UnionSuccsResult { mask: acc, ok: false },
-                true -> union_succs_loop(succs, idx + 1u64, end, live, block_count, acc | live[target])
+                false -> UnionSuccsResult { mask: accumulator, ok: false },
+                true -> union_succs_loop(succs, index + 1u64, end, live, block_count, accumulator | live[target])
             }
         }
     }
@@ -339,15 +343,15 @@ machine liveness_sweep_loop(
     transfers: @[BlockTransferRow],
     succs: @[u64],
     live: @mutable [u64],
-    idx: u64,
+    index: u64,
     changed: bool8
 ) -> SweepStepResult
-    requires idx <= transfers.length && transfers.length == live.length
-    terminates by transfers.length - idx {
-    match idx < transfers.length {
+    requires index <= transfers.length && transfers.length == live.length
+    terminates by transfers.length - index {
+    match index < transfers.length {
         false -> SweepStepResult { changed: changed, ok: true },
         true -> {
-            let tr: BlockTransferRow = transfers[idx];
+            let tr: BlockTransferRow = transfers[index];
             let s_start: u64 = tr.succ_start;
             let s_len: u64 = tr.succ_len;
             match s_start <= succs.length && s_len <= succs.length - s_start {
@@ -359,12 +363,12 @@ machine liveness_sweep_loop(
                         true -> SweepStepResult { changed: changed, ok: false },
                         false -> {
                             let before: u64 = (su.mask & (tr.defs_mask ^ U64_MAX)) | tr.uses_mask;
-                            match live[idx] != before {
+                            match live[index] != before {
                                 true -> {
-                                    live[idx] = before;
-                                    liveness_sweep_loop(transfers, succs, live, idx + 1u64, true)
+                                    live[index] = before;
+                                    liveness_sweep_loop(transfers, succs, live, index + 1u64, true)
                                 },
-                                false -> liveness_sweep_loop(transfers, succs, live, idx + 1u64, changed)
+                                false -> liveness_sweep_loop(transfers, succs, live, index + 1u64, changed)
                             }
                         }
                     }
@@ -430,21 +434,21 @@ machine find_last_use_binary(
     last_uses: @[LastUseRow],
     place_id: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires lo <= last_uses.length && len <= last_uses.length - lo
-    terminates by len {
-    transition len == 0u64 {
+    requires lo <= last_uses.length && byte_length <= last_uses.length - lo
+    terminates by byte_length {
+    transition byte_length == 0u64 {
         true -> last_uses.length,
         false -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid_index: u64 = lo + half;
             let mid_place: u64 = last_uses[mid_index].place_id;
             match mid_place == place_id {
                 true -> mid_index,
                 false ->
                     match mid_place < place_id {
-                        true -> find_last_use_binary(last_uses, place_id, mid_index + 1u64, len - half - 1u64),
+                        true -> find_last_use_binary(last_uses, place_id, mid_index + 1u64, byte_length - half - 1u64),
                         false ->
                             match half <= last_uses.length - lo {
                                 true -> find_last_use_binary(last_uses, place_id, lo, half),
@@ -736,17 +740,17 @@ public machine build_move_buckets(
     }
 
     machine init_empty_u32(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                buf[idx] = MOVE_BUCKET_EMPTY;
-                init_empty_u32(buf, count, idx + 1u64)
+                buffer[index] = MOVE_BUCKET_EMPTY;
+                init_empty_u32(buffer, count, index + 1u64)
             }
         }
     }
@@ -759,29 +763,29 @@ public machine build_move_buckets(
         tails: @mutable [u32],
         next_links: @mutable [u32],
         multi_slots: @mutable [u32],
-        idx: u64,
+        index: u64,
         multi_count: u64
     ) -> MoveBucketsOutcome
         requires move_count <= move_slots.length && move_count <= next_links.length && move_count < 4294967295u64
         requires slot_count <= heads.length && slot_count <= tails.length && slot_count <= multi_slots.length && slot_count <= 4294967295u64
-        requires idx <= move_count && multi_count <= slot_count
-        terminates by move_count - idx {
-        transition idx < move_count {
+        requires index <= move_count && multi_count <= slot_count
+        terminates by move_count - index {
+        transition index < move_count {
             false -> MoveBucketsOutcome { ok: true, multi_count: multi_count },
             true -> {
-                let slot_u32: u32 = move_slots[idx];
+                let slot_u32: u32 = move_slots[index];
                 let slot: u64 = slot_u32 as u64;
                 transition slot < slot_count {
                     false -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
                     true -> {
-                        let node_id: u32 = idx as u32;
-                        next_links[idx] = MOVE_BUCKET_EMPTY;
+                        let node_id: u32 = index as u32;
+                        next_links[index] = MOVE_BUCKET_EMPTY;
                         let head: u32 = heads[slot];
                         transition head == MOVE_BUCKET_EMPTY {
                             true -> {
                                 heads[slot] = node_id;
                                 tails[slot] = node_id;
-                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, idx + 1u64, multi_count)
+                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, index + 1u64, multi_count)
                             },
                             false -> {
                                 let tail: u32 = tails[slot];
@@ -802,12 +806,12 @@ public machine build_move_buckets(
                                                     tails,
                                                     next_links,
                                                     multi_slots,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     multi_count + 1u64
                                                 )
                                             },
                                             false ->
-                                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, idx + 1u64, multi_count)
+                                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, index + 1u64, multi_count)
                                         }
                                     }
                                 }

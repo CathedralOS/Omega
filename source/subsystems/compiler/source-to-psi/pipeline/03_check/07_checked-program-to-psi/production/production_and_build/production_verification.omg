@@ -633,16 +633,16 @@ machine sort_and_dedup_u32_slice(
     machine is_sorted(
         slots: @[u32],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires limit <= slots.length && idx <= limit
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires limit <= slots.length && index <= limit
+        terminates by limit - index {
+        transition index >= limit {
             true -> true,
             false ->
-                match idx > 0u64 && slots[idx] < slots[idx - 1u64] {
+                match index > 0u64 && slots[index] < slots[index - 1u64] {
                     true -> false,
-                    false -> is_sorted(slots, limit, idx + 1u64)
+                    false -> is_sorted(slots, limit, index + 1u64)
                 }
         }
     }
@@ -675,9 +675,9 @@ machine sort_and_dedup_u32_slice(
                 };
                 match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
-                        let tmp: u32 = slots[root];
+                        let temporary: u32 = slots[root];
                         slots[root] = slots[best];
-                        slots[best] = tmp;
+                        slots[best] = temporary;
                         sift_down(slots, best, heap_len)
                     },
                     false -> {}
@@ -689,14 +689,14 @@ machine sort_and_dedup_u32_slice(
 
     machine heapify(
         slots: @mutable [u32],
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires limit <= slots.length && idx <= limit
-        terminates by idx {
-        transition idx > 0u64 {
+        requires limit <= slots.length && index <= limit
+        terminates by index {
+        transition index > 0u64 {
             true -> {
-                let parent: u64 = idx - 1u64;
+                let parent: u64 = index - 1u64;
                 sift_down(slots, parent, limit);
                 heapify(slots, parent, limit)
             },
@@ -713,9 +713,9 @@ machine sort_and_dedup_u32_slice(
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let tmp: u32 = slots[0u64];
+                let temporary: u32 = slots[0u64];
                 slots[0u64] = slots[last];
-                slots[last] = tmp;
+                slots[last] = temporary;
                 sift_down(slots, 0u64, last);
                 extract(slots, last)
             },

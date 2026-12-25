@@ -51,40 +51,40 @@ public data PartitionResult [copy] {
 }
 
 public machine binary_search_u16_slice(
-    buf: @[u16],
+    buffer: @[u16],
     start: u64,
-    len: u64,
+    byte_length: u64,
     needle: u16
 ) -> bool8 {
-    transition (len == 0u64 || start > buf.length || len > buf.length - start) {
+    transition (byte_length == 0u64 || start > buffer.length || byte_length > buffer.length - start) {
         true -> false,
-        false -> binary_search_u16_slice_loop(buf, start, len, needle)
+        false -> binary_search_u16_slice_loop(buffer, start, byte_length, needle)
     }
 }
 
 machine binary_search_u16_slice_loop(
-    buf: @[u16],
+    buffer: @[u16],
     lo: u64,
     span: u64,
     needle: u16
 ) -> bool8
-    requires lo <= buf.length && span <= buf.length - lo
+    requires lo <= buffer.length && span <= buffer.length - lo
     terminates by span {
     transition (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match (half <= span_m1 && half < buf.length - lo) {
+            match (half <= span_m1 && half < buffer.length - lo) {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let val: u16 = buf[mid];
-                    transition (val == needle) {
+                    let value: u16 = buffer[mid];
+                    transition (value == needle) {
                         true -> true,
                         false -> {
-                            transition (val < needle) {
-                                true -> binary_search_u16_slice_loop(buf, mid + 1u64, span_m1 - half, needle),
-                                false -> binary_search_u16_slice_loop(buf, lo, half, needle)
+                            transition (value < needle) {
+                                true -> binary_search_u16_slice_loop(buffer, mid + 1u64, span_m1 - half, needle),
+                                false -> binary_search_u16_slice_loop(buffer, lo, half, needle)
                             }
                         }
                     }
@@ -98,15 +98,15 @@ machine binary_search_u16_slice_loop(
 machine find_cut_interval_loop(
     fixed: @[|fpi|::FixedPrecoloredInterval],
     fixed_len: u64,
-    idx: u64,
+    index: u64,
     block: u32,
     start: u32,
     found_count: u64,
     found_idx: u64
 ) -> CutBoundaryResult
-    requires idx <= fixed_len && found_count <= idx
-    terminates by fixed_len - idx {
-    transition (idx >= fixed_len || idx >= fixed.length) {
+    requires index <= fixed_len && found_count <= index
+    terminates by fixed_len - index {
+    transition (index >= fixed_len || index >= fixed.length) {
         true -> {
             transition (found_count == 0u64) {
                 true -> CutBoundaryResult {
@@ -127,10 +127,10 @@ machine find_cut_interval_loop(
             }
         },
         false -> {
-            let row: |fpi|::FixedPrecoloredInterval = fixed[idx];
+            let row: |fpi|::FixedPrecoloredInterval = fixed[index];
             transition (row.block == block && row.start == start) {
-                true -> find_cut_interval_loop(fixed, fixed_len, idx + 1u64, block, start, found_count + 1u64, idx),
-                false -> find_cut_interval_loop(fixed, fixed_len, idx + 1u64, block, start, found_count, found_idx)
+                true -> find_cut_interval_loop(fixed, fixed_len, index + 1u64, block, start, found_count + 1u64, index),
+                false -> find_cut_interval_loop(fixed, fixed_len, index + 1u64, block, start, found_count, found_idx)
             }
         }
     }
@@ -194,7 +194,7 @@ public machine check_cut_boundary(
 machine count_matching_transitions_loop(
     transitions: @[EntryTransitionRow],
     t_len: u64,
-    idx: u64,
+    index: u64,
     source_views: @[u16],
     src_start: u64,
     src_len: u64,
@@ -202,17 +202,17 @@ machine count_matching_transitions_loop(
     dest_view: u16,
     matches: u64
 ) -> u64
-    requires idx <= t_len && matches <= idx
-    terminates by t_len - idx {
-    transition (idx >= t_len || idx >= transitions.length) {
+    requires index <= t_len && matches <= index
+    terminates by t_len - index {
+    transition (index >= t_len || index >= transitions.length) {
         true -> matches,
         false -> {
-            let t: EntryTransitionRow = transitions[idx];
-            let site_eq: bool8 = t.to_site_tag == target.site_tag && t.to_position == target.position && t.to_point == target.start && t.to_instruction == target.instruction
-                && t.to_operand == target.operand && t.to_access == target.access && t.to_view == dest_view;
-            transition (site_eq && binary_search_u16_slice(source_views, src_start, src_len, t.from_view)) {
-                true -> count_matching_transitions_loop(transitions, t_len, idx + 1u64, source_views, src_start, src_len, target, dest_view, matches + 1u64),
-                false -> count_matching_transitions_loop(transitions, t_len, idx + 1u64, source_views, src_start, src_len, target, dest_view, matches)
+            let tag: EntryTransitionRow = transitions[index];
+            let site_eq: bool8 = tag.to_site_tag == target.site_tag && tag.to_position == target.position && tag.to_point == target.start && tag.to_instruction == target.instruction
+                && tag.to_operand == target.operand && tag.to_access == target.access && tag.to_view == dest_view;
+            transition (site_eq && binary_search_u16_slice(source_views, src_start, src_len, tag.from_view)) {
+                true -> count_matching_transitions_loop(transitions, t_len, index + 1u64, source_views, src_start, src_len, target, dest_view, matches + 1u64),
+                false -> count_matching_transitions_loop(transitions, t_len, index + 1u64, source_views, src_start, src_len, target, dest_view, matches)
             }
         }
     }
@@ -284,10 +284,10 @@ machine retain_intersection_loop(
     transition (read_idx >= shared_len) {
         true -> write_idx,
         false -> {
-            let v: u16 = shared[read_idx];
-            transition (binary_search_u16_slice(right, r_start, r_len, v)) {
+            let value: u16 = shared[read_idx];
+            transition (binary_search_u16_slice(right, r_start, r_len, value)) {
                 true -> {
-                    shared[write_idx] = v;
+                    shared[write_idx] = value;
                     retain_intersection_loop(shared, shared_len, read_idx + 1u64, write_idx + 1u64, right, r_start, r_len)
                 },
                 false -> retain_intersection_loop(shared, shared_len, read_idx + 1u64, write_idx, right, r_start, r_len)
@@ -297,33 +297,33 @@ machine retain_intersection_loop(
 }
 
 machine bounded_add_u64(
-    a: u64,
-    b: u64,
-    cap: u64
+    left: u64,
+    right: u64,
+    capacity: u64
 ) -> u64 {
-    transition (b <= cap && a <= cap - b) {
+    transition (right <= capacity && left <= capacity - right) {
         true -> {
-            a + b
+            left + right
         },
-        false -> a
+        false -> left
     }
 }
 
 machine copy_u16_slice_loop(
-    src: @[u16],
+    source: @[u16],
     src_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
-    dst: @mutable [u16],
+    destination: @mutable [u16],
     dst_start: u64
 ) -> u64
-    requires offset <= len
-    terminates by len - offset {
-    transition (offset >= len || src_start > src.length || offset >= src.length - src_start || dst_start > dst.length || offset >= dst.length - dst_start) {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length || src_start > source.length || offset >= source.length - src_start || dst_start > destination.length || offset >= destination.length - dst_start) {
         true -> offset,
         false -> {
-            dst[dst_start + offset] = src[src_start + offset];
-            copy_u16_slice_loop(src, src_start, len, offset + 1u64, dst, dst_start)
+            destination[dst_start + offset] = source[src_start + offset];
+            copy_u16_slice_loop(source, src_start, byte_length, offset + 1u64, destination, dst_start)
         }
     }
 }

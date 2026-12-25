@@ -91,14 +91,14 @@ machine encode_x86_64_test_rr(
 
 machine append_x86_integer_input(
     text_store: @mutable [u8],
-    src: u8,
-    dst: u8,
+    source: u8,
+    destination: u8,
     bits: u16,
     signed: bool8,
-    pos: u64,
+    position: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires src < 16 && dst < 16 {
+    requires source < 16 && destination < 16 {
     let ext: u8 = match bits {
         8 ->
             match signed {
@@ -117,16 +117,16 @@ machine append_x86_integer_input(
             }
     };
     transition {
-        pos > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
-        bits == 64 -> |x86_bytes|::append_x86_copy_i64(text_store, dst, src, pos, workspace),
+        position > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
+        bits == 64 -> |x86_bytes|::append_x86_copy_i64(text_store, destination, source, position, workspace),
         bits == 0 || bits > 64 -> |text|::INVALID_OFFSET,
         _ -> {
             let enc: |x86_selected|::AppendResult = match bits == 8 || bits == 16 || bits == 32 {
-                true -> |x86_scalar|::encode_extend_scalar(ext, src, dst, @mutable workspace.instruction_scratch[..]),
-                false -> |x86_scalar|::encode_extend_integer_word(src, dst, (bits & 255) as u8, signed, @mutable workspace.instruction_scratch[..])
+                true -> |x86_scalar|::encode_extend_scalar(ext, source, destination, @mutable workspace.instruction_scratch[..]),
+                false -> |x86_scalar|::encode_extend_integer_word(source, destination, (bits & 255) as u8, signed, @mutable workspace.instruction_scratch[..])
             };
             transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                 false -> |text|::INVALID_OFFSET
             }
         }
@@ -138,46 +138,56 @@ machine append_x86_scalar_bit_op(
     aux: u8,
     width: u8,
     lhs: u8,
-    dst: u8,
-    pos: u64,
+    destination: u8,
+    position: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires lhs < 16u8 && dst < 16u8 {
-    let low_dst: u8 = dst & 7u8;
-    let hi_dst: bool8 = dst >= 8u8;
+    requires lhs < 16u8 && destination < 16u8 {
+    let low_dst: u8 = destination & 7u8;
+    let hi_dst: bool8 = destination >= 8u8;
     transition {
-        pos > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
+        position > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
         aux == |machine_forms|::BIT_OP_LEADING_ZEROS -> {
             match width {
                 64u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(
+                        true,
+                        lhs,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 32u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(
+                        false,
+                        lhs,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 16u8 -> {
-                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 16u16, false, pos, workspace);
-                    transition p1 > |text|::REL32_SPAN {
+                    let second_param: u64 = append_x86_integer_input(text_store, lhs, destination, 16u16, false, position, workspace);
+                    transition second_param > |text|::REL32_SPAN {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(
                                 false,
-                                dst,
-                                dst,
+                                destination,
+                                destination,
                                 @mutable workspace.instruction_scratch[..]
                             );
                             transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
                                 false -> |text|::INVALID_OFFSET,
                                 true -> {
-                                    let p2: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store);
+                                    let p2: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second_param, text_store);
                                     transition p2 > |text|::REL32_SPAN {
                                         true -> |text|::INVALID_OFFSET,
                                         false ->
@@ -198,20 +208,20 @@ machine append_x86_scalar_bit_op(
                     }
                 },
                 8u8 -> {
-                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 8u16, false, pos, workspace);
-                    transition p1 > |text|::REL32_SPAN {
+                    let second_point: u64 = append_x86_integer_input(text_store, lhs, destination, 8u16, false, position, workspace);
+                    transition second_point > |text|::REL32_SPAN {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(
                                 false,
-                                dst,
-                                dst,
+                                destination,
+                                destination,
                                 @mutable workspace.instruction_scratch[..]
                             );
                             transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
                                 false -> |text|::INVALID_OFFSET,
                                 true -> {
-                                    let p2: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store);
+                                    let p2: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second_point, text_store);
                                     transition p2 > |text|::REL32_SPAN {
                                         true -> |text|::INVALID_OFFSET,
                                         false ->
@@ -237,33 +247,43 @@ machine append_x86_scalar_bit_op(
         aux == |machine_forms|::BIT_OP_TRAILING_ZEROS -> {
             match width {
                 64u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(
+                        true,
+                        lhs,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 32u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(
+                        false,
+                        lhs,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 16u8 -> {
-                    let p1: u64 = |x86_bytes|::append_x86_copy_i64(text_store, dst, lhs, pos, workspace);
-                    transition p1 > |text|::REL32_SPAN {
+                    let second_value: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, position, workspace);
+                    transition second_value > |text|::REL32_SPAN {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             // `OR dst32, 0x10000; BSF dst32, dst32` (branch-free, immune to dirty upper bits).
                             let p2: u64 = match hi_dst {
                                 true -> {
                                     let or16_hi: [u8; 7] = [65u8, 129u8, 200u8 | low_dst, 0u8, 0u8, 1u8, 0u8];
-                                    |text|::append_text_slice(@or16_hi[..], 7u64, p1, text_store)
+                                    |text|::append_text_slice(@or16_hi[..], 7u64, second_value, text_store)
                                 },
                                 false -> {
                                     let or16_lo: [u8; 6] = [129u8, 200u8 | low_dst, 0u8, 0u8, 1u8, 0u8];
-                                    |text|::append_text_slice(@or16_lo[..], 6u64, p1, text_store)
+                                    |text|::append_text_slice(@or16_lo[..], 6u64, second_value, text_store)
                                 }
                             };
                             transition p2 > |text|::REL32_SPAN {
@@ -286,19 +306,19 @@ machine append_x86_scalar_bit_op(
                     }
                 },
                 8u8 -> {
-                    let p1: u64 = |x86_bytes|::append_x86_copy_i64(text_store, dst, lhs, pos, workspace);
-                    transition p1 > |text|::REL32_SPAN {
+                    let second_param_2: u64 = |x86_bytes|::append_x86_copy_i64(text_store, destination, lhs, position, workspace);
+                    transition second_param_2 > |text|::REL32_SPAN {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             // `OR dst32, 0x100; BSF dst32, dst32` (branch-free, immune to dirty upper bits).
                             let p2: u64 = match hi_dst {
                                 true -> {
                                     let or8_hi: [u8; 7] = [65u8, 129u8, 200u8 | low_dst, 0u8, 1u8, 0u8, 0u8];
-                                    |text|::append_text_slice(@or8_hi[..], 7u64, p1, text_store)
+                                    |text|::append_text_slice(@or8_hi[..], 7u64, second_param_2, text_store)
                                 },
                                 false -> {
                                     let or8_lo: [u8; 6] = [129u8, 200u8 | low_dst, 0u8, 1u8, 0u8, 0u8];
-                                    |text|::append_text_slice(@or8_lo[..], 6u64, p1, text_store)
+                                    |text|::append_text_slice(@or8_lo[..], 6u64, second_param_2, text_store)
                                 }
                             };
                             transition p2 > |text|::REL32_SPAN {
@@ -326,93 +346,103 @@ machine append_x86_scalar_bit_op(
         aux == |machine_forms|::BIT_OP_SWAP_BYTES -> {
             match width {
                 64u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(true, lhs, destination, @mutable workspace.instruction_scratch[..]);
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 32u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(false, lhs, destination, @mutable workspace.instruction_scratch[..]);
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 16u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(false, lhs, destination, @mutable workspace.instruction_scratch[..]);
                     transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            let p1: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store);
-                            transition p1 > |text|::REL32_SPAN {
+                            let second_param_3: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store);
+                            transition second_param_3 > |text|::REL32_SPAN {
                                 true -> |text|::INVALID_OFFSET,
                                 false ->
                                     match hi_dst {
                                         true -> {
                                             let shr16_hi: [u8; 4] = [65u8, 193u8, 232u8 | low_dst, 16u8];
-                                            |text|::append_text_slice(@shr16_hi[..], 4u64, p1, text_store)
+                                            |text|::append_text_slice(@shr16_hi[..], 4u64, second_param_3, text_store)
                                         },
                                         false -> {
                                             let shr16_lo: [u8; 3] = [193u8, 232u8 | low_dst, 16u8];
-                                            |text|::append_text_slice(@shr16_lo[..], 3u64, p1, text_store)
+                                            |text|::append_text_slice(@shr16_lo[..], 3u64, second_param_3, text_store)
                                         }
                                     }
                             }
                         }
                     }
                 },
-                8u8 -> append_x86_integer_input(text_store, lhs, dst, 8u16, false, pos, workspace),
+                8u8 -> append_x86_integer_input(text_store, lhs, destination, 8u16, false, position, workspace),
                 _ -> |text|::INVALID_OFFSET
             }
         },
         aux == |machine_forms|::BIT_OP_COUNT_ONES -> {
             match width {
                 64u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(
+                        true,
+                        lhs,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 32u8 -> {
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(
+                        false,
+                        lhs,
+                        destination,
+                        @mutable workspace.instruction_scratch[..]
+                    );
                     match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, position, text_store),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
                 16u8 -> {
-                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 16u16, false, pos, workspace);
-                    transition p1 > |text|::REL32_SPAN {
+                    let second_param_4: u64 = append_x86_integer_input(text_store, lhs, destination, 16u16, false, position, workspace);
+                    transition second_param_4 > |text|::REL32_SPAN {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(
                                 false,
-                                dst,
-                                dst,
+                                destination,
+                                destination,
                                 @mutable workspace.instruction_scratch[..]
                             );
                             match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store),
+                                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second_param_4, text_store),
                                 false -> |text|::INVALID_OFFSET
                             }
                         }
                     }
                 },
                 8u8 -> {
-                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 8u16, false, pos, workspace);
-                    transition p1 > |text|::REL32_SPAN {
+                    let second_param_5: u64 = append_x86_integer_input(text_store, lhs, destination, 8u16, false, position, workspace);
+                    transition second_param_5 > |text|::REL32_SPAN {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(
                                 false,
-                                dst,
-                                dst,
+                                destination,
+                                destination,
                                 @mutable workspace.instruction_scratch[..]
                             );
                             match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
-                                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store),
+                                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second_param_5, text_store),
                                 false -> |text|::INVALID_OFFSET
                             }
                         }

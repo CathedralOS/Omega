@@ -77,12 +77,12 @@ public machine network_is_granted(
 public machine snapshot_for_activation(
     dependency_activation: bool8
 ) -> BuildSnapshotState {
-    let cap: u8 = match dependency_activation {
+    let capacity: u8 = match dependency_activation {
         true -> CAPTURE_PACKAGE_INVENTORY,
         false -> CAPTURE_REQUIRED_SOURCES
     };
     BuildSnapshotState {
-        capture_kind: cap,
+        capture_kind: capacity,
         has_delegated_fs: false,
         has_product_source_dir: false,
         required_output_count: 0u64
@@ -132,18 +132,18 @@ public machine resolve_compilation_defaults(
     }
 
     machine finish_snapshot(
-        cur: BuildExecutionState,
+        current: BuildExecutionState,
         has_root_meta: bool8,
         has_anon: bool8
     ) -> BuildExecutionState {
-        mutable res: BuildExecutionState = cur;
-        transition !res.has_snapshot && (has_anon || has_root_meta) {
+        mutable outcome: BuildExecutionState = current;
+        transition !outcome.has_snapshot && (has_anon || has_root_meta) {
             true -> {
-                res.has_snapshot = true;
-                res.snapshot = snapshot_for_activation(res.dependency_activation);
-                res
+                outcome.has_snapshot = true;
+                outcome.snapshot = snapshot_for_activation(outcome.dependency_activation);
+                outcome
             },
-            false -> res
+            false -> outcome
         }
     }
 }
@@ -188,10 +188,10 @@ public machine product_source_dir_is_canonical(
                             false -> {
                                 transition seg_len == 2u64 {
                                     true -> {
-                                        let p1: u64 = start + 1u64;
-                                        transition p1 < bytes.length {
+                                        let second_param: u64 = start + 1u64;
+                                        transition second_param < bytes.length {
                                             true -> {
-                                                !(bytes[start] == 46u8 && bytes[p1] == 46u8)
+                                                !(bytes[start] == 46u8 && bytes[second_param] == 46u8)
                                             },
                                             false -> false
                                         }
@@ -208,27 +208,27 @@ public machine product_source_dir_is_canonical(
 
     machine walk(
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         seg_start: u64
     ) -> bool8
-        requires seg_start <= idx
-        requires idx <= bytes.length
-        terminates by bytes.length - idx {
-        transition idx == bytes.length {
-            true -> segment_ok(bytes, seg_start, idx),
+        requires seg_start <= index
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index == bytes.length {
+            true -> segment_ok(bytes, seg_start, index),
             false -> {
-                let b: u8 = bytes[idx];
-                transition b == 0u8 || b == 92u8 {
+                let byte: u8 = bytes[index];
+                transition byte == 0u8 || byte == 92u8 {
                     true -> false,
                     false -> {
-                        transition b == 47u8 {
+                        transition byte == 47u8 {
                             true -> {
-                                transition !segment_ok(bytes, seg_start, idx) {
+                                transition !segment_ok(bytes, seg_start, index) {
                                     true -> false,
-                                    false -> walk(bytes, idx + 1u64, idx + 1u64)
+                                    false -> walk(bytes, index + 1u64, index + 1u64)
                                 }
                             },
-                            false -> walk(bytes, idx + 1u64, seg_start)
+                            false -> walk(bytes, index + 1u64, seg_start)
                         }
                     }
                 }
@@ -265,14 +265,14 @@ public machine select_unique_build_machine(
         src_id: u64,
         s_start: u64,
         s_end: u64,
-        idx: u64,
+        index: u64,
         found_one: bool8,
         matched_sym: u64
     ) -> BuildMachineSelectResult
         requires cand_len <= candidates.length
-        requires idx <= cand_len
-        terminates by cand_len - idx {
-        transition idx == cand_len {
+        requires index <= cand_len
+        terminates by cand_len - index {
+        transition index == cand_len {
             true -> {
                 transition found_one {
                     true -> BuildMachineSelectResult { status: ADMIT_OK, symbol_id: matched_sym },
@@ -280,14 +280,15 @@ public machine select_unique_build_machine(
                 }
             },
             false -> {
-                let c: TypedMachineCandidate = candidates[idx];
-                let matches: bool8 = c.source_is_selected && c.has_source_span && c.source_id == src_id && c.span_start == s_start && c.span_end == s_end;
+                let count: TypedMachineCandidate = candidates[index];
+                let matches: bool8 = count.source_is_selected && count.has_source_span && count.source_id == src_id && count.span_start == s_start
+                    && count.span_end == s_end;
                 transition !matches {
-                    true -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, found_one, matched_sym),
+                    true -> walk(candidates, cand_len, src_id, s_start, s_end, index + 1u64, found_one, matched_sym),
                     false -> {
                         transition found_one {
                             true -> BuildMachineSelectResult { status: ADMIT_ERR_AMBIGUOUS, symbol_id: 0u64 },
-                            false -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, true, c.symbol_id)
+                            false -> walk(candidates, cand_len, src_id, s_start, s_end, index + 1u64, true, count.symbol_id)
                         }
                     }
                 }

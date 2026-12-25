@@ -19,26 +19,26 @@ public const STATE_FINISHED: u8 = 2u8;
 machine zero_states(
     states: @mutable [u8],
     node_count: u64,
-    idx: u64
+    index: u64
 )
     requires node_count <= states.length
-    requires idx <= node_count
-    terminates by node_count - idx {
-    match idx < node_count {
+    requires index <= node_count
+    terminates by node_count - index {
+    match index < node_count {
         false -> {},
         true -> {
-            states[idx] = STATE_UNSEEN;
-            zero_states(states, node_count, idx + 1u64)
+            states[index] = STATE_UNSEEN;
+            zero_states(states, node_count, index + 1u64)
         }
     }
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
@@ -67,17 +67,17 @@ public data PlanOrderResultU32 [copy] {
 }
 
 machine zero_u32_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            buf[idx] = 0u32;
-            zero_u32_loop(buf, count, idx + 1u64)
+            buffer[index] = 0u32;
+            zero_u32_loop(buffer, count, index + 1u64)
         }
     }
 }
@@ -85,23 +85,23 @@ machine zero_u32_loop(
 machine count_edges_u32_loop(
     node_count: u64,
     edges: @[HandlerEdgeU32],
-    idx: u64,
+    index: u64,
     degrees: @mutable [u32]
 ) -> bool8
-    requires node_count <= degrees.length && idx <= edges.length
-    terminates by edges.length - idx {
-    match idx >= edges.length {
+    requires node_count <= degrees.length && index <= edges.length
+    terminates by edges.length - index {
+    match index >= edges.length {
         true -> true,
         false -> {
-            let src: u64 = edges[idx].source as u64;
-            match src < node_count {
+            let source_value: u64 = edges[index].source as u64;
+            match source_value < node_count {
                 false -> false,
                 true ->
-                    match degrees[src] < 4294967295u32 {
+                    match degrees[source_value] < 4294967295u32 {
                         false -> false,
                         true -> {
-                            degrees[src] = degrees[src] + 1u32;
-                            count_edges_u32_loop(node_count, edges, idx + 1u64, degrees)
+                            degrees[source_value] = degrees[source_value] + 1u32;
+                            count_edges_u32_loop(node_count, edges, index + 1u64, degrees)
                         }
                     }
             }
@@ -113,12 +113,12 @@ machine prefix_offsets_u32_loop(
     node_count: u64,
     cursor: @mutable [u32],
     offsets: @mutable [u32],
-    idx: u64,
+    index: u64,
     running: u64
 ) -> bool8
-    requires node_count <= cursor.length && node_count < offsets.length && idx <= node_count
-    terminates by node_count - idx {
-    match idx >= node_count {
+    requires node_count <= cursor.length && node_count < offsets.length && index <= node_count
+    terminates by node_count - index {
+    match index >= node_count {
         true ->
             match running <= 4294967295u64 {
                 true -> {
@@ -131,10 +131,10 @@ machine prefix_offsets_u32_loop(
             match running <= 4294967295u64 {
                 false -> false,
                 true -> {
-                    let deg: u64 = cursor[idx] as u64;
-                    offsets[idx] = running as u32;
-                    cursor[idx] = running as u32;
-                    prefix_offsets_u32_loop(node_count, cursor, offsets, idx + 1u64, running + deg)
+                    let deg: u64 = cursor[index] as u64;
+                    offsets[index] = running as u32;
+                    cursor[index] = running as u32;
+                    prefix_offsets_u32_loop(node_count, cursor, offsets, index + 1u64, running + deg)
                 }
             }
     }
@@ -143,27 +143,27 @@ machine prefix_offsets_u32_loop(
 machine scatter_edges_u32_loop(
     node_count: u64,
     edges: @[HandlerEdgeU32],
-    idx: u64,
+    index: u64,
     cursor: @mutable [u32],
     targets: @mutable [u32]
 ) -> bool8
-    requires node_count <= cursor.length && idx <= edges.length
-    terminates by edges.length - idx {
-    match idx >= edges.length {
+    requires node_count <= cursor.length && index <= edges.length
+    terminates by edges.length - index {
+    match index >= edges.length {
         true -> true,
         false -> {
-            let edge: HandlerEdgeU32 = edges[idx];
-            let src: u64 = edge.source as u64;
-            match src < node_count {
+            let edge: HandlerEdgeU32 = edges[index];
+            let source_value: u64 = edge.source as u64;
+            match source_value < node_count {
                 false -> false,
                 true -> {
-                    let pos: u64 = cursor[src] as u64;
-                    match pos < targets.length && cursor[src] < 4294967295u32 {
+                    let position: u64 = cursor[source_value] as u64;
+                    match position < targets.length && cursor[source_value] < 4294967295u32 {
                         false -> false,
                         true -> {
-                            targets[pos] = edge.target;
-                            cursor[src] = cursor[src] + 1u32;
-                            scatter_edges_u32_loop(node_count, edges, idx + 1u64, cursor, targets)
+                            targets[position] = edge.target;
+                            cursor[source_value] = cursor[source_value] + 1u32;
+                            scatter_edges_u32_loop(node_count, edges, index + 1u64, cursor, targets)
                         }
                     }
                 }
@@ -203,18 +203,18 @@ machine validate_csr_u32(
     dep_offsets: @[u32],
     dep_targets: @[u32],
     node_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires node_count < dep_offsets.length && idx <= node_count
-    terminates by node_count - idx {
-    match idx < node_count {
+    requires node_count < dep_offsets.length && index <= node_count
+    terminates by node_count - index {
+    match index < node_count {
         false -> (dep_offsets[node_count] as u64) <= dep_targets.length,
         true -> {
-            let start: u64 = dep_offsets[idx] as u64;
-            let end: u64 = dep_offsets[idx + 1u64] as u64;
+            let start: u64 = dep_offsets[index] as u64;
+            let end: u64 = dep_offsets[index + 1u64] as u64;
             match start <= end && end <= dep_targets.length {
                 false -> false,
-                true -> validate_csr_u32(dep_offsets, dep_targets, node_count, idx + 1u64)
+                true -> validate_csr_u32(dep_offsets, dep_targets, node_count, index + 1u64)
             }
         }
     }
@@ -434,7 +434,7 @@ machine visit_roots_u32(
                                             states[root] = STATE_VISITING;
                                             stack_nodes[0u64] = root_u32;
                                             stack_next[0u64] = r_start_u32;
-                                            let res: VisitResultU32 = dfs_step_u32(
+                                            let outcome: VisitResultU32 = dfs_step_u32(
                                                 dep_offsets,
                                                 dep_targets,
                                                 node_count,
@@ -446,9 +446,9 @@ machine visit_roots_u32(
                                                 out_len,
                                                 step_budget
                                             );
-                                            let next_len: u64 = res.count;
-                                            match res.code != (OK as u64) {
-                                                true -> res,
+                                            let next_len: u64 = outcome.count;
+                                            match outcome.code != (OK as u64) {
+                                                true -> outcome,
                                                 false ->
                                                     match next_len <= out_order.length {
                                                         false -> VisitResultU32 { count: out_len, code: ERR_SCRATCH_TOO_SMALL as u64 },

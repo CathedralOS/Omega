@@ -1033,20 +1033,20 @@ machine callee_publishes_sum_write(
     members: @[|fields|::StructuralFieldDecl]
 ) -> bool8 {
     let hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(target, by_id, by_id.length, dense);
-    let pos: u64 = hit.slot;
-    transition !hit.found || pos >= machines.length {
+    let position: u64 = hit.slot;
+    transition !hit.found || position >= machines.length {
         true -> false,
         false -> {
-            let callee: GraphMachineSpec = machines[pos];
-            let p: u64 = callee.param_start;
-            let params_end: u64 = graph_end(p, callee.param_count);
-            let w: u64 = callee.published_write_start;
-            let published_end: u64 = graph_end(w, callee.published_write_count);
+            let callee: GraphMachineSpec = machines[position];
+            let pointer: u64 = callee.param_start;
+            let params_end: u64 = graph_end(pointer, callee.param_count);
+            let width: u64 = callee.published_write_start;
+            let published_end: u64 = graph_end(width, callee.published_write_count);
             transition {
                 callee.block_count == 0 || callee.published_write_count == 0 -> false,
-                p > params_end || params_end > parameters.length -> true,
-                w > published_end || published_end > writes.length -> true,
-                _ -> includes_sum(@parameters[p..params_end], @writes[w..published_end], 0, path, types, members)
+                pointer > params_end || params_end > parameters.length -> true,
+                width > published_end || published_end > writes.length -> true,
+                _ -> includes_sum(@parameters[pointer..params_end], @writes[width..published_end], 0, path, types, members)
             }
         }
     }
@@ -1161,10 +1161,10 @@ machine operation_demand(
     transition index == operations.length {
         true -> false,
         false -> {
-            let op: GraphOperationSpec = operations[index];
+            let operation: GraphOperationSpec = operations[index];
             transition {
-                operation_is_reference_or_view_op(op.operation_kind) -> true,
-                op.operation_kind == OP_DIRECT_CALL && op.has_direct_callee && callee_publishes_sum_write(op.direct_callee_machine, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) ->
+                operation_is_reference_or_view_op(operation.operation_kind) -> true,
+                operation.operation_kind == OP_DIRECT_CALL && operation.has_direct_callee && callee_publishes_sum_write(operation.direct_callee_machine, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) ->
                     true,
                 _ -> operation_demand(operations, index + 1, machines, by_id, dense, machine_params, published_writes, write_fields, types, members)
             }
@@ -1197,15 +1197,16 @@ machine block_demand(
         true -> false,
         false -> {
             let block: GraphBlockSpec = blocks[index];
-            let p: u64 = block.param_start;
-            let params_end: u64 = graph_end(p, block.param_count);
-            let o: u64 = block.op_start;
-            let ops_end: u64 = graph_end(o, block.op_count);
+            let position: u64 = block.param_start;
+            let params_end: u64 = graph_end(position, block.param_count);
+            let offset: u64 = block.op_start;
+            let ops_end: u64 = graph_end(offset, block.op_count);
             transition {
-                p > params_end || params_end > block_params.length -> true,
-                o > ops_end || ops_end > operations.length -> true,
-                block_parameter_demand(@block_params[p..params_end], 0, types, cases, members, pending, visited) -> true,
-                operation_demand(@operations[o..ops_end], 0, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) -> true,
+                position > params_end || params_end > block_params.length -> true,
+                offset > ops_end || ops_end > operations.length -> true,
+                block_parameter_demand(@block_params[position..params_end], 0, types, cases, members, pending, visited) -> true,
+                operation_demand(@operations[offset..ops_end], 0, machines, by_id, dense, machine_params, published_writes, write_fields, types, members) ->
+                    true,
                 _ ->
                     block_demand(
                         blocks,
@@ -1248,23 +1249,23 @@ machine machine_demands_reference_graph(
     pending: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8 {
-    let p: u64 = lowered.param_start;
-    let params_end: u64 = graph_end(p, lowered.param_count);
-    let t: u64 = lowered.place_type_start;
-    let places_end: u64 = graph_end(t, lowered.place_type_count);
-    let b: u64 = lowered.block_start;
-    let body_end: u64 = graph_end(b, lowered.block_count);
+    let position: u64 = lowered.param_start;
+    let params_end: u64 = graph_end(position, lowered.param_count);
+    let target: u64 = lowered.place_type_start;
+    let places_end: u64 = graph_end(target, lowered.place_type_count);
+    let right: u64 = lowered.block_start;
+    let body_end: u64 = graph_end(right, lowered.block_count);
     transition {
-        p > params_end || params_end > machine_params.length -> true,
-        t > places_end || places_end > place_types.length -> true,
-        b > body_end || body_end > blocks.length -> true,
+        position > params_end || params_end > machine_params.length -> true,
+        target > places_end || places_end > place_types.length -> true,
+        right > body_end || body_end > blocks.length -> true,
         lowered.has_structural_result && |queries|::type_contains(types, cases, members, lowered.result_structural_type, |queries|::Query::BorrowedStorage, pending, visited) ->
             true,
-        parameter_demand(@machine_params[p..params_end], 0, types, cases, members, pending, visited) -> true,
-        place_demand(@place_types[t..places_end], 0, types, cases, members, pending, visited) -> true,
+        parameter_demand(@machine_params[position..params_end], 0, types, cases, members, pending, visited) -> true,
+        place_demand(@place_types[target..places_end], 0, types, cases, members, pending, visited) -> true,
         _ ->
             block_demand(
-                @blocks[b..body_end],
+                @blocks[right..body_end],
                 0,
                 block_params,
                 operations,

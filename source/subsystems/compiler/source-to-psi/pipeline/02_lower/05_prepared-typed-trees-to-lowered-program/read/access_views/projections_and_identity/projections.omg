@@ -50,25 +50,25 @@ public data AlignmentObsResult [copy] {
 
 machine extract_static_loop(
     path: @[ReadProjStep],
-    idx: u64,
+    index: u64,
     out: @mutable [ReadProjStep]
 ) -> StaticPathResult
-    requires idx <= path.length && path.length <= out.length
+    requires index <= path.length && path.length <= out.length
     ensures result.count <= out.length
-    terminates by path.length - idx {
-    match idx >= path.length {
+    terminates by path.length - index {
+    match index >= path.length {
         true -> StaticPathResult {
                 is_static: true,
                 count: path.length,
                 used_empty_fast_path: false
             },
         false -> {
-            let step: ReadProjStep = path[idx];
+            let step: ReadProjStep = path[index];
             match step.kind == PROJ_DYNAMIC_INDEX || step.kind == PROJ_ALIGNMENT {
                 true -> StaticPathResult { is_static: false, count: 0u64, used_empty_fast_path: false },
                 false -> {
-                    out[idx] = step;
-                    extract_static_loop(path, idx + 1u64, out)
+                    out[index] = step;
+                    extract_static_loop(path, index + 1u64, out)
                 }
             }
         }

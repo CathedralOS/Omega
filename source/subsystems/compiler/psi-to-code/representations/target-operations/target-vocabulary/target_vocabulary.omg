@@ -32,15 +32,15 @@ public machine tv_is_fixed_integer_word(
 }
 
 public machine tv_digest32_is_zero(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8 {
-    |tv_bnd|::digest32_is_zero(d)
+    |tv_bnd|::digest32_is_zero(depth)
 }
 
 public machine tv_is_pow2_u16(
-    v: u16
+    value: u16
 ) -> bool8 {
-    |tv_call|::is_pow2_u16(v)
+    |tv_call|::is_pow2_u16(value)
 }
 
 public machine tv_encode_option_u32(
@@ -65,9 +65,9 @@ public machine tv_action_prepares_split(
 
 public machine tv_encode_len(
     enc: @mutable |de|::DomainDigestEncoder,
-    len: u64
+    length: u64
 ) {
-    |tv_idc|::encode_len(enc, len);
+    |tv_idc|::encode_len(enc, length);
 }
 
 public machine tv_atomic_ordering_is_legal(
@@ -84,10 +84,10 @@ public machine tv_owner_operation(
 }
 
 public machine tv_same_entry(
-    a: |entry_contract|::AdmittedEntry,
-    b: |entry_contract|::AdmittedEntry
+    left: |entry_contract|::AdmittedEntry,
+    right: |entry_contract|::AdmittedEntry
 ) -> bool8 {
-    |entry_contract|::same_entry(a, b)
+    |entry_contract|::same_entry(left, right)
 }
 
 public machine tv_encode_multiplicity(

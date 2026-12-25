@@ -208,39 +208,39 @@ data Clause [copy] {
 }
 
 machine compare_bytes(
-    a: @[u8],
-    b: @[u8],
-    pos: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    position: u64
 ) -> u8
-    requires pos <= a.length && pos <= b.length
-    terminates by a.length - pos {
+    requires position <= left_slice.length && position <= bytes.length
+    terminates by left_slice.length - position {
     transition {
-        pos == a.length && pos == b.length -> SAME,
-        pos == a.length -> BEFORE,
-        pos == b.length -> AFTER,
-        a.length - pos >= 8u64 && b.length - pos >= 8u64 && |byte_obs|::load_u64_le(a, pos) == |byte_obs|::load_u64_le(b, pos) ->
-            compare_bytes(a, b, pos + 8u64),
-        a.length - pos >= 4u64 && b.length - pos >= 4u64 && |byte_obs|::load_u32_le(a, pos) == |byte_obs|::load_u32_le(b, pos) ->
-            compare_bytes(a, b, pos + 4u64),
-        a[pos] < b[pos] -> BEFORE,
-        a[pos] > b[pos] -> AFTER,
-        _ -> compare_bytes(a, b, pos + 1)
+        position == left_slice.length && position == bytes.length -> SAME,
+        position == left_slice.length -> BEFORE,
+        position == bytes.length -> AFTER,
+        left_slice.length - position >= 8u64 && bytes.length - position >= 8u64 && |byte_obs|::load_u64_le(left_slice, position) == |byte_obs|::load_u64_le(bytes, position) ->
+            compare_bytes(left_slice, bytes, position + 8u64),
+        left_slice.length - position >= 4u64 && bytes.length - position >= 4u64 && |byte_obs|::load_u32_le(left_slice, position) == |byte_obs|::load_u32_le(bytes, position) ->
+            compare_bytes(left_slice, bytes, position + 4u64),
+        left_slice[position] < bytes[position] -> BEFORE,
+        left_slice[position] > bytes[position] -> AFTER,
+        _ -> compare_bytes(left_slice, bytes, position + 1)
     }
 }
 
 // Clause order uses little-endian checking-identity bytes, including the row count.
 machine compare_count(
-    a: u32,
-    b: u32
+    first: u32,
+    second: u32
 ) -> u8 {
     mutable left: [u8; 4];
     mutable right: [u8; 4];
     mutable aw: |w|::WireWriter;
     mutable bw: |w|::WireWriter;
     transition {
-        a == b -> SAME,
-        |w|::write_u32(@mutable aw, @mutable left[..], a) != |err|::CODEC_OK -> INVALID,
-        |w|::write_u32(@mutable bw, @mutable right[..], b) != |err|::CODEC_OK -> INVALID,
+        first == second -> SAME,
+        |w|::write_u32(@mutable aw, @mutable left[..], first) != |err|::CODEC_OK -> INVALID,
+        |w|::write_u32(@mutable bw, @mutable right[..], second) != |err|::CODEC_OK -> INVALID,
         _ -> compare_bytes(@left[..], @right[..], 0)
     }
 }
@@ -250,21 +250,21 @@ machine compare_count(
 // scalar and integer tables have their own numbering and compare verbatim.
 machine precedes(
     bytes: @[u8],
-    a: Clause,
-    b: Clause
+    left: Clause,
+    right: Clause
 ) -> bool8 {
-    let count: u8 = compare_count(a.count, b.count);
+    let count: u8 = compare_count(left.count, right.count);
     transition {
         count != SAME -> count == BEFORE,
-        a.start >= a.end || b.start >= b.end || a.end > bytes.length || b.end > bytes.length -> false,
-        a.count == 1 -> compare_bytes(@bytes[a.start..a.end], @bytes[b.start..b.end], 0) == BEFORE,
-        a.first > 4294967295u32 - a.count -> false,
+        left.start >= left.end || right.start >= right.end || left.end > bytes.length || right.end > bytes.length -> false,
+        left.count == 1 -> compare_bytes(@bytes[left.start..left.end], @bytes[right.start..right.end], 0) == BEFORE,
+        left.first > 4294967295u32 - left.count -> false,
         _ -> {
-            mutable reader: |w|::WireReader = |w|::WireReader { offset: a.start };
+            mutable reader: |w|::WireReader = |w|::WireReader { offset: left.start };
             mutable stack: |table|::TermTableStack;
-            stack.current_row = a.first;
-            stack.row_count = a.first + a.count;
-            compare_rows(bytes, @mutable reader, @mutable stack, a.count as u64, a.end, true, b.start, b.end) == BEFORE
+            stack.current_row = left.first;
+            stack.row_count = left.first + left.count;
+            compare_rows(bytes, @mutable reader, @mutable stack, left.count as u64, left.end, true, right.start, right.end) == BEFORE
         }
     }
 }
@@ -346,24 +346,24 @@ machine compare_paths(
     bytes: @[u8],
     left: @mutable |w|::WireReader,
     right: @mutable |w|::WireReader,
-    a: u64,
-    b: u64
+    first: u64,
+    second: u64
 ) -> u8
-    terminates by a {
+    terminates by first {
     transition {
-        a == 0 && b == 0 -> SAME,
-        a == 0 -> BEFORE,
-        b == 0 -> AFTER,
+        first == 0 && second == 0 -> SAME,
+        first == 0 -> BEFORE,
+        second == 0 -> AFTER,
         _ -> {
-            let x: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(left, bytes);
-            let y: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(right, bytes);
+            let first_value: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(left, bytes);
+            let second_value: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(right, bytes);
             transition {
-                x.status != |err|::CODEC_OK || y.status != |err|::CODEC_OK -> INVALID,
-                x.segment.tag < y.segment.tag -> BEFORE,
-                x.segment.tag > y.segment.tag -> AFTER,
-                x.segment.value < y.segment.value -> BEFORE,
-                x.segment.value > y.segment.value -> AFTER,
-                _ -> compare_paths(bytes, left, right, a - 1, b - 1)
+                first_value.status != |err|::CODEC_OK || second_value.status != |err|::CODEC_OK -> INVALID,
+                first_value.segment.tag < second_value.segment.tag -> BEFORE,
+                first_value.segment.tag > second_value.segment.tag -> AFTER,
+                first_value.segment.value < second_value.segment.value -> BEFORE,
+                first_value.segment.value > second_value.segment.value -> AFTER,
+                _ -> compare_paths(bytes, left, right, first - 1, second - 1)
             }
         }
     }
@@ -374,19 +374,19 @@ machine compare_fields(
     left: u64,
     right: u64
 ) -> u8 {
-    mutable x: |w|::WireReader = |w|::WireReader { offset: left };
-    mutable y: |w|::WireReader = |w|::WireReader { offset: right };
-    let a: |w|::ReadU64Result = |w|::read_id(@mutable x, bytes);
-    let b: |w|::ReadU64Result = |w|::read_id(@mutable y, bytes);
+    mutable first_value: |w|::WireReader = |w|::WireReader { offset: left };
+    mutable second_value: |w|::WireReader = |w|::WireReader { offset: right };
+    let first: |w|::ReadU64Result = |w|::read_id(@mutable first_value, bytes);
+    let second: |w|::ReadU64Result = |w|::read_id(@mutable second_value, bytes);
     transition {
-        a.status != |err|::CODEC_OK || b.status != |err|::CODEC_OK -> INVALID,
-        a.value < b.value -> BEFORE,
-        a.value > b.value -> AFTER,
+        first.status != |err|::CODEC_OK || second.status != |err|::CODEC_OK -> INVALID,
+        first.value < second.value -> BEFORE,
+        first.value > second.value -> AFTER,
         _ -> {
-            let m: |w|::ReadU64Result = |w|::read_bounded_count(@mutable x, bytes, 1);
-            let n: |w|::ReadU64Result = |w|::read_bounded_count(@mutable y, bytes, 1);
-            match m.status == |err|::CODEC_OK && n.status == |err|::CODEC_OK {
-                true -> compare_paths(bytes, @mutable x, @mutable y, m.value, n.value),
+            let mask: |w|::ReadU64Result = |w|::read_bounded_count(@mutable first_value, bytes, 1);
+            let count: |w|::ReadU64Result = |w|::read_bounded_count(@mutable second_value, bytes, 1);
+            match mask.status == |err|::CODEC_OK && count.status == |err|::CODEC_OK {
+                true -> compare_paths(bytes, @mutable first_value, @mutable second_value, mask.value, count.value),
                 false -> INVALID
             }
         }

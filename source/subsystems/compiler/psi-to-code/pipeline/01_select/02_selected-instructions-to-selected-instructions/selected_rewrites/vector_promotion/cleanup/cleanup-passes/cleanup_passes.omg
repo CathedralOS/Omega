@@ -22,17 +22,17 @@ public machine bytes_already_valid_for_x86_tbl(
     check_bytes(word, 8u64)
 
     machine check_bytes(
-        w: u64,
-        rem: u64
+        width: u64,
+        remaining: u64
     ) -> bool8
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let b: u64 = w & 255u64;
-                let invalid: bool8 = b >= 16u64 && b < 128u64;
+                let right: u64 = width & 255u64;
+                let invalid: bool8 = right >= 16u64 && right < 128u64;
                 match invalid {
                     true -> false,
-                    _ -> check_bytes(w >> 8u64, rem - 1u64)
+                    _ -> check_bytes(width >> 8u64, remaining - 1u64)
                 }
             },
             false -> true
@@ -55,14 +55,14 @@ public machine bytes_are_zero_interleaving_widen_u8x8(
 
 // Mirrors `forward_split_store32_to_load64::ranges_overlap`.
 public machine ranges_overlap_u32(
-    a: u32,
+    left: u32,
     alen: u32,
-    b: u32,
+    right: u32,
     blen: u32
 ) -> bool8 {
-    let a64: u64 = a as u64;
+    let a64: u64 = left as u64;
     let al64: u64 = alen as u64;
-    let b64: u64 = b as u64;
+    let b64: u64 = right as u64;
     let bl64: u64 = blen as u64;
     let a_end: u64 = a64 + al64;
     let b_end: u64 = b64 + bl64;
@@ -71,19 +71,19 @@ public machine ranges_overlap_u32(
 
 // Returns the minimum unsigned bit width (1..=64) required to represent `v`.
 public machine unsigned_bits_of_u64(
-    v: u64
+    value: u64
 ) -> u8 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> 1u8,
         false -> {
-            let hi32: u64 = v >> 32u64;
+            let hi32: u64 = value >> 32u64;
             let b32: u8 = match hi32 != 0u64 {
                 true -> 32u8,
                 false -> 0u8
             };
             let v16: u64 = match hi32 != 0u64 {
                 true -> hi32,
-                _ -> v
+                _ -> value
             };
             let hi16: u64 = v16 >> 16u64;
             let b16: u8 = match hi16 != 0u64 {
@@ -108,20 +108,20 @@ public machine unsigned_bits_of_u64(
                 true -> 4u8,
                 false -> 0u8
             };
-            let v2: u64 = match hi4 != 0u64 {
+            let third_value: u64 = match hi4 != 0u64 {
                 true -> hi4,
                 _ -> v4
             };
-            let hi2: u64 = v2 >> 2u64;
+            let hi2: u64 = third_value >> 2u64;
             let b2: u8 = match hi2 != 0u64 {
                 true -> 2u8,
                 false -> 0u8
             };
-            let v1: u64 = match hi2 != 0u64 {
+            let second_value: u64 = match hi2 != 0u64 {
                 true -> hi2,
-                _ -> v2
+                _ -> third_value
             };
-            let b1: u8 = match (v1 >> 1u64) != 0u64 {
+            let b1: u8 = match (second_value >> 1u64) != 0u64 {
                 true -> 1u8,
                 false -> 0u8
             };
@@ -145,9 +145,9 @@ public machine signed_bits_of_i64_bits(
             match mag == 0u64 {
                 true -> 1u8,
                 _ -> {
-                    let w: u8 = unsigned_bits_of_u64(mag);
-                    match w < 64u8 {
-                        true -> w + 1u8,
+                    let width: u8 = unsigned_bits_of_u64(mag);
+                    match width < 64u8 {
+                        true -> width + 1u8,
                         _ -> 64u8
                     }
                 }
@@ -175,15 +175,15 @@ public machine trailing_ones_u64(
     count_ones(mask, 0u8, 64u8)
 
     machine count_ones(
-        cur: u64,
-        acc: u8,
-        rem: u8
+        current: u64,
+        accumulator: u8,
+        remaining: u8
     ) -> u8
-        requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
-        terminates by rem {
-        transition (cur & 1u64) != 0u64 && rem > 0u8 {
-            true -> count_ones(cur >> 1u64, acc + 1u8, rem - 1u8),
-            _ -> acc
+        requires accumulator <= 64u8 && remaining <= 64u8 && accumulator + remaining <= 64u8
+        terminates by remaining {
+        transition (current & 1u64) != 0u64 && remaining > 0u8 {
+            true -> count_ones(current >> 1u64, accumulator + 1u8, remaining - 1u8),
+            _ -> accumulator
         }
     }
 }
@@ -226,21 +226,21 @@ public machine known_widths_none(
 }
 
 machine max_u8(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match first_byte >= byte {
+        true -> first_byte,
+        false -> byte
     }
 }
 
 machine leading_bit_width_u64(
-    v: u64
+    value: u64
 ) -> u8 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> 0u8,
-        false -> unsigned_bits_of_u64(v)
+        false -> unsigned_bits_of_u64(value)
     }
 }
 
@@ -280,20 +280,20 @@ public machine known_widths_binary_arith(
 // `WrappingAddI64Immediate`, `AddressOffset`, and `ExactAddI64Immediate`
 // with raw two's complement `imm_bits`.
 public machine known_widths_add_imm(
-    src: KnownWidths,
+    source: KnownWidths,
     imm_bits: u64
 ) -> KnownWidths {
     let imm_nonneg: bool8 = (imm_bits & SIGN_BIT_U64) == 0u64;
     let off_cb: u8 = leading_bit_width_u64(imm_bits);
-    let cb_max: u8 = max_u8(src.cb, off_cb);
-    let out_has_cb: bool8 = imm_nonneg && src.has_cb && src.cb <= 64u8 && cb_max < 64u8;
+    let cb_max: u8 = max_u8(source.cb, off_cb);
+    let out_has_cb: bool8 = imm_nonneg && source.has_cb && source.cb <= 64u8 && cb_max < 64u8;
     let out_cb: u8 = match out_has_cb {
         true -> cb_max + 1u8,
         false -> 0u8
     };
     let off_sb: u8 = signed_bits_of_i64_bits(imm_bits);
-    let sb_max: u8 = max_u8(src.sb, off_sb);
-    let out_has_sb: bool8 = src.has_sb && src.sb >= 1u8 && src.sb <= 64u8 && sb_max < 63u8;
+    let sb_max: u8 = max_u8(source.sb, off_sb);
+    let out_has_sb: bool8 = source.has_sb && source.sb >= 1u8 && source.sb <= 64u8 && sb_max < 63u8;
     let out_sb: u8 = match out_has_sb {
         true -> sb_max + 1u8,
         false -> 0u8
@@ -311,10 +311,10 @@ public machine known_widths_add_imm(
 // negates `imm_bits` (failing closed on `i64::MIN`), propagates `sb` when
 // `max(src.sb, signed_bits(-imm)) + 1 <= 63`, and never preserves `cb`.
 public machine known_widths_sub_imm(
-    src: KnownWidths,
+    source: KnownWidths,
     imm_bits: u64
 ) -> KnownWidths {
-    match !src.has_sb || src.sb == 0u8 || src.sb > 64u8 || imm_bits == SIGN_BIT_U64 {
+    match !source.has_sb || source.sb == 0u8 || source.sb > 64u8 || imm_bits == SIGN_BIT_U64 {
         true -> known_widths_none(),
         false -> {
             let inv: u64 = imm_bits ^ ALL_BITS_U64;
@@ -323,7 +323,7 @@ public machine known_widths_sub_imm(
                 false -> 0u64
             };
             let off_sb: u8 = signed_bits_of_i64_bits(neg_bits);
-            let sb_max: u8 = max_u8(src.sb, off_sb);
+            let sb_max: u8 = max_u8(source.sb, off_sb);
             match sb_max < 63u8 {
                 true -> KnownWidths { has_cb: false, cb: 0u8, has_sb: true, sb: sb_max + 1u8 },
                 false -> known_widths_none()
@@ -333,10 +333,10 @@ public machine known_widths_sub_imm(
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx < 64u64 {
-    1u64 << idx
+    requires index < 64u64 {
+    1u64 << index
 }
 
 // Mirrors `cleanup_passes.rs::all_protected_reachable_after_fold` for up to 64 blocks.
@@ -370,28 +370,28 @@ public machine all_protected_reachable_after_fold(
 
     machine step_all(
         succ_masks: @[u64],
-        n: u64,
+        count: u64,
         folded_idx: u64,
         live_mask: u64,
         valid_mask: u64,
-        cur: u64,
-        b: u64,
+        current: u64,
+        right: u64,
         next: u64
     ) -> u64
-        requires n <= 64u64 && n <= succ_masks.length && b <= n
-        terminates by n - b {
-        transition b < n {
+        requires count <= 64u64 && count <= succ_masks.length && right <= count
+        terminates by count - right {
+        transition right < count {
             true -> {
-                let is_reached: bool8 = (cur & bit_u64(b)) != 0u64;
+                let is_reached: bool8 = (current & bit_u64(right)) != 0u64;
                 let added: u64 = match is_reached {
                     true ->
-                        match b == folded_idx {
+                        match right == folded_idx {
                             true -> next | live_mask,
-                            _ -> next | (succ_masks[b] & valid_mask)
+                            _ -> next | (succ_masks[right] & valid_mask)
                         },
                     _ -> next
                 };
-                step_all(succ_masks, n, folded_idx, live_mask, valid_mask, cur, b + 1u64, added)
+                step_all(succ_masks, count, folded_idx, live_mask, valid_mask, current, right + 1u64, added)
             },
             _ -> next
         }
@@ -399,24 +399,24 @@ public machine all_protected_reachable_after_fold(
 
     machine expand(
         succ_masks: @[u64],
-        n: u64,
+        count: u64,
         folded_idx: u64,
         live_mask: u64,
         valid_mask: u64,
-        cur: u64,
-        rem: u64
+        current: u64,
+        remaining: u64
     ) -> u64
-        requires n <= 64u64 && n <= succ_masks.length
-        terminates by rem {
-        transition rem > 0u64 {
+        requires count <= 64u64 && count <= succ_masks.length
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let next: u64 = step_all(succ_masks, n, folded_idx, live_mask, valid_mask, cur, 0u64, cur);
-                match next == cur {
-                    true -> cur,
-                    _ -> expand(succ_masks, n, folded_idx, live_mask, valid_mask, next, rem - 1u64)
+                let next: u64 = step_all(succ_masks, count, folded_idx, live_mask, valid_mask, current, 0u64, current);
+                match next == current {
+                    true -> current,
+                    _ -> expand(succ_masks, count, folded_idx, live_mask, valid_mask, next, remaining - 1u64)
                 }
             },
-            _ -> cur
+            _ -> current
         }
     }
 }

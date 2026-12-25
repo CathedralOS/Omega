@@ -59,8 +59,8 @@ public machine wrapping_add_masked(
     let space: u64 = mask - left;
     transition (right <= space) {
         true -> {
-            let rem: u64 = space - right;
-            mask - rem
+            let remaining: u64 = space - right;
+            mask - remaining
         },
         false -> {
             let over: u64 = right - space;

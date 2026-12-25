@@ -44,20 +44,20 @@ public data ForeignRecordStorageResult [copy] {
 machine find_app_step(
     apps: @[TargetLayoutApplicationRow],
     app_index: u64,
-    len: u64,
+    byte_length: u64,
     app_id: u64,
     record_id: u64
 ) -> u64
-    requires app_index <= len
-    requires len <= apps.length
-    terminates by len - app_index {
-    transition app_index == len {
-        true -> len,
+    requires app_index <= byte_length
+    requires byte_length <= apps.length
+    terminates by byte_length - app_index {
+    transition app_index == byte_length {
+        true -> byte_length,
         false -> {
-            let a: TargetLayoutApplicationRow = apps[app_index];
-            transition a.application_id == app_id && a.record_id == record_id {
+            let left: TargetLayoutApplicationRow = apps[app_index];
+            transition left.application_id == app_id && left.record_id == record_id {
                 true -> app_index,
-                false -> find_app_step(apps, app_index + 1u64, len, app_id, record_id)
+                false -> find_app_step(apps, app_index + 1u64, byte_length, app_id, record_id)
             }
         }
     }
@@ -231,12 +231,12 @@ machine find_field_storage_step(
                 storage_tag: 0u64
             },
         false -> {
-            let f: TargetFieldStorage = fields[field_index];
-            transition f.field_id == field_id {
+            let field: TargetFieldStorage = fields[field_index];
+            transition field.field_id == field_id {
                 true -> FieldStorageLookup {
                         status: RES_OK,
                         has_storage: true,
-                        storage_tag: f.storage_tag
+                        storage_tag: field.storage_tag
                     },
                 false -> find_field_storage_step(fields, field_index + 1u64, end_index, field_id)
             }
@@ -290,18 +290,18 @@ public data OpaqueCarrierResult [copy] {
 machine find_opaque_step(
     opaque_ids: @[u64],
     opaque_index: u64,
-    len: u64,
+    byte_length: u64,
     decl_id: u64
 ) -> u64
-    requires opaque_index <= len
-    requires len <= opaque_ids.length
-    terminates by len - opaque_index {
-    transition opaque_index == len {
-        true -> len,
+    requires opaque_index <= byte_length
+    requires byte_length <= opaque_ids.length
+    terminates by byte_length - opaque_index {
+    transition opaque_index == byte_length {
+        true -> byte_length,
         false -> {
             transition opaque_ids[opaque_index] == decl_id {
                 true -> opaque_index,
-                false -> find_opaque_step(opaque_ids, opaque_index + 1u64, len, decl_id)
+                false -> find_opaque_step(opaque_ids, opaque_index + 1u64, byte_length, decl_id)
             }
         }
     }
@@ -310,14 +310,14 @@ machine find_opaque_step(
 // Mirrors `record_storage.rs::foreign_opaque_carrier`.
 public machine resolve_foreign_opaque_carrier(
     opaque_ids: @[u64],
-    len: u64,
+    byte_length: u64,
     decl_id: u64,
     has_quotient_carrier: bool8
 ) -> OpaqueCarrierResult
-    requires len <= opaque_ids.length {
-    let idx: u64 = find_opaque_step(opaque_ids, 0u64, len, decl_id);
-    transition idx < len {
-        true -> OpaqueCarrierResult { status: RES_OK, found: true, index: idx },
+    requires byte_length <= opaque_ids.length {
+    let entry_index: u64 = find_opaque_step(opaque_ids, 0u64, byte_length, decl_id);
+    transition entry_index < byte_length {
+        true -> OpaqueCarrierResult { status: RES_OK, found: true, index: entry_index },
         false -> {
             transition has_quotient_carrier {
                 true -> OpaqueCarrierResult {

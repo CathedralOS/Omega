@@ -146,18 +146,18 @@ machine span_equals_literal_step(
     pool: @[u8],
     offset: u64,
     lit: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires offset <= pool.length
     requires lit.length <= pool.length - offset
-    requires idx <= lit.length
-    terminates by lit.length - idx {
-    transition idx == lit.length {
+    requires index <= lit.length
+    terminates by lit.length - index {
+    transition index == lit.length {
         true -> true,
         false -> {
-            transition pool[offset + idx] != lit[idx] {
+            transition pool[offset + index] != lit[index] {
                 true -> false,
-                false -> span_equals_literal_step(pool, offset, lit, idx + 1u64)
+                false -> span_equals_literal_step(pool, offset, lit, index + 1u64)
             }
         }
     }
@@ -260,30 +260,30 @@ public machine request_first_named(
 machine parse_names_step(
     pool: @[u8],
     names: @[NameSpan],
-    idx: u64,
+    index: u64,
     name_count: u64,
     mask: u8,
     every: bool8
 ) -> RequestParseOutcome
     requires name_count <= names.length
-    requires idx <= name_count
-    terminates by name_count - idx {
-    transition idx == name_count {
+    requires index <= name_count
+    terminates by name_count - index {
+    transition index == name_count {
         true -> RequestParseOutcome {
                 status: ERR_NONE,
                 request: StageValidatorRequest { named_mask: mask, every: every },
                 bad_name_index: 0u64
             },
         false -> {
-            let found: ValidatorLookup = validator_from_exact_name(pool, names[idx]);
+            let found: ValidatorLookup = validator_from_exact_name(pool, names[index]);
             transition !found.found {
                 true ->
                     RequestParseOutcome {
                         status: ERR_UNKNOWN_VALIDATOR,
                         request: StageValidatorRequest { named_mask: 0u8, every: false },
-                        bad_name_index: idx
+                        bad_name_index: index
                     },
-                false -> parse_names_step(pool, names, idx + 1u64, name_count, mask | validator_bit(found.validator), every)
+                false -> parse_names_step(pool, names, index + 1u64, name_count, mask | validator_bit(found.validator), every)
             }
         }
     }
@@ -343,23 +343,23 @@ machine emit_inapplicable_roster(
 
 machine emit_inapplicable_targets(
     target_ids: @[u64],
-    idx: u64,
+    index: u64,
     target_count: u64,
     out_rows: @mutable [StageValidationRow],
     written: u64
 ) -> StagesNotProducedOutcome
     requires target_count <= target_ids.length
-    requires idx <= target_count
+    requires index <= target_count
     requires written <= out_rows.length
-    terminates by target_count - idx {
-    transition idx == target_count {
+    terminates by target_count - index {
+    transition index == target_count {
         true -> StagesNotProducedOutcome {
                 status: ERR_NONE,
                 row_count: written,
                 unavailable_validator: 0u8
             },
         false -> {
-            let emitted: StagesNotProducedOutcome = emit_inapplicable_roster(true, target_ids[idx], out_rows, written, 0u64);
+            let emitted: StagesNotProducedOutcome = emit_inapplicable_roster(true, target_ids[index], out_rows, written, 0u64);
             transition emitted.status != ERR_NONE {
                 true -> emitted,
                 false -> {
@@ -369,7 +369,7 @@ machine emit_inapplicable_targets(
                                 row_count: written,
                                 unavailable_validator: 0u8
                             },
-                        false -> emit_inapplicable_targets(target_ids, idx + 1u64, target_count, out_rows, emitted.row_count)
+                        false -> emit_inapplicable_targets(target_ids, index + 1u64, target_count, out_rows, emitted.row_count)
                     }
                 }
             }
@@ -462,13 +462,13 @@ public machine stages_not_produced(
 machine check_components_step(
     validator: u8,
     components: @[ComponentProductCheck],
-    idx: u64,
+    index: u64,
     component_count: u64
 ) -> SingleCheckOutcome
     requires component_count <= components.length
-    requires idx <= component_count
-    terminates by component_count - idx {
-    transition idx == component_count {
+    requires index <= component_count
+    terminates by component_count - index {
+    transition index == component_count {
         true -> SingleCheckOutcome {
                 result: RESULT_PASSED,
                 failure_kind: FAIL_NONE,
@@ -476,14 +476,14 @@ machine check_components_step(
                 failing_component_index: 0u64
             },
         false -> {
-            let comp: ComponentProductCheck = components[idx];
+            let comp: ComponentProductCheck = components[index];
             transition !comp.has_retained_originals {
                 true ->
                     SingleCheckOutcome {
                         result: RESULT_FAILED,
                         failure_kind: FAIL_COMPONENT_REPLAY_UNAVAILABLE,
                         inapplicable_reason: INAPPLICABLE_NONE,
-                        failing_component_index: idx
+                        failing_component_index: index
                     },
                 false -> {
                     transition validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
@@ -494,9 +494,9 @@ machine check_components_step(
                                         result: RESULT_FAILED,
                                         failure_kind: FAIL_COMPONENT_TARGET_OP_MISMATCH,
                                         inapplicable_reason: INAPPLICABLE_NONE,
-                                        failing_component_index: idx
+                                        failing_component_index: index
                                     },
-                                false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                false -> check_components_step(validator, components, index + 1u64, component_count)
                             }
                         },
                         false -> {
@@ -508,9 +508,9 @@ machine check_components_step(
                                                 result: RESULT_FAILED,
                                                 failure_kind: FAIL_COMPONENT_FIXED_FRAME_MISMATCH,
                                                 inapplicable_reason: INAPPLICABLE_NONE,
-                                                failing_component_index: idx
+                                                failing_component_index: index
                                             },
-                                        false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                        false -> check_components_step(validator, components, index + 1u64, component_count)
                                     }
                                 },
                                 false -> {
@@ -522,9 +522,9 @@ machine check_components_step(
                                                         result: RESULT_FAILED,
                                                         failure_kind: FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH,
                                                         inapplicable_reason: INAPPLICABLE_NONE,
-                                                        failing_component_index: idx
+                                                        failing_component_index: index
                                                     },
-                                                false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                                false -> check_components_step(validator, components, index + 1u64, component_count)
                                             }
                                         },
                                         false ->

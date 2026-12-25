@@ -34,18 +34,18 @@ public data ObservedLocation [copy] {
 }
 
 machine copy_fields_loop(
-    src: @RecordSourceSpec,
+    source: @RecordSourceSpec,
     out: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - idx {
-    match (idx < src.field_count) && (idx < 6u64) {
+    requires index <= 6u64 && out.length >= 6u64
+    terminates by 6u64 - index {
+    match (index < source.field_count) && (index < 6u64) {
         false -> true,
         true -> {
-            out[idx] = src.fields[idx];
-            match idx < 5u64 {
-                true -> copy_fields_loop(src, out, idx + 1u64),
+            out[index] = source.fields[index];
+            match index < 5u64 {
+                true -> copy_fields_loop(source, out, index + 1u64),
                 false -> true
             }
         }
@@ -53,25 +53,25 @@ machine copy_fields_loop(
 }
 
 machine append_erased_loop(
-    src: @RecordSourceSpec,
+    source: @RecordSourceSpec,
     out: @mutable [u64],
     erased_idx: u64,
     write_idx: u64
 ) -> u64
     requires erased_idx <= 4u64
     terminates by 4u64 - erased_idx {
-    match (erased_idx < src.erased_count) && (erased_idx < 4u64) {
+    match (erased_idx < source.erased_count) && (erased_idx < 4u64) {
         false -> write_idx,
         true -> {
-            let next_w: u64 = match !src.erased_is_value_index[erased_idx] && (write_idx < out.length) {
+            let next_w: u64 = match !source.erased_is_value_index[erased_idx] && (write_idx < out.length) {
                 true -> {
-                    out[write_idx] = src.erased_symbols[erased_idx];
+                    out[write_idx] = source.erased_symbols[erased_idx];
                     write_idx + 1u64
                 },
                 false -> write_idx
             };
             match erased_idx < 3u64 {
-                true -> append_erased_loop(src, out, erased_idx + 1u64, next_w),
+                true -> append_erased_loop(source, out, erased_idx + 1u64, next_w),
                 false -> next_w
             }
         }
@@ -79,30 +79,30 @@ machine append_erased_loop(
 }
 
 public machine record_members(
-    src: @RecordSourceSpec
+    source: @RecordSourceSpec
 ) -> RecordMembersResult {
     mutable out: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    _ = copy_fields_loop(src, @mutable out[..], 0u64);
-    let f_len: u64 = match src.field_count <= 6u64 {
-        true -> src.field_count,
+    _ = copy_fields_loop(source, @mutable out[..], 0u64);
+    let f_len: u64 = match source.field_count <= 6u64 {
+        true -> source.field_count,
         false -> 6u64
     };
-    match src.erased_count == 0u64 {
+    match source.erased_count == 0u64 {
         true -> RecordMembersResult { members: out, len: f_len, used_fast_path: true },
         false -> {
-            let total: u64 = append_erased_loop(src, @mutable out[..], 0u64, f_len);
+            let total: u64 = append_erased_loop(source, @mutable out[..], 0u64, f_len);
             RecordMembersResult { members: out, len: total, used_fast_path: false }
         }
     }
 }
 
 public machine chosen_retain_invalidation(
-    cur: @mutable ChosenState,
+    current: @mutable ChosenState,
     incoming: ChosenState
 ) -> bool8 {
     match incoming.param_count == 0u64 {
         true -> {
-            cur.param_count = 0u64;
+            current.param_count = 0u64;
             true
         },
         false -> false
@@ -110,13 +110,13 @@ public machine chosen_retain_invalidation(
 }
 
 public machine chosen_without_case(
-    cur: ChosenState
+    current: ChosenState
 ) -> ChosenState {
     ChosenState {
-        has_capture: cur.has_capture,
-        capture_fresh: cur.capture_fresh,
-        capture_root: cur.capture_root,
-        place: cur.place,
+        has_capture: current.has_capture,
+        capture_fresh: current.capture_fresh,
+        capture_root: current.capture_root,
+        place: current.place,
         has_case: false,
         case_id: 0u64,
         param_count: 0u64
@@ -124,10 +124,10 @@ public machine chosen_without_case(
 }
 
 public machine chosen_temporary(
-    cur: ChosenState
+    current: ChosenState
 ) -> u64 {
-    match cur.has_capture && cur.capture_fresh {
-        true -> cur.capture_root,
+    match current.has_capture && current.capture_fresh {
+        true -> current.capture_root,
         false -> 0u64
     }
 }

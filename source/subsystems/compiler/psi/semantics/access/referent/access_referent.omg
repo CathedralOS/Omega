@@ -114,15 +114,15 @@ public machine structural_types_are_dense(
 
     machine check(
         declarations: @[StructuralTypeRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= declarations.length
-        terminates by declarations.length - idx {
-        transition idx < declarations.length {
+        requires index <= declarations.length
+        terminates by declarations.length - index {
+        transition index < declarations.length {
             false -> true,
             true ->
-                match declarations[idx].id == idx + 1u64 {
-                    true -> check(declarations, idx + 1u64),
+                match declarations[index].id == index + 1u64 {
+                    true -> check(declarations, index + 1u64),
                     false -> false
                 }
         }
@@ -147,22 +147,22 @@ machine lookup_unique_type(
     machine scan(
         declarations: @[StructuralTypeRow],
         type_id: u64,
-        idx: u64,
+        entry_index: u64,
         hits: u64,
         first_idx: u64
     ) -> LookupResult
-        requires idx <= declarations.length
-        terminates by declarations.length - idx {
-        transition idx < declarations.length {
+        requires entry_index <= declarations.length
+        terminates by declarations.length - entry_index {
+        transition entry_index < declarations.length {
             false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
-                match declarations[idx].id == type_id {
+                match declarations[entry_index].id == type_id {
                     true ->
                         match hits == 0u64 {
-                            true -> scan(declarations, type_id, idx + 1u64, 1u64, idx),
+                            true -> scan(declarations, type_id, entry_index + 1u64, 1u64, entry_index),
                             false -> LookupResult { found: false, index: 0u64 }
                         },
-                    false -> scan(declarations, type_id, idx + 1u64, hits, first_idx)
+                    false -> scan(declarations, type_id, entry_index + 1u64, hits, first_idx)
                 }
         }
     }
@@ -204,17 +204,17 @@ public machine validate_access_view_referent(
         machine check_asc(
             quals: @[u64],
             prev: u64,
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx <= quals.length
-            terminates by quals.length - idx {
-            transition idx < quals.length {
+            requires index <= quals.length
+            terminates by quals.length - index {
+            transition index < quals.length {
                 false -> true,
                 true -> {
-                    let cur: u64 = quals[idx];
-                    match prev >= cur {
+                    let current: u64 = quals[index];
+                    match prev >= current {
                         true -> false,
-                        false -> check_asc(quals, cur, idx + 1u64)
+                        false -> check_asc(quals, current, index + 1u64)
                     }
                 }
             }
@@ -224,29 +224,29 @@ public machine validate_access_view_referent(
     machine find_unique_field(
         fields: @[StructuralFieldRow],
         start: u64,
-        len: u64,
+        byte_length: u64,
         offset: u64,
         identity: u64,
-        acc: FieldMatch
+        accumulator: FieldMatch
     ) -> FieldMatch
-        requires offset <= len
-        terminates by len - offset {
-        transition offset < len {
-            false -> acc,
+        requires offset <= byte_length
+        terminates by byte_length - offset {
+        transition offset < byte_length {
+            false -> accumulator,
             true ->
                 match start > fields.length || offset >= fields.length - start {
                     true -> FieldMatch { count: 0u64, target_type: 0u64 },
                     false -> {
-                        let f: StructuralFieldRow = fields[start + offset];
-                        let next_acc: FieldMatch = match f.identity == identity && !f.is_erased {
+                        let field: StructuralFieldRow = fields[start + offset];
+                        let next_acc: FieldMatch = match field.identity == identity && !field.is_erased {
                             true ->
-                                match acc.count == 0u64 {
-                                    true -> FieldMatch { count: 1u64, target_type: f.target_type },
-                                    false -> FieldMatch { count: 2u64, target_type: acc.target_type }
+                                match accumulator.count == 0u64 {
+                                    true -> FieldMatch { count: 1u64, target_type: field.target_type },
+                                    false -> FieldMatch { count: 2u64, target_type: accumulator.target_type }
                                 },
-                            false -> acc
+                            false -> accumulator
                         };
-                        find_unique_field(fields, start, len, offset + 1u64, identity, next_acc)
+                        find_unique_field(fields, start, byte_length, offset + 1u64, identity, next_acc)
                     }
                 }
         }
@@ -314,22 +314,22 @@ public machine validate_access_view_referent(
     machine find_domain(
         domains: @[DomainRow],
         domain_id: u64,
-        idx: u64,
+        entry_index: u64,
         hits: u64,
         first_idx: u64
     ) -> LookupResult
-        requires idx <= domains.length
-        terminates by domains.length - idx {
-        transition idx < domains.length {
+        requires entry_index <= domains.length
+        terminates by domains.length - entry_index {
+        transition entry_index < domains.length {
             false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
-                match domains[idx].id == domain_id {
+                match domains[entry_index].id == domain_id {
                     true ->
                         match hits == 0u64 {
-                            true -> find_domain(domains, domain_id, idx + 1u64, 1u64, idx),
+                            true -> find_domain(domains, domain_id, entry_index + 1u64, 1u64, entry_index),
                             false -> LookupResult { found: false, index: 0u64 }
                         },
-                    false -> find_domain(domains, domain_id, idx + 1u64, hits, first_idx)
+                    false -> find_domain(domains, domain_id, entry_index + 1u64, hits, first_idx)
                 }
         }
     }
@@ -338,20 +338,20 @@ public machine validate_access_view_referent(
         domains: @[DomainRow],
         structural_type: u64,
         quals: @[u64],
-        idx: u64
+        entry_index: u64
     ) -> u8
-        requires idx <= quals.length
-        terminates by quals.length - idx {
-        transition idx < quals.length {
+        requires entry_index <= quals.length
+        terminates by quals.length - entry_index {
+        transition entry_index < quals.length {
             false -> ERR_OK,
             true -> {
-                let d: LookupResult = find_domain(domains, quals[idx], 0u64, 0u64, 0u64);
-                match !d.found || d.index >= domains.length {
+                let depth: LookupResult = find_domain(domains, quals[entry_index], 0u64, 0u64, 0u64);
+                match !depth.found || depth.index >= domains.length {
                     true -> ERR_QUALIFICATION_UNDECLARED,
                     false ->
-                        match domains[d.index].carrier != structural_type {
+                        match domains[depth.index].carrier != structural_type {
                             true -> ERR_QUALIFICATION_CARRIER,
-                            false -> check_quals(domains, structural_type, quals, idx + 1u64)
+                            false -> check_quals(domains, structural_type, quals, entry_index + 1u64)
                         }
                 }
             }
@@ -407,9 +407,9 @@ public machine validate_access_view_input_parameter(
                                                             match scanned.param_carrier_identity != row.row_carrier_identity {
                                                                 true -> INPUT_CARRIER_MISMATCH,
                                                                 false -> {
-                                                                    let p: ParameterRow = parameters[row.runtime_position];
+                                                                    let parameter: ParameterRow = parameters[row.runtime_position];
                                                                     let valid_row_access: bool8 = row.row_access == ACCESS_SHARED_BORROW || row.row_access == ACCESS_MUTABLE_BORROW;
-                                                                    match !valid_row_access || p.access != row.row_access {
+                                                                    match !valid_row_access || parameter.access != row.row_access {
                                                                         true -> INPUT_ACCESS_MISMATCH,
                                                                         false -> INPUT_OK
                                                                     }
@@ -429,35 +429,35 @@ public machine validate_access_view_input_parameter(
         carrier_identity: u64,
         need_param: bool8,
         target_type: u64,
-        idx: u64,
-        acc: CarrierScan
+        index: u64,
+        accumulator: CarrierScan
     ) -> CarrierScan
-        requires idx <= declarations.length
-        terminates by declarations.length - idx {
-        transition idx < declarations.length {
-            false -> acc,
+        requires index <= declarations.length
+        terminates by declarations.length - index {
+        transition index < declarations.length {
+            false -> accumulator,
             true -> {
-                let c: StructuralTypeRow = declarations[idx];
-                let next_has_id: bool8 = acc.has_identity || c.identity == carrier_identity;
-                let match_param: bool8 = need_param && c.id == target_type;
+                let count: StructuralTypeRow = declarations[index];
+                let next_has_id: bool8 = accumulator.has_identity || count.identity == carrier_identity;
+                let match_param: bool8 = need_param && count.id == target_type;
                 let next_param_hits: u64 = match match_param {
                     true ->
-                        match acc.param_hits == 0u64 {
+                        match accumulator.param_hits == 0u64 {
                             true -> 1u64,
                             false -> 2u64
                         },
-                    false -> acc.param_hits
+                    false -> accumulator.param_hits
                 };
-                let next_param_id: u64 = match match_param && acc.param_hits == 0u64 {
-                    true -> c.identity,
-                    false -> acc.param_carrier_identity
+                let next_param_id: u64 = match match_param && accumulator.param_hits == 0u64 {
+                    true -> count.identity,
+                    false -> accumulator.param_carrier_identity
                 };
                 let next_acc: CarrierScan = CarrierScan {
                     has_identity: next_has_id,
                     param_hits: next_param_hits,
                     param_carrier_identity: next_param_id
                 };
-                scan_carriers(declarations, carrier_identity, need_param, target_type, idx + 1u64, next_acc)
+                scan_carriers(declarations, carrier_identity, need_param, target_type, index + 1u64, next_acc)
             }
         }
     }
@@ -517,14 +517,14 @@ public machine resolve_ram_region_resident_with_scratch(
     machine clear_visited(
         visited: @mutable [bool8],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= visited.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= visited.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                visited[idx] = false;
-                clear_visited(visited, count, idx + 1u64)
+                visited[index] = false;
+                clear_visited(visited, count, index + 1u64)
             },
             false -> {}
         }
@@ -551,14 +551,14 @@ public machine resolve_ram_region_resident_with_scratch(
                             true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
                             false -> {
                                 visited[row.index] = true;
-                                let d: StructuralTypeRow = declarations[row.index];
-                                match d.shape_kind == SHAPE_FIXED_ARRAY && d.array_len != 0u64 {
-                                    true -> walk(declarations, dense, d.element_or_referent, is_stable, visited, depth + 1u64),
+                                let delta: StructuralTypeRow = declarations[row.index];
+                                match delta.shape_kind == SHAPE_FIXED_ARRAY && delta.array_len != 0u64 {
+                                    true -> walk(declarations, dense, delta.element_or_referent, is_stable, visited, depth + 1u64),
                                     false ->
-                                        match d.shape_kind == SHAPE_SCALAR {
+                                        match delta.shape_kind == SHAPE_SCALAR {
                                             true -> ResidentResolution { kind: RESIDENT_SCALAR, leaf_type: cur_type, depth: depth },
                                             false ->
-                                                match (d.shape_kind == SHAPE_RECORD || d.shape_kind == SHAPE_SUM) && is_stable {
+                                                match (delta.shape_kind == SHAPE_RECORD || delta.shape_kind == SHAPE_SUM) && is_stable {
                                                     true -> ResidentResolution { kind: RESIDENT_STRUCTURAL, leaf_type: cur_type, depth: depth },
                                                     false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth }
                                                 }

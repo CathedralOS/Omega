@@ -152,18 +152,18 @@ public machine resolve_shared_library_export(
         rows: @[ExportedDataCandidate],
         count: u64,
         index: u64,
-        acc: ExportMatchState
+        accumulator: ExportMatchState
     ) -> ExportMatchState
         requires count <= rows.length && index <= count
         terminates by count - index {
         transition index < count {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let row: ExportedDataCandidate = rows[index];
                 let hit: bool8 = row.target_hash == target_hash && (row.declaration_path_hash == path_hash || (path_is_unqualified && row.leaf_name_hash == leaf_hash));
                 let next_acc: ExportMatchState = match hit {
-                    true -> export_match_record(acc, row.data_id),
-                    false -> acc
+                    true -> export_match_record(accumulator, row.data_id),
+                    false -> accumulator
                 };
                 scan_data(target_hash, path_hash, leaf_hash, path_is_unqualified, rows, count, index + 1u64, next_acc)
             }
@@ -176,18 +176,18 @@ public machine resolve_shared_library_export(
         machines: @[MachineExportCandidate],
         count: u64,
         index: u64,
-        acc: ExportMatchState
+        accumulator: ExportMatchState
     ) -> ExportMatchState
         requires count <= machines.length && index <= count
         terminates by count - index {
         transition index < count {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let m: MachineExportCandidate = machines[index];
-                let hit: bool8 = m.has_exact_name && (m.exact_name_hash == path_hash || m.exact_name_hash == lookup_path_hash);
+                let machine_entry: MachineExportCandidate = machines[index];
+                let hit: bool8 = machine_entry.has_exact_name && (machine_entry.exact_name_hash == path_hash || machine_entry.exact_name_hash == lookup_path_hash);
                 let next_acc: ExportMatchState = match hit {
-                    true -> export_match_record(acc, m.machine_id),
-                    false -> acc
+                    true -> export_match_record(accumulator, machine_entry.machine_id),
+                    false -> accumulator
                 };
                 scan_machines_exact(path_hash, lookup_path_hash, machines, count, index + 1u64, next_acc)
             }
@@ -200,18 +200,18 @@ public machine resolve_shared_library_export(
         machines: @[MachineExportCandidate],
         count: u64,
         index: u64,
-        acc: ExportMatchState
+        accumulator: ExportMatchState
     ) -> ExportMatchState
         requires count <= machines.length && index <= count
         terminates by count - index {
         transition index < count {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let m: MachineExportCandidate = machines[index];
-                let hit: bool8 = m.has_exact_name && lookup_is_unqualified && m.leaf_name_hash == leaf_hash;
+                let machine_entry: MachineExportCandidate = machines[index];
+                let hit: bool8 = machine_entry.has_exact_name && lookup_is_unqualified && machine_entry.leaf_name_hash == leaf_hash;
                 let next_acc: ExportMatchState = match hit {
-                    true -> export_match_record(acc, m.machine_id),
-                    false -> acc
+                    true -> export_match_record(accumulator, machine_entry.machine_id),
+                    false -> accumulator
                 };
                 scan_machines_leaf(leaf_hash, lookup_is_unqualified, machines, count, index + 1u64, next_acc)
             }
@@ -247,12 +247,12 @@ public machine select_data_only_library_anchor(
                     false -> AnchorSelection { found: true, machine_id: machines[0u64].machine_id }
                 },
             true -> {
-                let m: MachineExportCandidate = machines[index];
-                match m.is_explicit_data_anchor {
-                    true -> AnchorSelection { found: true, machine_id: m.machine_id },
+                let machine_entry: MachineExportCandidate = machines[index];
+                match machine_entry.is_explicit_data_anchor {
+                    true -> AnchorSelection { found: true, machine_id: machine_entry.machine_id },
                     false ->
-                        match !has_unit_zero && m.is_unit_zero_param {
-                            true -> scan_anchor(machines, count, index + 1u64, true, m.machine_id),
+                        match !has_unit_zero && machine_entry.is_unit_zero_param {
+                            true -> scan_anchor(machines, count, index + 1u64, true, machine_entry.machine_id),
                             false -> scan_anchor(machines, count, index + 1u64, has_unit_zero, unit_zero_id)
                         }
                 }
@@ -461,20 +461,20 @@ machine find_machine_declaration(
         bindings: @[MachineDeclarationBinding],
         binding_count: u64,
         machine_id: u64,
-        cur: u64
+        current: u64
     ) -> MachineDeclarationLookup
-        requires binding_count <= bindings.length && cur <= binding_count
-        terminates by binding_count - cur {
-        transition cur < binding_count {
+        requires binding_count <= bindings.length && current <= binding_count
+        terminates by binding_count - current {
+        transition current < binding_count {
             false -> MachineDeclarationLookup { found: false, proof_declaration_id: 0u64 },
             true -> {
-                let entry: MachineDeclarationBinding = bindings[cur];
+                let entry: MachineDeclarationBinding = bindings[current];
                 match entry.machine_id == machine_id {
                     true -> MachineDeclarationLookup {
                             found: true,
                             proof_declaration_id: entry.proof_declaration_id
                         },
-                    false -> scan(bindings, binding_count, machine_id, cur + 1u64)
+                    false -> scan(bindings, binding_count, machine_id, current + 1u64)
                 }
             }
         }
@@ -522,21 +522,21 @@ machine find_relocation_range(
         ranges: @[DataExportRelocationRange],
         range_count: u64,
         data_id: u64,
-        cur: u64
+        current: u64
     ) -> RelocationRangeLookup
-        requires range_count <= ranges.length && cur <= range_count
-        terminates by range_count - cur {
-        transition cur < range_count {
+        requires range_count <= ranges.length && current <= range_count
+        terminates by range_count - current {
+        transition current < range_count {
             false -> RelocationRangeLookup { found: false, relocation_start: 0u64, relocation_count: 0u64 },
             true -> {
-                let entry: DataExportRelocationRange = ranges[cur];
+                let entry: DataExportRelocationRange = ranges[current];
                 match entry.data_id == data_id {
                     true -> RelocationRangeLookup {
                             found: true,
                             relocation_start: entry.relocation_start,
                             relocation_count: entry.relocation_count
                         },
-                    false -> scan(ranges, range_count, data_id, cur + 1u64)
+                    false -> scan(ranges, range_count, data_id, current + 1u64)
                 }
             }
         }
@@ -619,15 +619,15 @@ machine sort_u64_slice(
     machine is_non_decreasing(
         items: @[u64],
         limit: u64,
-        cur: u64
+        current: u64
     ) -> bool8
-        requires limit <= items.length && cur >= 1u64 && cur <= limit
-        terminates by limit - cur {
-        transition cur < limit {
+        requires limit <= items.length && current >= 1u64 && current <= limit
+        terminates by limit - current {
+        transition current < limit {
             false -> true,
             true ->
-                match items[cur - 1u64] <= items[cur] {
-                    true -> is_non_decreasing(items, limit, cur + 1u64),
+                match items[current - 1u64] <= items[current] {
+                    true -> is_non_decreasing(items, limit, current + 1u64),
                     false -> false
                 }
         }
@@ -1129,11 +1129,11 @@ public machine operation_site_present_sorted(
     operation_id: u64
 ) -> bool8
     requires count <= sites.length {
-    let idx: u64 = lower_bound(sites, count, machine_id, operation_id, 0u64, count);
-    match idx < count {
+    let index: u64 = lower_bound(sites, count, machine_id, operation_id, 0u64, count);
+    match index < count {
         false -> false,
         true -> {
-            let found: OperationSiteKey = sites[idx];
+            let found: OperationSiteKey = sites[index];
             found.machine_id == machine_id && found.operation_id == operation_id
         }
     }
@@ -1390,18 +1390,18 @@ public machine merge_inbound_calling_applications(
     }
 
     machine copy_initial(
-        src: @[CallingApplicationEntry],
+        source: @[CallingApplicationEntry],
         count: u64,
         index: u64,
-        dst: @mutable [CallingApplicationEntry]
+        destination: @mutable [CallingApplicationEntry]
     )
-        requires count <= src.length && count <= dst.length && index <= count
+        requires count <= source.length && count <= destination.length && index <= count
         terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
-                dst[index] = src[index];
-                copy_initial(src, count, index + 1u64, dst)
+                destination[index] = source[index];
+                copy_initial(source, count, index + 1u64, destination)
             }
         }
     }

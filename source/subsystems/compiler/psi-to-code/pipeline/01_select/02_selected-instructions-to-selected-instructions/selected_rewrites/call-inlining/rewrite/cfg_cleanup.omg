@@ -274,15 +274,15 @@ machine is_trivial_jump_block(
 machine clear_bool_prefix_loop(
     flags: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= flags.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= flags.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            flags[idx] = false;
-            clear_bool_prefix_loop(flags, limit, idx + 1u64)
+            flags[index] = false;
+            clear_bool_prefix_loop(flags, limit, index + 1u64)
         }
     }
 }
@@ -595,16 +595,16 @@ public data RoundtripSliceResult [copy] {
 }
 
 machine clear_bool_slice(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_slice(buf, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_slice(buffer, index + 1u64)
         }
     }
 }
@@ -862,13 +862,13 @@ machine scan_roundtrips_loop(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    match a <= b {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right {
+    match left <= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -997,11 +997,11 @@ public machine classify_block_flag_effect(
     machine scan_insts(
         rows: @[FlagInstEffect],
         term_eff: FlagInstEffect,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> {
                 match term_eff.reads_flags {
                     true -> FLAG_EFFECT_USE_BEFORE_DEF,
@@ -1013,13 +1013,13 @@ public machine classify_block_flag_effect(
                 }
             },
             true -> {
-                let row: FlagInstEffect = rows[idx];
+                let row: FlagInstEffect = rows[index];
                 match row.reads_flags {
                     true -> FLAG_EFFECT_USE_BEFORE_DEF,
                     false ->
                         match row.writes_or_clobbers_flags {
                             true -> FLAG_EFFECT_DEF_OR_CLOBBER,
-                            false -> scan_insts(rows, term_eff, idx + 1u64)
+                            false -> scan_insts(rows, term_eff, index + 1u64)
                         }
                 }
             }
@@ -1097,33 +1097,33 @@ public machine compute_flags_live_on_entry(
     }
 
     machine zero_bools(
-        buf: @mutable [bool8],
+        buffer: @mutable [bool8],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires limit <= buf.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= buffer.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                buf[idx] = false;
-                zero_bools(buf, limit, idx + 1u64)
+                buffer[index] = false;
+                zero_bools(buffer, limit, index + 1u64)
             }
         }
     }
 
     machine zero_u32s(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires limit <= buf.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= buffer.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                buf[idx] = 0u32;
-                zero_u32s(buf, limit, idx + 1u64)
+                buffer[index] = 0u32;
+                zero_u32s(buffer, limit, index + 1u64)
             }
         }
     }
@@ -1131,28 +1131,28 @@ public machine compute_flags_live_on_entry(
     machine count_succs(
         succs: @[u32],
         start: u64,
-        len: u64,
+        byte_length: u64,
         slots: u64,
         offsets: @mutable [u32],
-        i: u64,
+        index: u64,
         total_edges: u64
     ) -> FlagSeedResult
-        requires start <= succs.length && len <= succs.length - start && i <= len && slots < offsets.length
-        terminates by len - i {
-        transition i < len {
+        requires start <= succs.length && byte_length <= succs.length - start && index <= byte_length && slots < offsets.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> FlagSeedResult { ok: true, pending_len: 0u64, total_edges: total_edges },
             true -> {
-                let s_id: u64 = succs[start + i] as u64;
+                let s_id: u64 = succs[start + index] as u64;
                 let s_next: u64 = s_id + 1u64;
                 transition s_id < slots && s_next < offsets.length {
-                    false -> count_succs(succs, start, len, slots, offsets, i + 1u64, total_edges),
+                    false -> count_succs(succs, start, byte_length, slots, offsets, index + 1u64, total_edges),
                     true -> {
-                        let cur: u32 = offsets[s_next];
-                        transition cur == 4294967295u32 || total_edges >= 4294967295u64 {
+                        let current: u32 = offsets[s_next];
+                        transition current == 4294967295u32 || total_edges >= 4294967295u64 {
                             true -> FlagSeedResult { ok: false, pending_len: 0u64, total_edges: 0u64 },
                             false -> {
-                                offsets[s_next] = cur + 1u32;
-                                count_succs(succs, start, len, slots, offsets, i + 1u64, total_edges + 1u64)
+                                offsets[s_next] = current + 1u32;
+                                count_succs(succs, start, byte_length, slots, offsets, index + 1u64, total_edges + 1u64)
                             }
                         }
                     }
@@ -1169,41 +1169,41 @@ public machine compute_flags_live_on_entry(
         transp: @mutable [bool8],
         pend: @mutable [u32],
         live: @mutable [bool8],
-        idx: u64,
+        index: u64,
         pend_len: u64,
         total_edges: u64
     ) -> FlagSeedResult
-        requires idx <= blks.length
+        requires index <= blks.length
             && slots <= live.length
             && slots <= transp.length
             && slots <= pend.length
             && slots < offsets.length
             && pend_len <= pend.length
         ensures result.pending_len <= pend.length
-        terminates by blks.length - idx {
-        transition idx < blks.length {
+        terminates by blks.length - index {
+        transition index < blks.length {
             false -> FlagSeedResult { ok: true, pending_len: pend_len, total_edges: total_edges },
             true -> {
-                let b: FlagBlockSummary = blks[idx];
-                let id: u64 = b.block_id as u64;
-                let s_start: u64 = b.succ_start;
-                let s_len: u64 = b.succ_len;
+                let block: FlagBlockSummary = blks[index];
+                let id: u64 = block.block_id as u64;
+                let s_start: u64 = block.succ_start;
+                let s_len: u64 = block.succ_len;
                 transition id >= slots || s_start > succs.length || s_len > succs.length - s_start {
                     true -> FlagSeedResult { ok: false, pending_len: 0u64, total_edges: 0u64 },
                     false -> {
-                        let next_pend: u64 = match b.effect == FLAG_EFFECT_USE_BEFORE_DEF {
+                        let next_pend: u64 = match block.effect == FLAG_EFFECT_USE_BEFORE_DEF {
                             true -> {
                                 match !live[id] && pend_len < pend.length {
                                     true -> {
                                         live[id] = true;
-                                        pend[pend_len] = b.block_id;
+                                        pend[pend_len] = block.block_id;
                                         pend_len + 1u64
                                     },
                                     false -> pend_len
                                 }
                             },
                             false -> {
-                                match b.effect == FLAG_EFFECT_TRANSPARENT {
+                                match block.effect == FLAG_EFFECT_TRANSPARENT {
                                     true -> {
                                         transp[id] = true;
                                     },
@@ -1212,10 +1212,10 @@ public machine compute_flags_live_on_entry(
                                 pend_len
                             }
                         };
-                        let cnt: FlagSeedResult = count_succs(succs, s_start, s_len, slots, offsets, 0u64, total_edges);
-                        transition !cnt.ok {
+                        let count: FlagSeedResult = count_succs(succs, s_start, s_len, slots, offsets, 0u64, total_edges);
+                        transition !count.ok {
                             true -> FlagSeedResult { ok: false, pending_len: 0u64, total_edges: 0u64 },
-                            false -> seed_blocks(blks, succs, slots, offsets, transp, pend, live, idx + 1u64, next_pend, cnt.total_edges)
+                            false -> seed_blocks(blks, succs, slots, offsets, transp, pend, live, index + 1u64, next_pend, count.total_edges)
                         }
                     }
                 }
@@ -1227,12 +1227,12 @@ public machine compute_flags_live_on_entry(
         offsets: @mutable [u32],
         cursors: @mutable [u32],
         slots: u64,
-        idx: u64,
+        index: u64,
         running: u64
     ) -> bool8
-        requires slots < offsets.length && slots <= cursors.length && idx <= slots
-        terminates by slots - idx {
-        transition idx < slots {
+        requires slots < offsets.length && slots <= cursors.length && index <= slots
+        terminates by slots - index {
+        transition index < slots {
             false -> {
                 transition running > 4294967295u64 {
                     true -> false,
@@ -1243,13 +1243,13 @@ public machine compute_flags_live_on_entry(
                 }
             },
             true -> {
-                let deg: u64 = offsets[idx + 1u64] as u64;
+                let deg: u64 = offsets[index + 1u64] as u64;
                 transition running > 4294967295u64 || deg > 4294967295u64 - running {
                     true -> false,
                     false -> {
-                        offsets[idx] = running as u32;
-                        cursors[idx] = running as u32;
-                        build_prefix_sums(offsets, cursors, slots, idx + 1u64, running + deg)
+                        offsets[index] = running as u32;
+                        cursors[index] = running as u32;
+                        build_prefix_sums(offsets, cursors, slots, index + 1u64, running + deg)
                     }
                 }
             }
@@ -1260,29 +1260,29 @@ public machine compute_flags_live_on_entry(
         pred_id: u32,
         succs: @[u32],
         start: u64,
-        len: u64,
+        byte_length: u64,
         slots: u64,
         cursors: @mutable [u32],
         pids: @mutable [u32],
-        i: u64
+        index: u64
     ) -> bool8
-        requires start <= succs.length && len <= succs.length - start && i <= len && slots <= cursors.length
-        terminates by len - i {
-        transition i < len {
+        requires start <= succs.length && byte_length <= succs.length - start && index <= byte_length && slots <= cursors.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let s_id: u64 = succs[start + i] as u64;
+                let s_id: u64 = succs[start + index] as u64;
                 transition s_id < slots {
-                    false -> scatter_block_succs(pred_id, succs, start, len, slots, cursors, pids, i + 1u64),
+                    false -> scatter_block_succs(pred_id, succs, start, byte_length, slots, cursors, pids, index + 1u64),
                     true -> {
-                        let cur: u32 = cursors[s_id];
-                        let pos: u64 = cur as u64;
-                        transition pos >= pids.length || cur == 4294967295u32 {
+                        let current: u32 = cursors[s_id];
+                        let position: u64 = current as u64;
+                        transition position >= pids.length || current == 4294967295u32 {
                             true -> false,
                             false -> {
-                                pids[pos] = pred_id;
-                                cursors[s_id] = cur + 1u32;
-                                scatter_block_succs(pred_id, succs, start, len, slots, cursors, pids, i + 1u64)
+                                pids[position] = pred_id;
+                                cursors[s_id] = current + 1u32;
+                                scatter_block_succs(pred_id, succs, start, byte_length, slots, cursors, pids, index + 1u64)
                             }
                         }
                     }
@@ -1297,23 +1297,23 @@ public machine compute_flags_live_on_entry(
         slots: u64,
         cursors: @mutable [u32],
         pids: @mutable [u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= blks.length && slots <= cursors.length
-        terminates by blks.length - idx {
-        transition idx < blks.length {
+        requires index <= blks.length && slots <= cursors.length
+        terminates by blks.length - index {
+        transition index < blks.length {
             false -> true,
             true -> {
-                let b: FlagBlockSummary = blks[idx];
-                let s_start: u64 = b.succ_start;
-                let s_len: u64 = b.succ_len;
+                let block: FlagBlockSummary = blks[index];
+                let s_start: u64 = block.succ_start;
+                let s_len: u64 = block.succ_len;
                 transition s_start > succs.length || s_len > succs.length - s_start {
                     true -> false,
                     false -> {
-                        let ok: bool8 = scatter_block_succs(b.block_id, succs, s_start, s_len, slots, cursors, pids, 0u64);
+                        let ok: bool8 = scatter_block_succs(block.block_id, succs, s_start, s_len, slots, cursors, pids, 0u64);
                         match ok {
                             false -> false,
-                            true -> scatter_preds(blks, succs, slots, cursors, pids, idx + 1u64)
+                            true -> scatter_preds(blks, succs, slots, cursors, pids, index + 1u64)
                         }
                     }
                 }
@@ -1327,27 +1327,27 @@ public machine compute_flags_live_on_entry(
         transp: @[bool8],
         pend: @mutable [u32],
         live: @mutable [bool8],
-        pos: u64,
+        position: u64,
         end: u64,
         pend_len: u64
     ) -> FlagPopResult
-        requires pos <= end && end <= pids.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
+        requires position <= end && end <= pids.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
         ensures result.pending_len <= pend.length
-        terminates by end - pos {
-        transition pos < end {
+        terminates by end - position {
+        transition position < end {
             false -> FlagPopResult { ok: true, pending_len: pend_len },
             true -> {
-                let p_u32: u32 = pids[pos];
-                let p: u64 = p_u32 as u64;
-                transition p < slots && transp[p] && !live[p] {
-                    false -> scan_preds(slots, pids, transp, pend, live, pos + 1u64, end, pend_len),
+                let p_u32: u32 = pids[position];
+                let pointer: u64 = p_u32 as u64;
+                transition pointer < slots && transp[pointer] && !live[pointer] {
+                    false -> scan_preds(slots, pids, transp, pend, live, position + 1u64, end, pend_len),
                     true -> {
                         transition pend_len < pend.length {
                             false -> FlagPopResult { ok: false, pending_len: pend_len },
                             true -> {
-                                live[p] = true;
+                                live[pointer] = true;
                                 pend[pend_len] = p_u32;
-                                scan_preds(slots, pids, transp, pend, live, pos + 1u64, end, pend_len + 1u64)
+                                scan_preds(slots, pids, transp, pend, live, position + 1u64, end, pend_len + 1u64)
                             }
                         }
                     }
@@ -1384,10 +1384,10 @@ public machine compute_flags_live_on_entry(
                                 transition start <= end && end <= pids.length {
                                     false -> false,
                                     true -> {
-                                        let res: FlagPopResult = scan_preds(slots, pids, transp, pend, live, start, end, next_len);
-                                        transition !res.ok {
+                                        let outcome: FlagPopResult = scan_preds(slots, pids, transp, pend, live, start, end, next_len);
+                                        transition !outcome.ok {
                                             true -> false,
-                                            false -> run_worklist(slots, offsets, pids, transp, pend, live, res.pending_len, budget - 1u64)
+                                            false -> run_worklist(slots, offsets, pids, transp, pend, live, outcome.pending_len, budget - 1u64)
                                         }
                                     }
                                 }

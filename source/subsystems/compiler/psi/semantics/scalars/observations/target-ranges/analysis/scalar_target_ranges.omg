@@ -28,22 +28,22 @@ public data EvalIntervalResult [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (left >= right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -122,14 +122,14 @@ public machine classify_unsigned_goal_requirement(
 machine eval_rpn_loop(
     steps: @[|gd|::StepRow],
     step_len: u64,
-    idx: u64,
+    index: u64,
     stack: @mutable [Interval],
     sp: u64
 ) -> EvalIntervalResult
     requires step_len <= steps.length && sp <= stack.length
-    requires idx <= step_len
-    terminates by step_len - idx {
-    transition (idx >= step_len) {
+    requires index <= step_len
+    terminates by step_len - index {
+    transition (index >= step_len) {
         true -> {
             transition (sp == 1u64) {
                 true -> EvalIntervalResult { ok: true, interval: stack[0u64] },
@@ -137,14 +137,14 @@ machine eval_rpn_loop(
             }
         },
         false -> {
-            let st: |gd|::StepRow = steps[idx];
+            let st: |gd|::StepRow = steps[index];
             transition (st.kind == |gd|::STEP_LITERAL) {
                 true -> {
                     transition (sp >= stack.length) {
                         true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
                         false -> {
                             stack[sp] = Interval { low: st.value, high: st.value };
-                            eval_rpn_loop(steps, step_len, idx + 1u64, stack, sp + 1u64)
+                            eval_rpn_loop(steps, step_len, index + 1u64, stack, sp + 1u64)
                         }
                     }
                 },
@@ -152,14 +152,14 @@ machine eval_rpn_loop(
                     transition (sp < 2u64) {
                         true -> EvalIntervalResult { ok: false, interval: Interval { low: 0u64, high: 0u64 } },
                         false -> {
-                            let a: Interval = stack[sp - 2u64];
-                            let b: Interval = stack[sp - 1u64];
-                            let res: EvalIntervalResult = apply_binary_interval_step(st.kind, a, b);
-                            transition (!res.ok) {
-                                true -> res,
+                            let left: Interval = stack[sp - 2u64];
+                            let right: Interval = stack[sp - 1u64];
+                            let outcome: EvalIntervalResult = apply_binary_interval_step(st.kind, left, right);
+                            transition (!outcome.ok) {
+                                true -> outcome,
                                 false -> {
-                                    stack[sp - 2u64] = res.interval;
-                                    eval_rpn_loop(steps, step_len, idx + 1u64, stack, sp - 1u64)
+                                    stack[sp - 2u64] = outcome.interval;
+                                    eval_rpn_loop(steps, step_len, index + 1u64, stack, sp - 1u64)
                                 }
                             }
                         }
@@ -172,14 +172,14 @@ machine eval_rpn_loop(
 
 machine apply_binary_interval_step(
     kind: u8,
-    a: Interval,
-    b: Interval
+    left: Interval,
+    right: Interval
 ) -> EvalIntervalResult {
     let umax: u64 = 18446744073709551615u64;
-    let al: u64 = a.low;
-    let ah: u64 = a.high;
-    let bl: u64 = b.low;
-    let bh: u64 = b.high;
+    let al: u64 = left.low;
+    let ah: u64 = left.high;
+    let bl: u64 = right.low;
+    let bh: u64 = right.high;
     transition (kind == |gd|::STEP_ADD) {
         true -> {
             transition (al > umax - bl || ah > umax - bh) {
@@ -239,6 +239,6 @@ public machine proves_fixed_unsigned_range(
     max_req: u64
 ) -> bool8
     requires step_len <= steps.length {
-    let res: EvalIntervalResult = eval_rpn_loop(steps, step_len, 0u64, stack, 0u64);
-    res.ok && res.interval.low >= min_req && res.interval.high <= max_req
+    let outcome: EvalIntervalResult = eval_rpn_loop(steps, step_len, 0u64, stack, 0u64);
+    outcome.ok && outcome.interval.low >= min_req && outcome.interval.high <= max_req
 }

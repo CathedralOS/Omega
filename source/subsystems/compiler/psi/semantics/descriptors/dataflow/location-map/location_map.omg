@@ -26,10 +26,10 @@ public machine plan_split_chunks(
 
 public machine chunk_len_at(
     plan: |pc|::ChunkPlan,
-    idx: u64
+    index: u64
 ) -> u64
     requires plan.base_size <= 1000000u64 {
-    |pc|::chunk_len_at(plan, idx)
+    |pc|::chunk_len_at(plan, index)
 }
 
 public machine row_entry(

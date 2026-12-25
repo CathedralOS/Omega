@@ -273,8 +273,8 @@ machine component(
         first_local: u32,
         root_id: u64
     ) -> |lpir|::RankingComponent {
-        let off: OffsetSplit = unwrap_offset(tables, root_id);
-        let scl: ScaleSplit = unwrap_scale(tables, off.inner_id);
+        let offset: OffsetSplit = unwrap_offset(tables, root_id);
+        let scl: ScaleSplit = unwrap_scale(tables, offset.inner_id);
         let diff_slot: u64 = scl.inner_id -| 1u64;
         transition scl.inner_id == 0u64 || diff_slot >= tables.expressions.nodes.length {
             true -> |lpir|::RankingComponent { .. },
@@ -295,7 +295,7 @@ machine component(
                                     expression.left,
                                     expression.policy == |numeric|::ARITH_SATURATING,
                                     scl.scale_val,
-                                    off.offset_val
+                                    offset.offset_val
                                 );
                                 // Keep the distinction between an exact
                                 // subtraction and a distance clamped to zero.
@@ -423,13 +423,13 @@ machine const_natural_u64(
         true -> |pside|::get_sym_const(prepared, resolved.expr_syms[id - 1u64]),
         false -> |pside|::ConstValue { .. }
     };
-    let val: |pside|::ConstValue = match expr_val.kind != |pside|::CONST_NONE {
+    let value: |pside|::ConstValue = match expr_val.kind != |pside|::CONST_NONE {
         true -> expr_val,
         false -> sym_val
     };
     transition {
-        val.kind == |pside|::CONST_UINT -> val.u64_val,
-        val.kind == |pside|::CONST_INT && val.i64_val > 0i64 -> val.i64_val as u64,
+        value.kind == |pside|::CONST_UINT -> value.u64_val,
+        value.kind == |pside|::CONST_INT && value.i64_val > 0i64 -> value.i64_val as u64,
         _ -> 0u64
     }
 }

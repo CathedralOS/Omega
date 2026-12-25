@@ -58,21 +58,21 @@ machine build_author(
 }
 
 machine before(
-    a: |text|::SourceSpan,
-    b: |text|::SourceSpan
+    left: |text|::SourceSpan,
+    right: |text|::SourceSpan
 ) -> bool8 {
     transition {
-        a.source_id.index != b.source_id.index -> a.source_id.index < b.source_id.index,
-        a.span.start != b.span.start -> a.span.start < b.span.start,
-        _ -> a.span.end < b.span.end
+        left.source_id.index != right.source_id.index -> left.source_id.index < right.source_id.index,
+        left.span.start != right.span.start -> left.span.start < right.span.start,
+        _ -> left.span.end < right.span.end
     }
 }
 
 machine same_span(
-    a: |text|::SourceSpan,
-    b: |text|::SourceSpan
+    left: |text|::SourceSpan,
+    right: |text|::SourceSpan
 ) -> bool8 {
-    a.source_id.index == b.source_id.index && |text|::span_eq(a.span, b.span)
+    left.source_id.index == right.source_id.index && |text|::span_eq(left.span, right.span)
 }
 
 machine valid_service(
@@ -108,22 +108,22 @@ machine services_valid(
 }
 
 machine same_kind(
-    a: Kind,
-    b: Kind
+    left: Kind,
+    right: Kind
 ) -> bool8 {
-    match a {
+    match left {
         Kind::ServiceTrait { symbol } ->
-            match b {
+            match right {
                 Kind::ServiceTrait { symbol as other } -> other.raw == symbol.raw,
                 _ -> false
             },
         Kind::CrashCause { tag } ->
-            match b {
+            match right {
                 Kind::CrashCause { tag as other } -> other == tag,
                 _ -> false
             },
         Kind::PhysicalAuthority { tag } ->
-            match b {
+            match right {
                 Kind::PhysicalAuthority { tag as other } -> other == tag,
                 _ -> false
             }

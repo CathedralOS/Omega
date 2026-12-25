@@ -562,15 +562,15 @@ machine scan_gate_fragments_loop(
     fragments: @[GateBitFragment],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     table_bytes: u32,
-    acc: GateScanState
+    accumulator: GateScanState
 ) -> GateScanState
     requires end <= fragments.length
     requires start <= end
-    requires idx >= start
-    requires idx <= end
-    terminates by end - idx {
+    requires index >= start
+    requires index <= end
+    terminates by end - index {
     let bad: GateScanState = GateScanState {
         ok: false,
         covered: 0u64,
@@ -579,39 +579,40 @@ machine scan_gate_fragments_loop(
         has_envelope: false,
         min_container: 0u64
     };
-    match idx >= end {
-        true -> acc,
+    match index >= end {
+        true -> accumulator,
         false -> {
-            let f: GateBitFragment = fragments[idx];
-            let invalid_f: bool8 = f.width_bits == 0u64 || f.width_bits > 64u64 || f.container_width_bits == 0u64 || f.container_width_bits > 64u64
-                || (f.container_width_bits % 8u64) != 0u64 || f.width_bits > f.container_width_bits || f.destination_lsb > f.container_width_bits - f.width_bits
-                || f.source_lsb > 64u64 - f.width_bits || f.container_byte_offset >(table_bytes as u64) || (f.container_width_bits / 8u64) >(table_bytes as u64) - f.container_byte_offset;
+            let field_value: GateBitFragment = fragments[index];
+            let invalid_f: bool8 = field_value.width_bits == 0u64 || field_value.width_bits > 64u64 || field_value.container_width_bits == 0u64
+                || field_value.container_width_bits > 64u64 || (field_value.container_width_bits % 8u64) != 0u64 || field_value.width_bits > field_value.container_width_bits
+                || field_value.destination_lsb > field_value.container_width_bits - field_value.width_bits || field_value.source_lsb > 64u64 - field_value.width_bits
+                || field_value.container_byte_offset >(table_bytes as u64) || (field_value.container_width_bits / 8u64) >(table_bytes as u64) - field_value.container_byte_offset;
             match invalid_f {
                 true -> bad,
                 false -> {
-                    let next_min: u64 = match acc.has_envelope {
-                        false -> f.container_byte_offset,
+                    let next_min: u64 = match accumulator.has_envelope {
+                        false -> field_value.container_byte_offset,
                         true ->
-                            match f.container_byte_offset < acc.min_container {
-                                true -> f.container_byte_offset,
-                                false -> acc.min_container
+                            match field_value.container_byte_offset < accumulator.min_container {
+                                true -> field_value.container_byte_offset,
+                                false -> accumulator.min_container
                             }
                     };
                     let after_bits: GateScanState = scan_fragment_bits_loop(
-                        f.container_byte_offset,
-                        f.destination_lsb,
-                        f.source_lsb,
-                        f.width_bits,
+                        field_value.container_byte_offset,
+                        field_value.destination_lsb,
+                        field_value.source_lsb,
+                        field_value.width_bits,
                         0u64,
-                        acc.covered,
-                        acc.has_gate,
-                        acc.gate_bit_base,
+                        accumulator.covered,
+                        accumulator.has_gate,
+                        accumulator.gate_bit_base,
                         true,
                         next_min
                     );
                     match !after_bits.ok {
                         true -> bad,
-                        false -> scan_gate_fragments_loop(fragments, start, end, idx + 1u64, table_bytes, after_bits)
+                        false -> scan_gate_fragments_loop(fragments, start, end, index + 1u64, table_bytes, after_bits)
                     }
                 }
             }
@@ -641,12 +642,12 @@ public machine prepare_interrupt_gate_address(
                 has_envelope: false,
                 min_container: 0u64
             };
-            let res: GateScanState = scan_gate_fragments_loop(fragments, frag_start, frag_start + frag_len, frag_start, table_bytes, init);
-            match !res.ok || res.covered != MAX_U64 || !res.has_gate || !res.has_envelope {
+            let outcome: GateScanState = scan_gate_fragments_loop(fragments, frag_start, frag_start + frag_len, frag_start, table_bytes, init);
+            match !outcome.ok || outcome.covered != MAX_U64 || !outcome.has_gate || !outcome.has_envelope {
                 true -> bad,
                 false -> {
-                    let gate_byte_u64: u64 = res.gate_bit_base / 8u64;
-                    match gate_byte_u64 > MAX_U32_U64 || res.min_container > MAX_U32_U64 {
+                    let gate_byte_u64: u64 = outcome.gate_bit_base / 8u64;
+                    match gate_byte_u64 > MAX_U32_U64 || outcome.min_container > MAX_U32_U64 {
                         true -> bad,
                         false -> {
                             let gate_off: u32 = gate_byte_u64 as u32;
@@ -655,7 +656,7 @@ public machine prepare_interrupt_gate_address(
                                 false -> GateAddressResult {
                                         status: SiStatus::Ok,
                                         gate_byte_offset: gate_off,
-                                        envelope_offset: res.min_container as u32
+                                        envelope_offset: outcome.min_container as u32
                                     }
                             }
                         }
@@ -676,9 +677,9 @@ machine emit_si_constant(
     operation: u32,
     value: u64
 ) -> SiRegResult {
-    let r: SiRegResult = alloc_reg(st);
-    match si_status_is_ok(r.status) {
-        false -> r,
+    let register: SiRegResult = alloc_reg(st);
+    match si_status_is_ok(register.status) {
+        false -> register,
         true -> {
             let keys: SiConstraintKeys = st.keys;
             let ps: SiStatus = push_inst(
@@ -687,7 +688,7 @@ machine emit_si_constant(
                 SiInst {
                     kind: SiInstKind::MaterializeI64,
                     constraint_key: keys.materialize_i64,
-                    op0: r.reg,
+                    op0: register.reg,
                     op1: 0u32,
                     op2: 0u32,
                     op_count: 1u8,
@@ -701,7 +702,7 @@ machine emit_si_constant(
                     provenance_op: operation
                 }
             );
-            SiRegResult { status: ps, has_reg: si_status_is_ok(ps), reg: r.reg }
+            SiRegResult { status: ps, has_reg: si_status_is_ok(ps), reg: register.reg }
         }
     }
 }
@@ -721,9 +722,9 @@ machine emit_si_load64(
     match !keys.has_load64 || footprint_base > 4294967295u32 - offset {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
-            let r: SiRegResult = alloc_reg(st);
-            match si_status_is_ok(r.status) {
-                false -> r,
+            let register: SiRegResult = alloc_reg(st);
+            match si_status_is_ok(register.status) {
+                false -> register,
                 true -> {
                     let fs: SiStatus = push_footprint(st, footprints, operation, place, footprint_base + offset, 8u32, role);
                     match si_status_is_ok(fs) {
@@ -736,7 +737,7 @@ machine emit_si_load64(
                                     kind: SiInstKind::Load64,
                                     constraint_key: keys.load64,
                                     op0: pointer,
-                                    op1: r.reg,
+                                    op1: register.reg,
                                     op2: 0u32,
                                     op_count: 2u8,
                                     byte_offset: offset,
@@ -749,7 +750,7 @@ machine emit_si_load64(
                                     provenance_op: operation
                                 }
                             );
-                            SiRegResult { status: ps, has_reg: si_status_is_ok(ps), reg: r.reg }
+                            SiRegResult { status: ps, has_reg: si_status_is_ok(ps), reg: register.reg }
                         }
                     }
                 }
@@ -1109,7 +1110,7 @@ machine emit_store_completion_permit_result(
     inv_reg: u32,
     debt_reg: u32
 ) -> SiStatus {
-    let p1: SiStatus = emit_si_store64(
+    let second_param: SiStatus = emit_si_store64(
         st,
         insts,
         footprints,
@@ -1120,10 +1121,10 @@ machine emit_store_completion_permit_result(
         SiMemoryRole::WritePlace,
         inst_reg
     );
-    let p2: SiStatus = match si_status_is_ok(p1) {
+    let p2: SiStatus = match si_status_is_ok(second_param) {
         true ->
             emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_INVOCATION, SiMemoryRole::WritePlace, inv_reg),
-        false -> p1
+        false -> second_param
     };
     match si_status_is_ok(p2) {
         true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_DEBT, SiMemoryRole::WritePlace, debt_reg),
@@ -1426,20 +1427,20 @@ public machine emit_installation_call(
 
 machine has_duplicate_boundary_slot_loop(
     slots: @[SiLocalSlot],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     operation: u32
 ) -> bool8
-    requires len <= slots.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= slots.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false -> {
-            let s: SiLocalSlot = slots[idx];
-            match s.is_boundary && s.operation == operation {
+            let slot: SiLocalSlot = slots[index];
+            match slot.is_boundary && slot.operation == operation {
                 true -> true,
-                false -> has_duplicate_boundary_slot_loop(slots, len, idx + 1u64, operation)
+                false -> has_duplicate_boundary_slot_loop(slots, byte_length, index + 1u64, operation)
             }
         }
     }
@@ -1447,22 +1448,22 @@ machine has_duplicate_boundary_slot_loop(
 
 machine has_duplicate_admitted_entry_loop(
     admitted: @[AdmittedGuardEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     application: u32,
     placement_index: u64,
     gate_byte_offset: u32
 ) -> bool8
-    requires len <= admitted.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= admitted.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false -> {
-            let e: AdmittedGuardEntry = admitted[idx];
-            match e.application == application || e.placement_index == placement_index || e.gate_byte_offset == gate_byte_offset {
+            let entry: AdmittedGuardEntry = admitted[index];
+            match entry.application == application || entry.placement_index == placement_index || entry.gate_byte_offset == gate_byte_offset {
                 true -> true,
-                false -> has_duplicate_admitted_entry_loop(admitted, len, idx + 1u64, application, placement_index, gate_byte_offset)
+                false -> has_duplicate_admitted_entry_loop(admitted, byte_length, index + 1u64, application, placement_index, gate_byte_offset)
             }
         }
     }
@@ -1478,21 +1479,21 @@ machine emit_gate_fragment_writes_loop(
     addr_reg: u32,
     fragments: @[GateBitFragment],
     end: u64,
-    idx: u64
+    index: u64
 ) -> SiStatus
     requires end <= fragments.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> SiStatus::Ok,
         false -> {
-            let f: GateBitFragment = fragments[idx];
-            match f.container_byte_offset > MAX_U32_U64 || f.container_width_bits > 64u64 || f.destination_lsb > 64u64 || f.source_lsb > 64u64
-                    || f.width_bits > 64u64 {
+            let field_value: GateBitFragment = fragments[index];
+            match field_value.container_byte_offset > MAX_U32_U64 || field_value.container_width_bits > 64u64 || field_value.destination_lsb > 64u64
+                    || field_value.source_lsb > 64u64 || field_value.width_bits > 64u64 {
                 true -> SiStatus::Custody,
                 false -> {
-                    let cont_off: u32 = f.container_byte_offset as u32;
-                    let cont_bytes: u32 = (f.container_width_bits / 8u64) as u32;
+                    let cont_off: u32 = field_value.container_byte_offset as u32;
+                    let cont_bytes: u32 = (field_value.container_width_bits / 8u64) as u32;
                     let fs: SiStatus = push_footprint(st, footprints, operation, table_place, cont_off, cont_bytes, SiMemoryRole::WritePlace);
                     match si_status_is_ok(fs) {
                         false -> fs,
@@ -1512,9 +1513,9 @@ machine emit_gate_fragment_writes_loop(
                                     width_bytes: cont_bytes as u8,
                                     imm_u64: 0u64,
                                     target_id: 0u32,
-                                    frag_dst_lsb: f.destination_lsb as u8,
-                                    frag_src_lsb: f.source_lsb as u8,
-                                    frag_width_bits: f.width_bits as u8,
+                                    frag_dst_lsb: field_value.destination_lsb as u8,
+                                    frag_src_lsb: field_value.source_lsb as u8,
+                                    frag_width_bits: field_value.width_bits as u8,
                                     provenance_op: operation
                                 }
                             );
@@ -1531,7 +1532,7 @@ machine emit_gate_fragment_writes_loop(
                                         addr_reg,
                                         fragments,
                                         end,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         }
@@ -1646,7 +1647,7 @@ machine emit_install_entries_loop(
     spec: InstallPreludeSpec,
     entries: @[InstallEntrySpec],
     count: u64,
-    idx: u64,
+    index: u64,
     fragments: @[GateBitFragment],
     admitted: @mutable [AdmittedGuardEntry],
     admitted_len: u64,
@@ -1654,10 +1655,10 @@ machine emit_install_entries_loop(
     ack_addr_reg: u32
 ) -> EntriesLoopResult
     requires count <= entries.length
-    requires idx <= count
+    requires index <= count
     requires admitted_len <= admitted.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> EntriesLoopResult {
                 status: SiStatus::Ok,
                 admitted_count: admitted_len,
@@ -1673,8 +1674,8 @@ machine emit_install_entries_loop(
                         ack_addr_reg: 0u32
                     },
                 false -> {
-                    let e: InstallEntrySpec = entries[idx];
-                    let step_r: SiRegResult = emit_single_install_entry(st, insts, footprints, spec, e, fragments, admitted, admitted_len);
+                    let entry: InstallEntrySpec = entries[index];
+                    let step_r: SiRegResult = emit_single_install_entry(st, insts, footprints, spec, entry, fragments, admitted, admitted_len);
                     match !si_status_is_ok(step_r.status) {
                         true -> EntriesLoopResult {
                                 status: step_r.status,
@@ -1683,7 +1684,7 @@ machine emit_install_entries_loop(
                                 ack_addr_reg: 0u32
                             },
                         false -> {
-                            let is_anchor: bool8 = e.application == spec.anchor_application;
+                            let is_anchor: bool8 = entry.application == spec.anchor_application;
                             let next_has_ack: bool8 = has_ack || is_anchor;
                             let next_ack_reg: u32 = match is_anchor {
                                 true -> step_r.reg,
@@ -1696,7 +1697,7 @@ machine emit_install_entries_loop(
                                 spec,
                                 entries,
                                 count,
-                                idx + 1u64,
+                                index + 1u64,
                                 fragments,
                                 admitted,
                                 admitted_len + 1u64,
@@ -1798,7 +1799,7 @@ machine finish_installation_prelude(
     match !si_status_is_ok(ref_b.status) {
         true -> bad,
         false -> {
-            let el: EntriesLoopResult = emit_install_entries_loop(
+            let element: EntriesLoopResult = emit_install_entries_loop(
                 st,
                 insts,
                 footprints,
@@ -1812,12 +1813,12 @@ machine finish_installation_prelude(
                 false,
                 0u32
             );
-            match !si_status_is_ok(el.status) || !el.has_ack {
+            match !si_status_is_ok(element.status) || !element.has_ack {
                 true ->
                     InstallPreludeResult {
-                        status: match si_status_is_ok(el.status) {
+                        status: match si_status_is_ok(element.status) {
                             true -> SiStatus::Custody,
-                            false -> el.status
+                            false -> element.status
                         },
                         output_reg: 0u32,
                         control_home_reg: 0u32,
@@ -1836,8 +1837,8 @@ machine finish_installation_prelude(
                                 output_reg: output_reg,
                                 control_home_reg: control_home_reg,
                                 refusal_block_id: ref_b.reg,
-                                ack_address_reg: el.ack_addr_reg,
-                                admitted_count: el.admitted_count
+                                ack_address_reg: element.ack_addr_reg,
+                                admitted_count: element.admitted_count
                             }
                         }
                     }

@@ -99,15 +99,15 @@ public machine eval_body_before_invocation(
     machine clear_bools(
         flags: @mutable [bool8],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires limit <= flags.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= flags.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                flags[idx] = false;
-                clear_bools(flags, limit, idx + 1u64)
+                flags[index] = false;
+                clear_bools(flags, limit, index + 1u64)
             }
         }
     }
@@ -222,9 +222,9 @@ public machine eval_body_before_invocation(
                             steps - 1u64
                         ),
                     true -> {
-                        let blk: DirectBlockSpan = blocks[abs_idx];
-                        let c_start: u64 = blk.call_start as u64;
-                        let c_end: u64 = blk.call_end as u64;
+                        let block: DirectBlockSpan = blocks[abs_idx];
+                        let c_start: u64 = block.call_start as u64;
+                        let c_end: u64 = block.call_end as u64;
                         let outcome: CallCheckOutcome = match c_start <= c_end && c_end <= calls.length {
                             true -> check_block_calls(calls, c_start, c_end, summaries, machine_count, enters),
                             false -> CallCheckOutcome { enters: enters, all_return: false }
@@ -247,9 +247,9 @@ public machine eval_body_before_invocation(
                                     steps - 1u64
                                 ),
                             true -> {
-                                let next_returns: bool8 = returns || blk.returns;
-                                let s_start: u64 = blk.succ_start as u64;
-                                let s_end: u64 = blk.succ_end as u64;
+                                let next_returns: bool8 = returns || block.returns;
+                                let s_start: u64 = block.succ_start as u64;
+                                let s_end: u64 = block.succ_end as u64;
                                 let pushed_len: u64 = match s_start <= s_end && s_end <= successors.length {
                                     true -> push_unvisited_succs(successors, s_start, s_end, b_count, visited, block_pending, next_len),
                                     false -> next_len
@@ -359,22 +359,22 @@ public machine invocation_on_return(
         caller_head: @mutable [u32],
         summaries: @mutable [BeforeInvocation],
         queued: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         requires machine_count <= bodies.length
         requires machine_count <= caller_head.length
         requires machine_count <= summaries.length
         requires machine_count <= queued.length
-        requires idx <= machine_count
-        terminates by machine_count - idx {
-        transition idx < machine_count {
+        requires index <= machine_count
+        terminates by machine_count - index {
+        transition index < machine_count {
             false -> {},
             true -> {
-                caller_head[idx] = NO_INDEX;
-                queued[idx] = false;
-                let is_req: bool8 = idx == required_machine;
-                let has_b: bool8 = bodies[idx].has_body;
-                summaries[idx] = match is_req {
+                caller_head[index] = NO_INDEX;
+                queued[index] = false;
+                let is_req: bool8 = index == required_machine;
+                let has_b: bool8 = bodies[index].has_body;
+                summaries[index] = match is_req {
                     true -> BeforeInvocation { enters: true, returns: false },
                     false ->
                         match has_b {
@@ -382,7 +382,7 @@ public machine invocation_on_return(
                             true -> BeforeInvocation { enters: false, returns: false }
                         }
                 };
-                init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, idx + 1u64)
+                init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, index + 1u64)
             }
         }
     }
@@ -499,9 +499,9 @@ public machine invocation_on_return(
         transition cursor < end_cursor {
             false -> node_count,
             true -> {
-                let blk: DirectBlockSpan = blocks[cursor];
-                let c_start: u64 = blk.call_start as u64;
-                let c_end: u64 = blk.call_end as u64;
+                let block: DirectBlockSpan = blocks[cursor];
+                let c_start: u64 = block.call_start as u64;
+                let c_end: u64 = block.call_end as u64;
                 let next_count: u64 = match c_start <= c_end && c_end <= calls.length {
                     true -> link_calls_range(calls, c_start, c_end, caller_idx, machine_count, caller_head, caller_nodes_caller, caller_nodes_next, node_count),
                     false -> node_count
@@ -577,28 +577,28 @@ public machine invocation_on_return(
         required_machine: u64,
         queued: @mutable [bool8],
         machine_pending: @mutable [u32],
-        idx: u64,
+        index: u64,
         p_len: u64
     ) -> u64
         requires machine_count <= 4294967295u64
         requires machine_count <= bodies.length
         requires machine_count <= queued.length
         requires machine_count <= machine_pending.length
-        requires idx <= machine_count
-        requires p_len <= idx
+        requires index <= machine_count
+        requires p_len <= index
         ensures result <= machine_count
-        terminates by machine_count - idx {
-        transition idx < machine_count {
+        terminates by machine_count - index {
+        transition index < machine_count {
             false -> p_len,
             true -> {
-                let active: bool8 = idx != required_machine && bodies[idx].has_body;
+                let active: bool8 = index != required_machine && bodies[index].has_body;
                 transition active {
                     true -> {
-                        queued[idx] = true;
-                        machine_pending[p_len] = idx as u32;
-                        seed_pending(bodies, machine_count, required_machine, queued, machine_pending, idx + 1u64, p_len + 1u64)
+                        queued[index] = true;
+                        machine_pending[p_len] = index as u32;
+                        seed_pending(bodies, machine_count, required_machine, queued, machine_pending, index + 1u64, p_len + 1u64)
                     },
-                    false -> seed_pending(bodies, machine_count, required_machine, queued, machine_pending, idx + 1u64, p_len)
+                    false -> seed_pending(bodies, machine_count, required_machine, queued, machine_pending, index + 1u64, p_len)
                 }
             }
         }

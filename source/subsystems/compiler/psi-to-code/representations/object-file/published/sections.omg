@@ -50,26 +50,26 @@ public data NameSpan [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
+    match left_slice.length == bytes.length {
         false -> false,
-        true -> eq_loop(a, b, 0u64)
+        true -> eq_loop(left_slice, bytes, 0u64)
     }
 
     machine eq_loop(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length
-        requires i <= a.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires left_slice.length == bytes.length
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match a[i] == b[i] {
-                    true -> eq_loop(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> eq_loop(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -89,21 +89,21 @@ public machine can_declare_image_residence_symbol(
         rows: @[NameSpan],
         pool: @[u8],
         target: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
+        requires index <= rows.length
         requires target.length == 28u64
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let s: NameSpan = rows[i];
-                match s.len == 28u64 && s.start <= pool.length && 28u64 <= pool.length - s.start {
+                let span: NameSpan = rows[index];
+                match span.len == 28u64 && span.start <= pool.length && 28u64 <= pool.length - span.start {
                     true ->
-                        match bytes_eq(@pool[s.start..s.start + 28u64], target) {
+                        match bytes_eq(@pool[span.start..span.start + 28u64], target) {
                             true -> false,
-                            false -> scan(rows, pool, target, i + 1u64)
+                            false -> scan(rows, pool, target, index + 1u64)
                         },
-                    false -> scan(rows, pool, target, i + 1u64)
+                    false -> scan(rows, pool, target, index + 1u64)
                 }
             },
             false -> true

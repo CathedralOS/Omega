@@ -162,20 +162,20 @@ machine contains_u32_loop(
 }
 
 public machine append_unique_occurrence(
-    buf: @mutable [u32],
-    len: u32,
+    buffer: @mutable [u32],
+    byte_length: u32,
     occurrence: u32
 ) -> u32 {
-    let limit: u64 = len as u64;
-    match contains_u32_loop(@buf[..], 0u64, limit, occurrence) {
-        true -> len,
+    let limit: u64 = byte_length as u64;
+    match contains_u32_loop(@buffer[..], 0u64, limit, occurrence) {
+        true -> byte_length,
         false ->
-            match limit < buf.length && len < 4294967295u32 {
+            match limit < buffer.length && byte_length < 4294967295u32 {
                 true -> {
-                    buf[limit] = occurrence;
-                    len + 1u32
+                    buffer[limit] = occurrence;
+                    byte_length + 1u32
                 },
-                false -> len
+                false -> byte_length
             }
     }
 }

@@ -160,39 +160,41 @@ machine zero_peer(
 }
 
 machine v4_is_unspecified(
-    o: @[u8; 4]
+    offset: @[u8; 4]
 ) -> bool8 {
-    o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8
+    offset[0] == 0u8 && offset[1] == 0u8 && offset[2] == 0u8 && offset[3] == 0u8
 }
 
 machine v4_is_loopback(
-    o: @[u8; 4]
+    offset: @[u8; 4]
 ) -> bool8 {
-    o[0] == 127u8
+    offset[0] == 127u8
 }
 
 machine v6_is_ipv4_mapped(
-    o: @[u8; 16]
+    offset: @[u8; 16]
 ) -> bool8 {
-    o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8 && o[9] == 0u8
-        && o[10] == 0xffu8 && o[11] == 0xffu8
+    offset[0] == 0u8 && offset[1] == 0u8 && offset[2] == 0u8 && offset[3] == 0u8 && offset[4] == 0u8 && offset[5] == 0u8 && offset[6] == 0u8 && offset[7] == 0u8
+        && offset[8] == 0u8 && offset[9] == 0u8 && offset[10] == 0xffu8 && offset[11] == 0xffu8
 }
 
 machine v6_is_unspecified_canonical(
-    o: @[u8; 16]
+    offset: @[u8; 16]
 ) -> bool8 {
-    let all_zero: bool8 = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8
-        && o[8] == 0u8 && o[9] == 0u8 && o[10] == 0u8 && o[11] == 0u8 && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
-    let mapped_zero: bool8 = v6_is_ipv4_mapped(o) && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
+    let all_zero: bool8 = offset[0] == 0u8 && offset[1] == 0u8 && offset[2] == 0u8 && offset[3] == 0u8 && offset[4] == 0u8 && offset[5] == 0u8
+        && offset[6] == 0u8 && offset[7] == 0u8 && offset[8] == 0u8 && offset[9] == 0u8 && offset[10] == 0u8 && offset[11] == 0u8 && offset[12] == 0u8
+        && offset[13] == 0u8 && offset[14] == 0u8 && offset[15] == 0u8;
+    let mapped_zero: bool8 = v6_is_ipv4_mapped(offset) && offset[12] == 0u8 && offset[13] == 0u8 && offset[14] == 0u8 && offset[15] == 0u8;
     all_zero || mapped_zero
 }
 
 machine v6_is_loopback_canonical(
-    o: @[u8; 16]
+    offset: @[u8; 16]
 ) -> bool8 {
-    let v6_lo: bool8 = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8
-        && o[9] == 0u8 && o[10] == 0u8 && o[11] == 0u8 && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 1u8;
-    let mapped_lo: bool8 = v6_is_ipv4_mapped(o) && o[12] == 127u8;
+    let v6_lo: bool8 = offset[0] == 0u8 && offset[1] == 0u8 && offset[2] == 0u8 && offset[3] == 0u8 && offset[4] == 0u8 && offset[5] == 0u8 && offset[6] == 0u8
+        && offset[7] == 0u8 && offset[8] == 0u8 && offset[9] == 0u8 && offset[10] == 0u8 && offset[11] == 0u8 && offset[12] == 0u8 && offset[13] == 0u8
+        && offset[14] == 0u8 && offset[15] == 1u8;
+    let mapped_lo: bool8 = v6_is_ipv4_mapped(offset) && offset[12] == 127u8;
     v6_lo || mapped_lo
 }
 
@@ -281,11 +283,11 @@ public machine peer_physical_authority_mask(
 }
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> scan(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> scan(left_slice, bytes, 0u64),
         false -> false
     }
 
@@ -309,15 +311,16 @@ public machine bytes_eq(
 }
 
 public machine peer_eq(
-    a: @BuildNetworkPeer,
-    b: @BuildNetworkPeer
+    left: @BuildNetworkPeer,
+    right: @BuildNetworkPeer
 ) -> bool8 {
-    match a.family == b.family && a.port == b.port && a.flowinfo == b.flowinfo && a.scope_id == b.scope_id && a.max_datagram_bytes == b.max_datagram_bytes {
+    match left.family == right.family && left.port == right.port && left.flowinfo == right.flowinfo && left.scope_id == right.scope_id && left.max_datagram_bytes == right.max_datagram_bytes {
         true ->
-            match a.family {
+            match left.family {
                 0u8 ->
-                    a.v4_octets[0] == b.v4_octets[0] && a.v4_octets[1] == b.v4_octets[1] && a.v4_octets[2] == b.v4_octets[2] && a.v4_octets[3] == b.v4_octets[3],
-                1u8 -> bytes_eq(@a.v6_octets[..], @b.v6_octets[..]),
+                    left.v4_octets[0] == right.v4_octets[0] && left.v4_octets[1] == right.v4_octets[1] && left.v4_octets[2] == right.v4_octets[2]
+                        && left.v4_octets[3] == right.v4_octets[3],
+                1u8 -> bytes_eq(@left.v6_octets[..], @right.v6_octets[..]),
                 _ -> false
             },
         false -> false
@@ -363,24 +366,24 @@ machine peer_validate_status(
 // V6: tag(1) || seq_u64(16) || octets[16] || port(u16) || flowinfo(u32) || scope_id(u32) || max_datagram_bytes(u16)
 public machine write_network_peer(
     peer: @BuildNetworkPeer,
-    w: @mutable |rw|::RecordWriter,
+    writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> PeerCodecStatus {
     let valid: PeerCodecStatus = peer_validate_status(peer);
     match valid.code != PEER_CODEC_OK {
         true -> valid,
         false -> {
-            let saved_pos: u64 = w.pos;
-            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+            let saved_pos: u64 = writer.pos;
+            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(writer);
             match enter.code == |lim|::REC_OK {
                 true -> {
-                    let res: PeerCodecStatus = write_body(peer, w, out);
-                    |rw|::rw_leave_record(w);
-                    match res.code == PEER_CODEC_OK {
-                        true -> res,
+                    let outcome: PeerCodecStatus = write_body(peer, writer, out);
+                    |rw|::rw_leave_record(writer);
+                    match outcome.code == PEER_CODEC_OK {
+                        true -> outcome,
                         false -> {
-                            w.pos = saved_pos;
-                            res
+                            writer.pos = saved_pos;
+                            outcome
                         }
                     }
                 },
@@ -395,12 +398,12 @@ public machine write_network_peer(
 
     machine write_body(
         peer: @BuildNetworkPeer,
-        w: @mutable |rw|::RecordWriter,
+        writer: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> PeerCodecStatus {
         match peer.family {
-            0u8 -> write_v4(peer, w, out),
-            1u8 -> write_v6(peer, w, out),
+            0u8 -> write_v4(peer, writer, out),
+            1u8 -> write_v6(peer, writer, out),
             _ -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_UNKNOWN_VARIANT,
                     detail: peer.family,
@@ -411,21 +414,21 @@ public machine write_network_peer(
 
     machine write_v4(
         peer: @BuildNetworkPeer,
-        w: @mutable |rw|::RecordWriter,
+        writer: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> PeerCodecStatus {
-        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
+        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(writer, out, 0u8);
         match s0.code == |lim|::REC_OK {
             true -> {
-                let s1: |lim|::RecordStatus = |rw|::rw_sequence(w, out, 4u64);
+                let s1: |lim|::RecordStatus = |rw|::rw_sequence(writer, out, 4u64);
                 match s1.code == |lim|::REC_OK {
                     true -> {
-                        let s2: |lim|::RecordStatus = |rw|::rw_extend(w, out, @peer.v4_octets[..]);
+                        let s2: |lim|::RecordStatus = |rw|::rw_extend(writer, out, @peer.v4_octets[..]);
                         match s2.code == |lim|::REC_OK {
                             true -> {
-                                let s3: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.port);
+                                let s3: |lim|::RecordStatus = |rw|::rw_write_u16(writer, out, peer.port);
                                 match s3.code == |lim|::REC_OK {
-                                    true -> write_max_dgram(peer, w, out),
+                                    true -> write_max_dgram(peer, writer, out),
                                     false -> PeerCodecStatus {
                                             code: PEER_CODEC_ERR_RECORD,
                                             detail: s3.code,
@@ -457,27 +460,27 @@ public machine write_network_peer(
 
     machine write_v6(
         peer: @BuildNetworkPeer,
-        w: @mutable |rw|::RecordWriter,
+        writer: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> PeerCodecStatus {
-        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
+        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(writer, out, 1u8);
         match s0.code == |lim|::REC_OK {
             true -> {
-                let s1: |lim|::RecordStatus = |rw|::rw_sequence(w, out, 16u64);
+                let s1: |lim|::RecordStatus = |rw|::rw_sequence(writer, out, 16u64);
                 match s1.code == |lim|::REC_OK {
                     true -> {
-                        let s2: |lim|::RecordStatus = |rw|::rw_extend(w, out, @peer.v6_octets[..]);
+                        let s2: |lim|::RecordStatus = |rw|::rw_extend(writer, out, @peer.v6_octets[..]);
                         match s2.code == |lim|::REC_OK {
                             true -> {
-                                let s3: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.port);
+                                let s3: |lim|::RecordStatus = |rw|::rw_write_u16(writer, out, peer.port);
                                 match s3.code == |lim|::REC_OK {
                                     true -> {
-                                        let s4: |lim|::RecordStatus = |rw|::rw_write_u32(w, out, peer.flowinfo);
+                                        let s4: |lim|::RecordStatus = |rw|::rw_write_u32(writer, out, peer.flowinfo);
                                         match s4.code == |lim|::REC_OK {
                                             true -> {
-                                                let s5: |lim|::RecordStatus = |rw|::rw_write_u32(w, out, peer.scope_id);
+                                                let s5: |lim|::RecordStatus = |rw|::rw_write_u32(writer, out, peer.scope_id);
                                                 match s5.code == |lim|::REC_OK {
-                                                    true -> write_max_dgram(peer, w, out),
+                                                    true -> write_max_dgram(peer, writer, out),
                                                     false -> PeerCodecStatus {
                                                             code: PEER_CODEC_ERR_RECORD,
                                                             detail: s5.code,
@@ -523,15 +526,15 @@ public machine write_network_peer(
 
     machine write_max_dgram(
         peer: @BuildNetworkPeer,
-        w: @mutable |rw|::RecordWriter,
+        writer: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> PeerCodecStatus {
-        let s: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.max_datagram_bytes);
-        match s.code == |lim|::REC_OK {
-            true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: w.pos },
+        let state: |lim|::RecordStatus = |rw|::rw_write_u16(writer, out, peer.max_datagram_bytes);
+        match state.code == |lim|::REC_OK {
+            true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: writer.pos },
             false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
-                    detail: s.code,
+                    detail: state.code,
                     bytes_written: 0u64
                 }
         }
@@ -539,23 +542,23 @@ public machine write_network_peer(
 }
 
 machine copy_v6_octets(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8; 16]
 )
-    requires src.length == 16u64 {
-    walk(src, out, 0u64)
+    requires source.length == 16u64 {
+    walk(source, out, 0u64)
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         out: @mutable [u8; 16],
         byte_index: u64
     )
-        requires src.length == 16u64 && byte_index <= 16u64
+        requires source.length == 16u64 && byte_index <= 16u64
         terminates by 16u64 - byte_index {
         transition byte_index < 16u64 {
             true -> {
-                out[byte_index] = src[byte_index];
-                walk(src, out, byte_index + 1u64)
+                out[byte_index] = source[byte_index];
+                walk(source, out, byte_index + 1u64)
             },
             false -> done()
         }
@@ -567,21 +570,21 @@ machine copy_v6_octets(
 
 // Decodes and validates a `BuildNetworkPeer` record from `RecordReader`.
 public machine read_network_peer(
-    r: @mutable |rr|::RecordReader,
+    reader: @mutable |rr|::RecordReader,
     bytes: @[u8],
     out_peer: @mutable BuildNetworkPeer
 ) -> PeerCodecStatus {
-    let saved_pos: u64 = r.position;
-    let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
+    let saved_pos: u64 = reader.position;
+    let enter: |lim|::RecordStatus = |rr|::rr_enter_record(reader);
     match enter.code == |lim|::REC_OK {
         true -> {
-            let res: PeerCodecStatus = read_body(r, bytes, out_peer);
-            |rr|::rr_leave_record(r);
-            match res.code == PEER_CODEC_OK {
-                true -> res,
+            let outcome: PeerCodecStatus = read_body(reader, bytes, out_peer);
+            |rr|::rr_leave_record(reader);
+            match outcome.code == PEER_CODEC_OK {
+                true -> outcome,
                 false -> {
-                    r.position = saved_pos;
-                    res
+                    reader.position = saved_pos;
+                    outcome
                 }
             }
         },
@@ -593,16 +596,16 @@ public machine read_network_peer(
     }
 
     machine read_body(
-        r: @mutable |rr|::RecordReader,
+        reader: @mutable |rr|::RecordReader,
         bytes: @[u8],
         out_peer: @mutable BuildNetworkPeer
     ) -> PeerCodecStatus {
-        let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+        let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, bytes);
         match tag.status.code == |lim|::REC_OK {
             true ->
                 match tag.value {
-                    0u8 -> read_v4(r, bytes, out_peer),
-                    1u8 -> read_v6(r, bytes, out_peer),
+                    0u8 -> read_v4(reader, bytes, out_peer),
+                    1u8 -> read_v6(reader, bytes, out_peer),
                     _ -> PeerCodecStatus {
                             code: PEER_CODEC_ERR_UNKNOWN_VARIANT,
                             detail: tag.value,
@@ -618,46 +621,50 @@ public machine read_network_peer(
     }
 
     machine copy_peer(
-        dst: @mutable BuildNetworkPeer,
-        src: BuildNetworkPeer
+        destination: @mutable BuildNetworkPeer,
+        source: BuildNetworkPeer
     ) {
-        dst.family = src.family;
-        dst.v4_octets = src.v4_octets;
-        dst.v6_octets = src.v6_octets;
-        dst.port = src.port;
-        dst.flowinfo = src.flowinfo;
-        dst.scope_id = src.scope_id;
-        dst.max_datagram_bytes = src.max_datagram_bytes;
+        destination.family = source.family;
+        destination.v4_octets = source.v4_octets;
+        destination.v6_octets = source.v6_octets;
+        destination.port = source.port;
+        destination.flowinfo = source.flowinfo;
+        destination.scope_id = source.scope_id;
+        destination.max_datagram_bytes = source.max_datagram_bytes;
     }
 
     machine read_v4(
-        r: @mutable |rr|::RecordReader,
+        reader: @mutable |rr|::RecordReader,
         bytes: @[u8],
         out_peer: @mutable BuildNetworkPeer
     ) -> PeerCodecStatus {
-        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
+        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(reader, bytes, 1u64);
         match seq.status.code == |lim|::REC_OK {
             true ->
                 match seq.value == 4u64 {
                     true -> {
-                        let tr: |rr|::TakeResult = |rr|::rr_take(r, bytes, 4u64);
+                        let tr: |rr|::TakeResult = |rr|::rr_take(reader, bytes, 4u64);
                         match tr.status.code == |lim|::REC_OK {
                             true ->
                                 match tr.start <= tr.end && tr.end <= bytes.length && tr.end - tr.start == 4u64 {
                                     true -> {
                                         let octs: @[u8] = @bytes[tr.start..tr.end];
-                                        let o: [u8; 4] = [octs[0], octs[1], octs[2], octs[3]];
-                                        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                        let offset: [u8; 4] = [octs[0], octs[1], octs[2], octs[3]];
+                                        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(reader, bytes);
                                         match pr.status.code == |lim|::REC_OK {
                                             true -> {
-                                                let mr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                                let mr: |rr|::ReadU16Res = |rr|::rr_read_u16(reader, bytes);
                                                 match mr.status.code == |lim|::REC_OK {
                                                     true -> {
-                                                        let checked: NetworkPeerResult = peer_new_v4(o, pr.value, mr.value);
+                                                        let checked: NetworkPeerResult = peer_new_v4(offset, pr.value, mr.value);
                                                         match checked.err == PEER_OK {
                                                             true -> {
                                                                 copy_peer(out_peer, checked.peer);
-                                                                PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: r.position }
+                                                                PeerCodecStatus {
+                                                                    code: PEER_CODEC_OK,
+                                                                    detail: 0u8,
+                                                                    bytes_written: reader.position
+                                                                }
                                                             },
                                                             false ->
                                                                 PeerCodecStatus {
@@ -709,39 +716,49 @@ public machine read_network_peer(
     }
 
     machine read_v6(
-        r: @mutable |rr|::RecordReader,
+        reader: @mutable |rr|::RecordReader,
         bytes: @[u8],
         out_peer: @mutable BuildNetworkPeer
     ) -> PeerCodecStatus {
-        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
+        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(reader, bytes, 1u64);
         match seq.status.code == |lim|::REC_OK {
             true ->
                 match seq.value == 16u64 {
                     true -> {
-                        let tr: |rr|::TakeResult = |rr|::rr_take(r, bytes, 16u64);
+                        let tr: |rr|::TakeResult = |rr|::rr_take(reader, bytes, 16u64);
                         match tr.status.code == |lim|::REC_OK {
                             true ->
                                 match tr.start <= tr.end && tr.end <= bytes.length && tr.end - tr.start == 16u64 {
                                     true -> {
-                                        mutable o: [u8; 16];
-                                        copy_v6_octets(@bytes[tr.start..tr.end], @mutable o);
-                                        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                        mutable offset: [u8; 16];
+                                        copy_v6_octets(@bytes[tr.start..tr.end], @mutable offset);
+                                        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(reader, bytes);
                                         match pr.status.code == |lim|::REC_OK {
                                             true -> {
-                                                let fl: |rr|::ReadU32Res = |rr|::rr_read_u32(r, bytes);
+                                                let fl: |rr|::ReadU32Res = |rr|::rr_read_u32(reader, bytes);
                                                 match fl.status.code == |lim|::REC_OK {
                                                     true -> {
-                                                        let sc: |rr|::ReadU32Res = |rr|::rr_read_u32(r, bytes);
+                                                        let sc: |rr|::ReadU32Res = |rr|::rr_read_u32(reader, bytes);
                                                         match sc.status.code == |lim|::REC_OK {
                                                             true -> {
-                                                                let mr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+                                                                let mr: |rr|::ReadU16Res = |rr|::rr_read_u16(reader, bytes);
                                                                 match mr.status.code == |lim|::REC_OK {
                                                                     true -> {
-                                                                        let checked: NetworkPeerResult = peer_new_v6(o, pr.value, fl.value, sc.value, mr.value);
+                                                                        let checked: NetworkPeerResult = peer_new_v6(
+                                                                            offset,
+                                                                            pr.value,
+                                                                            fl.value,
+                                                                            sc.value,
+                                                                            mr.value
+                                                                        );
                                                                         match checked.err == PEER_OK {
                                                                             true -> {
                                                                                 copy_peer(out_peer, checked.peer);
-                                                                                PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: r.position }
+                                                                                PeerCodecStatus {
+                                                                                    code: PEER_CODEC_OK,
+                                                                                    detail: 0u8,
+                                                                                    bytes_written: reader.position
+                                                                                }
                                                                             },
                                                                             false ->
                                                                                 PeerCodecStatus {
@@ -810,12 +827,12 @@ public machine read_network_peer(
 }
 
 public machine operation_datagram_peer(
-    op: @RestrictedBuildOperation
+    operation: @RestrictedBuildOperation
 ) -> OptNetworkPeer {
-    match op.kind == OP_SEND_DATAGRAM || op.kind == OP_RECEIVE_DATAGRAM {
+    match operation.kind == OP_SEND_DATAGRAM || operation.kind == OP_RECEIVE_DATAGRAM {
         true ->
-            match peer_validate_status(@op.peer).code == PEER_CODEC_OK {
-                true -> OptNetworkPeer { some: true, peer: op.peer },
+            match peer_validate_status(@operation.peer).code == PEER_CODEC_OK {
+                true -> OptNetworkPeer { some: true, peer: operation.peer },
                 false -> OptNetworkPeer { some: false, peer: zero_peer() }
             },
         false -> OptNetworkPeer { some: false, peer: zero_peer() }

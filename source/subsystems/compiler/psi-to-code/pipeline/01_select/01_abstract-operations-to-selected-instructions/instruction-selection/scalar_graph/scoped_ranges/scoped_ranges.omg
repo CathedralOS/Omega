@@ -254,14 +254,14 @@ public machine refine_comparison_pair(
         match other.min_value == other.max_value {
             false -> OptionalInterval { present: true, interval: target },
             true -> {
-                let c: i64 = other.min_value;
-                match target.min_value == c && target.max_value == c {
+                let count: i64 = other.min_value;
+                match target.min_value == count && target.max_value == count {
                     true -> OptionalInterval {
                             present: false,
                             interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
                         },
                     false ->
-                        match target.min_value == c && target.min_value < 9223372036854775807i64 {
+                        match target.min_value == count && target.min_value < 9223372036854775807i64 {
                             true ->
                                 OptionalInterval {
                                     present: true,
@@ -271,7 +271,7 @@ public machine refine_comparison_pair(
                                     }
                                 },
                             false ->
-                                match target.max_value == c && target.max_value > - 9223372036854775808i64 {
+                                match target.max_value == count && target.max_value > - 9223372036854775808i64 {
                                     true ->
                                         OptionalInterval {
                                             present: true,
@@ -370,8 +370,8 @@ public machine upsert_refinement(
                                     entry_count
                                 },
                                 false -> {
-                                    let pos: u64 = lower_bound_refinement(@entries[..], entry_count, value_id, 0u64, entry_count);
-                                    transition pos < entry_count {
+                                    let position: u64 = lower_bound_refinement(@entries[..], entry_count, value_id, 0u64, entry_count);
+                                    transition position < entry_count {
                                         false -> {
                                             transition entry_count < entries.length {
                                                 false -> entry_count,
@@ -382,13 +382,13 @@ public machine upsert_refinement(
                                             }
                                         },
                                         true -> {
-                                            let cur: RefinementEntry = entries[pos];
-                                            match cur.value_id == value_id {
+                                            let current: RefinementEntry = entries[position];
+                                            match current.value_id == value_id {
                                                 true -> {
-                                                    let tight: OptionalInterval = range_intersect(cur.interval, new_interval);
+                                                    let tight: OptionalInterval = range_intersect(current.interval, new_interval);
                                                     match tight.present {
                                                         true -> {
-                                                            entries[pos] = RefinementEntry { value_id: value_id, interval: tight.interval };
+                                                            entries[position] = RefinementEntry { value_id: value_id, interval: tight.interval };
                                                         },
                                                         false -> {}
                                                     };
@@ -398,8 +398,8 @@ public machine upsert_refinement(
                                                     transition entry_count < entries.length {
                                                         false -> entry_count,
                                                         true -> {
-                                                            shift_right(entries, entry_count, pos);
-                                                            entries[pos] = RefinementEntry { value_id: value_id, interval: new_interval };
+                                                            shift_right(entries, entry_count, position);
+                                                            entries[position] = RefinementEntry { value_id: value_id, interval: new_interval };
                                                             entry_count + 1u64
                                                         }
                                                     }

@@ -115,49 +115,49 @@ machine read_bytes32(
     start: u64
 ) -> [u8; 32]
     requires bytes.length >= 32u64 && start <= bytes.length - 32u64 {
-    let src: @[u8] = @bytes[start..(start + 32u64)];
+    let source: @[u8] = @bytes[start..(start + 32u64)];
     mutable out: [u8; 32] = |imp|::bytes32_zero();
-    copy_loop(src, @mutable out, 0u64);
+    copy_loop(source, @mutable out, 0u64);
     out
 
     machine copy_loop(
-        src: @[u8],
-        dst: @mutable [u8; 32],
+        source: @[u8],
+        destination: @mutable [u8; 32],
         byte_index: u64
     )
-        requires src.length == 32u64 && byte_index <= 32u64
+        requires source.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {
-                dst[byte_index] = src[byte_index];
-                copy_loop(src, dst, byte_index + 1u64)
+                destination[byte_index] = source[byte_index];
+                copy_loop(source, destination, byte_index + 1u64)
             }
         }
     }
 }
 
 machine write_slice(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    src: @[u8]
+    source: @[u8]
 )
-    requires dst_start <= dst.length && src.length <= dst.length - dst_start {
-    copy_loop(dst, dst_start, src, 0u64);
+    requires dst_start <= destination.length && source.length <= destination.length - dst_start {
+    copy_loop(destination, dst_start, source, 0u64);
 
     machine copy_loop(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_start: u64,
-        src: @[u8],
+        source: @[u8],
         byte_index: u64
     )
-        requires dst_start <= dst.length && src.length <= dst.length - dst_start && byte_index <= src.length
-        terminates by src.length - byte_index {
-        transition byte_index < src.length {
+        requires dst_start <= destination.length && source.length <= destination.length - dst_start && byte_index <= source.length
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
             false -> {},
             true -> {
-                dst[dst_start + byte_index] = src[byte_index];
-                copy_loop(dst, dst_start, src, byte_index + 1u64)
+                destination[dst_start + byte_index] = source[byte_index];
+                copy_loop(destination, dst_start, source, byte_index + 1u64)
             }
         }
     }
@@ -313,22 +313,23 @@ machine admit_section6_interface_bytes(
 // common 64-byte record before exposing either representation to Stage 02.
 machine matching_prefix(
     summary: @[u8],
-    pos: u64,
+    position: u64,
     records: @[|sec6|::MachineSummary],
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= records.length
-    terminates by records.length - i {
+    requires index <= records.length
+    terminates by records.length - index {
     transition {
-        i == records.length || pos > U64_MAX - |sec6|::MACHINE_ENTRY_BYTES || pos > summary.length || summary.length - pos < |sec6|::MACHINE_ENTRY_BYTES -> i,
+        index == records.length || position > U64_MAX - |sec6|::MACHINE_ENTRY_BYTES || position > summary.length || summary.length - position < |sec6|::MACHINE_ENTRY_BYTES ->
+            index,
         _ -> {
-            let left: |sec6|::MachineSummary = |sec6|::read_machine_entry(summary, pos).record;
-            let right: |sec6|::MachineSummary = records[i];
+            let left: |sec6|::MachineSummary = |sec6|::read_machine_entry(summary, position).record;
+            let right: |sec6|::MachineSummary = records[index];
             transition left.decl_id == right.decl_id && left.reaches_mask == right.reaches_mask && left.write_frame == right.write_frame && left.ret_lo == right.ret_lo
                     && left.ret_hi == right.ret_hi && left.abi_hash == right.abi_hash && left.crashes_mask == right.crashes_mask && left.flags == right.flags
                     && left.frame_bytes == right.frame_bytes && left.code_offset == right.code_offset {
-                false -> i,
-                true -> matching_prefix(summary, pos + |sec6|::MACHINE_ENTRY_BYTES, records, i + 1)
+                false -> index,
+                true -> matching_prefix(summary, position + |sec6|::MACHINE_ENTRY_BYTES, records, index + 1)
             }
         }
     }
@@ -550,28 +551,28 @@ public machine decode_and_verify_store_envelope(
 
 machine project_declarations(
     summary: @[u8],
-    pos: u64,
+    position: u64,
     names: @[|prefix|::IdentitySlot],
     out: @mutable [|imp|::ImportedPublicDeclaration],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= out.length
-    terminates by out.length - i {
+    requires index <= out.length
+    terminates by out.length - index {
     transition {
-        i == out.length -> true,
-        pos > U64_MAX - |rows|::DECL_BYTES -> false,
+        index == out.length -> true,
+        position > U64_MAX - |rows|::DECL_BYTES -> false,
         _ -> {
-            let value: |rows|::ReadDecl = |rows|::read_decl(summary, pos);
+            let value: |rows|::ReadDecl = |rows|::read_decl(summary, position);
             let row: |rows|::PublicDeclSummary = value.row;
-            let n: u64 = row.name_index as u64;
+            let count: u64 = row.name_index as u64;
             transition {
-                !value.ok || n >= names.length || !|imp|::imported_decl_kind_valid(row.kind) -> false,
+                !value.ok || count >= names.length || !|imp|::imported_decl_kind_valid(row.kind) -> false,
                 _ -> {
-                    let name: |prefix|::IdentitySlot = names[n];
+                    let name: |prefix|::IdentitySlot = names[count];
                     transition name.start < name.end && name.end <= summary.length && name.end <= U64_MAX - STORE_HEADER_BYTES {
                         false -> false,
                         true -> {
-                            out[i] = |imp|::ImportedPublicDeclaration {
+                            out[index] = |imp|::ImportedPublicDeclaration {
                                 decl_id: row.decl_id,
                                 kind: row.kind,
                                 flags: row.flags,
@@ -579,7 +580,7 @@ machine project_declarations(
                                 name_start: STORE_HEADER_BYTES + name.start,
                                 name_len: name.end - name.start
                             };
-                            project_declarations(summary, pos + |rows|::DECL_BYTES, names, out, i + 1)
+                            project_declarations(summary, position + |rows|::DECL_BYTES, names, out, index + 1)
                         }
                     }
                 }
@@ -590,20 +591,20 @@ machine project_declarations(
 
 machine project_machines(
     summary: @[u8],
-    pos: u64,
+    position: u64,
     records: @[|sec6|::MachineSummary],
     out: @mutable [|imp|::ImportedMachineSummary],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= out.length
-    terminates by out.length - i {
+    requires index <= out.length
+    terminates by out.length - index {
     transition {
-        i == out.length -> true,
-        i >= records.length || pos > U64_MAX - |sec6|::MACHINE_ENTRY_BYTES || pos > summary.length || summary.length - pos < |sec6|::MACHINE_ENTRY_BYTES ->
+        index == out.length -> true,
+        index >= records.length || position > U64_MAX - |sec6|::MACHINE_ENTRY_BYTES || position > summary.length || summary.length - position < |sec6|::MACHINE_ENTRY_BYTES ->
             false,
         _ -> {
-            let row: |sec6|::MachineSummary = records[i];
-            out[i] = |imp|::ImportedMachineSummary {
+            let row: |sec6|::MachineSummary = records[index];
+            out[index] = |imp|::ImportedMachineSummary {
                 decl_id: row.decl_id,
                 reaches_mask: row.reaches_mask,
                 write_frame: row.write_frame,
@@ -614,9 +615,9 @@ machine project_machines(
                 flags: row.flags,
                 frame_bytes: row.frame_bytes,
                 code_offset: row.code_offset,
-                content_sha256: |sec6|::read_machine_entry(summary, pos).content_digest
+                content_sha256: |sec6|::read_machine_entry(summary, position).content_digest
             };
-            project_machines(summary, pos + |sec6|::MACHINE_ENTRY_BYTES, records, out, i + 1)
+            project_machines(summary, position + |sec6|::MACHINE_ENTRY_BYTES, records, out, index + 1)
         }
     }
 }

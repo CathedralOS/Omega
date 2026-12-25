@@ -284,19 +284,19 @@ public machine emission_facts_release_target_audit(
 }
 
 public machine emission_facts_same_target_audit(
-    a: SemanticEmissionFacts,
-    b: SemanticEmissionFacts
+    left: SemanticEmissionFacts,
+    right: SemanticEmissionFacts
 ) -> bool8 {
-    a.has_target_audit && b.has_target_audit && a.target_audit_token == b.target_audit_token
+    left.has_target_audit && right.has_target_audit && left.target_audit_token == right.target_audit_token
 }
 
 public machine emission_facts_semantic_eq(
-    a: SemanticEmissionFacts,
-    b: SemanticEmissionFacts
+    left: SemanticEmissionFacts,
+    right: SemanticEmissionFacts
 ) -> bool8 {
-    let same_adm: bool8 = |entry_contract|::digest32_eq(@a.admission_hash, @b.admission_hash);
-    let same_prog: bool8 = |entry_contract|::digest32_eq(@a.program_hash, @b.program_hash);
-    let same_proj: bool8 = |entry_contract|::digest32_eq(@a.projection_hash, @b.projection_hash);
+    let same_adm: bool8 = |entry_contract|::digest32_eq(@left.admission_hash, @right.admission_hash);
+    let same_prog: bool8 = |entry_contract|::digest32_eq(@left.program_hash, @right.program_hash);
+    let same_proj: bool8 = |entry_contract|::digest32_eq(@left.projection_hash, @right.projection_hash);
     same_adm && same_prog && same_proj
 }
 
@@ -310,22 +310,22 @@ public machine find_unique_primitive_local(
     machine scan(
         rows: @[PrimitiveLocalRow],
         place_id: u64,
-        i: u64,
+        entry_index: u64,
         seen: bool8,
         found_idx: u64
     ) -> PrimitiveLocalLookup
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires entry_index <= rows.length
+        terminates by rows.length - entry_index {
+        transition entry_index < rows.length {
             true -> {
-                transition rows[i].place_id == place_id {
+                transition rows[entry_index].place_id == place_id {
                     true -> {
                         transition seen {
                             true -> PrimitiveLocalLookup { found: false, index: 0u64 },
-                            false -> scan(rows, place_id, i + 1u64, true, i)
+                            false -> scan(rows, place_id, entry_index + 1u64, true, entry_index)
                         }
                     },
-                    false -> scan(rows, place_id, i + 1u64, seen, found_idx)
+                    false -> scan(rows, place_id, entry_index + 1u64, seen, found_idx)
                 }
             },
             false -> PrimitiveLocalLookup { found: seen, index: found_idx }
@@ -362,15 +362,15 @@ public machine publication_site_ordinal(
 
     machine sites_strictly_ordered(
         sites: @[PublicationSiteRow],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= sites.length
-        terminates by sites.length - i {
-        transition i < sites.length {
+        requires index >= 1u64 && index <= sites.length
+        terminates by sites.length - index {
+        transition index < sites.length {
             true -> {
-                transition site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, sites[i].kind, sites[i].id) {
+                transition site_lt(sites[index - 1u64].kind, sites[index - 1u64].id, sites[index].kind, sites[index].id) {
                     false -> false,
-                    true -> sites_strictly_ordered(sites, i + 1u64)
+                    true -> sites_strictly_ordered(sites, index + 1u64)
                 }
             },
             false -> true
@@ -451,40 +451,42 @@ public machine seal_publication_facts(
         literals_pool: @[PublicationLiteralRow],
         literal_bytes_pool: @[u8],
         calls_pool: @[PublicationCallTargetRow],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires index <= functions.length
+        terminates by functions.length - index {
+        transition index < functions.length {
             true -> {
-                let f: PublicationFunctionSpan = functions[i];
-                let ordered_ok: bool8 = match i > 0u64 {
-                    true -> functions[i - 1u64].machine_id < f.machine_id,
+                let function: PublicationFunctionSpan = functions[index];
+                let ordered_ok: bool8 = match index > 0u64 {
+                    true -> functions[index - 1u64].machine_id < function.machine_id,
                     false -> true
                 };
                 transition !ordered_ok {
                     true -> PUB_ERR_FUNCTIONS_UNORDERED,
                     false -> {
-                        let bounds_ok: bool8 = f.sites_start <= sites_pool.length && f.sites_len <= sites_pool.length - f.sites_start && f.literals_start <= literals_pool.length
-                            && f.literals_len <= literals_pool.length - f.literals_start && f.calls_start <= calls_pool.length && f.calls_len <= calls_pool.length - f.calls_start;
+                        let bounds_ok: bool8 = function.sites_start <= sites_pool.length && function.sites_len <= sites_pool.length - function.sites_start
+                            && function.literals_start <= literals_pool.length && function.literals_len <= literals_pool.length - function.literals_start
+                            && function.calls_start <= calls_pool.length && function.calls_len <= calls_pool.length - function.calls_start;
                         transition !bounds_ok {
                             true -> PUB_ERR_BOUNDS,
                             false -> {
-                                let sites: @[PublicationSiteRow] = sites_pool[f.sites_start..f.sites_start + f.sites_len];
-                                let s_err: u8 = validate_sites(sites, f.operation_count, 0u64);
+                                let sites: @[PublicationSiteRow] = sites_pool[function.sites_start..function.sites_start + function.sites_len];
+                                let s_err: u8 = validate_sites(sites, function.operation_count, 0u64);
                                 transition s_err != PUB_OK {
                                     true -> s_err,
                                     false -> {
-                                        let calls: @[PublicationCallTargetRow] = calls_pool[f.calls_start..f.calls_start + f.calls_len];
+                                        let calls: @[PublicationCallTargetRow] = calls_pool[function.calls_start..function.calls_start + function.calls_len];
                                         let c_err: u8 = validate_calls(calls, sites, 0u64);
                                         transition c_err != PUB_OK {
                                             true -> c_err,
                                             false -> {
-                                                let lits: @[PublicationLiteralRow] = literals_pool[f.literals_start..f.literals_start + f.literals_len];
+                                                let lits: @[PublicationLiteralRow] = literals_pool[function.literals_start..function.literals_start + function.literals_len];
                                                 let l_err: u8 = validate_literals(lits, literal_bytes_pool, sites, 0u64);
                                                 transition l_err != PUB_OK {
                                                     true -> l_err,
-                                                    false -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
+                                                    false ->
+                                                        validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
                                                 }
                                             }
                                         }
@@ -502,19 +504,19 @@ public machine seal_publication_facts(
     machine validate_sites(
         sites: @[PublicationSiteRow],
         op_count: u32,
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= sites.length
-        terminates by sites.length - i {
-        transition i < sites.length {
+        requires index <= sites.length
+        terminates by sites.length - index {
+        transition index < sites.length {
             true -> {
-                let row: PublicationSiteRow = sites[i];
+                let row: PublicationSiteRow = sites[index];
                 let kind_ok: bool8 = row.kind == PROV_OPERATION || row.kind == PROV_EDGE;
                 transition !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
                     false -> {
-                        let ord_ok: bool8 = match i > 0u64 {
-                            true -> site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, row.kind, row.id),
+                        let ord_ok: bool8 = match index > 0u64 {
+                            true -> site_lt(sites[index - 1u64].kind, sites[index - 1u64].id, row.kind, row.id),
                             false -> true
                         };
                         transition !ord_ok {
@@ -522,7 +524,7 @@ public machine seal_publication_facts(
                             false -> {
                                 transition row.ordinal >= op_count {
                                     true -> PUB_ERR_ORDINAL_OOB,
-                                    false -> validate_sites(sites, op_count, i + 1u64)
+                                    false -> validate_sites(sites, op_count, index + 1u64)
                                 }
                             }
                         }
@@ -536,24 +538,24 @@ public machine seal_publication_facts(
     machine validate_calls(
         calls: @[PublicationCallTargetRow],
         sites: @[PublicationSiteRow],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= calls.length
-        terminates by calls.length - i {
-        transition i < calls.length {
+        requires index <= calls.length
+        terminates by calls.length - index {
+        transition index < calls.length {
             true -> {
-                let row: PublicationCallTargetRow = calls[i];
+                let row: PublicationCallTargetRow = calls[index];
                 let kind_ok: bool8 = row.target_kind == CALL_TARGET_MACHINE || row.target_kind == CALL_TARGET_CALLABLE;
                 transition !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
                     false -> {
-                        let ord_ok: bool8 = match i > 0u64 {
-                            true -> calls[i - 1u64].operation_id < row.operation_id,
+                        let ord_ok: bool8 = match index > 0u64 {
+                            true -> calls[index - 1u64].operation_id < row.operation_id,
                             false -> true
                         };
                         transition !ord_ok || !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
                             true -> PUB_ERR_CALLS_INVALID,
-                            false -> validate_calls(calls, sites, i + 1u64)
+                            false -> validate_calls(calls, sites, index + 1u64)
                         }
                     }
                 }
@@ -566,15 +568,15 @@ public machine seal_publication_facts(
         lits: @[PublicationLiteralRow],
         bytes_pool: @[u8],
         sites: @[PublicationSiteRow],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= lits.length
-        terminates by lits.length - i {
-        transition i < lits.length {
+        requires index <= lits.length
+        terminates by lits.length - index {
+        transition index < lits.length {
             true -> {
-                let row: PublicationLiteralRow = lits[i];
-                let ord_ok: bool8 = match i > 0u64 {
-                    true -> lits[i - 1u64].operation_id < row.operation_id,
+                let row: PublicationLiteralRow = lits[index];
+                let ord_ok: bool8 = match index > 0u64 {
+                    true -> lits[index - 1u64].operation_id < row.operation_id,
                     false -> true
                 };
                 transition !ord_ok {
@@ -588,7 +590,7 @@ public machine seal_publication_facts(
                                     false -> {
                                         transition row.bytes_start > bytes_pool.length || row.bytes_len > bytes_pool.length - row.bytes_start {
                                             true -> PUB_ERR_BOUNDS,
-                                            false -> validate_literals(lits, bytes_pool, sites, i + 1u64)
+                                            false -> validate_literals(lits, bytes_pool, sites, index + 1u64)
                                         }
                                     }
                                 }
@@ -625,19 +627,19 @@ public machine seal_publication_facts(
         literals_pool: @[PublicationLiteralRow],
         literal_bytes_pool: @[u8],
         calls_pool: @[PublicationCallTargetRow],
-        i: u64
+        index: u64
     )
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires index <= functions.length
+        terminates by functions.length - index {
+        transition index < functions.length {
             true -> {
-                let f: PublicationFunctionSpan = functions[i];
-                |de|::dde_u64(enc, f.machine_id);
-                |de|::dde_u32(enc, f.operation_count);
-                hash_func_sites(enc, sites_pool, f.sites_start, f.sites_len);
-                hash_func_literals(enc, literals_pool, literal_bytes_pool, f.literals_start, f.literals_len);
-                hash_func_calls(enc, calls_pool, f.calls_start, f.calls_len);
-                hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
+                let function: PublicationFunctionSpan = functions[index];
+                |de|::dde_u64(enc, function.machine_id);
+                |de|::dde_u32(enc, function.operation_count);
+                hash_func_sites(enc, sites_pool, function.sites_start, function.sites_len);
+                hash_func_literals(enc, literals_pool, literal_bytes_pool, function.literals_start, function.literals_len);
+                hash_func_calls(enc, calls_pool, function.calls_start, function.calls_len);
+                hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
             },
             false -> done()
         }
@@ -650,14 +652,14 @@ public machine seal_publication_facts(
         enc: @mutable |de|::DomainDigestEncoder,
         sites_pool: @[PublicationSiteRow],
         start: u64,
-        len: u64
+        byte_length: u64
     ) {
         transition start <= sites_pool.length {
             true -> {
-                transition len <= sites_pool.length - start {
+                transition byte_length <= sites_pool.length - start {
                     true -> {
-                        |de|::dde_u64(enc, len);
-                        hash_sites(enc, sites_pool[start..start + len], 0u64)
+                        |de|::dde_u64(enc, byte_length);
+                        hash_sites(enc, sites_pool[start..start + byte_length], 0u64)
                     },
                     false -> done()
                 }
@@ -674,14 +676,14 @@ public machine seal_publication_facts(
         literals_pool: @[PublicationLiteralRow],
         literal_bytes_pool: @[u8],
         start: u64,
-        len: u64
+        byte_length: u64
     ) {
         transition start <= literals_pool.length {
             true -> {
-                transition len <= literals_pool.length - start {
+                transition byte_length <= literals_pool.length - start {
                     true -> {
-                        |de|::dde_u64(enc, len);
-                        hash_literals(enc, literals_pool[start..start + len], literal_bytes_pool, 0u64)
+                        |de|::dde_u64(enc, byte_length);
+                        hash_literals(enc, literals_pool[start..start + byte_length], literal_bytes_pool, 0u64)
                     },
                     false -> done()
                 }
@@ -697,14 +699,14 @@ public machine seal_publication_facts(
         enc: @mutable |de|::DomainDigestEncoder,
         calls_pool: @[PublicationCallTargetRow],
         start: u64,
-        len: u64
+        byte_length: u64
     ) {
         transition start <= calls_pool.length {
             true -> {
-                transition len <= calls_pool.length - start {
+                transition byte_length <= calls_pool.length - start {
                     true -> {
-                        |de|::dde_u64(enc, len);
-                        hash_calls(enc, calls_pool[start..start + len], 0u64)
+                        |de|::dde_u64(enc, byte_length);
+                        hash_calls(enc, calls_pool[start..start + byte_length], 0u64)
                     },
                     false -> done()
                 }
@@ -719,17 +721,17 @@ public machine seal_publication_facts(
     machine hash_sites(
         enc: @mutable |de|::DomainDigestEncoder,
         sites: @[PublicationSiteRow],
-        i: u64
+        index: u64
     )
-        requires i <= sites.length
-        terminates by sites.length - i {
-        transition i < sites.length {
+        requires index <= sites.length
+        terminates by sites.length - index {
+        transition index < sites.length {
             true -> {
-                let row: PublicationSiteRow = sites[i];
+                let row: PublicationSiteRow = sites[index];
                 |de|::dde_byte(enc, row.kind);
                 |de|::dde_u64(enc, row.id);
                 |de|::dde_u32(enc, row.ordinal);
-                hash_sites(enc, sites, i + 1u64)
+                hash_sites(enc, sites, index + 1u64)
             },
             false -> done()
         }
@@ -742,13 +744,13 @@ public machine seal_publication_facts(
         enc: @mutable |de|::DomainDigestEncoder,
         bytes_pool: @[u8],
         start: u64,
-        len: u64
+        byte_length: u64
     ) {
         transition start <= bytes_pool.length {
             true -> {
-                transition len <= bytes_pool.length - start {
+                transition byte_length <= bytes_pool.length - start {
                     true -> {
-                        |de|::dde_bytes(enc, bytes_pool[start..start + len]);
+                        |de|::dde_bytes(enc, bytes_pool[start..start + byte_length]);
                     },
                     false -> done()
                 }
@@ -764,18 +766,18 @@ public machine seal_publication_facts(
         enc: @mutable |de|::DomainDigestEncoder,
         lits: @[PublicationLiteralRow],
         bytes_pool: @[u8],
-        i: u64
+        index: u64
     )
-        requires i <= lits.length
-        terminates by lits.length - i {
-        transition i < lits.length {
+        requires index <= lits.length
+        terminates by lits.length - index {
+        transition index < lits.length {
             true -> {
-                let row: PublicationLiteralRow = lits[i];
+                let row: PublicationLiteralRow = lits[index];
                 |de|::dde_u64(enc, row.operation_id);
                 |de|::dde_u64(enc, row.place_id);
                 |de|::dde_byte(enc, row.alignment);
                 hash_lit_bytes(enc, bytes_pool, row.bytes_start, row.bytes_len);
-                hash_literals(enc, lits, bytes_pool, i + 1u64)
+                hash_literals(enc, lits, bytes_pool, index + 1u64)
             },
             false -> done()
         }
@@ -803,18 +805,18 @@ public machine seal_publication_facts(
     machine hash_calls(
         enc: @mutable |de|::DomainDigestEncoder,
         calls: @[PublicationCallTargetRow],
-        i: u64
+        index: u64
     )
-        requires i <= calls.length
-        terminates by calls.length - i {
-        transition i < calls.length {
+        requires index <= calls.length
+        terminates by calls.length - index {
+        transition index < calls.length {
             true -> {
-                let row: PublicationCallTargetRow = calls[i];
+                let row: PublicationCallTargetRow = calls[index];
                 |de|::dde_u64(enc, row.operation_id);
                 |de|::dde_byte(enc, row.target_kind);
                 |de|::dde_u64(enc, row.primary_id);
                 hash_call_contract(enc, row.target_kind, row.contract_id);
-                hash_calls(enc, calls, i + 1u64)
+                hash_calls(enc, calls, index + 1u64)
             },
             false -> done()
         }

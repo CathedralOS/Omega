@@ -65,11 +65,11 @@ machine authored_origin_loop(
     match remaining == 0u64 {
         true -> symbol,
         false -> {
-            let idx: u64 = symbol as u64;
-            match idx < rows.length {
+            let index: u64 = symbol as u64;
+            match index < rows.length {
                 false -> symbol,
                 true -> {
-                    let next: u32 = rows[idx].generated_from;
+                    let next: u32 = rows[index].generated_from;
                     match next != INVALID_SYMBOL && next < symbol {
                         true -> authored_origin_loop(rows, next, remaining - 1u64),
                         false -> symbol
@@ -101,11 +101,11 @@ machine provenance_owner_loop(
     match remaining == 0u64 {
         true -> INVALID_SYMBOL,
         false -> {
-            let idx: u64 = symbol as u64;
-            match idx < rows.length {
+            let index: u64 = symbol as u64;
+            match index < rows.length {
                 false -> INVALID_SYMBOL,
                 true -> {
-                    let row: ProvenanceSymbolRow = rows[idx];
+                    let row: ProvenanceSymbolRow = rows[index];
                     match row.has_source_span {
                         true -> symbol,
                         false -> {
@@ -148,8 +148,8 @@ public machine declaration_custody(
     rows: @[ProvenanceSymbolRow],
     symbol: u32
 ) -> DeclarationCustody {
-    let idx: u64 = symbol as u64;
-    match idx < rows.length {
+    let index: u64 = symbol as u64;
+    match index < rows.length {
         false -> DeclarationCustody { tag: CUSTODY_MISSING, package_id: 0u32 },
         true -> {
             let owner: u32 = provenance_owner(rows, symbol);
@@ -166,10 +166,10 @@ public machine declaration_custody(
                         2u8 -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
                         3u8 -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
                         4u8 -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN_CONTRACT, package_id: 0u32 },
-                        _ -> fallback_custody(rows[idx].is_builtin_atom)
+                        _ -> fallback_custody(rows[index].is_builtin_atom)
                     }
                 },
-                false -> fallback_custody(rows[idx].is_builtin_atom)
+                false -> fallback_custody(rows[index].is_builtin_atom)
             }
         }
     }
@@ -216,19 +216,19 @@ machine same_product_family(
 
 machine find_product_declaration_loop(
     candidates: @[ProductCandidate],
-    len: u64,
+    byte_length: u64,
     allow_short_name: bool8,
-    idx: u64,
+    index: u64,
     has_selected: bool8,
     selected_idx: u64,
     selected_exact: bool8,
     ambiguous: bool8
 ) -> ProductSelection
-    requires len <= candidates.length
-    requires idx <= len
+    requires byte_length <= candidates.length
+    requires index <= byte_length
     requires selected_idx <= candidates.length
-    terminates by len - idx {
-    match idx < len {
+    terminates by byte_length - index {
+    match index < byte_length {
         false ->
             match has_selected && !ambiguous && selected_idx < candidates.length {
                 true -> ProductSelection { found: true, symbol: candidates[selected_idx].symbol },
@@ -238,14 +238,24 @@ machine find_product_declaration_loop(
             match selected_exact && ambiguous {
                 true -> ProductSelection { found: false, symbol: 0u32 },
                 false -> {
-                    let cand: ProductCandidate = candidates[idx];
+                    let cand: ProductCandidate = candidates[index];
                     let eligible: bool8 = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
                     match eligible {
                         false ->
-                            find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, has_selected, selected_idx, selected_exact, ambiguous),
+                            find_product_declaration_loop(
+                                candidates,
+                                byte_length,
+                                allow_short_name,
+                                index + 1u64,
+                                has_selected,
+                                selected_idx,
+                                selected_exact,
+                                ambiguous
+                            ),
                         true ->
                             match !has_selected || (cand.exact_path && !selected_exact) {
-                                true -> find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, true, idx, cand.exact_path, false),
+                                true ->
+                                    find_product_declaration_loop(candidates, byte_length, allow_short_name, index + 1u64, true, index, cand.exact_path, false),
                                 false ->
                                     match cand.exact_path == selected_exact && selected_idx < candidates.length {
                                         true -> {
@@ -256,9 +266,9 @@ machine find_product_declaration_loop(
                                             };
                                             find_product_declaration_loop(
                                                 candidates,
-                                                len,
+                                                byte_length,
                                                 allow_short_name,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 has_selected,
                                                 selected_idx,
                                                 selected_exact,
@@ -268,9 +278,9 @@ machine find_product_declaration_loop(
                                         false ->
                                             find_product_declaration_loop(
                                                 candidates,
-                                                len,
+                                                byte_length,
                                                 allow_short_name,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 has_selected,
                                                 selected_idx,
                                                 selected_exact,
@@ -286,9 +296,9 @@ machine find_product_declaration_loop(
 
 public machine find_product_declaration(
     candidates: @[ProductCandidate],
-    len: u64,
+    byte_length: u64,
     allow_short_name: bool8
 ) -> ProductSelection
-    requires len <= candidates.length {
-    find_product_declaration_loop(candidates, len, allow_short_name, 0u64, false, 0u64, false, false)
+    requires byte_length <= candidates.length {
+    find_product_declaration_loop(candidates, byte_length, allow_short_name, 0u64, false, 0u64, false, false)
 }

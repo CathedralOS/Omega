@@ -177,17 +177,17 @@ public machine validate_callable_catalog_and_envelopes(
 
     machine check_contracts(
         cs: @[CatalogContractSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= cs.length
-        terminates by cs.length - idx {
-        match idx >= cs.length {
+        requires index <= cs.length
+        terminates by cs.length - index {
+        match index >= cs.length {
             true -> ERR_OK,
             false -> {
-                let c: CatalogContractSpec = cs[idx];
-                match !valid_contract(c, idx) {
+                let count: CatalogContractSpec = cs[index];
+                match !valid_contract(count, index) {
                     true -> ERR_STALE_CONTRACT_COORD,
-                    false -> check_contracts(cs, idx + 1u64)
+                    false -> check_contracts(cs, index + 1u64)
                 }
             }
         }
@@ -195,17 +195,17 @@ public machine validate_callable_catalog_and_envelopes(
 
     machine check_machine_envs(
         ms: @[MachineEnvelopeSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= ms.length
-        terminates by ms.length - idx {
-        match idx >= ms.length {
+        requires index <= ms.length
+        terminates by ms.length - index {
+        match index >= ms.length {
             true -> ERR_OK,
             false -> {
-                let m: MachineEnvelopeSpec = ms[idx];
-                match !valid_machine_envelope(m, idx) {
+                let machine_entry: MachineEnvelopeSpec = ms[index];
+                match !valid_machine_envelope(machine_entry, index) {
                     true -> ERR_STALE_MACHINE_ENVELOPE,
-                    false -> check_machine_envs(ms, idx + 1u64)
+                    false -> check_machine_envs(ms, index + 1u64)
                 }
             }
         }
@@ -213,34 +213,34 @@ public machine validate_callable_catalog_and_envelopes(
 
     machine boundaries_strictly_increasing(
         bs: @[BoundaryDeclSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= bs.length
-        terminates by bs.length - idx {
-        match idx >= bs.length {
+        requires index >= 1u64
+        requires index <= bs.length
+        terminates by bs.length - index {
+        match index >= bs.length {
             true -> true,
             false ->
-                match bs[idx - 1u64].id >= bs[idx].id {
+                match bs[index - 1u64].id >= bs[index].id {
                     true -> false,
-                    false -> boundaries_strictly_increasing(bs, idx + 1u64)
+                    false -> boundaries_strictly_increasing(bs, index + 1u64)
                 }
         }
     }
 
     machine copy_bounds(
-        src: @[BoundaryDeclSpec],
-        dst: @mutable [BoundaryDeclSpec],
-        idx: u64
+        source: @[BoundaryDeclSpec],
+        destination: @mutable [BoundaryDeclSpec],
+        index: u64
     )
-        requires src.length <= dst.length
-        requires idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        requires source.length <= destination.length
+        requires index <= source.length
+        terminates by source.length - index {
+        match index >= source.length {
             true -> {},
             false -> {
-                dst[idx] = src[idx];
-                copy_bounds(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_bounds(source, destination, index + 1u64)
             }
         }
     }
@@ -249,63 +249,63 @@ public machine validate_callable_catalog_and_envelopes(
     // O(n) non-decreasing fast path, O(n log n) with 64-entry local scratch, and
     // iterative rotation-based O(n log^2 n) in-place stable merge for larger inputs.
     machine sort_bounds(
-        buf: @mutable [BoundaryDeclSpec],
-        len: u64
+        buffer: @mutable [BoundaryDeclSpec],
+        byte_length: u64
     )
-        requires len <= buf.length {
-        transition len <= 1u64 {
+        requires byte_length <= buffer.length {
+        transition byte_length <= 1u64 {
             true -> {},
             false ->
-                match is_bounds_nondecreasing(@buf[..], len, 1u64) {
+                match is_bounds_nondecreasing(@buffer[..], byte_length, 1u64) {
                     true -> {},
                     false ->
-                        match len <= 64u64 {
+                        match byte_length <= 64u64 {
                             true -> {
                                 mutable scratch: [BoundaryDeclSpec; 64];
-                                width_loop_scratch(buf, @mutable scratch[..], len, 1u64)
+                                width_loop_scratch(buffer, @mutable scratch[..], byte_length, 1u64)
                             },
-                            false -> width_loop_in_place(buf, len, 1u64)
+                            false -> width_loop_in_place(buffer, byte_length, 1u64)
                         }
                 }
         }
 
         machine is_bounds_nondecreasing(
-            arr: @[BoundaryDeclSpec],
+            array: @[BoundaryDeclSpec],
             count: u64,
-            idx: u64
+            index: u64
         ) -> bool8
-            requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx {
-            transition idx < count {
+            requires count <= array.length && index >= 1u64 && index <= count
+            terminates by count - index {
+            transition index < count {
                 false -> true,
                 true ->
-                    match arr[idx].id < arr[idx - 1u64].id {
+                    match array[index].id < array[index - 1u64].id {
                         true -> false,
-                        false -> is_bounds_nondecreasing(arr, count, idx + 1u64)
+                        false -> is_bounds_nondecreasing(array, count, index + 1u64)
                     }
             }
         }
 
         machine copy_slice(
-            dst: @mutable [BoundaryDeclSpec],
-            src: @[BoundaryDeclSpec],
-            idx: u64,
+            destination: @mutable [BoundaryDeclSpec],
+            source: @[BoundaryDeclSpec],
+            index: u64,
             end: u64
         )
-            requires idx <= end && end <= dst.length && end <= src.length
-            terminates by end - idx {
-            transition idx < end {
+            requires index <= end && end <= destination.length && end <= source.length
+            terminates by end - index {
+            transition index < end {
                 false -> {},
                 true -> {
-                    dst[idx] = src[idx];
-                    copy_slice(dst, src, idx + 1u64, end)
+                    destination[index] = source[index];
+                    copy_slice(destination, source, index + 1u64, end)
                 }
             }
         }
 
         machine merge_runs_scratch(
-            src: @[BoundaryDeclSpec],
-            dst: @mutable [BoundaryDeclSpec],
+            source: @[BoundaryDeclSpec],
+            destination: @mutable [BoundaryDeclSpec],
             left_idx: u64,
             mid: u64,
             right_idx: u64,
@@ -313,8 +313,8 @@ public machine validate_callable_catalog_and_envelopes(
             out_idx: u64,
             remaining: u64
         )
-            requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= src.length
-            requires out_idx <= hi && hi <= dst.length
+            requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= source.length
+            requires out_idx <= hi && hi <= destination.length
             terminates by remaining {
             transition remaining > 0u64 && out_idx < hi {
                 false -> {},
@@ -324,28 +324,28 @@ public machine validate_callable_catalog_and_envelopes(
                             match right_idx < hi {
                                 false -> {},
                                 true -> {
-                                    dst[out_idx] = src[right_idx];
-                                    merge_runs_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
+                                    destination[out_idx] = source[right_idx];
+                                    merge_runs_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
                                 }
                             },
                         true ->
                             match right_idx < hi {
                                 false -> {
-                                    dst[out_idx] = src[left_idx];
-                                    merge_runs_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
+                                    destination[out_idx] = source[left_idx];
+                                    merge_runs_scratch(source, destination, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
                                 },
                                 true -> {
-                                    let l_row: BoundaryDeclSpec = src[left_idx];
-                                    let r_row: BoundaryDeclSpec = src[right_idx];
+                                    let l_row: BoundaryDeclSpec = source[left_idx];
+                                    let r_row: BoundaryDeclSpec = source[right_idx];
                                     // Strict `<` takes left on ties -> stable!
                                     match r_row.id < l_row.id {
                                         true -> {
-                                            dst[out_idx] = r_row;
-                                            merge_runs_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
+                                            destination[out_idx] = r_row;
+                                            merge_runs_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
                                         },
                                         false -> {
-                                            dst[out_idx] = l_row;
-                                            merge_runs_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
+                                            destination[out_idx] = l_row;
+                                            merge_runs_scratch(source, destination, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
                                         }
                                     }
                                 }
@@ -355,19 +355,19 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine merge_pass_scratch(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             scratch: @mutable [BoundaryDeclSpec],
             count: u64,
             width: u64,
             lo: u64
         )
-            requires count <= arr.length && count <= scratch.length && lo <= count && width >= 1u64
+            requires count <= array.length && count <= scratch.length && lo <= count && width >= 1u64
             terminates by count - lo {
-            let rem: u64 = count - lo;
-            transition rem > width {
+            let remaining: u64 = count - lo;
+            transition remaining > width {
                 false -> {},
                 true -> {
-                    let right_rem: u64 = rem - width;
+                    let right_rem: u64 = remaining - width;
                     let mid: u64 = count - right_rem;
                     match lo < mid && mid < count {
                         false -> {},
@@ -379,23 +379,23 @@ public machine validate_callable_catalog_and_envelopes(
                                     match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
                                         false -> {},
                                         true -> {
-                                            match arr[mid].id < arr[mid - 1u64].id {
+                                            match array[mid].id < array[mid - 1u64].id {
                                                 false -> {},
                                                 true -> {
-                                                    merge_runs_scratch(@arr[..], scratch, lo, mid, mid, hi, lo, hi - lo);
-                                                    copy_slice(arr, @scratch[..], lo, hi);
+                                                    merge_runs_scratch(@array[..], scratch, lo, mid, mid, hi, lo, hi - lo);
+                                                    copy_slice(array, @scratch[..], lo, hi);
                                                 }
                                             };
-                                            merge_pass_scratch(arr, scratch, count, width, hi)
+                                            merge_pass_scratch(array, scratch, count, width, hi)
                                         }
                                     }
                                 },
                                 false ->
-                                    match arr[mid].id < arr[mid - 1u64].id {
+                                    match array[mid].id < array[mid - 1u64].id {
                                         false -> {},
                                         true -> {
-                                            merge_runs_scratch(@arr[..], scratch, lo, mid, mid, count, lo, count - lo);
-                                            copy_slice(arr, @scratch[..], lo, count);
+                                            merge_runs_scratch(@array[..], scratch, lo, mid, mid, count, lo, count - lo);
+                                            copy_slice(array, @scratch[..], lo, count);
                                         }
                                     }
                             }
@@ -405,23 +405,23 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine width_loop_scratch(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             scratch: @mutable [BoundaryDeclSpec],
             count: u64,
             width: u64
         )
-            requires count <= arr.length && count <= scratch.length && width >= 1u64 && width <= count
+            requires count <= array.length && count <= scratch.length && width >= 1u64 && width <= count
             terminates by count - width {
             transition width < count {
                 false -> {},
                 true -> {
-                    merge_pass_scratch(arr, scratch, count, width, 0u64);
+                    merge_pass_scratch(array, scratch, count, width, 0u64);
                     let next_width: u64 = match width <= count - width {
                         true -> width + width,
                         false -> count
                     };
                     match next_width <= count && count - next_width < count - width {
-                        true -> width_loop_scratch(arr, scratch, count, next_width),
+                        true -> width_loop_scratch(array, scratch, count, next_width),
                         false -> {}
                     }
                 }
@@ -429,25 +429,25 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine reverse_range(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             lo: u64,
             hi: u64
         )
-            requires lo <= hi && hi <= arr.length
+            requires lo <= hi && hi <= array.length
             terminates by hi - lo {
             let span: u64 = hi - lo;
             transition span >= 2u64 {
                 false -> {},
                 true -> {
                     let last: u64 = hi - 1u64;
-                    match lo < last && last < arr.length {
+                    match lo < last && last < array.length {
                         false -> {},
                         true -> {
                             let next_lo: u64 = lo + 1u64;
-                            let tmp: BoundaryDeclSpec = arr[lo];
-                            arr[lo] = arr[last];
-                            arr[last] = tmp;
-                            reverse_range(arr, next_lo, last)
+                            let temporary: BoundaryDeclSpec = array[lo];
+                            array[lo] = array[last];
+                            array[last] = temporary;
+                            reverse_range(array, next_lo, last)
                         }
                     }
                 }
@@ -455,30 +455,30 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine rotate_ranges(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             lo: u64,
             mid: u64,
             hi: u64
         )
-            requires lo <= mid && mid <= hi && hi <= arr.length {
+            requires lo <= mid && mid <= hi && hi <= array.length {
             match lo < mid && mid < hi {
                 true -> {
-                    reverse_range(arr, lo, mid);
-                    reverse_range(arr, mid, hi);
-                    reverse_range(arr, lo, hi)
+                    reverse_range(array, lo, mid);
+                    reverse_range(array, mid, hi);
+                    reverse_range(array, lo, hi)
                 },
                 false -> {}
             }
         }
 
         machine bound_lower(
-            arr: @[BoundaryDeclSpec],
+            array: @[BoundaryDeclSpec],
             low_index: u64,
             upper_bound: u64,
             remaining_span: u64,
             key_id: u64
         ) -> u64
-            requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+            requires upper_bound <= array.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result >= low_index && result <= upper_bound
             terminates by remaining_span {
             transition remaining_span == 0u64 {
@@ -489,16 +489,16 @@ public machine validate_callable_catalog_and_envelopes(
                         false -> low_index,
                         true -> {
                             let mid: u64 = low_index + half_span;
-                            match arr[mid].id < key_id {
+                            match array[mid].id < key_id {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                        true -> bound_lower(arr, next_low, upper_bound, next_span, key_id),
+                                        true -> bound_lower(array, next_low, upper_bound, next_span, key_id),
                                         false -> low_index
                                     }
                                 },
-                                false -> bound_lower(arr, low_index, upper_bound, half_span, key_id)
+                                false -> bound_lower(array, low_index, upper_bound, half_span, key_id)
                             }
                         }
                     }
@@ -507,13 +507,13 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine bound_upper(
-            arr: @[BoundaryDeclSpec],
+            array: @[BoundaryDeclSpec],
             low_index: u64,
             upper_bound: u64,
             remaining_span: u64,
             key_id: u64
         ) -> u64
-            requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+            requires upper_bound <= array.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result >= low_index && result <= upper_bound
             terminates by remaining_span {
             transition remaining_span == 0u64 {
@@ -524,13 +524,13 @@ public machine validate_callable_catalog_and_envelopes(
                         false -> low_index,
                         true -> {
                             let mid: u64 = low_index + half_span;
-                            match key_id < arr[mid].id {
-                                true -> bound_upper(arr, low_index, upper_bound, half_span, key_id),
+                            match key_id < array[mid].id {
+                                true -> bound_upper(array, low_index, upper_bound, half_span, key_id),
                                 false -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                        true -> bound_upper(arr, next_low, upper_bound, next_span, key_id),
+                                        true -> bound_upper(array, next_low, upper_bound, next_span, key_id),
                                         false -> low_index
                                     }
                                 }
@@ -542,7 +542,7 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine merge_in_place_step(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             lo_stk: @mutable [u64],
             mid_stk: @mutable [u64],
             hi_stk: @mutable [u64],
@@ -558,23 +558,23 @@ public machine validate_callable_catalog_and_envelopes(
                     let lo: u64 = lo_stk[top];
                     let mid: u64 = mid_stk[top];
                     let hi: u64 = hi_stk[top];
-                    match lo < mid && mid < hi && hi <= arr.length {
-                        false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                    match lo < mid && mid < hi && hi <= array.length {
+                        false -> merge_in_place_step(array, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                         true ->
-                            match arr[mid].id < arr[mid - 1u64].id {
-                                false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                            match array[mid].id < array[mid - 1u64].id {
+                                false -> merge_in_place_step(array, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                 true -> {
                                     let left_len: u64 = mid - lo;
                                     let right_len: u64 = hi - mid;
                                     match left_len >= right_len {
                                         true -> {
                                             let m1: u64 = lo + left_len / 2u64;
-                                            let pivot_id: u64 = arr[m1].id;
-                                            let m2: u64 = bound_lower(@arr[..], mid, hi, hi - mid, pivot_id);
-                                            rotate_ranges(arr, m1, mid, m2);
+                                            let pivot_id: u64 = array[m1].id;
+                                            let m2: u64 = bound_lower(@array[..], mid, hi, hi - mid, pivot_id);
+                                            rotate_ranges(array, m1, mid, m2);
                                             let left_gap: u64 = mid - m1;
                                             match left_gap <= m2 {
-                                                false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                false -> merge_in_place_step(array, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                                 true -> {
                                                     let new_mid: u64 = m2 - left_gap;
                                                     let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
@@ -595,22 +595,22 @@ public machine validate_callable_catalog_and_envelopes(
                                                         },
                                                         false -> next_sp
                                                     };
-                                                    merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
+                                                    merge_in_place_step(array, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
                                                 }
                                             }
                                         },
                                         false -> {
                                             let m2: u64 = mid + right_len / 2u64;
                                             match m2 < hi {
-                                                false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                false -> merge_in_place_step(array, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                                 true -> {
-                                                    let pivot_id: u64 = arr[m2].id;
-                                                    let m1: u64 = bound_upper(@arr[..], lo, mid, mid - lo, pivot_id);
+                                                    let pivot_id: u64 = array[m2].id;
+                                                    let m1: u64 = bound_upper(@array[..], lo, mid, mid - lo, pivot_id);
                                                     let m2_next: u64 = m2 + 1u64;
-                                                    rotate_ranges(arr, m1, mid, m2_next);
+                                                    rotate_ranges(array, m1, mid, m2_next);
                                                     let left_gap: u64 = mid - m1;
                                                     match left_gap <= m2 {
-                                                        false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                        false -> merge_in_place_step(array, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                                         true -> {
                                                             let new_mid: u64 = m2 - left_gap;
                                                             let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
@@ -631,7 +631,7 @@ public machine validate_callable_catalog_and_envelopes(
                                                                 },
                                                                 false -> next_sp
                                                             };
-                                                            merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
+                                                            merge_in_place_step(array, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
                                                         }
                                                     }
                                                 }
@@ -646,34 +646,34 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine merge_in_place(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             lo: u64,
             mid: u64,
             hi: u64
         )
-            requires lo <= mid && mid <= hi && hi <= arr.length {
+            requires lo <= mid && mid <= hi && hi <= array.length {
             mutable lo_stk: [u64; 128];
             mutable mid_stk: [u64; 128];
             mutable hi_stk: [u64; 128];
             lo_stk[0u64] = lo;
             mid_stk[0u64] = mid;
             hi_stk[0u64] = hi;
-            merge_in_place_step(arr, @mutable lo_stk[..], @mutable mid_stk[..], @mutable hi_stk[..], 1u64, 4294967295u64)
+            merge_in_place_step(array, @mutable lo_stk[..], @mutable mid_stk[..], @mutable hi_stk[..], 1u64, 4294967295u64)
         }
 
         machine merge_pass_in_place(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             count: u64,
             width: u64,
             lo: u64
         )
-            requires count <= arr.length && lo <= count && width >= 1u64
+            requires count <= array.length && lo <= count && width >= 1u64
             terminates by count - lo {
-            let rem: u64 = count - lo;
-            transition rem > width {
+            let remaining: u64 = count - lo;
+            transition remaining > width {
                 false -> {},
                 true -> {
-                    let right_rem: u64 = rem - width;
+                    let right_rem: u64 = remaining - width;
                     let mid: u64 = count - right_rem;
                     match lo < mid && mid < count {
                         false -> {},
@@ -685,12 +685,12 @@ public machine validate_callable_catalog_and_envelopes(
                                     match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
                                         false -> {},
                                         true -> {
-                                            merge_in_place(arr, lo, mid, hi);
-                                            merge_pass_in_place(arr, count, width, hi)
+                                            merge_in_place(array, lo, mid, hi);
+                                            merge_pass_in_place(array, count, width, hi)
                                         }
                                     }
                                 },
-                                false -> merge_in_place(arr, lo, mid, count)
+                                false -> merge_in_place(array, lo, mid, count)
                             }
                     }
                 }
@@ -698,22 +698,22 @@ public machine validate_callable_catalog_and_envelopes(
         }
 
         machine width_loop_in_place(
-            arr: @mutable [BoundaryDeclSpec],
+            array: @mutable [BoundaryDeclSpec],
             count: u64,
             width: u64
         )
-            requires count <= arr.length && width >= 1u64 && width <= count
+            requires count <= array.length && width >= 1u64 && width <= count
             terminates by count - width {
             transition width < count {
                 false -> {},
                 true -> {
-                    merge_pass_in_place(arr, count, width, 0u64);
+                    merge_pass_in_place(array, count, width, 0u64);
                     let next_width: u64 = match width <= count - width {
                         true -> width + width,
                         false -> count
                     };
                     match next_width <= count && count - next_width < count - width {
-                        true -> width_loop_in_place(arr, count, next_width),
+                        true -> width_loop_in_place(array, count, next_width),
                         false -> {}
                     }
                 }
@@ -723,28 +723,28 @@ public machine validate_callable_catalog_and_envelopes(
 
     // In-place last-wins deduplication for duplicate boundary IDs.
     machine dedup_last_wins(
-        buf: @mutable [BoundaryDeclSpec],
-        len: u64,
+        buffer: @mutable [BoundaryDeclSpec],
+        byte_length: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires len <= buf.length
-        requires read_idx <= len
+        requires byte_length <= buffer.length
+        requires read_idx <= byte_length
         requires write_idx <= read_idx
-        ensures result <= len
-        terminates by len - read_idx {
-        match read_idx >= len {
+        ensures result <= byte_length
+        terminates by byte_length - read_idx {
+        match read_idx >= byte_length {
             true -> write_idx,
             false -> {
-                let cur: BoundaryDeclSpec = buf[read_idx];
-                match write_idx > 0u64 && buf[write_idx - 1u64].id == cur.id {
+                let current: BoundaryDeclSpec = buffer[read_idx];
+                match write_idx > 0u64 && buffer[write_idx - 1u64].id == current.id {
                     true -> {
-                        buf[write_idx - 1u64] = cur;
-                        dedup_last_wins(buf, len, read_idx + 1u64, write_idx)
+                        buffer[write_idx - 1u64] = current;
+                        dedup_last_wins(buffer, byte_length, read_idx + 1u64, write_idx)
                     },
                     false -> {
-                        buf[write_idx] = cur;
-                        dedup_last_wins(buf, len, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_idx] = current;
+                        dedup_last_wins(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -753,32 +753,32 @@ public machine validate_callable_catalog_and_envelopes(
 
     machine find_boundary_slot(
         bs: @[BoundaryDeclSpec],
-        len: u64,
+        byte_length: u64,
         needle: u64
     ) -> u64
-        requires len <= bs.length
-        ensures result <= len {
-        match len == 0u64 {
+        requires byte_length <= bs.length
+        ensures result <= byte_length {
+        match byte_length == 0u64 {
             true -> 0u64,
             false -> {
                 let first: u64 = bs[0u64].id;
                 match needle < first {
-                    true -> len,
+                    true -> byte_length,
                     false ->
                         match needle == first {
                             true -> 0u64,
                             false -> {
-                                let last_idx: u64 = len - 1u64;
+                                let last_idx: u64 = byte_length - 1u64;
                                 let last: u64 = bs[last_idx].id;
                                 match needle > last {
-                                    true -> len,
+                                    true -> byte_length,
                                     false ->
                                         match needle == last {
                                             true -> last_idx,
                                             false ->
                                                 match last_idx <= 1u64 {
-                                                    true -> len,
-                                                    false -> bsearch(bs, len, needle, 1u64, last_idx)
+                                                    true -> byte_length,
+                                                    false -> bsearch(bs, byte_length, needle, 1u64, last_idx)
                                                 }
                                         }
                                 }
@@ -790,29 +790,29 @@ public machine validate_callable_catalog_and_envelopes(
 
         machine bsearch(
             bs: @[BoundaryDeclSpec],
-            len: u64,
+            byte_length: u64,
             needle: u64,
             lo: u64,
             hi: u64
         ) -> u64
-            requires len <= bs.length
+            requires byte_length <= bs.length
             requires lo <= hi
-            ensures result <= len
+            ensures result <= byte_length
             terminates by hi - lo {
             match lo >= hi {
-                true -> len,
+                true -> byte_length,
                 false -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < bs.length {
-                        false -> len,
+                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < byte_length && mid < bs.length {
+                        false -> byte_length,
                         true -> {
-                            let cur: u64 = bs[mid].id;
-                            match cur == needle {
+                            let current: u64 = bs[mid].id;
+                            match current == needle {
                                 true -> mid,
                                 false ->
-                                    match cur < needle {
-                                        true -> bsearch(bs, len, needle, mid + 1u64, hi),
-                                        false -> bsearch(bs, len, needle, lo, mid)
+                                    match current < needle {
+                                        true -> bsearch(bs, byte_length, needle, mid + 1u64, hi),
+                                        false -> bsearch(bs, byte_length, needle, lo, mid)
                                     }
                             }
                         }
@@ -861,31 +861,31 @@ public machine validate_callable_catalog_and_envelopes(
         envs: @[BoundaryEnvelopeSpec],
         sync_pool: @[u64],
         inv_pool: @[InvocationEntry],
-        idx: u64
+        index: u64
     ) -> u32
         requires bs_len <= bs.length
-        requires idx <= envs.length
-        terminates by envs.length - idx {
-        match idx >= envs.length {
+        requires index <= envs.length
+        terminates by envs.length - index {
+        match index >= envs.length {
             true -> ERR_OK,
             false -> {
-                let row: BoundaryEnvelopeSpec = envs[idx];
+                let row: BoundaryEnvelopeSpec = envs[index];
                 match !row.present {
-                    true -> check_boundary_envs(bs, bs_len, envs, sync_pool, inv_pool, idx + 1u64),
+                    true -> check_boundary_envs(bs, bs_len, envs, sync_pool, inv_pool, index + 1u64),
                     false ->
-                        match row.boundary_id == 0u64 || row.boundary_id - 1u64 != idx {
+                        match row.boundary_id == 0u64 || row.boundary_id - 1u64 != index {
                             true -> ERR_STALE_BOUNDARY_COORD,
                             false -> {
                                 let slot: u64 = find_boundary_slot(bs, bs_len, row.boundary_id);
                                 match slot >= bs_len {
                                     true -> ERR_UNKNOWN_BOUNDARY,
                                     false -> {
-                                        let b: BoundaryDeclSpec = bs[slot];
-                                        match !b.has_declaration {
+                                        let right: BoundaryDeclSpec = bs[slot];
+                                        match !right.has_declaration {
                                             true -> ERR_UNCHECKED_BOUNDARY,
                                             false ->
                                                 match row.invocations_start <= inv_pool.length && row.invocations_len <= inv_pool.length - row.invocations_start
-                                                        && b.sync_entries_start <= sync_pool.length && b.sync_entries_len <= sync_pool.length - b.sync_entries_start {
+                                                        && right.sync_entries_start <= sync_pool.length && right.sync_entries_len <= sync_pool.length - right.sync_entries_start {
                                                     false -> ERR_ENVELOPE_DIFFERS,
                                                     true -> {
                                                         let entries_ok: bool8 = service_entries_match(
@@ -893,13 +893,13 @@ public machine validate_callable_catalog_and_envelopes(
                                                             row.invocations_start,
                                                             row.invocations_start + row.invocations_len,
                                                             sync_pool,
-                                                            b.sync_entries_start,
-                                                            b.sync_entries_start + b.sync_entries_len
+                                                            right.sync_entries_start,
+                                                            right.sync_entries_start + right.sync_entries_len
                                                         );
-                                                        match row.service_reach_hash != b.published_service_ceiling_hash || !entries_ok || row.suspends != b.published_may_suspend
-                                                                || row.blocks != b.published_may_block || row.unconditional_termination != b.unconditional_termination {
+                                                        match row.service_reach_hash != right.published_service_ceiling_hash || !entries_ok || row.suspends != right.published_may_suspend
+                                                                || row.blocks != right.published_may_block || row.unconditional_termination != right.unconditional_termination {
                                                             true -> ERR_ENVELOPE_DIFFERS,
-                                                            false -> check_boundary_envs(bs, bs_len, envs, sync_pool, inv_pool, idx + 1u64)
+                                                            false -> check_boundary_envs(bs, bs_len, envs, sync_pool, inv_pool, index + 1u64)
                                                         }
                                                     }
                                                 }
@@ -917,24 +917,24 @@ public machine validate_callable_catalog_and_envelopes(
         bs: @[BoundaryDeclSpec],
         bs_len: u64,
         envs: @[BoundaryEnvelopeSpec],
-        idx: u64
+        index: u64
     ) -> u32
         requires bs_len <= bs.length
-        requires idx <= bs_len
-        terminates by bs_len - idx {
-        match idx >= bs_len {
+        requires index <= bs_len
+        terminates by bs_len - index {
+        match index >= bs_len {
             true -> ERR_OK,
             false -> {
-                let b: BoundaryDeclSpec = bs[idx];
-                match !b.has_declaration {
-                    true -> check_checked_boundaries_covered(bs, bs_len, envs, idx + 1u64),
+                let right: BoundaryDeclSpec = bs[index];
+                match !right.has_declaration {
+                    true -> check_checked_boundaries_covered(bs, bs_len, envs, index + 1u64),
                     false ->
-                        match b.id == 0u64 || b.id - 1u64 >= envs.length {
+                        match right.id == 0u64 || right.id - 1u64 >= envs.length {
                             true -> ERR_MISSING_BOUNDARY_ENVELOPE,
                             false ->
-                                match !envs[b.id - 1u64].present {
+                                match !envs[right.id - 1u64].present {
                                     true -> ERR_MISSING_BOUNDARY_ENVELOPE,
-                                    false -> check_checked_boundaries_covered(bs, bs_len, envs, idx + 1u64)
+                                    false -> check_checked_boundaries_covered(bs, bs_len, envs, index + 1u64)
                                 }
                         }
                 }
@@ -978,73 +978,73 @@ public machine validate_body_decl_contract_disjointness(
 
     machine any_selected(
         flags: @[bool8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= flags.length
-        terminates by flags.length - idx {
-        match idx >= flags.length {
+        requires index <= flags.length
+        terminates by flags.length - index {
+        match index >= flags.length {
             true -> false,
             false ->
-                match flags[idx] {
+                match flags[index] {
                     true -> true,
-                    false -> any_selected(flags, idx + 1u64)
+                    false -> any_selected(flags, index + 1u64)
                 }
         }
     }
 
     machine ids_nondecreasing(
         ids: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= ids.length
-        terminates by ids.length - idx {
-        match idx >= ids.length {
+        requires index >= 1u64
+        requires index <= ids.length
+        terminates by ids.length - index {
+        match index >= ids.length {
             true -> true,
             false ->
-                match ids[idx - 1u64] > ids[idx] {
+                match ids[index - 1u64] > ids[index] {
                     true -> false,
-                    false -> ids_nondecreasing(ids, idx + 1u64)
+                    false -> ids_nondecreasing(ids, index + 1u64)
                 }
         }
     }
 
     machine copy_u64s(
-        src: @[u64],
-        dst: @mutable [u64],
-        idx: u64
+        source: @[u64],
+        destination: @mutable [u64],
+        index: u64
     )
-        requires src.length <= dst.length
-        requires idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        requires source.length <= destination.length
+        requires index <= source.length
+        terminates by source.length - index {
+        match index >= source.length {
             true -> {},
             false -> {
-                dst[idx] = src[idx];
-                copy_u64s(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_u64s(source, destination, index + 1u64)
             }
         }
     }
 
     machine sort_u64s(
-        buf: @mutable [u64],
-        len: u64
+        buffer: @mutable [u64],
+        byte_length: u64
     )
-        requires len <= buf.length {
-        transition len > 1u64 {
+        requires byte_length <= buffer.length {
+        transition byte_length > 1u64 {
             false -> {},
             true -> {
-                heapify_u64(buf, len, len / 2u64);
-                extract_u64(buf, len)
+                heapify_u64(buffer, byte_length, byte_length / 2u64);
+                extract_u64(buffer, byte_length)
             }
         }
 
         machine sift_down_u64(
-            arr: @mutable [u64],
+            array: @mutable [u64],
             heap_len: u64,
             root: u64
         )
-            requires heap_len <= arr.length && root < heap_len
+            requires heap_len <= array.length && root < heap_len
             terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
@@ -1054,19 +1054,19 @@ public machine validate_body_decl_contract_disjointness(
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
                             let right: u64 = heap_len - (rem_after_left - 1u64);
-                            match arr[left] < arr[right] {
+                            match array[left] < array[right] {
                                 true -> right,
                                 false -> left
                             }
                         },
                         false -> left
                     };
-                    match best > root && heap_len - best < heap_len - root && arr[root] < arr[best] {
+                    match best > root && heap_len - best < heap_len - root && array[root] < array[best] {
                         true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_u64(arr, heap_len, best)
+                            let temporary: u64 = array[root];
+                            array[root] = array[best];
+                            array[best] = temporary;
+                            sift_down_u64(array, heap_len, best)
                         },
                         false -> {}
                     }
@@ -1076,37 +1076,37 @@ public machine validate_body_decl_contract_disjointness(
         }
 
         machine heapify_u64(
-            arr: @mutable [u64],
+            array: @mutable [u64],
             count: u64,
             remaining: u64
         )
-            requires count <= arr.length && remaining <= count
+            requires count <= array.length && remaining <= count
             terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_u64(arr, count, root);
-                    heapify_u64(arr, count, root)
+                    sift_down_u64(array, count, root);
+                    heapify_u64(array, count, root)
                 }
             }
         }
 
         machine extract_u64(
-            arr: @mutable [u64],
+            array: @mutable [u64],
             heap_len: u64
         )
-            requires heap_len <= arr.length
+            requires heap_len <= array.length
             terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
                     let last: u64 = heap_len - 1u64;
-                    let tmp: u64 = arr[0u64];
-                    arr[0u64] = arr[last];
-                    arr[last] = tmp;
-                    sift_down_u64(arr, last, 0u64);
-                    extract_u64(arr, last)
+                    let temporary: u64 = array[0u64];
+                    array[0u64] = array[last];
+                    array[last] = temporary;
+                    sift_down_u64(array, last, 0u64);
+                    extract_u64(array, last)
                 }
             }
         }
@@ -1114,36 +1114,36 @@ public machine validate_body_decl_contract_disjointness(
 
     machine contains_u64(
         sorted: @[u64],
-        len: u64,
+        byte_length: u64,
         needle: u64
     ) -> bool8
-        requires len <= sorted.length {
-        bsearch(sorted, len, needle, 0u64, len)
+        requires byte_length <= sorted.length {
+        bsearch(sorted, byte_length, needle, 0u64, byte_length)
 
         machine bsearch(
             sorted: @[u64],
-            len: u64,
+            byte_length: u64,
             needle: u64,
             lo: u64,
             hi: u64
         ) -> bool8
-            requires len <= sorted.length
+            requires byte_length <= sorted.length
             requires lo <= hi
             terminates by hi - lo {
             match lo >= hi {
                 true -> false,
                 false -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < sorted.length {
+                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < byte_length && mid < sorted.length {
                         false -> false,
                         true -> {
-                            let cur: u64 = sorted[mid];
-                            match cur == needle {
+                            let current: u64 = sorted[mid];
+                            match current == needle {
                                 true -> true,
                                 false ->
-                                    match cur < needle {
-                                        true -> bsearch(sorted, len, needle, mid + 1u64, hi),
-                                        false -> bsearch(sorted, len, needle, lo, mid)
+                                    match current < needle {
+                                        true -> bsearch(sorted, byte_length, needle, mid + 1u64, hi),
+                                        false -> bsearch(sorted, byte_length, needle, lo, mid)
                                     }
                             }
                         }
@@ -1157,17 +1157,17 @@ public machine validate_body_decl_contract_disjointness(
         sorted_body: @[u64],
         body_len: u64,
         decls: @[u64],
-        idx: u64
+        index: u64
     ) -> u32
         requires body_len <= sorted_body.length
-        requires idx <= decls.length
-        terminates by decls.length - idx {
-        match idx >= decls.length {
+        requires index <= decls.length
+        terminates by decls.length - index {
+        match index >= decls.length {
             true -> ERR_OK,
             false ->
-                match contains_u64(sorted_body, body_len, decls[idx]) {
+                match contains_u64(sorted_body, body_len, decls[index]) {
                     true -> ERR_BODY_CONTRACT_ALIAS,
-                    false -> check_no_alias(sorted_body, body_len, decls, idx + 1u64)
+                    false -> check_no_alias(sorted_body, body_len, decls, index + 1u64)
                 }
         }
     }
@@ -1241,11 +1241,11 @@ public machine validate_entry_claim_formals(
                     match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < params.length {
                         false -> params.length,
                         true -> {
-                            let cur: u64 = params[mid].place_id;
-                            match cur == needle {
+                            let current: u64 = params[mid].place_id;
+                            match current == needle {
                                 true -> mid,
                                 false ->
-                                    match cur < needle {
+                                    match current < needle {
                                         true -> bsearch(params, needle, mid + 1u64, hi),
                                         false -> bsearch(params, needle, lo, mid)
                                     }
@@ -1260,20 +1260,20 @@ public machine validate_entry_claim_formals(
     machine walk(
         params: @[StructuralParamSpec],
         claims: @[u64],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= claims.length
-        terminates by claims.length - idx {
-        match idx >= claims.length {
+        requires index <= claims.length
+        terminates by claims.length - index {
+        match index >= claims.length {
             true -> ERR_OK,
             false -> {
-                let slot: u64 = find_param(params, claims[idx]);
+                let slot: u64 = find_param(params, claims[index]);
                 match slot >= params.length {
                     true -> ERR_CLAIM_NO_FORMAL,
                     false ->
                         match params[slot].multiplicity == MULT_UNRESTRICTED {
                             true -> ERR_CLAIM_UNRESTRICTED,
-                            false -> walk(params, claims, idx + 1u64)
+                            false -> walk(params, claims, index + 1u64)
                         }
                 }
             }

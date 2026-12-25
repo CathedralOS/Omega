@@ -292,20 +292,20 @@ machine entries_strictly_sorted(
     machine scan(
         es: @[|sot|::TreeEntryRef],
         ps: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= es.length
-        terminates by es.length - idx {
-        transition idx < es.length {
+        requires index >= 1u64
+        requires index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             false -> true,
             true -> {
-                let a: |sot|::TreeEntryRef = es[idx - 1u64];
-                let b: |sot|::TreeEntryRef = es[idx];
-                let aps: u64 = a.path_start;
-                let apl: u64 = a.path_len;
-                let bps: u64 = b.path_start;
-                let bpl: u64 = b.path_len;
+                let left: |sot|::TreeEntryRef = es[index - 1u64];
+                let right: |sot|::TreeEntryRef = es[index];
+                let aps: u64 = left.path_start;
+                let apl: u64 = left.path_len;
+                let bps: u64 = right.path_start;
+                let bpl: u64 = right.path_len;
                 transition aps <= ps.length {
                     false -> false,
                     true -> {
@@ -319,7 +319,7 @@ machine entries_strictly_sorted(
                                             false -> false,
                                             true ->
                                                 match |sot|::cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
-                                                    true -> scan(es, ps, idx + 1u64),
+                                                    true -> scan(es, ps, index + 1u64),
                                                     false -> false
                                                 }
                                         }
@@ -397,16 +397,16 @@ public machine captured_source_read_link(
 }
 
 machine slice_contains_slash(
-    buf: @[u8],
+    buffer: @[u8],
     byte_index: u64
 ) -> bool8
-    requires byte_index <= buf.length
-    terminates by buf.length - byte_index {
-    transition byte_index < buf.length {
+    requires byte_index <= buffer.length
+    terminates by buffer.length - byte_index {
+    transition byte_index < buffer.length {
         true -> {
-            transition buf[byte_index] == 47u8 {
+            transition buffer[byte_index] == 47u8 {
                 true -> true,
-                false -> slice_contains_slash(buf, byte_index + 1u64)
+                false -> slice_contains_slash(buffer, byte_index + 1u64)
             }
         },
         false -> false
@@ -423,17 +423,17 @@ machine slice_starts_with(
     }
 
     machine scan_eq(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires b.length <= a.length
-        requires byte_index <= b.length
-        terminates by b.length - byte_index {
-        transition byte_index < b.length {
+        requires bytes.length <= left_slice.length
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index {
+        transition byte_index < bytes.length {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> scan_eq(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> scan_eq(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -476,15 +476,15 @@ machine lower_bound_subtree_entry(
     machine entry_at_precedes_subtree(
         ents: @[|sot|::TreeEntryRef],
         pbuf: @[u8],
-        idx: u64,
-        q: @[u8]
+        index: u64,
+        quotient: @[u8]
     ) -> bool8
-        requires idx < ents.length {
-        let entry: |sot|::TreeEntryRef = ents[idx];
+        requires index < ents.length {
+        let entry: |sot|::TreeEntryRef = ents[index];
         let ps: u64 = entry.path_start;
         let pl: u64 = entry.path_len;
         match ps <= pbuf.length && pl <= pbuf.length - ps {
-            true -> entry_precedes_subtree(pbuf[ps..ps + pl], q),
+            true -> entry_precedes_subtree(pbuf[ps..ps + pl], quotient),
             false -> false
         }
     }
@@ -521,7 +521,7 @@ machine lower_bound_subtree_entry(
     machine bsearch(
         ents: @[|sot|::TreeEntryRef],
         pbuf: @[u8],
-        q: @[u8],
+        quotient: @[u8],
         lo: u64,
         hi: u64
     ) -> u64
@@ -540,17 +540,17 @@ machine lower_bound_subtree_entry(
                         transition pl <= pbuf.length - ps {
                             true -> {
                                 let mp: @[u8] = pbuf[ps..ps + pl];
-                                transition entry_precedes_subtree(mp, q) {
+                                transition entry_precedes_subtree(mp, quotient) {
                                     true -> {
                                         let next_lo: u64 = mid + 1u64;
                                         transition hi - next_lo < hi - lo {
-                                            true -> bsearch(ents, pbuf, q, next_lo, hi),
+                                            true -> bsearch(ents, pbuf, quotient, next_lo, hi),
                                             false -> hi
                                         }
                                     },
                                     false -> {
                                         transition mid - lo < hi - lo {
-                                            true -> bsearch(ents, pbuf, q, lo, mid),
+                                            true -> bsearch(ents, pbuf, quotient, lo, mid),
                                             false -> hi
                                         }
                                     }
@@ -622,9 +622,9 @@ public machine captured_source_list(
         terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
-                let e: |sot|::TreeEntryRef = ents[entry_index];
-                let ps: u64 = e.path_start;
-                let pl: u64 = e.path_len;
+                let entry: |sot|::TreeEntryRef = ents[entry_index];
+                let ps: u64 = entry.path_start;
+                let pl: u64 = entry.path_len;
                 transition ps <= pbuf.length && pl <= pbuf.length - ps {
                     true -> {
                         let mp: @[u8] = pbuf[ps..ps + pl];
@@ -658,9 +658,9 @@ public machine captured_source_list(
         terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
-                let e: |sot|::TreeEntryRef = ents[entry_index];
-                let ps: u64 = e.path_start;
-                let pl: u64 = e.path_len;
+                let entry: |sot|::TreeEntryRef = ents[entry_index];
+                let ps: u64 = entry.path_start;
+                let pl: u64 = entry.path_len;
                 transition ps <= pbuf.length && pl <= pbuf.length - ps {
                     true -> {
                         let mp: @[u8] = pbuf[ps..ps + pl];
@@ -699,9 +699,9 @@ public machine captured_source_list(
         terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
-                let e: |sot|::TreeEntryRef = ents[entry_index];
-                let ps: u64 = e.path_start;
-                let pl: u64 = e.path_len;
+                let entry: |sot|::TreeEntryRef = ents[entry_index];
+                let ps: u64 = entry.path_start;
+                let pl: u64 = entry.path_len;
                 transition ps <= pbuf.length {
                     true -> {
                         transition pl <= pbuf.length - ps {
@@ -742,9 +742,9 @@ public machine captured_source_list(
         terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
-                let e: |sot|::TreeEntryRef = ents[entry_index];
-                let ps: u64 = e.path_start;
-                let pl: u64 = e.path_len;
+                let entry: |sot|::TreeEntryRef = ents[entry_index];
+                let ps: u64 = entry.path_start;
+                let pl: u64 = entry.path_len;
                 transition ps <= pbuf.length {
                     true -> {
                         transition pl <= pbuf.length - ps {
@@ -800,24 +800,24 @@ public machine captured_source_is_subset_of(
     }
 
     machine payload_matches(
-        a: @[u8],
+        left_slice: @[u8],
         a_start: u64,
         a_len: u64,
-        b: @[u8],
+        bytes: @[u8],
         b_start: u64,
         b_len: u64
     ) -> bool8 {
         transition a_len != b_len {
             true -> false,
             false -> {
-                transition a_start <= a.length {
+                transition a_start <= left_slice.length {
                     true -> {
-                        transition a_len <= a.length - a_start {
+                        transition a_len <= left_slice.length - a_start {
                             true -> {
-                                transition b_start <= b.length {
+                                transition b_start <= bytes.length {
                                     true -> {
-                                        transition b_len <= b.length - b_start {
-                                            true -> |sot|::cmp_bytes(a[a_start..a_start + a_len], b[b_start..b_start + b_len]) == 0i8,
+                                        transition b_len <= bytes.length - b_start {
+                                            true -> |sot|::cmp_bytes(left_slice[a_start..a_start + a_len], bytes[b_start..b_start + b_len]) == 0i8,
                                             false -> false
                                         }
                                     },
@@ -850,12 +850,12 @@ public machine captured_source_is_subset_of(
             true -> {
                 transition full_index < fe.length {
                     true -> {
-                        let a: |sot|::TreeEntryRef = se[sub_index];
-                        let b: |sot|::TreeEntryRef = fe[full_index];
-                        let aps: u64 = a.path_start;
-                        let apl: u64 = a.path_len;
-                        let bps: u64 = b.path_start;
-                        let bpl: u64 = b.path_len;
+                        let left: |sot|::TreeEntryRef = se[sub_index];
+                        let right: |sot|::TreeEntryRef = fe[full_index];
+                        let aps: u64 = left.path_start;
+                        let apl: u64 = left.path_len;
+                        let bps: u64 = right.path_start;
+                        let bpl: u64 = right.path_len;
                         transition aps <= sp.length {
                             true -> {
                                 transition apl <= sp.length - aps {
@@ -867,15 +867,15 @@ public machine captured_source_is_subset_of(
                                                         let cmp: i8 = |sot|::cmp_bytes(sp[aps..aps + apl], fp[bps..bps + bpl]);
                                                         transition cmp == 0i8 {
                                                             true -> {
-                                                                let kind_ok: bool8 = is_known_entry_kind(a.kind) && a.kind == b.kind && (a.kind != |sot|::ENTRY_FILE
-                                                                    || a.executable == b.executable);
-                                                                let bytes_ok: bool8 = a.kind == |sot|::ENTRY_DIRECTORY || payload_matches(
+                                                                let kind_ok: bool8 = is_known_entry_kind(left.kind) && left.kind == right.kind
+                                                                    && (left.kind != |sot|::ENTRY_FILE || left.executable == right.executable);
+                                                                let bytes_ok: bool8 = left.kind == |sot|::ENTRY_DIRECTORY || payload_matches(
                                                                     sb,
-                                                                    a.payload_start,
-                                                                    a.payload_len,
+                                                                    left.payload_start,
+                                                                    left.payload_len,
                                                                     fb,
-                                                                    b.payload_start,
-                                                                    b.payload_len
+                                                                    right.payload_start,
+                                                                    right.payload_len
                                                                 );
                                                                 transition kind_ok && bytes_ok {
                                                                     true -> merge_check(se, sp, sb, fe, fp, fb, sub_index + 1u64, full_index + 1u64),

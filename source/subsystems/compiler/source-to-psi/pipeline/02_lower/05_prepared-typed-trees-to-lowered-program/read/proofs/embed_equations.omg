@@ -170,7 +170,7 @@ machine poly_combine(
     }
 
     machine step(
-        acc: ParsedPoly,
+        accumulator: ParsedPoly,
         right: ParsedPoly,
         right_sign: i64,
         index: u64
@@ -178,8 +178,8 @@ machine poly_combine(
         requires index <= |ir|::MAX_EMBED_TERMS
         terminates by |ir|::MAX_EMBED_TERMS - index {
         let count: u64 = right.term_count as u64;
-        transition !acc.valid || index >= count || index >= |ir|::MAX_EMBED_TERMS {
-            true -> acc,
+        transition !accumulator.valid || index >= count || index >= |ir|::MAX_EMBED_TERMS {
+            true -> accumulator,
             false -> {
                 let term: |ir|::EmbedMonomial = right.terms[index];
                 let scaled_i128: i128 = (term.coeff as i128) * (right_sign as i128);
@@ -191,7 +191,7 @@ machine poly_combine(
                             first: term.first,
                             second: term.second
                         };
-                        step(poly_add_term(acc, scaled), right, right_sign, index + 1u64)
+                        step(poly_add_term(accumulator, scaled), right, right_sign, index + 1u64)
                     }
                 }
             }
@@ -255,7 +255,7 @@ machine poly_multiply(
     }
 
     machine outer(
-        acc: ParsedPoly,
+        accumulator: ParsedPoly,
         left: ParsedPoly,
         right: ParsedPoly,
         left_index: u64
@@ -263,14 +263,14 @@ machine poly_multiply(
         requires left_index <= |ir|::MAX_EMBED_TERMS
         terminates by |ir|::MAX_EMBED_TERMS - left_index {
         let left_count: u64 = left.term_count as u64;
-        transition !acc.valid || left_index >= left_count || left_index >= |ir|::MAX_EMBED_TERMS {
-            true -> acc,
-            false -> outer(inner(acc, left.terms[left_index], right, 0u64), left, right, left_index + 1u64)
+        transition !accumulator.valid || left_index >= left_count || left_index >= |ir|::MAX_EMBED_TERMS {
+            true -> accumulator,
+            false -> outer(inner(accumulator, left.terms[left_index], right, 0u64), left, right, left_index + 1u64)
         }
     }
 
     machine inner(
-        acc: ParsedPoly,
+        accumulator: ParsedPoly,
         left_term: |ir|::EmbedMonomial,
         right: ParsedPoly,
         right_index: u64
@@ -278,11 +278,11 @@ machine poly_multiply(
         requires right_index <= |ir|::MAX_EMBED_TERMS
         terminates by |ir|::MAX_EMBED_TERMS - right_index {
         let right_count: u64 = right.term_count as u64;
-        transition !acc.valid || right_index >= right_count || right_index >= |ir|::MAX_EMBED_TERMS {
-            true -> acc,
+        transition !accumulator.valid || right_index >= right_count || right_index >= |ir|::MAX_EMBED_TERMS {
+            true -> accumulator,
             false -> {
                 let single: ParsedPoly = multiply_monomials(left_term, right.terms[right_index]);
-                inner(poly_combine(acc, single, 1i64), left_term, right, right_index + 1u64)
+                inner(poly_combine(accumulator, single, 1i64), left_term, right, right_index + 1u64)
             }
         }
     }
@@ -1467,10 +1467,28 @@ machine match_param_eq_param(
                             || expression.right.generation != generation || l_idx == 0u64 || r_idx == 0u64 || l_idx > slot || r_idx > slot {
                         true -> none,
                         false -> {
-                            let a: |ir|::EmbedAtom = parse_direct_param(tables, resolved, typed, prepared, machine_index, generation, l_idx - 1u64, program);
-                            let b: |ir|::EmbedAtom = parse_direct_param(tables, resolved, typed, prepared, machine_index, generation, r_idx - 1u64, program);
-                            match a.kind == |ir|::EMBED_ATOM_PARAM && b.kind == |ir|::EMBED_ATOM_PARAM {
-                                true -> AtomPair { valid: true, first: a, second: b },
+                            let left_value: |ir|::EmbedAtom = parse_direct_param(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                machine_index,
+                                generation,
+                                l_idx - 1u64,
+                                program
+                            );
+                            let right_value: |ir|::EmbedAtom = parse_direct_param(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                machine_index,
+                                generation,
+                                r_idx - 1u64,
+                                program
+                            );
+                            match left_value.kind == |ir|::EMBED_ATOM_PARAM && right_value.kind == |ir|::EMBED_ATOM_PARAM {
+                                true -> AtomPair { valid: true, first: left_value, second: right_value },
                                 false -> none
                             }
                         }
@@ -1567,7 +1585,7 @@ machine match_embed_eq_sum(
                                 || expression.right.generation != generation || a_idx == 0u64 || b_idx == 0u64 || a_idx > sum_slot || b_idx > sum_slot {
                             true -> none,
                             false -> {
-                                let a: |ir|::EmbedAtom = parse_embed_call_atom(
+                                let first: |ir|::EmbedAtom = parse_embed_call_atom(
                                     tables,
                                     resolved,
                                     typed,
@@ -1582,7 +1600,7 @@ machine match_embed_eq_sum(
                                     a_idx - 1u64,
                                     program
                                 );
-                                let b: |ir|::EmbedAtom = parse_embed_call_atom(
+                                let second: |ir|::EmbedAtom = parse_embed_call_atom(
                                     tables,
                                     resolved,
                                     typed,
@@ -1597,8 +1615,8 @@ machine match_embed_eq_sum(
                                     b_idx - 1u64,
                                     program
                                 );
-                                match a.kind == |ir|::EMBED_ATOM_PARAM && a.field == 0u32 && b.kind == |ir|::EMBED_ATOM_PARAM && b.field == 0u32 {
-                                    true -> SumEqMatch { valid: true, target: target, left: a, right: b },
+                                match first.kind == |ir|::EMBED_ATOM_PARAM && first.field == 0u32 && second.kind == |ir|::EMBED_ATOM_PARAM && second.field == 0u32 {
+                                    true -> SumEqMatch { valid: true, target: target, left: first, right: second },
                                     false -> none
                                 }
                             }
@@ -1651,22 +1669,27 @@ machine parse_zero_and_eq_arm(
         eq_slot: u64,
         program: @|ir|::LoweredProgram
     ) -> ZeroEqArm {
-        let z: |ir|::EmbedAtom = match_param_cmp_zero(tables, resolved, typed, prepared, machine_index, generation, zero_slot, false, program);
+        let third_value: |ir|::EmbedAtom = match_param_cmp_zero(tables, resolved, typed, prepared, machine_index, generation, zero_slot, false, program);
         let eq: AtomPair = match_param_eq_param(tables, resolved, typed, prepared, machine_index, generation, eq_slot, program);
-        match z.kind == |ir|::EMBED_ATOM_PARAM && eq.valid {
-            true -> ZeroEqArm { valid: true, zero_param: z, eq_a: eq.first, eq_b: eq.second },
+        match third_value.kind == |ir|::EMBED_ATOM_PARAM && eq.valid {
+            true -> ZeroEqArm {
+                    valid: true,
+                    zero_param: third_value,
+                    eq_a: eq.first,
+                    eq_b: eq.second
+                },
             false -> ZeroEqArm { .. }
         }
     }
 }
 
 machine atom_pair_matches_unordered(
-    a1: |ir|::EmbedAtom,
+    second_arg: |ir|::EmbedAtom,
     a2: |ir|::EmbedAtom,
     b1: |ir|::EmbedAtom,
     b2: |ir|::EmbedAtom
 ) -> bool8 {
-    (atom_compare(a1, b1) == 0i32 && atom_compare(a2, b2) == 0i32) || (atom_compare(a1, b2) == 0i32 && atom_compare(a2, b1) == 0i32)
+    (atom_compare(second_arg, b1) == 0i32 && atom_compare(a2, b2) == 0i32) || (atom_compare(second_arg, b2) == 0i32 && atom_compare(a2, b1) == 0i32)
 }
 
 machine try_split_adj_ordered(

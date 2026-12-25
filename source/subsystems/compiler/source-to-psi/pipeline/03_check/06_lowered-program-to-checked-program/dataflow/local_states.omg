@@ -465,8 +465,9 @@ machine tighten_immutable_dominator_branches(
                 transition ready {
                     false -> false,
                     true -> {
-                        let op: u8 = edge.op;
-                        let non_strict: bool8 = (yes && (op == |lpir|::OP_LE || op == |lpir|::OP_GE)) || (!yes && (op == |lpir|::OP_GT || op == |lpir|::OP_LT));
+                        let operation: u8 = edge.op;
+                        let non_strict: bool8 = (yes && (operation == |lpir|::OP_LE || operation == |lpir|::OP_GE)) || (!yes && (operation == |lpir|::OP_GT
+                            || operation == |lpir|::OP_LT));
                         let strict_ne: bool8 = non_strict && has_dominating_disequality(
                             workspace,
                             block_local_slot,
@@ -478,13 +479,16 @@ machine tighten_immutable_dominator_branches(
                             0u64
                         );
                         match {
-                            (yes && op == |lpir|::OP_LT) || (!yes && op == |lpir|::OP_GE) -> tighten_order(carrier, left_idx, right_idx, true, false, states),
-                            (yes && op == |lpir|::OP_LE) || (!yes && op == |lpir|::OP_GT) ->
+                            (yes && operation == |lpir|::OP_LT) || (!yes && operation == |lpir|::OP_GE) ->
+                                tighten_order(carrier, left_idx, right_idx, true, false, states),
+                            (yes && operation == |lpir|::OP_LE) || (!yes && operation == |lpir|::OP_GT) ->
                                 tighten_order(carrier, left_idx, right_idx, strict_ne, false, states),
-                            (yes && op == |lpir|::OP_GT) || (!yes && op == |lpir|::OP_LE) -> tighten_order(carrier, right_idx, left_idx, true, false, states),
-                            (yes && op == |lpir|::OP_GE) || (!yes && op == |lpir|::OP_LT) ->
+                            (yes && operation == |lpir|::OP_GT) || (!yes && operation == |lpir|::OP_LE) ->
+                                tighten_order(carrier, right_idx, left_idx, true, false, states),
+                            (yes && operation == |lpir|::OP_GE) || (!yes && operation == |lpir|::OP_LT) ->
                                 tighten_order(carrier, right_idx, left_idx, strict_ne, false, states),
-                            (yes && op == |lpir|::OP_EQ) || (!yes && op == |lpir|::OP_NE) -> tighten_order(carrier, left_idx, right_idx, false, true, states),
+                            (yes && operation == |lpir|::OP_EQ) || (!yes && operation == |lpir|::OP_NE) ->
+                                tighten_order(carrier, left_idx, right_idx, false, true, states),
                             _ -> false
                         }
                     }
@@ -946,11 +950,11 @@ machine tighten_from_linear_guards(
         lo: i128,
         hi: i128
     ) {
-        let idx: u64 = local_id as u64;
-        match idx > 0u64 && |check_workspace|::state_slot_in_window(states, idx - 1u64) && lo <= hi {
+        let index: u64 = local_id as u64;
+        match index > 0u64 && |check_workspace|::state_slot_in_window(states, index - 1u64) && lo <= hi {
             false -> {},
             true -> {
-                let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, idx - 1u64);
+                let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, index - 1u64);
                 let new_lo: i128 = match prior.known && prior.minimum > lo {
                     true -> prior.minimum,
                     false -> lo
@@ -961,7 +965,7 @@ machine tighten_from_linear_guards(
                 };
                 match new_lo <= new_hi {
                     true -> {
-                        |check_workspace|::set_state_range(states, idx - 1u64, |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi });
+                        |check_workspace|::set_state_range(states, index - 1u64, |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi });
                     },
                     false -> {}
                 }
@@ -1042,7 +1046,7 @@ machine tighten_from_linear_guards(
         let a_idx: u64 = a_loc as u64;
         let r_idx: u64 = r_loc as u64;
         let u64_max: i128 = 18446744073709551615i128;
-        let c: i128 = r_const as i128;
+        let count: i128 = r_const as i128;
         match a_idx > 0u64 && r_idx > 0u64 && |check_workspace|::state_slot_in_window(states, a_idx - 1u64) && |check_workspace|::state_slot_in_window(
                 states,
                 r_idx - 1u64
@@ -1052,13 +1056,13 @@ machine tighten_from_linear_guards(
                 let r_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, r_idx - 1u64);
                 match r_iv.known && r_iv.minimum >= 0i128 && r_iv.minimum <= r_iv.maximum && r_iv.maximum <= u64_max {
                     true -> {
-                        let raw_hi: i128 = r_iv.maximum +% c;
+                        let raw_hi: i128 = r_iv.maximum +% count;
                         let a_hi: i128 = match raw_hi > u64_max {
                             true -> u64_max,
                             false -> raw_hi
                         };
                         let a_lo: i128 = match equal {
-                            true -> r_iv.minimum +% c,
+                            true -> r_iv.minimum +% count,
                             false -> 0i128
                         };
                         match a_lo <= a_hi {
@@ -1071,15 +1075,15 @@ machine tighten_from_linear_guards(
                 match equal {
                     false -> {},
                     true -> {
-                        intersect_local(states, a_loc, c, u64_max);
+                        intersect_local(states, a_loc, count, u64_max);
                         let a_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, a_idx - 1u64);
-                        match a_iv.known && a_iv.minimum >= 0i128 && a_iv.minimum <= a_iv.maximum && a_iv.maximum <= u64_max && a_iv.maximum >= c {
+                        match a_iv.known && a_iv.minimum >= 0i128 && a_iv.minimum <= a_iv.maximum && a_iv.maximum <= u64_max && a_iv.maximum >= count {
                             true -> {
-                                let r_lo: i128 = match a_iv.minimum >= c {
-                                    true -> a_iv.minimum -% c,
+                                let r_lo: i128 = match a_iv.minimum >= count {
+                                    true -> a_iv.minimum -% count,
                                     false -> 0i128
                                 };
-                                intersect_local(states, r_loc, r_lo, a_iv.maximum -% c);
+                                intersect_local(states, r_loc, r_lo, a_iv.maximum -% count);
                             },
                             false -> {}
                         };

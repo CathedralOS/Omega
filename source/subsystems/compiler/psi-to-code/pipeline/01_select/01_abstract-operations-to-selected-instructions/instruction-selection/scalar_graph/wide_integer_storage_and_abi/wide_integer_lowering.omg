@@ -503,7 +503,7 @@ machine push_inst(
 
 machine alloc_reg_kind(
     state: @mutable WideState,
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     kind: WideRegKind,
     fixed_view: u64,
     tag: u64
@@ -513,13 +513,13 @@ machine alloc_reg_kind(
         false -> {
             let reg_index: u64 = state.reg_len;
             let reg_id: u64 = state.next_reg;
-            match reg_index < regs.length && reg_index < 1000000000u64 && reg_id < 1000000000u64 {
+            match reg_index < registers.length && reg_index < 1000000000u64 && reg_id < 1000000000u64 {
                 false -> {
                     fail_wide(state, WIDE_ERR_CAPACITY);
                     0u64
                 },
                 true -> {
-                    regs[reg_index] = WideRegRecord { reg_id: reg_id, kind: kind, fixed_view: fixed_view, tag: tag };
+                    registers[reg_index] = WideRegRecord { reg_id: reg_id, kind: kind, fixed_view: fixed_view, tag: tag };
                     state.reg_len = reg_index + 1u64;
                     state.next_reg = reg_id + 1u64;
                     reg_id
@@ -531,7 +531,7 @@ machine alloc_reg_kind(
 
 machine alloc_u64_reg(
     state: @mutable WideState,
-    regs: @mutable [WideRegRecord]
+    registers: @mutable [WideRegRecord]
 ) -> u64 {
     let tag: u64 = state.next_scratch_tag;
     match tag < 1000000000u64 {
@@ -542,12 +542,12 @@ machine alloc_u64_reg(
             state.next_scratch_tag = 0u64;
         }
     };
-    alloc_reg_kind(state, regs, WideRegKind::ScratchU64, 0u64, tag)
+    alloc_reg_kind(state, registers, WideRegKind::ScratchU64, 0u64, tag)
 }
 
 machine alloc_bool_reg(
     state: @mutable WideState,
-    regs: @mutable [WideRegRecord]
+    registers: @mutable [WideRegRecord]
 ) -> u64 {
     let tag: u64 = state.next_scratch_tag;
     match tag < 1000000000u64 {
@@ -558,7 +558,7 @@ machine alloc_bool_reg(
             state.next_scratch_tag = 0u64;
         }
     };
-    alloc_reg_kind(state, regs, WideRegKind::ScratchBool, 0u64, tag)
+    alloc_reg_kind(state, registers, WideRegKind::ScratchBool, 0u64, tag)
 }
 
 machine slot_kind_equals(
@@ -695,7 +695,7 @@ machine alloc_scratch_slot_and_addr(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     byte_size: u64
 ) -> u64 {
     let scratch_sub_index: u64 = state.next_scratch_slot;
@@ -707,7 +707,7 @@ machine alloc_scratch_slot_and_addr(
     };
     let operation_id: u64 = state.operation_id;
     let slot_id: u64 = ensure_frame_slot(state, slots, WideSlotKind::WideScratch, operation_id, scratch_sub_index, byte_size, 8u64, 0u64, true);
-    let slot_addr_reg: u64 = alloc_u64_reg(state, regs);
+    let slot_addr_reg: u64 = alloc_u64_reg(state, registers);
     push_inst(state, insts, WideInstKind::FrameAddrLocal, slot_id, slot_addr_reg, 0u64, 0u64, 0u64, 8u64);
     slot_addr_reg
 }
@@ -715,10 +715,10 @@ machine alloc_scratch_slot_and_addr(
 machine emit_slot_addr(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     slot_id: u64
 ) -> u64 {
-    let slot_addr_reg: u64 = alloc_u64_reg(state, regs);
+    let slot_addr_reg: u64 = alloc_u64_reg(state, registers);
     push_inst(state, insts, WideInstKind::FrameAddrLocal, slot_id, slot_addr_reg, 0u64, 0u64, 0u64, 8u64);
     slot_addr_reg
 }
@@ -726,10 +726,10 @@ machine emit_slot_addr(
 machine emit_const_u64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     bits: u64
 ) -> u64 {
-    let const_reg: u64 = alloc_u64_reg(state, regs);
+    let const_reg: u64 = alloc_u64_reg(state, registers);
     push_inst(state, insts, WideInstKind::MaterializeI64, const_reg, 0u64, 0u64, 0u64, bits, 8u64);
     const_reg
 }
@@ -737,12 +737,12 @@ machine emit_const_u64(
 machine emit_binary_i64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     kind: WideInstKind,
     left: u64,
     right: u64
 ) -> u64 {
-    let result_reg: u64 = alloc_u64_reg(state, regs);
+    let result_reg: u64 = alloc_u64_reg(state, registers);
     push_inst(state, insts, kind, left, right, result_reg, 0u64, 0u64, 8u64);
     result_reg
 }
@@ -750,10 +750,10 @@ machine emit_binary_i64(
 machine emit_bitwise_not_i64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     input: u64
 ) -> u64 {
-    let result_reg: u64 = alloc_u64_reg(state, regs);
+    let result_reg: u64 = alloc_u64_reg(state, registers);
     push_inst(state, insts, WideInstKind::BitwiseNotI64, input, result_reg, 0u64, 0u64, 0u64, 8u64);
     result_reg
 }
@@ -761,13 +761,13 @@ machine emit_bitwise_not_i64(
 machine emit_compare_i64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     left: u64,
     right: u64,
     materialize: WideInstKind
 ) -> u64 {
     push_inst(state, insts, WideInstKind::CompareI64, left, right, 0u64, 0u64, 0u64, 8u64);
-    let result_reg: u64 = alloc_bool_reg(state, regs);
+    let result_reg: u64 = alloc_bool_reg(state, registers);
     push_inst(state, insts, materialize, result_reg, 0u64, 0u64, 0u64, 0u64, 1u64);
     result_reg
 }
@@ -775,64 +775,64 @@ machine emit_compare_i64(
 machine emit_equal_i64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     left: u64,
     right: u64
 ) -> u64 {
-    emit_compare_i64(state, insts, regs, left, right, WideInstKind::MaterializeBooleanEqual)
+    emit_compare_i64(state, insts, registers, left, right, WideInstKind::MaterializeBooleanEqual)
 }
 
 machine emit_not_equal_i64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     left: u64,
     right: u64
 ) -> u64 {
-    let equal_reg: u64 = emit_equal_i64(state, insts, regs, left, right);
-    let one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-    emit_binary_i64(state, insts, regs, WideInstKind::BitwiseXorI64, equal_reg, one_reg)
+    let equal_reg: u64 = emit_equal_i64(state, insts, registers, left, right);
+    let one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+    emit_binary_i64(state, insts, registers, WideInstKind::BitwiseXorI64, equal_reg, one_reg)
 }
 
 machine emit_unsigned_less_than(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     left: u64,
     right: u64
 ) -> u64 {
-    emit_compare_i64(state, insts, regs, left, right, WideInstKind::MaterializeBooleanU64LessThan)
+    emit_compare_i64(state, insts, registers, left, right, WideInstKind::MaterializeBooleanU64LessThan)
 }
 
 machine emit_unsigned_less_or_equal(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     left: u64,
     right: u64
 ) -> u64 {
-    emit_compare_i64(state, insts, regs, left, right, WideInstKind::MaterializeBooleanU64LessOrEqual)
+    emit_compare_i64(state, insts, registers, left, right, WideInstKind::MaterializeBooleanU64LessOrEqual)
 }
 
 machine emit_signed_less_than(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     left: u64,
     right: u64
 ) -> u64 {
-    emit_compare_i64(state, insts, regs, left, right, WideInstKind::MaterializeBooleanI64LessThan)
+    emit_compare_i64(state, insts, registers, left, right, WideInstKind::MaterializeBooleanI64LessThan)
 }
 
 machine emit_load_width(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     base_ptr: u64,
     byte_offset: u64,
     width_bytes: u64
 ) -> u64 {
-    let loaded_reg: u64 = alloc_u64_reg(state, regs);
+    let loaded_reg: u64 = alloc_u64_reg(state, registers);
     push_inst(state, insts, WideInstKind::Load, base_ptr, loaded_reg, 0u64, 0u64, byte_offset, width_bytes);
     loaded_reg
 }
@@ -840,11 +840,11 @@ machine emit_load_width(
 machine emit_load_u64(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     base_ptr: u64,
     byte_offset: u64
 ) -> u64 {
-    emit_load_width(state, insts, regs, base_ptr, byte_offset, 8u64)
+    emit_load_width(state, insts, registers, base_ptr, byte_offset, 8u64)
 }
 
 machine emit_store_width(
@@ -871,35 +871,35 @@ machine emit_store_u64(
 machine emit_limb_element_ptr(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     base_ptr: u64,
     limb_index: u64
 ) -> u64 {
-    let shift_three_reg: u64 = emit_const_u64(state, insts, regs, 3u64);
-    let byte_offset_reg: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingShiftLeftI64, limb_index, shift_three_reg);
-    emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, base_ptr, byte_offset_reg)
+    let shift_three_reg: u64 = emit_const_u64(state, insts, registers, 3u64);
+    let byte_offset_reg: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingShiftLeftI64, limb_index, shift_three_reg);
+    emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, base_ptr, byte_offset_reg)
 }
 
 machine emit_load_limb(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     base_ptr: u64,
     limb_index: u64
 ) -> u64 {
-    let limb_ptr: u64 = emit_limb_element_ptr(state, insts, regs, base_ptr, limb_index);
-    emit_load_u64(state, insts, regs, limb_ptr, 0u64)
+    let limb_ptr: u64 = emit_limb_element_ptr(state, insts, registers, base_ptr, limb_index);
+    emit_load_u64(state, insts, registers, limb_ptr, 0u64)
 }
 
 machine emit_store_limb(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     base_ptr: u64,
     limb_index: u64,
     value_reg: u64
 ) {
-    let limb_ptr: u64 = emit_limb_element_ptr(state, insts, regs, base_ptr, limb_index);
+    let limb_ptr: u64 = emit_limb_element_ptr(state, insts, registers, base_ptr, limb_index);
     emit_store_u64(state, insts, limb_ptr, 0u64, value_reg);
 }
 
@@ -1039,7 +1039,7 @@ public machine push_narrow_def(
     state: @mutable WideState,
     narrow_defs: @mutable [NarrowDef],
     value_id: u64,
-    reg: u64,
+    register: u64,
     bit_width: u64,
     signed: bool8
 ) {
@@ -1054,7 +1054,7 @@ public machine push_narrow_def(
                 true -> {
                     narrow_defs[def_index] = NarrowDef {
                         value_id: value_id,
-                        reg: reg,
+                        reg: register,
                         bit_width: bit_width,
                         signed: signed
                     };
@@ -1145,7 +1145,7 @@ machine remember_pair(
 machine emit_pair_input(
     state: @mutable WideState,
     insts: @mutable [WideInst],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     pairs: @[WidePairEntry],
     value_id: u64,
     slot_ptr: u64
@@ -1154,8 +1154,8 @@ machine emit_pair_input(
     match found.found {
         true -> RegPair { low_reg: found.lo_reg, high_reg: found.hi_reg },
         false -> {
-            let low_reg: u64 = emit_load_u64(state, insts, regs, slot_ptr, 0u64);
-            let high_reg: u64 = emit_load_u64(state, insts, regs, slot_ptr, 8u64);
+            let low_reg: u64 = emit_load_u64(state, insts, registers, slot_ptr, 0u64);
+            let high_reg: u64 = emit_load_u64(state, insts, registers, slot_ptr, 8u64);
             RegPair { low_reg: low_reg, high_reg: high_reg }
         }
     }
@@ -1183,7 +1183,7 @@ public machine emit_marshal_wide_call_argument(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     wide_defs: @[WideDef],
     invocation_site: u64,
     argument_index: u64,
@@ -1208,7 +1208,7 @@ public machine emit_marshal_wide_call_argument(
                 },
                 false -> {
                     let limb_count: u64 = |wide_abi|::wide_limbs(found.bit_width);
-                    let src_ptr: u64 = emit_slot_addr(state, insts, regs, found.slot_id);
+                    let src_ptr: u64 = emit_slot_addr(state, insts, registers, found.slot_id);
                     let first_location: |wide_abi|::WideLocationSpec = locations[0u64];
                     match plan.mode == |wide_abi|::CALL_ARG_STACK_COPY {
                         true -> {
@@ -1223,7 +1223,7 @@ public machine emit_marshal_wide_call_argument(
                                 first_location.stack_byte_offset,
                                 false
                             );
-                            let dst_ptr: u64 = alloc_u64_reg(state, regs);
+                            let dst_ptr: u64 = alloc_u64_reg(state, registers);
                             push_inst(
                                 state,
                                 insts,
@@ -1235,7 +1235,7 @@ public machine emit_marshal_wide_call_argument(
                                 first_location.stack_byte_offset,
                                 first_location.byte_size
                             );
-                            |wl_abi|::copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, 0u64, limb_count);
+                            |wl_abi|::copy_words_straight_line_loop(state, insts, registers, src_ptr, dst_ptr, 0u64, limb_count);
                             0u64
                         },
                         false ->
@@ -1265,7 +1265,7 @@ public machine emit_marshal_wide_call_argument(
                                                 first_location.copy_stack_byte_offset,
                                                 false
                                             );
-                                            let dst_ptr: u64 = alloc_u64_reg(state, regs);
+                                            let dst_ptr: u64 = alloc_u64_reg(state, registers);
                                             push_inst(
                                                 state,
                                                 insts,
@@ -1277,7 +1277,7 @@ public machine emit_marshal_wide_call_argument(
                                                 first_location.copy_stack_byte_offset,
                                                 first_location.byte_size
                                             );
-                                            |wl_abi|::copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, 0u64, limb_count);
+                                            |wl_abi|::copy_words_straight_line_loop(state, insts, registers, src_ptr, dst_ptr, 0u64, limb_count);
                                             match out_regs.length >= 1u64 {
                                                 true -> {
                                                     out_regs[0u64] = dst_ptr;
@@ -1305,7 +1305,7 @@ public machine emit_marshal_wide_call_argument(
                                                                 first_location.copy_stack_byte_offset,
                                                                 false
                                                             );
-                                                            let copy_dst_ptr: u64 = alloc_u64_reg(state, regs);
+                                                            let copy_dst_ptr: u64 = alloc_u64_reg(state, registers);
                                                             push_inst(
                                                                 state,
                                                                 insts,
@@ -1317,7 +1317,15 @@ public machine emit_marshal_wide_call_argument(
                                                                 first_location.copy_stack_byte_offset,
                                                                 first_location.byte_size
                                                             );
-                                                            |wl_abi|::copy_words_straight_line_loop(state, insts, regs, src_ptr, copy_dst_ptr, 0u64, limb_count);
+                                                            |wl_abi|::copy_words_straight_line_loop(
+                                                                state,
+                                                                insts,
+                                                                registers,
+                                                                src_ptr,
+                                                                copy_dst_ptr,
+                                                                0u64,
+                                                                limb_count
+                                                            );
                                                             copy_dst_ptr
                                                         },
                                                         false -> src_ptr
@@ -1333,7 +1341,7 @@ public machine emit_marshal_wide_call_argument(
                                                         first_location.stack_byte_offset,
                                                         false
                                                     );
-                                                    let ptr_slot_addr: u64 = alloc_u64_reg(state, regs);
+                                                    let ptr_slot_addr: u64 = alloc_u64_reg(state, registers);
                                                     push_inst(
                                                         state,
                                                         insts,
@@ -1352,7 +1360,7 @@ public machine emit_marshal_wide_call_argument(
                                                     let reg_count: u64 = |wl_abi|::marshal_split_regs_loop(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         locations,
                                                         0u64,
                                                         src_ptr,
@@ -1372,7 +1380,7 @@ public machine emit_marshal_wide_call_argument(
                                                                 plan.span_base_stack,
                                                                 false
                                                             );
-                                                            let dst_ptr: u64 = alloc_u64_reg(state, regs);
+                                                            let dst_ptr: u64 = alloc_u64_reg(state, registers);
                                                             push_inst(
                                                                 state,
                                                                 insts,
@@ -1387,7 +1395,7 @@ public machine emit_marshal_wide_call_argument(
                                                             |wl_abi|::marshal_split_stacks_loop(
                                                                 state,
                                                                 insts,
-                                                                regs,
+                                                                registers,
                                                                 locations,
                                                                 0u64,
                                                                 src_ptr,
@@ -1413,7 +1421,7 @@ public machine emit_wide_add_sub(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     wide_defs: @mutable [WideDef],
     pairs: @mutable [WidePairEntry],
     left: u64,
@@ -1432,9 +1440,9 @@ public machine emit_wide_add_sub(
         false -> {
             let dst_slot: u64 = ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
             let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
-            let left_ptr: u64 = emit_slot_addr(state, insts, regs, left_def.slot_id);
-            let right_ptr: u64 = emit_slot_addr(state, insts, regs, right_def.slot_id);
-            let dst_ptr: u64 = emit_slot_addr(state, insts, regs, dst_slot);
+            let left_ptr: u64 = emit_slot_addr(state, insts, registers, left_def.slot_id);
+            let right_ptr: u64 = emit_slot_addr(state, insts, registers, right_def.slot_id);
+            let dst_ptr: u64 = emit_slot_addr(state, insts, registers, dst_slot);
             let checked: bool8 = is_policy_checked(policy);
             match result_spec.bit_width == 128u64 && !checked {
                 true -> {
@@ -1442,65 +1450,65 @@ public machine emit_wide_add_sub(
                         true -> WideInstKind::WrappingSubtractI64,
                         false -> WideInstKind::WrappingAddI64
                     };
-                    let left_pair: RegPair = emit_pair_input(state, insts, regs, pairs, left, left_ptr);
-                    let right_pair: RegPair = emit_pair_input(state, insts, regs, pairs, right, right_ptr);
-                    let low_result: u64 = emit_binary_i64(state, insts, regs, limb_op, left_pair.low_reg, right_pair.low_reg);
+                    let left_pair: RegPair = emit_pair_input(state, insts, registers, pairs, left, left_ptr);
+                    let right_pair: RegPair = emit_pair_input(state, insts, registers, pairs, right, right_ptr);
+                    let low_result: u64 = emit_binary_i64(state, insts, registers, limb_op, left_pair.low_reg, right_pair.low_reg);
                     let carry: u64 = match is_sub {
-                        true -> emit_unsigned_less_than(state, insts, regs, left_pair.low_reg, right_pair.low_reg),
-                        false -> emit_unsigned_less_than(state, insts, regs, low_result, left_pair.low_reg)
+                        true -> emit_unsigned_less_than(state, insts, registers, left_pair.low_reg, right_pair.low_reg),
+                        false -> emit_unsigned_less_than(state, insts, registers, low_result, left_pair.low_reg)
                     };
-                    let high_sum: u64 = emit_binary_i64(state, insts, regs, limb_op, left_pair.high_reg, right_pair.high_reg);
-                    let high_result: u64 = emit_binary_i64(state, insts, regs, limb_op, high_sum, carry);
+                    let high_sum: u64 = emit_binary_i64(state, insts, registers, limb_op, left_pair.high_reg, right_pair.high_reg);
+                    let high_result: u64 = emit_binary_i64(state, insts, registers, limb_op, high_sum, carry);
                     emit_pair_output(state, insts, pairs, result_spec.value_id, dst_ptr, low_result, high_result);
                     push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
                     state.ok
                 },
                 false -> {
-                    let loop_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
-                    let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
+                    let loop_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 16u64);
+                    let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
                     emit_store_u64(state, insts, loop_state_ptr, 0u64, zero_reg);
                     emit_store_u64(state, insts, loop_state_ptr, 8u64, zero_reg);
 
                     let left_sign_bit: u64 = match result_spec.signed && checked {
-                        true -> |wl_abi|::emit_sign_bit(state, insts, regs, left_ptr, result_spec.bit_width, true),
+                        true -> |wl_abi|::emit_sign_bit(state, insts, registers, left_ptr, result_spec.bit_width, true),
                         false -> 0u64
                     };
                     let right_sign_bit: u64 = match result_spec.signed && checked {
-                        true -> |wl_abi|::emit_sign_bit(state, insts, regs, right_ptr, result_spec.bit_width, true),
+                        true -> |wl_abi|::emit_sign_bit(state, insts, registers, right_ptr, result_spec.bit_width, true),
                         false -> 0u64
                     };
 
                     push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    let loop_index_cond: u64 = emit_load_u64(state, insts, regs, loop_state_ptr, 0u64);
-                    let limb_limit_reg: u64 = emit_const_u64(state, insts, regs, limb_count);
-                    let loop_cond: u64 = emit_unsigned_less_than(state, insts, regs, loop_index_cond, limb_limit_reg);
+                    let loop_index_cond: u64 = emit_load_u64(state, insts, registers, loop_state_ptr, 0u64);
+                    let limb_limit_reg: u64 = emit_const_u64(state, insts, registers, limb_count);
+                    let loop_cond: u64 = emit_unsigned_less_than(state, insts, registers, loop_index_cond, limb_limit_reg);
                     push_inst(state, insts, WideInstKind::ControlWhileBody, loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    let limb_index: u64 = emit_load_u64(state, insts, regs, loop_state_ptr, 0u64);
-                    let carry_in: u64 = emit_load_u64(state, insts, regs, loop_state_ptr, 8u64);
-                    let left_limb: u64 = emit_load_limb(state, insts, regs, left_ptr, limb_index);
-                    let right_limb: u64 = emit_load_limb(state, insts, regs, right_ptr, limb_index);
+                    let limb_index: u64 = emit_load_u64(state, insts, registers, loop_state_ptr, 0u64);
+                    let carry_in: u64 = emit_load_u64(state, insts, registers, loop_state_ptr, 8u64);
+                    let left_limb: u64 = emit_load_limb(state, insts, registers, left_ptr, limb_index);
+                    let right_limb: u64 = emit_load_limb(state, insts, registers, right_ptr, limb_index);
                     match !is_sub {
                         true -> {
-                            let partial_sum: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, left_limb, right_limb);
-                            let carry_from_add: u64 = emit_unsigned_less_than(state, insts, regs, partial_sum, left_limb);
-                            let final_sum: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, partial_sum, carry_in);
-                            let carry_from_cin: u64 = emit_unsigned_less_than(state, insts, regs, final_sum, partial_sum);
-                            let carry_out_step: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, carry_from_add, carry_from_cin);
-                            emit_store_limb(state, insts, regs, dst_ptr, limb_index, final_sum);
+                            let partial_sum: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, left_limb, right_limb);
+                            let carry_from_add: u64 = emit_unsigned_less_than(state, insts, registers, partial_sum, left_limb);
+                            let final_sum: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, partial_sum, carry_in);
+                            let carry_from_cin: u64 = emit_unsigned_less_than(state, insts, registers, final_sum, partial_sum);
+                            let carry_out_step: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, carry_from_add, carry_from_cin);
+                            emit_store_limb(state, insts, registers, dst_ptr, limb_index, final_sum);
                             emit_store_u64(state, insts, loop_state_ptr, 8u64, carry_out_step);
                         },
                         false -> {
-                            let partial_diff: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingSubtractI64, left_limb, right_limb);
-                            let borrow_from_sub: u64 = emit_unsigned_less_than(state, insts, regs, left_limb, right_limb);
-                            let final_diff: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingSubtractI64, partial_diff, carry_in);
-                            let borrow_from_cin: u64 = emit_unsigned_less_than(state, insts, regs, partial_diff, carry_in);
-                            let borrow_out_step: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, borrow_from_sub, borrow_from_cin);
-                            emit_store_limb(state, insts, regs, dst_ptr, limb_index, final_diff);
+                            let partial_diff: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingSubtractI64, left_limb, right_limb);
+                            let borrow_from_sub: u64 = emit_unsigned_less_than(state, insts, registers, left_limb, right_limb);
+                            let final_diff: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingSubtractI64, partial_diff, carry_in);
+                            let borrow_from_cin: u64 = emit_unsigned_less_than(state, insts, registers, partial_diff, carry_in);
+                            let borrow_out_step: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, borrow_from_sub, borrow_from_cin);
+                            emit_store_limb(state, insts, registers, dst_ptr, limb_index, final_diff);
                             emit_store_u64(state, insts, loop_state_ptr, 8u64, borrow_out_step);
                         }
                     };
-                    let one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-                    let next_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, limb_index, one_reg);
+                    let one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+                    let next_index: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, limb_index, one_reg);
                     emit_store_u64(state, insts, loop_state_ptr, 0u64, next_index);
                     push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
 
@@ -1508,41 +1516,41 @@ public machine emit_wide_add_sub(
                         true -> {
                             let overflow_flag: u64 = match !result_spec.signed {
                                 true -> {
-                                    let carry_out: u64 = emit_load_u64(state, insts, regs, loop_state_ptr, 8u64);
+                                    let carry_out: u64 = emit_load_u64(state, insts, registers, loop_state_ptr, 8u64);
                                     let top_bit_count: u64 = result_spec.bit_width % 64u64;
                                     match !is_sub && top_bit_count != 0u64 {
                                         true -> {
-                                            let raw_top: u64 = emit_load_u64(state, insts, regs, dst_ptr, (limb_count - 1u64) * 8u64);
-                                            let shift_reg: u64 = emit_const_u64(state, insts, regs, top_bit_count);
+                                            let raw_top: u64 = emit_load_u64(state, insts, registers, dst_ptr, (limb_count - 1u64) * 8u64);
+                                            let shift_reg: u64 = emit_const_u64(state, insts, registers, top_bit_count);
                                             let excess_high_bits: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::WrappingShiftRightU64,
                                                 raw_top,
                                                 shift_reg
                                             );
-                                            let zero_check_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let excess_nonzero: u64 = emit_not_equal_i64(state, insts, regs, excess_high_bits, zero_check_reg);
-                                            emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, carry_out, excess_nonzero)
+                                            let zero_check_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let excess_nonzero: u64 = emit_not_equal_i64(state, insts, registers, excess_high_bits, zero_check_reg);
+                                            emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, carry_out, excess_nonzero)
                                         },
                                         false -> carry_out
                                     }
                                 },
                                 false -> {
-                                    |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, true);
-                                    let result_sign_bit: u64 = |wl_abi|::emit_sign_bit(state, insts, regs, dst_ptr, result_spec.bit_width, true);
+                                    |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, result_spec.bit_width, true);
+                                    let result_sign_bit: u64 = |wl_abi|::emit_sign_bit(state, insts, registers, dst_ptr, result_spec.bit_width, true);
                                     let input_cond: u64 = match !is_sub {
-                                        true -> emit_equal_i64(state, insts, regs, left_sign_bit, right_sign_bit),
-                                        false -> emit_not_equal_i64(state, insts, regs, left_sign_bit, right_sign_bit)
+                                        true -> emit_equal_i64(state, insts, registers, left_sign_bit, right_sign_bit),
+                                        false -> emit_not_equal_i64(state, insts, registers, left_sign_bit, right_sign_bit)
                                     };
-                                    let flipped: u64 = emit_not_equal_i64(state, insts, regs, result_sign_bit, left_sign_bit);
-                                    emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, input_cond, flipped)
+                                    let flipped: u64 = emit_not_equal_i64(state, insts, registers, result_sign_bit, left_sign_bit);
+                                    emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, input_cond, flipped)
                                 }
                             };
                             match is_policy_trapping(policy) {
                                 true -> {
-                                    |wl_abi|::emit_trap_if_nonzero(state, insts, regs, overflow_flag);
+                                    |wl_abi|::emit_trap_if_nonzero(state, insts, registers, overflow_flag);
                                 },
                                 false -> {
                                     push_inst(state, insts, WideInstKind::ControlWhenBegin, overflow_flag, 0u64, 0u64, 0u64, 0u64, 0u64);
@@ -1550,20 +1558,20 @@ public machine emit_wide_add_sub(
                                         true ->
                                             match is_sub {
                                                 true -> {
-                                                    |wl_abi|::emit_write_min(state, insts, slots, regs, dst_ptr, result_spec.bit_width, false);
+                                                    |wl_abi|::emit_write_min(state, insts, slots, registers, dst_ptr, result_spec.bit_width, false);
                                                 },
                                                 false -> {
-                                                    |wl_abi|::emit_write_max(state, insts, slots, regs, dst_ptr, result_spec.bit_width, false);
+                                                    |wl_abi|::emit_write_max(state, insts, slots, registers, dst_ptr, result_spec.bit_width, false);
                                                 }
                                             },
                                         false -> {
-                                            let zero_check_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let left_is_nonneg: u64 = emit_equal_i64(state, insts, regs, left_sign_bit, zero_check_reg);
+                                            let zero_check_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let left_is_nonneg: u64 = emit_equal_i64(state, insts, registers, left_sign_bit, zero_check_reg);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, left_sign_bit, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_abi|::emit_write_min(state, insts, slots, regs, dst_ptr, result_spec.bit_width, true);
+                                            |wl_abi|::emit_write_min(state, insts, slots, registers, dst_ptr, result_spec.bit_width, true);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, left_is_nonneg, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_abi|::emit_write_max(state, insts, slots, regs, dst_ptr, result_spec.bit_width, true);
+                                            |wl_abi|::emit_write_max(state, insts, slots, registers, dst_ptr, result_spec.bit_width, true);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                         }
                                     };
@@ -1573,7 +1581,7 @@ public machine emit_wide_add_sub(
                         },
                         false -> {}
                     };
-                    |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                    |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                     push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
                     state.ok
                 }
@@ -1586,7 +1594,7 @@ public machine emit_wide_multiply(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     wide_defs: @mutable [WideDef],
     pairs: @mutable [WidePairEntry],
     left: u64,
@@ -1606,16 +1614,16 @@ public machine emit_wide_multiply(
             let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
             let slot_bytes: u64 = |wide_abi|::wide_slot_bytes(result_spec.bit_width);
             let needs_full_product: bool8 = is_policy_checked(policy);
-            let left_orig_ptr: u64 = emit_slot_addr(state, insts, regs, left_def.slot_id);
-            let right_orig_ptr: u64 = emit_slot_addr(state, insts, regs, right_def.slot_id);
-            let dst_ptr: u64 = emit_slot_addr(state, insts, regs, dst_slot);
+            let left_orig_ptr: u64 = emit_slot_addr(state, insts, registers, left_def.slot_id);
+            let right_orig_ptr: u64 = emit_slot_addr(state, insts, registers, right_def.slot_id);
+            let dst_ptr: u64 = emit_slot_addr(state, insts, registers, dst_slot);
 
             match result_spec.bit_width == 128u64 && !needs_full_product {
                 true -> {
                     let left_pair_info: PairLookup = lookup_pair(state, pairs, left);
                     let right_pair_info: PairLookup = lookup_pair(state, pairs, right);
-                    let left_pair: RegPair = emit_pair_input(state, insts, regs, pairs, left, left_orig_ptr);
-                    let right_pair: RegPair = emit_pair_input(state, insts, regs, pairs, right, right_orig_ptr);
+                    let left_pair: RegPair = emit_pair_input(state, insts, registers, pairs, left, left_orig_ptr);
+                    let right_pair: RegPair = emit_pair_input(state, insts, registers, pairs, right, right_orig_ptr);
                     let left_is_signed_ext: bool8 = left_pair_info.found && |wl_arith|::is_pair_extension_signed(left_pair_info.extension);
                     let right_is_signed_ext: bool8 = right_pair_info.found && |wl_arith|::is_pair_extension_signed(right_pair_info.extension);
                     let left_is_unsigned_ext: bool8 = left_pair_info.found && |wl_arith|::is_pair_extension_unsigned(left_pair_info.extension);
@@ -1627,28 +1635,35 @@ public machine emit_wide_multiply(
                         true -> {
                             let pinned_left_low: u64 = match left_pair_info.found {
                                 true -> {
-                                    let copied_left_low: u64 = alloc_u64_reg(state, regs);
+                                    let copied_left_low: u64 = alloc_u64_reg(state, registers);
                                     push_inst(state, insts, WideInstKind::CopyI64, left_pair.low_reg, copied_left_low, 0u64, 0u64, 0u64, 8u64);
                                     copied_left_low
                                 },
                                 false -> left_pair.low_reg
                             };
-                            let low_fixed: u64 = alloc_u64_reg(state, regs);
-                            let high_fixed: u64 = alloc_u64_reg(state, regs);
+                            let low_fixed: u64 = alloc_u64_reg(state, registers);
+                            let high_fixed: u64 = alloc_u64_reg(state, registers);
                             let mul_kind: WideInstKind = match signed_product {
                                 true -> WideInstKind::MultiplyHighI64,
                                 false -> WideInstKind::MultiplyHighU64
                             };
                             push_inst(state, insts, mul_kind, pinned_left_low, right_pair.low_reg, low_fixed, high_fixed, 0u64, 8u64);
-                            let low_reg: u64 = alloc_u64_reg(state, regs);
+                            let low_reg: u64 = alloc_u64_reg(state, registers);
                             push_inst(state, insts, WideInstKind::CopyI64, low_fixed, low_reg, 0u64, 0u64, 0u64, 8u64);
-                            let high_reg: u64 = alloc_u64_reg(state, regs);
+                            let high_reg: u64 = alloc_u64_reg(state, registers);
                             push_inst(state, insts, WideInstKind::CopyI64, high_fixed, high_reg, 0u64, 0u64, 0u64, 8u64);
                             RegPair { low_reg: low_reg, high_reg: high_reg }
                         },
                         false -> {
-                            let low_reg: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingMultiplyI64, left_pair.low_reg, right_pair.low_reg);
-                            let high_reg: u64 = alloc_u64_reg(state, regs);
+                            let low_reg: u64 = emit_binary_i64(
+                                state,
+                                insts,
+                                registers,
+                                WideInstKind::WrappingMultiplyI64,
+                                left_pair.low_reg,
+                                right_pair.low_reg
+                            );
+                            let high_reg: u64 = alloc_u64_reg(state, registers);
                             push_inst(state, insts, WideInstKind::MultiplyHighU64, left_pair.low_reg, right_pair.low_reg, high_reg, 0u64, 0u64, 8u64);
                             RegPair { low_reg: low_reg, high_reg: high_reg }
                         }
@@ -1658,26 +1673,40 @@ public machine emit_wide_multiply(
                         false -> {
                             let needs_left_lo_right_hi: bool8 = !right_is_unsigned_ext;
                             let left_lo_right_hi: u64 = match needs_left_lo_right_hi {
-                                true -> emit_binary_i64(state, insts, regs, WideInstKind::WrappingMultiplyI64, left_pair.low_reg, right_pair.high_reg),
+                                true -> emit_binary_i64(state, insts, registers, WideInstKind::WrappingMultiplyI64, left_pair.low_reg, right_pair.high_reg),
                                 false -> 0u64
                             };
                             let needs_right_lo_left_hi: bool8 = !left_is_unsigned_ext;
                             let right_lo_left_hi: u64 = match needs_right_lo_left_hi {
-                                true -> emit_binary_i64(state, insts, regs, WideInstKind::WrappingMultiplyI64, right_pair.low_reg, left_pair.high_reg),
+                                true -> emit_binary_i64(state, insts, registers, WideInstKind::WrappingMultiplyI64, right_pair.low_reg, left_pair.high_reg),
                                 false -> 0u64
                             };
                             match needs_left_lo_right_hi && needs_right_lo_left_hi {
                                 true -> {
-                                    let cross_sum: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, left_lo_right_hi, right_lo_left_hi);
-                                    emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, base_product.high_reg, cross_sum)
+                                    let cross_sum: u64 = emit_binary_i64(
+                                        state,
+                                        insts,
+                                        registers,
+                                        WideInstKind::WrappingAddI64,
+                                        left_lo_right_hi,
+                                        right_lo_left_hi
+                                    );
+                                    emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, base_product.high_reg, cross_sum)
                                 },
                                 false ->
                                     match needs_left_lo_right_hi {
-                                        true -> emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, base_product.high_reg, left_lo_right_hi),
+                                        true -> emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, base_product.high_reg, left_lo_right_hi),
                                         false ->
                                             match needs_right_lo_left_hi {
                                                 true ->
-                                                    emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, base_product.high_reg, right_lo_left_hi),
+                                                    emit_binary_i64(
+                                                        state,
+                                                        insts,
+                                                        registers,
+                                                        WideInstKind::WrappingAddI64,
+                                                        base_product.high_reg,
+                                                        right_lo_left_hi
+                                                    ),
                                                 false -> base_product.high_reg
                                             }
                                     }
@@ -1695,19 +1724,19 @@ public machine emit_wide_multiply(
                     mutable result_is_negative: u64 = 0u64;
                     match needs_full_product && result_spec.signed {
                         true -> {
-                            let left_unsigned_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, slot_bytes);
-                            let right_unsigned_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, slot_bytes);
-                            |wl_abi|::emit_copy_limbs(state, insts, slots, regs, left_orig_ptr, left_unsigned_ptr, limb_count);
-                            |wl_abi|::emit_copy_limbs(state, insts, slots, regs, right_orig_ptr, right_unsigned_ptr, limb_count);
-                            let left_sign_bit: u64 = |wl_abi|::emit_sign_bit(state, insts, regs, left_orig_ptr, result_spec.bit_width, true);
-                            let right_sign_bit: u64 = |wl_abi|::emit_sign_bit(state, insts, regs, right_orig_ptr, result_spec.bit_width, true);
-                            result_is_negative = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseXorI64, left_sign_bit, right_sign_bit);
+                            let left_unsigned_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, slot_bytes);
+                            let right_unsigned_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, slot_bytes);
+                            |wl_abi|::emit_copy_limbs(state, insts, slots, registers, left_orig_ptr, left_unsigned_ptr, limb_count);
+                            |wl_abi|::emit_copy_limbs(state, insts, slots, registers, right_orig_ptr, right_unsigned_ptr, limb_count);
+                            let left_sign_bit: u64 = |wl_abi|::emit_sign_bit(state, insts, registers, left_orig_ptr, result_spec.bit_width, true);
+                            let right_sign_bit: u64 = |wl_abi|::emit_sign_bit(state, insts, registers, right_orig_ptr, result_spec.bit_width, true);
+                            result_is_negative = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseXorI64, left_sign_bit, right_sign_bit);
                             has_result_neg_flag = true;
                             push_inst(state, insts, WideInstKind::ControlWhenBegin, left_sign_bit, 0u64, 0u64, 0u64, 0u64, 0u64);
-                            |wl_arith|::emit_negate_in_place(state, insts, slots, regs, left_unsigned_ptr, limb_count);
+                            |wl_arith|::emit_negate_in_place(state, insts, slots, registers, left_unsigned_ptr, limb_count);
                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                             push_inst(state, insts, WideInstKind::ControlWhenBegin, right_sign_bit, 0u64, 0u64, 0u64, 0u64, 0u64);
-                            |wl_arith|::emit_negate_in_place(state, insts, slots, regs, right_unsigned_ptr, limb_count);
+                            |wl_arith|::emit_negate_in_place(state, insts, slots, registers, right_unsigned_ptr, limb_count);
                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                             left_mag_ptr = left_unsigned_ptr;
                             right_mag_ptr = right_unsigned_ptr;
@@ -1719,99 +1748,106 @@ public machine emit_wide_multiply(
                         true -> limb_count * 2u64,
                         false -> limb_count
                     };
-                    let product_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, product_limb_count * 8u64);
-                    let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                    |wl_abi|::emit_fill_limbs(state, insts, slots, regs, product_ptr, 0u64, product_limb_count, zero_reg);
+                    let product_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, product_limb_count * 8u64);
+                    let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                    |wl_abi|::emit_fill_limbs(state, insts, slots, registers, product_ptr, 0u64, product_limb_count, zero_reg);
 
-                    let mul_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 24u64);
+                    let mul_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 24u64);
                     emit_store_u64(state, insts, mul_state_ptr, 0u64, zero_reg);
 
                     push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    let outer_index_cond: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 0u64);
-                    let outer_limit_reg: u64 = emit_const_u64(state, insts, regs, limb_count);
-                    let outer_cond: u64 = emit_unsigned_less_than(state, insts, regs, outer_index_cond, outer_limit_reg);
+                    let outer_index_cond: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 0u64);
+                    let outer_limit_reg: u64 = emit_const_u64(state, insts, registers, limb_count);
+                    let outer_cond: u64 = emit_unsigned_less_than(state, insts, registers, outer_index_cond, outer_limit_reg);
                     push_inst(state, insts, WideInstKind::ControlWhileBody, outer_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    let inner_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
+                    let inner_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
                     emit_store_u64(state, insts, mul_state_ptr, 8u64, inner_zero_reg);
                     emit_store_u64(state, insts, mul_state_ptr, 16u64, inner_zero_reg);
 
                     push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    let outer_index_inner: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 0u64);
-                    let inner_index_cond: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 8u64);
+                    let outer_index_inner: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 0u64);
+                    let inner_index_cond: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 8u64);
                     let inner_limit_reg: u64 = match needs_full_product {
-                        true -> emit_const_u64(state, insts, regs, limb_count),
+                        true -> emit_const_u64(state, insts, registers, limb_count),
                         false -> {
-                            let limb_count_reg: u64 = emit_const_u64(state, insts, regs, limb_count);
-                            emit_binary_i64(state, insts, regs, WideInstKind::WrappingSubtractI64, limb_count_reg, outer_index_inner)
+                            let limb_count_reg: u64 = emit_const_u64(state, insts, registers, limb_count);
+                            emit_binary_i64(state, insts, registers, WideInstKind::WrappingSubtractI64, limb_count_reg, outer_index_inner)
                         }
                     };
-                    let inner_cond: u64 = emit_unsigned_less_than(state, insts, regs, inner_index_cond, inner_limit_reg);
+                    let inner_cond: u64 = emit_unsigned_less_than(state, insts, registers, inner_index_cond, inner_limit_reg);
                     push_inst(state, insts, WideInstKind::ControlWhileBody, inner_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    let outer_index: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 0u64);
-                    let inner_index: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 8u64);
-                    let carry_in: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 16u64);
-                    let left_limb: u64 = emit_load_limb(state, insts, regs, left_mag_ptr, outer_index);
-                    let right_limb: u64 = emit_load_limb(state, insts, regs, right_mag_ptr, inner_index);
-                    let limb_product: RegPair = |wl_arith|::emit_multiply_u64_wide(state, insts, regs, left_limb, right_limb);
-                    let product_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, outer_index, inner_index);
-                    let current_product_limb: u64 = emit_load_limb(state, insts, regs, product_ptr, product_index);
-                    let sum_with_low: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, current_product_limb, limb_product.low_reg);
-                    let carry_from_low: u64 = emit_unsigned_less_than(state, insts, regs, sum_with_low, current_product_limb);
-                    let sum_with_carry: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, sum_with_low, carry_in);
-                    let carry_from_cin: u64 = emit_unsigned_less_than(state, insts, regs, sum_with_carry, sum_with_low);
-                    let high_plus_c1: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, limb_product.high_reg, carry_from_low);
-                    let next_carry: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, high_plus_c1, carry_from_cin);
-                    emit_store_limb(state, insts, regs, product_ptr, product_index, sum_with_carry);
+                    let outer_index: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 0u64);
+                    let inner_index: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 8u64);
+                    let carry_in: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 16u64);
+                    let left_limb: u64 = emit_load_limb(state, insts, registers, left_mag_ptr, outer_index);
+                    let right_limb: u64 = emit_load_limb(state, insts, registers, right_mag_ptr, inner_index);
+                    let limb_product: RegPair = |wl_arith|::emit_multiply_u64_wide(state, insts, registers, left_limb, right_limb);
+                    let product_index: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, outer_index, inner_index);
+                    let current_product_limb: u64 = emit_load_limb(state, insts, registers, product_ptr, product_index);
+                    let sum_with_low: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, current_product_limb, limb_product.low_reg);
+                    let carry_from_low: u64 = emit_unsigned_less_than(state, insts, registers, sum_with_low, current_product_limb);
+                    let sum_with_carry: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, sum_with_low, carry_in);
+                    let carry_from_cin: u64 = emit_unsigned_less_than(state, insts, registers, sum_with_carry, sum_with_low);
+                    let high_plus_c1: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, limb_product.high_reg, carry_from_low);
+                    let next_carry: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, high_plus_c1, carry_from_cin);
+                    emit_store_limb(state, insts, registers, product_ptr, product_index, sum_with_carry);
                     emit_store_u64(state, insts, mul_state_ptr, 16u64, next_carry);
-                    let inner_one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-                    let next_inner_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, inner_index, inner_one_reg);
+                    let inner_one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+                    let next_inner_index: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, inner_index, inner_one_reg);
                     emit_store_u64(state, insts, mul_state_ptr, 8u64, next_inner_index);
                     push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
 
                     match needs_full_product {
                         true -> {
-                            let outer_index_tail: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 0u64);
-                            let limb_count_tail: u64 = emit_const_u64(state, insts, regs, limb_count);
-                            let tail_product_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, outer_index_tail, limb_count_tail);
-                            let final_carry: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 16u64);
-                            emit_store_limb(state, insts, regs, product_ptr, tail_product_index, final_carry);
+                            let outer_index_tail: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 0u64);
+                            let limb_count_tail: u64 = emit_const_u64(state, insts, registers, limb_count);
+                            let tail_product_index: u64 = emit_binary_i64(
+                                state,
+                                insts,
+                                registers,
+                                WideInstKind::WrappingAddI64,
+                                outer_index_tail,
+                                limb_count_tail
+                            );
+                            let final_carry: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 16u64);
+                            emit_store_limb(state, insts, registers, product_ptr, tail_product_index, final_carry);
                         },
                         false -> {}
                     };
-                    let outer_index_inc: u64 = emit_load_u64(state, insts, regs, mul_state_ptr, 0u64);
-                    let outer_one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-                    let next_outer_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, outer_index_inc, outer_one_reg);
+                    let outer_index_inc: u64 = emit_load_u64(state, insts, registers, mul_state_ptr, 0u64);
+                    let outer_one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+                    let next_outer_index: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, outer_index_inc, outer_one_reg);
                     emit_store_u64(state, insts, mul_state_ptr, 0u64, next_outer_index);
                     push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
 
                     match !needs_full_product {
                         true -> {
-                            |wl_abi|::emit_copy_limbs(state, insts, slots, regs, product_ptr, dst_ptr, limb_count);
-                            |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                            |wl_abi|::emit_copy_limbs(state, insts, slots, registers, product_ptr, dst_ptr, limb_count);
+                            |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                             push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
                             state.ok
                         },
                         false -> {
                             // Overflow check on 2*n-limb unsigned product.
-                            let overflow_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
-                            let upper_start_reg: u64 = emit_const_u64(state, insts, regs, limb_count);
-                            let overflow_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
+                            let overflow_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 16u64);
+                            let upper_start_reg: u64 = emit_const_u64(state, insts, registers, limb_count);
+                            let overflow_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
                             emit_store_u64(state, insts, overflow_state_ptr, 0u64, upper_start_reg);
                             emit_store_u64(state, insts, overflow_state_ptr, 8u64, overflow_zero_reg);
                             push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                            let upper_index_cond: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 0u64);
-                            let upper_limit_reg: u64 = emit_const_u64(state, insts, regs, product_limb_count);
-                            let upper_loop_cond: u64 = emit_unsigned_less_than(state, insts, regs, upper_index_cond, upper_limit_reg);
+                            let upper_index_cond: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 0u64);
+                            let upper_limit_reg: u64 = emit_const_u64(state, insts, registers, product_limb_count);
+                            let upper_loop_cond: u64 = emit_unsigned_less_than(state, insts, registers, upper_index_cond, upper_limit_reg);
                             push_inst(state, insts, WideInstKind::ControlWhileBody, upper_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                            let upper_limb_index: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 0u64);
-                            let upper_limb: u64 = emit_load_limb(state, insts, regs, product_ptr, upper_limb_index);
-                            let upper_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                            let upper_nonzero: u64 = emit_not_equal_i64(state, insts, regs, upper_limb, upper_zero_reg);
-                            let overflow_acc: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 8u64);
-                            let overflow_next: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, overflow_acc, upper_nonzero);
+                            let upper_limb_index: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 0u64);
+                            let upper_limb: u64 = emit_load_limb(state, insts, registers, product_ptr, upper_limb_index);
+                            let upper_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                            let upper_nonzero: u64 = emit_not_equal_i64(state, insts, registers, upper_limb, upper_zero_reg);
+                            let overflow_acc: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 8u64);
+                            let overflow_next: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, overflow_acc, upper_nonzero);
                             emit_store_u64(state, insts, overflow_state_ptr, 8u64, overflow_next);
-                            let upper_one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-                            let next_upper_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, upper_limb_index, upper_one_reg);
+                            let upper_one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+                            let next_upper_index: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, upper_limb_index, upper_one_reg);
                             emit_store_u64(state, insts, overflow_state_ptr, 0u64, next_upper_index);
                             push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
 
@@ -1823,23 +1859,23 @@ public machine emit_wide_multiply(
                                         true ->
                                             match top_bit_count != 0u64 {
                                                 true -> {
-                                                    let top_limb: u64 = emit_load_u64(state, insts, regs, product_ptr, (limb_count - 1u64) * 8u64);
-                                                    let shift_reg: u64 = emit_const_u64(state, insts, regs, top_bit_count);
+                                                    let top_limb: u64 = emit_load_u64(state, insts, registers, product_ptr, (limb_count - 1u64) * 8u64);
+                                                    let shift_reg: u64 = emit_const_u64(state, insts, registers, top_bit_count);
                                                     let high_reg: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::WrappingShiftRightU64,
                                                         top_limb,
                                                         shift_reg
                                                     );
-                                                    let top_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                                    let excess_nonzero: u64 = emit_not_equal_i64(state, insts, regs, high_reg, top_zero_reg);
-                                                    let overflow_before_top: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 8u64);
+                                                    let top_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                                    let excess_nonzero: u64 = emit_not_equal_i64(state, insts, registers, high_reg, top_zero_reg);
+                                                    let overflow_before_top: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 8u64);
                                                     let overflow_after_top: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::BitwiseOrI64,
                                                         overflow_before_top,
                                                         excess_nonzero
@@ -1849,62 +1885,62 @@ public machine emit_wide_multiply(
                                                 false -> {}
                                             },
                                         false -> {
-                                            let top_limb: u64 = emit_load_u64(state, insts, regs, product_ptr, (limb_count - 1u64) * 8u64);
-                                            let signed_limit_reg: u64 = emit_const_u64(state, insts, regs, signed_limit_top_word(top_bit_count));
-                                            let top_exceeds_limit: u64 = emit_unsigned_less_than(state, insts, regs, signed_limit_reg, top_limb);
-                                            let overflow_before_top: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 8u64);
+                                            let top_limb: u64 = emit_load_u64(state, insts, registers, product_ptr, (limb_count - 1u64) * 8u64);
+                                            let signed_limit_reg: u64 = emit_const_u64(state, insts, registers, signed_limit_top_word(top_bit_count));
+                                            let top_exceeds_limit: u64 = emit_unsigned_less_than(state, insts, registers, signed_limit_reg, top_limb);
+                                            let overflow_before_top: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 8u64);
                                             let overflow_after_top: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::BitwiseOrI64,
                                                 overflow_before_top,
                                                 top_exceeds_limit
                                             );
                                             emit_store_u64(state, insts, overflow_state_ptr, 8u64, overflow_after_top);
-                                            let top_equals_limit: u64 = emit_equal_i64(state, insts, regs, top_limb, signed_limit_reg);
+                                            let top_equals_limit: u64 = emit_equal_i64(state, insts, registers, top_limb, signed_limit_reg);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, top_equals_limit, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            let low_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let result_is_nonneg: u64 = emit_equal_i64(state, insts, regs, result_is_negative, low_zero_reg);
-                                            let low_scan_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
+                                            let low_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let result_is_nonneg: u64 = emit_equal_i64(state, insts, registers, result_is_negative, low_zero_reg);
+                                            let low_scan_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 16u64);
                                             emit_store_u64(state, insts, low_scan_state_ptr, 0u64, low_zero_reg);
                                             emit_store_u64(state, insts, low_scan_state_ptr, 8u64, result_is_nonneg);
                                             push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            let low_index_cond: u64 = emit_load_u64(state, insts, regs, low_scan_state_ptr, 0u64);
-                                            let low_limit_reg: u64 = emit_const_u64(state, insts, regs, limb_count - 1u64);
-                                            let low_loop_cond: u64 = emit_unsigned_less_than(state, insts, regs, low_index_cond, low_limit_reg);
+                                            let low_index_cond: u64 = emit_load_u64(state, insts, registers, low_scan_state_ptr, 0u64);
+                                            let low_limit_reg: u64 = emit_const_u64(state, insts, registers, limb_count - 1u64);
+                                            let low_loop_cond: u64 = emit_unsigned_less_than(state, insts, registers, low_index_cond, low_limit_reg);
                                             push_inst(state, insts, WideInstKind::ControlWhileBody, low_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            let low_limb_index: u64 = emit_load_u64(state, insts, regs, low_scan_state_ptr, 0u64);
-                                            let low_limb: u64 = emit_load_limb(state, insts, regs, product_ptr, low_limb_index);
-                                            let low_check_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let low_limb_nonzero: u64 = emit_not_equal_i64(state, insts, regs, low_limb, low_check_zero_reg);
-                                            let low_bad_acc: u64 = emit_load_u64(state, insts, regs, low_scan_state_ptr, 8u64);
+                                            let low_limb_index: u64 = emit_load_u64(state, insts, registers, low_scan_state_ptr, 0u64);
+                                            let low_limb: u64 = emit_load_limb(state, insts, registers, product_ptr, low_limb_index);
+                                            let low_check_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let low_limb_nonzero: u64 = emit_not_equal_i64(state, insts, registers, low_limb, low_check_zero_reg);
+                                            let low_bad_acc: u64 = emit_load_u64(state, insts, registers, low_scan_state_ptr, 8u64);
                                             let low_bad_next: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::BitwiseOrI64,
                                                 low_bad_acc,
                                                 low_limb_nonzero
                                             );
                                             emit_store_u64(state, insts, low_scan_state_ptr, 8u64, low_bad_next);
-                                            let low_one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
+                                            let low_one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
                                             let next_low_index: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::WrappingAddI64,
                                                 low_limb_index,
                                                 low_one_reg
                                             );
                                             emit_store_u64(state, insts, low_scan_state_ptr, 0u64, next_low_index);
                                             push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            let low_overflow_flag: u64 = emit_load_u64(state, insts, regs, low_scan_state_ptr, 8u64);
-                                            let overflow_before_low: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 8u64);
+                                            let low_overflow_flag: u64 = emit_load_u64(state, insts, registers, low_scan_state_ptr, 8u64);
+                                            let overflow_before_low: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 8u64);
                                             let overflow_after_low: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::BitwiseOrI64,
                                                 overflow_before_low,
                                                 low_overflow_flag
@@ -1915,26 +1951,26 @@ public machine emit_wide_multiply(
                                     }
                             };
 
-                            let overflow_flag: u64 = emit_load_u64(state, insts, regs, overflow_state_ptr, 8u64);
+                            let overflow_flag: u64 = emit_load_u64(state, insts, registers, overflow_state_ptr, 8u64);
                             match is_policy_trapping(policy) {
                                 true -> {
-                                    |wl_abi|::emit_trap_if_nonzero(state, insts, regs, overflow_flag);
-                                    |wl_abi|::emit_copy_limbs(state, insts, slots, regs, product_ptr, dst_ptr, limb_count);
+                                    |wl_abi|::emit_trap_if_nonzero(state, insts, registers, overflow_flag);
+                                    |wl_abi|::emit_copy_limbs(state, insts, slots, registers, product_ptr, dst_ptr, limb_count);
                                     match has_result_neg_flag {
                                         true -> {
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, result_is_negative, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_arith|::emit_negate_in_place(state, insts, slots, regs, dst_ptr, limb_count);
+                                            |wl_arith|::emit_negate_in_place(state, insts, slots, registers, dst_ptr, limb_count);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                         },
                                         false -> {}
                                     }
                                 },
                                 false -> {
-                                    |wl_abi|::emit_copy_limbs(state, insts, slots, regs, product_ptr, dst_ptr, limb_count);
+                                    |wl_abi|::emit_copy_limbs(state, insts, slots, registers, product_ptr, dst_ptr, limb_count);
                                     match has_result_neg_flag {
                                         true -> {
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, result_is_negative, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_arith|::emit_negate_in_place(state, insts, slots, regs, dst_ptr, limb_count);
+                                            |wl_arith|::emit_negate_in_place(state, insts, slots, registers, dst_ptr, limb_count);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                         },
                                         false -> {}
@@ -1942,23 +1978,23 @@ public machine emit_wide_multiply(
                                     push_inst(state, insts, WideInstKind::ControlWhenBegin, overflow_flag, 0u64, 0u64, 0u64, 0u64, 0u64);
                                     match has_result_neg_flag {
                                         true -> {
-                                            let sat_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let result_is_positive: u64 = emit_equal_i64(state, insts, regs, result_is_negative, sat_zero_reg);
+                                            let sat_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let result_is_positive: u64 = emit_equal_i64(state, insts, registers, result_is_negative, sat_zero_reg);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, result_is_negative, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_abi|::emit_write_min(state, insts, slots, regs, dst_ptr, result_spec.bit_width, true);
+                                            |wl_abi|::emit_write_min(state, insts, slots, registers, dst_ptr, result_spec.bit_width, true);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, result_is_positive, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_abi|::emit_write_max(state, insts, slots, regs, dst_ptr, result_spec.bit_width, true);
+                                            |wl_abi|::emit_write_max(state, insts, slots, registers, dst_ptr, result_spec.bit_width, true);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                         },
                                         false -> {
-                                            |wl_abi|::emit_write_max(state, insts, slots, regs, dst_ptr, result_spec.bit_width, false);
+                                            |wl_abi|::emit_write_max(state, insts, slots, registers, dst_ptr, result_spec.bit_width, false);
                                         }
                                     };
                                     push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                 }
                             };
-                            |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                            |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                             push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
                             state.ok
                         }
@@ -1973,7 +2009,7 @@ machine emit_prepare_shift_count(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     wide_defs: @[WideDef],
     narrow_defs: @[NarrowDef],
     count_value: u64,
@@ -1989,67 +2025,81 @@ machine emit_prepare_shift_count(
             let wide_count_def: WideDefLookup = resolve_wide_def(state, wide_defs, count_value);
             match wide_count_def.found {
                 true -> {
-                    let count_slot_ptr: u64 = emit_slot_addr(state, insts, regs, wide_count_def.slot_id);
+                    let count_slot_ptr: u64 = emit_slot_addr(state, insts, registers, wide_count_def.slot_id);
                     match is_power_of_two(width) && is_policy_wrapping(policy) {
                         true -> {
-                            let low_limb: u64 = emit_load_u64(state, insts, regs, count_slot_ptr, 0u64);
-                            let mask: u64 = emit_const_u64(state, insts, regs, width - 1u64);
-                            emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, low_limb, mask)
+                            let low_limb: u64 = emit_load_u64(state, insts, registers, count_slot_ptr, 0u64);
+                            let mask: u64 = emit_const_u64(state, insts, registers, width - 1u64);
+                            emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, low_limb, mask)
                         },
                         false -> {
                             let count_limb_count: u64 = |wide_abi|::wide_limbs(wide_count_def.bit_width);
                             match policy {
-                                WidePolicy::Exact -> emit_load_u64(state, insts, regs, count_slot_ptr, 0u64),
+                                WidePolicy::Exact -> emit_load_u64(state, insts, registers, count_slot_ptr, 0u64),
                                 WidePolicy::Trapping -> {
-                                    let scan_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
-                                    let one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-                                    let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
+                                    let scan_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 16u64);
+                                    let one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+                                    let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
                                     emit_store_u64(state, insts, scan_state_ptr, 0u64, one_reg);
                                     emit_store_u64(state, insts, scan_state_ptr, 8u64, zero_reg);
                                     push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                    let scan_index_cond: u64 = emit_load_u64(state, insts, regs, scan_state_ptr, 0u64);
-                                    let scan_limit_reg: u64 = emit_const_u64(state, insts, regs, count_limb_count);
-                                    let scan_loop_cond: u64 = emit_unsigned_less_than(state, insts, regs, scan_index_cond, scan_limit_reg);
+                                    let scan_index_cond: u64 = emit_load_u64(state, insts, registers, scan_state_ptr, 0u64);
+                                    let scan_limit_reg: u64 = emit_const_u64(state, insts, registers, count_limb_count);
+                                    let scan_loop_cond: u64 = emit_unsigned_less_than(state, insts, registers, scan_index_cond, scan_limit_reg);
                                     push_inst(state, insts, WideInstKind::ControlWhileBody, scan_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                    let scan_limb_index: u64 = emit_load_u64(state, insts, regs, scan_state_ptr, 0u64);
-                                    let upper_limb: u64 = emit_load_limb(state, insts, regs, count_slot_ptr, scan_limb_index);
-                                    let upper_or_acc: u64 = emit_load_u64(state, insts, regs, scan_state_ptr, 8u64);
-                                    let upper_or_next: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, upper_or_acc, upper_limb);
+                                    let scan_limb_index: u64 = emit_load_u64(state, insts, registers, scan_state_ptr, 0u64);
+                                    let upper_limb: u64 = emit_load_limb(state, insts, registers, count_slot_ptr, scan_limb_index);
+                                    let upper_or_acc: u64 = emit_load_u64(state, insts, registers, scan_state_ptr, 8u64);
+                                    let upper_or_next: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, upper_or_acc, upper_limb);
                                     emit_store_u64(state, insts, scan_state_ptr, 8u64, upper_or_next);
-                                    let step_one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
-                                    let next_scan_index: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, scan_limb_index, step_one_reg);
+                                    let step_one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
+                                    let next_scan_index: u64 = emit_binary_i64(
+                                        state,
+                                        insts,
+                                        registers,
+                                        WideInstKind::WrappingAddI64,
+                                        scan_limb_index,
+                                        step_one_reg
+                                    );
                                     emit_store_u64(state, insts, scan_state_ptr, 0u64, next_scan_index);
                                     push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                    let upper_limbs_or: u64 = emit_load_u64(state, insts, regs, scan_state_ptr, 8u64);
-                                    let zero_cmp_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                    let upper_nonzero: u64 = emit_not_equal_i64(state, insts, regs, upper_limbs_or, zero_cmp_reg);
-                                    let low_count_word: u64 = emit_load_u64(state, insts, regs, count_slot_ptr, 0u64);
-                                    let width_reg: u64 = emit_const_u64(state, insts, regs, width);
-                                    let low_ge_width: u64 = emit_unsigned_less_or_equal(state, insts, regs, width_reg, low_count_word);
-                                    let shift_out_of_range: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, upper_nonzero, low_ge_width);
-                                    |wl_abi|::emit_trap_if_nonzero(state, insts, regs, shift_out_of_range);
+                                    let upper_limbs_or: u64 = emit_load_u64(state, insts, registers, scan_state_ptr, 8u64);
+                                    let zero_cmp_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                    let upper_nonzero: u64 = emit_not_equal_i64(state, insts, registers, upper_limbs_or, zero_cmp_reg);
+                                    let low_count_word: u64 = emit_load_u64(state, insts, registers, count_slot_ptr, 0u64);
+                                    let width_reg: u64 = emit_const_u64(state, insts, registers, width);
+                                    let low_ge_width: u64 = emit_unsigned_less_or_equal(state, insts, registers, width_reg, low_count_word);
+                                    let shift_out_of_range: u64 = emit_binary_i64(
+                                        state,
+                                        insts,
+                                        registers,
+                                        WideInstKind::BitwiseOrI64,
+                                        upper_nonzero,
+                                        low_ge_width
+                                    );
+                                    |wl_abi|::emit_trap_if_nonzero(state, insts, registers, shift_out_of_range);
                                     low_count_word
                                 },
                                 WidePolicy::Wrapping -> {
                                     let base_mod: u64 = ((U64_MAX % width) + 1u64) % width;
-                                    let work_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, count_limb_count * 8u64);
-                                    |wl_abi|::emit_copy_limbs(state, insts, slots, regs, count_slot_ptr, work_ptr, count_limb_count);
+                                    let work_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, count_limb_count * 8u64);
+                                    |wl_abi|::emit_copy_limbs(state, insts, slots, registers, count_slot_ptr, work_ptr, count_limb_count);
                                     mutable neg_flag: u64 = 0u64;
                                     match wide_count_def.signed && count_limb_count > 0u64 {
                                         true -> {
-                                            neg_flag = |wl_abi|::emit_sign_bit(state, insts, regs, count_slot_ptr, wide_count_def.bit_width, true);
+                                            neg_flag = |wl_abi|::emit_sign_bit(state, insts, registers, count_slot_ptr, wide_count_def.bit_width, true);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, neg_flag, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_arith|::emit_negate_in_place(state, insts, slots, regs, work_ptr, count_limb_count);
+                                            |wl_arith|::emit_negate_in_place(state, insts, slots, registers, work_ptr, count_limb_count);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                             let top_bit_count: u64 = wide_count_def.bit_width % 64u64;
                                             match top_bit_count != 0u64 {
                                                 true -> {
-                                                    let mask: u64 = emit_const_u64(state, insts, regs, mask_low_bits(top_bit_count));
-                                                    let top_limb_raw: u64 = emit_load_u64(state, insts, regs, work_ptr, (count_limb_count - 1u64) * 8u64);
+                                                    let mask: u64 = emit_const_u64(state, insts, registers, mask_low_bits(top_bit_count));
+                                                    let top_limb_raw: u64 = emit_load_u64(state, insts, registers, work_ptr, (count_limb_count - 1u64) * 8u64);
                                                     let top_limb_masked: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::BitwiseAndI64,
                                                         top_limb_raw,
                                                         mask
@@ -2061,56 +2111,70 @@ machine emit_prepare_shift_count(
                                         },
                                         false -> {}
                                     };
-                                    let reduce_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
-                                    let limb_count_reg: u64 = emit_const_u64(state, insts, regs, count_limb_count);
-                                    let zero_cmp_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
+                                    let reduce_state_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 16u64);
+                                    let limb_count_reg: u64 = emit_const_u64(state, insts, registers, count_limb_count);
+                                    let zero_cmp_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
                                     emit_store_u64(state, insts, reduce_state_ptr, 0u64, limb_count_reg);
                                     emit_store_u64(state, insts, reduce_state_ptr, 8u64, zero_cmp_reg);
                                     push_inst(state, insts, WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                    let reduce_cursor_cond: u64 = emit_load_u64(state, insts, regs, reduce_state_ptr, 0u64);
-                                    let reduce_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                    let reduce_loop_cond: u64 = emit_not_equal_i64(state, insts, regs, reduce_cursor_cond, reduce_zero_reg);
+                                    let reduce_cursor_cond: u64 = emit_load_u64(state, insts, registers, reduce_state_ptr, 0u64);
+                                    let reduce_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                    let reduce_loop_cond: u64 = emit_not_equal_i64(state, insts, registers, reduce_cursor_cond, reduce_zero_reg);
                                     push_inst(state, insts, WideInstKind::ControlWhileBody, reduce_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                    let reduce_cursor: u64 = emit_load_u64(state, insts, regs, reduce_state_ptr, 0u64);
-                                    let step_one_reg: u64 = emit_const_u64(state, insts, regs, 1u64);
+                                    let reduce_cursor: u64 = emit_load_u64(state, insts, registers, reduce_state_ptr, 0u64);
+                                    let step_one_reg: u64 = emit_const_u64(state, insts, registers, 1u64);
                                     let reduce_limb_index: u64 = emit_binary_i64(
                                         state,
                                         insts,
-                                        regs,
+                                        registers,
                                         WideInstKind::WrappingSubtractI64,
                                         reduce_cursor,
                                         step_one_reg
                                     );
                                     emit_store_u64(state, insts, reduce_state_ptr, 0u64, reduce_limb_index);
-                                    let limb: u64 = emit_load_limb(state, insts, regs, work_ptr, reduce_limb_index);
-                                    let base_mod_reg: u64 = emit_const_u64(state, insts, regs, base_mod);
-                                    let current_rem: u64 = emit_load_u64(state, insts, regs, reduce_state_ptr, 8u64);
-                                    let limb_mod: u64 = |wl_arith|::emit_u64_mod_width(state, insts, regs, limb, width);
-                                    let scaled: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingMultiplyI64, current_rem, base_mod_reg);
-                                    let combined_rem: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingAddI64, scaled, limb_mod);
-                                    let next_rem: u64 = |wl_arith|::emit_u64_mod_width(state, insts, regs, combined_rem, width);
+                                    let limb: u64 = emit_load_limb(state, insts, registers, work_ptr, reduce_limb_index);
+                                    let base_mod_reg: u64 = emit_const_u64(state, insts, registers, base_mod);
+                                    let current_rem: u64 = emit_load_u64(state, insts, registers, reduce_state_ptr, 8u64);
+                                    let limb_mod: u64 = |wl_arith|::emit_u64_mod_width(state, insts, registers, limb, width);
+                                    let scaled: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingMultiplyI64, current_rem, base_mod_reg);
+                                    let combined_rem: u64 = emit_binary_i64(state, insts, registers, WideInstKind::WrappingAddI64, scaled, limb_mod);
+                                    let next_rem: u64 = |wl_arith|::emit_u64_mod_width(state, insts, registers, combined_rem, width);
                                     emit_store_u64(state, insts, reduce_state_ptr, 8u64, next_rem);
                                     push_inst(state, insts, WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                    let reduced_rem: u64 = emit_load_u64(state, insts, regs, reduce_state_ptr, 8u64);
+                                    let reduced_rem: u64 = emit_load_u64(state, insts, registers, reduce_state_ptr, 8u64);
                                     match wide_count_def.signed {
                                         true -> {
-                                            let flip_zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let rem_is_nonzero: u64 = emit_not_equal_i64(state, insts, regs, reduced_rem, flip_zero_reg);
-                                            let need_flip: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, neg_flag, rem_is_nonzero);
-                                            let width_reg: u64 = emit_const_u64(state, insts, regs, width);
-                                            let flipped: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingSubtractI64, width_reg, reduced_rem);
-                                            let mask: u64 = emit_binary_i64(state, insts, regs, WideInstKind::WrappingSubtractI64, flip_zero_reg, need_flip);
-                                            let not_flip_mask: u64 = emit_bitwise_not_i64(state, insts, regs, mask);
-                                            let flipped_part: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, flipped, mask);
+                                            let flip_zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let rem_is_nonzero: u64 = emit_not_equal_i64(state, insts, registers, reduced_rem, flip_zero_reg);
+                                            let need_flip: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, neg_flag, rem_is_nonzero);
+                                            let width_reg: u64 = emit_const_u64(state, insts, registers, width);
+                                            let flipped: u64 = emit_binary_i64(
+                                                state,
+                                                insts,
+                                                registers,
+                                                WideInstKind::WrappingSubtractI64,
+                                                width_reg,
+                                                reduced_rem
+                                            );
+                                            let mask: u64 = emit_binary_i64(
+                                                state,
+                                                insts,
+                                                registers,
+                                                WideInstKind::WrappingSubtractI64,
+                                                flip_zero_reg,
+                                                need_flip
+                                            );
+                                            let not_flip_mask: u64 = emit_bitwise_not_i64(state, insts, registers, mask);
+                                            let flipped_part: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, flipped, mask);
                                             let unflipped_part: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::BitwiseAndI64,
                                                 reduced_rem,
                                                 not_flip_mask
                                             );
-                                            emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, flipped_part, unflipped_part)
+                                            emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, flipped_part, unflipped_part)
                                         },
                                         false -> reduced_rem
                                     }
@@ -2134,44 +2198,51 @@ machine emit_prepare_shift_count(
                             match policy {
                                 WidePolicy::Exact -> narrow_count_def.reg,
                                 WidePolicy::Trapping -> {
-                                    let width_reg: u64 = emit_const_u64(state, insts, regs, width);
-                                    let shift_out_of_range: u64 = emit_unsigned_less_or_equal(state, insts, regs, width_reg, narrow_count_def.reg);
-                                    |wl_abi|::emit_trap_if_nonzero(state, insts, regs, shift_out_of_range);
+                                    let width_reg: u64 = emit_const_u64(state, insts, registers, width);
+                                    let shift_out_of_range: u64 = emit_unsigned_less_or_equal(state, insts, registers, width_reg, narrow_count_def.reg);
+                                    |wl_abi|::emit_trap_if_nonzero(state, insts, registers, shift_out_of_range);
                                     narrow_count_def.reg
                                 },
                                 WidePolicy::Wrapping ->
                                     match !narrow_count_def.signed {
-                                        true -> |wl_arith|::emit_u64_mod_width(state, insts, regs, narrow_count_def.reg, width),
+                                        true -> |wl_arith|::emit_u64_mod_width(state, insts, registers, narrow_count_def.reg, width),
                                         false -> {
-                                            let bias: u64 = emit_const_u64(state, insts, regs, I64_MIN_U64);
-                                            let biased: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseXorI64, narrow_count_def.reg, bias);
-                                            let biased_mod: u64 = |wl_arith|::emit_u64_mod_width(state, insts, regs, biased, width);
+                                            let bias: u64 = emit_const_u64(state, insts, registers, I64_MIN_U64);
+                                            let biased: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseXorI64, narrow_count_def.reg, bias);
+                                            let biased_mod: u64 = |wl_arith|::emit_u64_mod_width(state, insts, registers, biased, width);
                                             let bias_correction: u64 = (width - (I64_MIN_U64 % width)) % width;
                                             match bias_correction == 0u64 {
                                                 true -> biased_mod,
                                                 false -> {
-                                                    let correction_reg: u64 = emit_const_u64(state, insts, regs, bias_correction);
+                                                    let correction_reg: u64 = emit_const_u64(state, insts, registers, bias_correction);
                                                     let combined_rem: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::WrappingAddI64,
                                                         biased_mod,
                                                         correction_reg
                                                     );
-                                                    let width_reg: u64 = emit_const_u64(state, insts, regs, width);
-                                                    let sum_ge_width: u64 = emit_unsigned_less_or_equal(state, insts, regs, width_reg, combined_rem);
-                                                    let zero_cmp_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
+                                                    let width_reg: u64 = emit_const_u64(state, insts, registers, width);
+                                                    let sum_ge_width: u64 = emit_unsigned_less_or_equal(state, insts, registers, width_reg, combined_rem);
+                                                    let zero_cmp_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
                                                     let mask: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::WrappingSubtractI64,
                                                         zero_cmp_reg,
                                                         sum_ge_width
                                                     );
-                                                    let wrap_subtrahend: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, width_reg, mask);
-                                                    emit_binary_i64(state, insts, regs, WideInstKind::WrappingSubtractI64, combined_rem, wrap_subtrahend)
+                                                    let wrap_subtrahend: u64 = emit_binary_i64(
+                                                        state,
+                                                        insts,
+                                                        registers,
+                                                        WideInstKind::BitwiseAndI64,
+                                                        width_reg,
+                                                        mask
+                                                    );
+                                                    emit_binary_i64(state, insts, registers, WideInstKind::WrappingSubtractI64, combined_rem, wrap_subtrahend)
                                                 }
                                             }
                                         }
@@ -2192,7 +2263,7 @@ public machine emit_wide_convert_with_policy(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     wide_defs: @mutable [WideDef],
     narrow_defs: @mutable [NarrowDef],
     pairs: @mutable [WidePairEntry],
@@ -2221,16 +2292,16 @@ public machine emit_wide_convert_with_policy(
                         false -> {
                             let dst_slot: u64 = ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
                             let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
-                            let dst_ptr: u64 = emit_slot_addr(state, insts, regs, dst_slot);
+                            let dst_ptr: u64 = emit_slot_addr(state, insts, registers, dst_slot);
                             let sign_fill_reg: u64 = match src_narrow.signed {
                                 true -> {
-                                    let shift_63_reg: u64 = emit_const_u64(state, insts, regs, 63u64);
-                                    emit_binary_i64(state, insts, regs, WideInstKind::WrappingShiftRightI64, src_narrow.reg, shift_63_reg)
+                                    let shift_63_reg: u64 = emit_const_u64(state, insts, registers, 63u64);
+                                    emit_binary_i64(state, insts, registers, WideInstKind::WrappingShiftRightI64, src_narrow.reg, shift_63_reg)
                                 },
-                                false -> emit_const_u64(state, insts, regs, 0u64)
+                                false -> emit_const_u64(state, insts, registers, 0u64)
                             };
                             emit_store_u64(state, insts, dst_ptr, 0u64, src_narrow.reg);
-                            |wl_abi|::emit_fill_limbs(state, insts, slots, regs, dst_ptr, 1u64, limb_count, sign_fill_reg);
+                            |wl_abi|::emit_fill_limbs(state, insts, slots, registers, dst_ptr, 1u64, limb_count, sign_fill_reg);
                             let neg_to_unsigned_checked: bool8 = src_narrow.signed && !result_spec.signed && checked;
                             match result_spec.bit_width == 128u64 && !neg_to_unsigned_checked {
                                 true -> {
@@ -2244,22 +2315,22 @@ public machine emit_wide_convert_with_policy(
                             };
                             match neg_to_unsigned_checked {
                                 true -> {
-                                    let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                    let is_negative: u64 = emit_signed_less_than(state, insts, regs, src_narrow.reg, zero_reg);
+                                    let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                    let is_negative: u64 = emit_signed_less_than(state, insts, registers, src_narrow.reg, zero_reg);
                                     match is_policy_trapping(policy) {
                                         true -> {
-                                            |wl_abi|::emit_trap_if_nonzero(state, insts, regs, is_negative);
+                                            |wl_abi|::emit_trap_if_nonzero(state, insts, registers, is_negative);
                                         },
                                         false -> {
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, is_negative, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            |wl_abi|::emit_write_min(state, insts, slots, regs, dst_ptr, result_spec.bit_width, false);
+                                            |wl_abi|::emit_write_min(state, insts, slots, registers, dst_ptr, result_spec.bit_width, false);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                         }
                                     }
                                 },
                                 false -> {}
                             };
-                            |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                            |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                             push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
                             state.ok
                         }
@@ -2271,16 +2342,16 @@ public machine emit_wide_convert_with_policy(
                         true -> {
                             let src_limbs: u64 = |wide_abi|::wide_limbs(src_wide.bit_width);
                             let dst_bits: u64 = result_spec.bit_width;
-                            let src_ptr: u64 = emit_slot_addr(state, insts, regs, src_wide.slot_id);
-                            let low_limb: u64 = emit_load_u64(state, insts, regs, src_ptr, 0u64);
+                            let src_ptr: u64 = emit_slot_addr(state, insts, registers, src_wide.slot_id);
+                            let low_limb: u64 = emit_load_u64(state, insts, registers, src_ptr, 0u64);
                             let converted_raw: u64 = match !checked {
                                 true -> low_limb,
                                 false -> {
-                                    let result_scratch_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, regs, 8u64);
+                                    let result_scratch_ptr: u64 = alloc_scratch_slot_and_addr(state, insts, slots, registers, 8u64);
                                     emit_store_u64(state, insts, result_scratch_ptr, 0u64, low_limb);
                                     let src_neg: u64 = match src_wide.signed {
-                                        true -> |wl_abi|::emit_sign_bit(state, insts, regs, src_ptr, src_wide.bit_width, true),
-                                        false -> emit_const_u64(state, insts, regs, 0u64)
+                                        true -> |wl_abi|::emit_sign_bit(state, insts, registers, src_ptr, src_wide.bit_width, true),
+                                        false -> emit_const_u64(state, insts, registers, 0u64)
                                     };
                                     mutable too_low: u64 = 0u64;
                                     mutable too_high: u64 = 0u64;
@@ -2290,7 +2361,7 @@ public machine emit_wide_convert_with_policy(
                                                 state,
                                                 insts,
                                                 slots,
-                                                regs,
+                                                registers,
                                                 src_ptr,
                                                 1u64,
                                                 src_limbs,
@@ -2298,92 +2369,106 @@ public machine emit_wide_convert_with_policy(
                                             );
                                             let low_excess_nonzero: u64 = match dst_bits < 64u64 {
                                                 true -> {
-                                                    let shift_reg: u64 = emit_const_u64(state, insts, regs, dst_bits);
+                                                    let shift_reg: u64 = emit_const_u64(state, insts, registers, dst_bits);
                                                     let shifted: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::WrappingShiftRightU64,
                                                         low_limb,
                                                         shift_reg
                                                     );
-                                                    let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                                    emit_not_equal_i64(state, insts, regs, shifted, zero_reg)
+                                                    let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                                    emit_not_equal_i64(state, insts, registers, shifted, zero_reg)
                                                 },
-                                                false -> emit_const_u64(state, insts, regs, 0u64)
+                                                false -> emit_const_u64(state, insts, registers, 0u64)
                                             };
                                             let any_high_bits_nonzero: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::BitwiseOrI64,
                                                 upper_limbs_nonzero,
                                                 low_excess_nonzero
                                             );
-                                            let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let source_is_nonneg: u64 = emit_equal_i64(state, insts, regs, src_neg, zero_reg);
+                                            let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let source_is_nonneg: u64 = emit_equal_i64(state, insts, registers, src_neg, zero_reg);
                                             too_low = src_neg;
-                                            too_high = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, source_is_nonneg, any_high_bits_nonzero);
+                                            too_high = emit_binary_i64(
+                                                state,
+                                                insts,
+                                                registers,
+                                                WideInstKind::BitwiseAndI64,
+                                                source_is_nonneg,
+                                                any_high_bits_nonzero
+                                            );
                                         },
                                         false -> {
                                             let dest_top_bits: u64 = dst_bits % 64u64;
                                             let max_pos: u64 = signed_max_top_word(dest_top_bits);
                                             let min_neg: u64 = signed_min_top_word(dest_top_bits);
-                                            let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let source_is_nonneg: u64 = emit_equal_i64(state, insts, regs, src_neg, zero_reg);
+                                            let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let source_is_nonneg: u64 = emit_equal_i64(state, insts, registers, src_neg, zero_reg);
                                             let upper_ne_zero: u64 = |wl_shift|::emit_any_upper_limb_ne(
                                                 state,
                                                 insts,
                                                 slots,
-                                                regs,
+                                                registers,
                                                 src_ptr,
                                                 1u64,
                                                 src_limbs,
                                                 0u64
                                             );
-                                            let max_reg: u64 = emit_const_u64(state, insts, regs, max_pos);
-                                            let low_gt_max: u64 = emit_unsigned_less_than(state, insts, regs, max_reg, low_limb);
+                                            let max_reg: u64 = emit_const_u64(state, insts, registers, max_pos);
+                                            let low_gt_max: u64 = emit_unsigned_less_than(state, insts, registers, max_reg, low_limb);
                                             let positive_overflow: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::BitwiseOrI64,
                                                 upper_ne_zero,
                                                 low_gt_max
                                             );
-                                            too_high = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, source_is_nonneg, positive_overflow);
+                                            too_high = emit_binary_i64(
+                                                state,
+                                                insts,
+                                                registers,
+                                                WideInstKind::BitwiseAndI64,
+                                                source_is_nonneg,
+                                                positive_overflow
+                                            );
                                             too_low = match src_wide.signed {
                                                 true -> {
                                                     let upper_ne_all_ones: u64 = |wl_shift|::emit_any_upper_limb_ne(
                                                         state,
                                                         insts,
                                                         slots,
-                                                        regs,
+                                                        registers,
                                                         src_ptr,
                                                         1u64,
                                                         src_limbs,
                                                         U64_MAX
                                                     );
-                                                    let min_reg: u64 = emit_const_u64(state, insts, regs, min_neg);
-                                                    let low_lt_min: u64 = emit_unsigned_less_than(state, insts, regs, low_limb, min_reg);
+                                                    let min_reg: u64 = emit_const_u64(state, insts, registers, min_neg);
+                                                    let low_lt_min: u64 = emit_unsigned_less_than(state, insts, registers, low_limb, min_reg);
                                                     let negative_overflow: u64 = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::BitwiseOrI64,
                                                         upper_ne_all_ones,
                                                         low_lt_min
                                                     );
-                                                    emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, src_neg, negative_overflow)
+                                                    emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, src_neg, negative_overflow)
                                                 },
-                                                false -> emit_const_u64(state, insts, regs, 0u64)
+                                                false -> emit_const_u64(state, insts, registers, 0u64)
                                             };
                                         }
                                     };
                                     match is_policy_trapping(policy) {
                                         true -> {
-                                            let overflow_flag: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, too_low, too_high);
-                                            |wl_abi|::emit_trap_if_nonzero(state, insts, regs, overflow_flag);
+                                            let overflow_flag: u64 = emit_binary_i64(state, insts, registers, WideInstKind::BitwiseOrI64, too_low, too_high);
+                                            |wl_abi|::emit_trap_if_nonzero(state, insts, registers, overflow_flag);
                                         },
                                         false -> {
                                             let min_val: u64 = match !result_spec.signed {
@@ -2395,41 +2480,41 @@ public machine emit_wide_convert_with_policy(
                                                 false -> signed_max_top_word(dst_bits % 64u64)
                                             };
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, too_low, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            let sat_min_reg: u64 = emit_const_u64(state, insts, regs, min_val);
+                                            let sat_min_reg: u64 = emit_const_u64(state, insts, registers, min_val);
                                             emit_store_u64(state, insts, result_scratch_ptr, 0u64, sat_min_reg);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                             push_inst(state, insts, WideInstKind::ControlWhenBegin, too_high, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                            let sat_max_reg: u64 = emit_const_u64(state, insts, regs, max_val);
+                                            let sat_max_reg: u64 = emit_const_u64(state, insts, registers, max_val);
                                             emit_store_u64(state, insts, result_scratch_ptr, 0u64, sat_max_reg);
                                             push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                         }
                                     };
-                                    emit_load_u64(state, insts, regs, result_scratch_ptr, 0u64)
+                                    emit_load_u64(state, insts, registers, result_scratch_ptr, 0u64)
                                 }
                             };
                             let normalized: u64 = match dst_bits < 64u64 {
                                 true ->
                                     match !result_spec.signed {
                                         true -> {
-                                            let mask: u64 = emit_const_u64(state, insts, regs, mask_low_bits(dst_bits));
-                                            emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, converted_raw, mask)
+                                            let mask: u64 = emit_const_u64(state, insts, registers, mask_low_bits(dst_bits));
+                                            emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, converted_raw, mask)
                                         },
                                         false -> {
-                                            let shift_reg: u64 = emit_const_u64(state, insts, regs, 64u64 - dst_bits);
+                                            let shift_reg: u64 = emit_const_u64(state, insts, registers, 64u64 - dst_bits);
                                             let shifted_left: u64 = emit_binary_i64(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 WideInstKind::WrappingShiftLeftI64,
                                                 converted_raw,
                                                 shift_reg
                                             );
-                                            emit_binary_i64(state, insts, regs, WideInstKind::WrappingShiftRightI64, shifted_left, shift_reg)
+                                            emit_binary_i64(state, insts, registers, WideInstKind::WrappingShiftRightI64, shifted_left, shift_reg)
                                         }
                                     },
                                 false -> converted_raw
                             };
-                            let out_reg: u64 = alloc_reg_kind(state, regs, WideRegKind::NarrowResult, 0u64, 0u64);
+                            let out_reg: u64 = alloc_reg_kind(state, registers, WideRegKind::NarrowResult, 0u64, 0u64);
                             push_inst(state, insts, WideInstKind::CopyI64, normalized, out_reg, 0u64, 0u64, 0u64, 8u64);
                             push_narrow_def(state, narrow_defs, result_spec.value_id, out_reg, dst_bits, result_spec.signed);
                             state.ok
@@ -2441,35 +2526,35 @@ public machine emit_wide_convert_with_policy(
                                     let src_limbs: u64 = |wide_abi|::wide_limbs(src_wide.bit_width);
                                     let dst_limbs: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
                                     let dst_slot: u64 = ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
-                                    let src_ptr: u64 = emit_slot_addr(state, insts, regs, src_wide.slot_id);
-                                    let dst_ptr: u64 = emit_slot_addr(state, insts, regs, dst_slot);
+                                    let src_ptr: u64 = emit_slot_addr(state, insts, registers, src_wide.slot_id);
+                                    let dst_ptr: u64 = emit_slot_addr(state, insts, registers, dst_slot);
                                     let copy_limb_count: u64 = match src_limbs <= dst_limbs {
                                         true -> src_limbs,
                                         false -> dst_limbs
                                     };
-                                    |wl_abi|::emit_copy_limbs(state, insts, slots, regs, src_ptr, dst_ptr, copy_limb_count);
+                                    |wl_abi|::emit_copy_limbs(state, insts, slots, registers, src_ptr, dst_ptr, copy_limb_count);
                                     match dst_limbs > src_limbs {
                                         true -> {
                                             let sign_fill_reg: u64 = |wl_abi|::emit_sign_extension_word(
                                                 state,
                                                 insts,
-                                                regs,
+                                                registers,
                                                 src_ptr,
                                                 src_wide.bit_width,
                                                 src_wide.signed
                                             );
-                                            |wl_abi|::emit_fill_limbs(state, insts, slots, regs, dst_ptr, src_limbs, dst_limbs, sign_fill_reg);
+                                            |wl_abi|::emit_fill_limbs(state, insts, slots, registers, dst_ptr, src_limbs, dst_limbs, sign_fill_reg);
                                         },
                                         false -> {}
                                     };
                                     match checked {
                                         true -> {
                                             let src_neg: u64 = match src_wide.signed {
-                                                true -> |wl_abi|::emit_sign_bit(state, insts, regs, src_ptr, src_wide.bit_width, true),
-                                                false -> emit_const_u64(state, insts, regs, 0u64)
+                                                true -> |wl_abi|::emit_sign_bit(state, insts, registers, src_ptr, src_wide.bit_width, true),
+                                                false -> emit_const_u64(state, insts, registers, 0u64)
                                             };
-                                            let zero_reg: u64 = emit_const_u64(state, insts, regs, 0u64);
-                                            let source_is_nonneg: u64 = emit_equal_i64(state, insts, regs, src_neg, zero_reg);
+                                            let zero_reg: u64 = emit_const_u64(state, insts, registers, 0u64);
+                                            let source_is_nonneg: u64 = emit_equal_i64(state, insts, registers, src_neg, zero_reg);
                                             mutable too_low: u64 = 0u64;
                                             mutable too_high: u64 = 0u64;
                                             match !result_spec.signed {
@@ -2478,7 +2563,7 @@ public machine emit_wide_convert_with_policy(
                                                         state,
                                                         insts,
                                                         slots,
-                                                        regs,
+                                                        registers,
                                                         src_ptr,
                                                         src_limbs,
                                                         result_spec.bit_width,
@@ -2488,7 +2573,7 @@ public machine emit_wide_convert_with_policy(
                                                     too_high = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::BitwiseAndI64,
                                                         source_is_nonneg,
                                                         upper_limbs_nonzero
@@ -2499,7 +2584,7 @@ public machine emit_wide_convert_with_policy(
                                                         state,
                                                         insts,
                                                         slots,
-                                                        regs,
+                                                        registers,
                                                         src_ptr,
                                                         src_limbs,
                                                         result_spec.bit_width - 1u64,
@@ -2508,7 +2593,7 @@ public machine emit_wide_convert_with_policy(
                                                     too_high = emit_binary_i64(
                                                         state,
                                                         insts,
-                                                        regs,
+                                                        registers,
                                                         WideInstKind::BitwiseAndI64,
                                                         source_is_nonneg,
                                                         wide_pos_overflow
@@ -2519,36 +2604,43 @@ public machine emit_wide_convert_with_policy(
                                                                 state,
                                                                 insts,
                                                                 slots,
-                                                                regs,
+                                                                registers,
                                                                 src_ptr,
                                                                 src_limbs,
                                                                 result_spec.bit_width - 1u64,
                                                                 true
                                                             );
-                                                            emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, src_neg, wide_neg_overflow)
+                                                            emit_binary_i64(state, insts, registers, WideInstKind::BitwiseAndI64, src_neg, wide_neg_overflow)
                                                         },
-                                                        false -> emit_const_u64(state, insts, regs, 0u64)
+                                                        false -> emit_const_u64(state, insts, registers, 0u64)
                                                     };
                                                 }
                                             };
                                             match is_policy_trapping(policy) {
                                                 true -> {
-                                                    let overflow_flag: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseOrI64, too_low, too_high);
-                                                    |wl_abi|::emit_trap_if_nonzero(state, insts, regs, overflow_flag);
+                                                    let overflow_flag: u64 = emit_binary_i64(
+                                                        state,
+                                                        insts,
+                                                        registers,
+                                                        WideInstKind::BitwiseOrI64,
+                                                        too_low,
+                                                        too_high
+                                                    );
+                                                    |wl_abi|::emit_trap_if_nonzero(state, insts, registers, overflow_flag);
                                                 },
                                                 false -> {
                                                     push_inst(state, insts, WideInstKind::ControlWhenBegin, too_low, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                                    |wl_abi|::emit_write_min(state, insts, slots, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                                                    |wl_abi|::emit_write_min(state, insts, slots, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                                                     push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                                     push_inst(state, insts, WideInstKind::ControlWhenBegin, too_high, 0u64, 0u64, 0u64, 0u64, 0u64);
-                                                    |wl_abi|::emit_write_max(state, insts, slots, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                                                    |wl_abi|::emit_write_max(state, insts, slots, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                                                     push_inst(state, insts, WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                                 }
                                             }
                                         },
                                         false -> {}
                                     };
-                                    |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                                    |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, result_spec.bit_width, result_spec.signed);
                                     push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
                                     state.ok
                                 },
@@ -2571,22 +2663,22 @@ public machine try_emit_wide_integer(
     state: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
+    registers: @mutable [WideRegRecord],
     wide_defs: @mutable [WideDef],
     narrow_defs: @mutable [NarrowDef],
     pairs: @mutable [WidePairEntry],
-    op: WideOpKind,
+    operation: WideOpKind,
     result_spec: WideResultSpec
 ) -> WideDispatchResult {
     let result_is_wide: bool8 = |wide_abi|::is_wide_integer(result_spec.is_fixed_int, result_spec.bit_width);
-    match op {
+    match operation {
         WideOpKind::Compare { predicate, left, right } -> {
             let left_wide: WideDefLookup = resolve_wide_def(state, wide_defs, left);
             let right_wide: WideDefLookup = resolve_wide_def(state, wide_defs, right);
             match left_wide.found || right_wide.found {
                 false -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 true -> {
-                    _ = |wl_shift|::emit_wide_compare(state, insts, slots, regs, wide_defs, narrow_defs, predicate, left, right, result_spec.value_id);
+                    _ = |wl_shift|::emit_wide_compare(state, insts, slots, registers, wide_defs, narrow_defs, predicate, left, right, result_spec.value_id);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             }
@@ -2596,7 +2688,7 @@ public machine try_emit_wide_integer(
             match result_is_wide || source_wide.found {
                 false -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 true -> {
-                    _ = emit_wide_convert_with_policy(state, insts, slots, regs, wide_defs, narrow_defs, pairs, operand, policy, result_spec);
+                    _ = emit_wide_convert_with_policy(state, insts, slots, registers, wide_defs, narrow_defs, pairs, operand, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             }
@@ -2605,7 +2697,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_constant(state, insts, slots, regs, wide_defs, pairs, lo, hi, is_negative_signed, result_spec);
+                    _ = |wl_arith|::emit_wide_constant(state, insts, slots, registers, wide_defs, pairs, lo, hi, is_negative_signed, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2613,7 +2705,18 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_bitwise_binary(state, insts, slots, regs, wide_defs, pairs, WideInstKind::BitwiseAndI64, left, right, result_spec);
+                    _ = |wl_arith|::emit_wide_bitwise_binary(
+                        state,
+                        insts,
+                        slots,
+                        registers,
+                        wide_defs,
+                        pairs,
+                        WideInstKind::BitwiseAndI64,
+                        left,
+                        right,
+                        result_spec
+                    );
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2621,7 +2724,18 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_bitwise_binary(state, insts, slots, regs, wide_defs, pairs, WideInstKind::BitwiseOrI64, left, right, result_spec);
+                    _ = |wl_arith|::emit_wide_bitwise_binary(
+                        state,
+                        insts,
+                        slots,
+                        registers,
+                        wide_defs,
+                        pairs,
+                        WideInstKind::BitwiseOrI64,
+                        left,
+                        right,
+                        result_spec
+                    );
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2629,7 +2743,18 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_bitwise_binary(state, insts, slots, regs, wide_defs, pairs, WideInstKind::BitwiseXorI64, left, right, result_spec);
+                    _ = |wl_arith|::emit_wide_bitwise_binary(
+                        state,
+                        insts,
+                        slots,
+                        registers,
+                        wide_defs,
+                        pairs,
+                        WideInstKind::BitwiseXorI64,
+                        left,
+                        right,
+                        result_spec
+                    );
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2637,7 +2762,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_bitwise_not(state, insts, slots, regs, wide_defs, operand, result_spec);
+                    _ = |wl_arith|::emit_wide_bitwise_not(state, insts, slots, registers, wide_defs, operand, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2653,7 +2778,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = emit_wide_add_sub(state, insts, slots, regs, wide_defs, pairs, left, right, false, policy, result_spec);
+                    _ = emit_wide_add_sub(state, insts, slots, registers, wide_defs, pairs, left, right, false, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2661,7 +2786,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = emit_wide_add_sub(state, insts, slots, regs, wide_defs, pairs, left, right, true, policy, result_spec);
+                    _ = emit_wide_add_sub(state, insts, slots, registers, wide_defs, pairs, left, right, true, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2669,7 +2794,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = emit_wide_multiply(state, insts, slots, regs, wide_defs, pairs, left, right, policy, result_spec);
+                    _ = emit_wide_multiply(state, insts, slots, registers, wide_defs, pairs, left, right, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2677,7 +2802,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_div_rem(state, insts, slots, regs, wide_defs, left, right, false, policy, result_spec);
+                    _ = |wl_arith|::emit_wide_div_rem(state, insts, slots, registers, wide_defs, left, right, false, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2685,7 +2810,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_arith|::emit_wide_div_rem(state, insts, slots, regs, wide_defs, left, right, true, policy, result_spec);
+                    _ = |wl_arith|::emit_wide_div_rem(state, insts, slots, registers, wide_defs, left, right, true, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2693,7 +2818,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_shift|::emit_wide_shift(state, insts, slots, regs, wide_defs, narrow_defs, pairs, value, count, true, policy, result_spec);
+                    _ = |wl_shift|::emit_wide_shift(state, insts, slots, registers, wide_defs, narrow_defs, pairs, value, count, true, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             },
@@ -2701,7 +2826,7 @@ public machine try_emit_wide_integer(
             match !result_is_wide {
                 true -> WideDispatchResult { handled: false, ok: state.ok, error_code: state.error_code },
                 false -> {
-                    _ = |wl_shift|::emit_wide_shift(state, insts, slots, regs, wide_defs, narrow_defs, pairs, value, count, false, policy, result_spec);
+                    _ = |wl_shift|::emit_wide_shift(state, insts, slots, registers, wide_defs, narrow_defs, pairs, value, count, false, policy, result_spec);
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             }

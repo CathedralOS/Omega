@@ -345,20 +345,20 @@ public machine compute_build_observation_identity(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
         rows: @[GeneratedSourceRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: GeneratedSourceRow = rows[idx];
+                let row: GeneratedSourceRow = rows[index];
                 transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
                     true -> {
                         let end: u64 = row.rel_start + row.rel_len;
                         |dde|::dde_bytes(enc, @pool[row.rel_start..end]);
                         |dde|::dde_u64(enc, row.byte_len);
                         |dde|::dde_raw(enc, @row.digest[..]);
-                        encode_generated(enc, pool, rows, idx + 1u64)
+                        encode_generated(enc, pool, rows, index + 1u64)
                     },
                     false -> false
                 }
@@ -371,13 +371,13 @@ public machine compute_build_observation_identity(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
         rows: @[RequiredOutputSettlementRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: RequiredOutputSettlementRow = rows[idx];
+                let row: RequiredOutputSettlementRow = rows[index];
                 transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start && row.staged_start <= pool.length && row.staged_len <= pool.length - row.staged_start {
                     true -> {
                         let rel_end: u64 = row.rel_start + row.rel_len;
@@ -385,7 +385,7 @@ public machine compute_build_observation_identity(
                         |dde|::dde_bytes(enc, @pool[row.rel_start..rel_end]);
                         |dde|::dde_bytes(enc, @pool[row.staged_start..stg_end]);
                         |dde|::dde_u64(enc, row.sealed_attempt_ordinal);
-                        encode_settlements(enc, pool, rows, idx + 1u64)
+                        encode_settlements(enc, pool, rows, index + 1u64)
                     },
                     false -> false
                 }
@@ -398,14 +398,14 @@ public machine compute_build_observation_identity(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
         rows: @[AuthorizedGrantEntryRow],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= rows.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= rows.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let row: AuthorizedGrantEntryRow = rows[idx];
+                let row: AuthorizedGrantEntryRow = rows[index];
                 transition valid_grant_access(row.access) && valid_fs_root(row.root) && row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
                     true -> {
                         let rel_end: u64 = row.rel_start + row.rel_len;
@@ -413,7 +413,7 @@ public machine compute_build_observation_identity(
                         |dde|::dde_byte(enc, row.access);
                         |dde|::dde_byte(enc, row.root);
                         |dde|::dde_bytes(enc, @pool[row.rel_start..rel_end]);
-                        encode_authorized(enc, pool, rows, idx + 1u64, end)
+                        encode_authorized(enc, pool, rows, index + 1u64, end)
                     },
                     false -> false
                 }
@@ -425,14 +425,14 @@ public machine compute_build_observation_identity(
     machine encode_handle_inputs(
         enc: @mutable |dde|::DomainDigestEncoder,
         rows: @[LogicalHandleInputRow],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= rows.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= rows.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let row: LogicalHandleInputRow = rows[idx];
+                let row: LogicalHandleInputRow = rows[index];
                 transition valid_handle_kind(row.kind) && valid_handle_resolution(row.resolution) {
                     true -> {
                         |dde|::dde_byte(enc, row.operand_ordinal);
@@ -442,7 +442,7 @@ public machine compute_build_observation_identity(
                             true -> |dde|::dde_u64(enc, row.resolved_identity),
                             false -> {}
                         };
-                        encode_handle_inputs(enc, rows, idx + 1u64, end)
+                        encode_handle_inputs(enc, rows, index + 1u64, end)
                     },
                     false -> false
                 }
@@ -454,15 +454,15 @@ public machine compute_build_observation_identity(
     machine encode_retired(
         enc: @mutable |dde|::DomainDigestEncoder,
         rows: @[u64],
-        idx: u64,
+        index: u64,
         end: u64
     )
-        requires idx <= end && end <= rows.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= rows.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                |dde|::dde_u64(enc, rows[idx]);
-                encode_retired(enc, rows, idx + 1u64, end)
+                |dde|::dde_u64(enc, rows[index]);
+                encode_retired(enc, rows, index + 1u64, end)
             },
             false -> {}
         }
@@ -471,20 +471,20 @@ public machine compute_build_observation_identity(
     machine encode_refusals(
         enc: @mutable |dde|::DomainDigestEncoder,
         rows: @[GrantRefusalRow],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= rows.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= rows.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let row: GrantRefusalRow = rows[idx];
+                let row: GrantRefusalRow = rows[index];
                 transition valid_grant_access(row.access) && valid_refusal_reason(row.reason) {
                     true -> {
                         |dde|::dde_byte(enc, row.operand_ordinal);
                         |dde|::dde_byte(enc, row.access);
                         |dde|::dde_byte(enc, row.reason);
-                        encode_refusals(enc, rows, idx + 1u64, end)
+                        encode_refusals(enc, rows, index + 1u64, end)
                     },
                     false -> false
                 }
@@ -501,13 +501,13 @@ public machine compute_build_observation_identity(
         handle_inputs: @[LogicalHandleInputRow],
         retired_handles: @[u64],
         grant_refusals: @[GrantRefusalRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= attempts.length
-        terminates by attempts.length - idx {
-        transition idx < attempts.length {
+        requires index <= attempts.length
+        terminates by attempts.length - index {
+        transition index < attempts.length {
             true -> {
-                let att: FilesystemOperationAttemptRow = attempts[idx];
+                let att: FilesystemOperationAttemptRow = attempts[index];
                 let handle_output_tags_ok: bool8 = !att.handle_output.present || (valid_handle_kind(att.handle_output.kind) && valid_handle_source_kind(att.handle_output.source_kind));
                 transition valid_fs_provider(att.provider) && valid_op_result_kind(att.result_kind) && handle_output_tags_ok && att.auth_start <= authorized_entries.length
                         && att.auth_len <= authorized_entries.length - att.auth_start && att.handle_in_start <= handle_inputs.length && att.handle_in_len <= handle_inputs.length - att.handle_in_start
@@ -563,7 +563,7 @@ public machine compute_build_observation_identity(
                                                     handle_inputs,
                                                     retired_handles,
                                                     grant_refusals,
-                                                    idx + 1u64
+                                                    index + 1u64
                                                 ),
                                             false -> false
                                         }

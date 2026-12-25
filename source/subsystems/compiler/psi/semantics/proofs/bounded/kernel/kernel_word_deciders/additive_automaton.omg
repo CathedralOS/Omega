@@ -35,21 +35,21 @@ public data AdditiveResult [copy] {
 
 machine compute_literal_bits(
     literals: @[u64],
-    pos: u8,
+    position: u8,
     slot: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires slot <= literals.length && pos < 64u8
+    requires slot <= literals.length && position < 64u8
     terminates by literals.length - slot {
     match slot == literals.length || slot >= 64u64 {
-        true -> acc,
+        true -> accumulator,
         false -> {
-            let bit_set: bool8 = ((literals[slot] >> pos) & 1u64) != 0u64;
+            let bit_set: bool8 = ((literals[slot] >> position) & 1u64) != 0u64;
             let next_acc: u64 = match bit_set {
-                true -> acc | (1u64 << (slot as u8)),
-                false -> acc
+                true -> accumulator | (1u64 << (slot as u8)),
+                false -> accumulator
             };
-            compute_literal_bits(literals, pos, slot + 1u64, next_acc)
+            compute_literal_bits(literals, position, slot + 1u64, next_acc)
         }
     }
 }
@@ -68,51 +68,51 @@ machine eval_add_terms(
     match index == terms.length {
         true -> after,
         false -> {
-            let t: AddTerm = terms[index];
-            match t.kind {
+            let term: AddTerm = terms[index];
+            match term.kind {
                 AddOpKind::Literal -> {
-                    let v: bool8 = match t.arg_a < 64u64 {
-                        true -> ((literal_bits >>(t.arg_a as u8)) & 1u64) != 0u64,
+                    let value: bool8 = match term.arg_a < 64u64 {
+                        true -> ((literal_bits >>(term.arg_a as u8)) & 1u64) != 0u64,
                         false -> false
                     };
-                    values[index] = v;
+                    values[index] = value;
                     eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, after)
                 },
                 AddOpKind::Atom -> {
-                    let v: bool8 = (row & t.arg_a) != 0u64;
-                    values[index] = v;
+                    let entry_value: bool8 = (row & term.arg_a) != 0u64;
+                    values[index] = entry_value;
                     eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, after)
                 },
                 AddOpKind::Add ->
-                    match t.arg_a >= index || t.arg_b >= index {
+                    match term.arg_a >= index || term.arg_b >= index {
                         true -> after,
                         false -> {
-                            let a: bool8 = values[t.arg_a];
-                            let b: bool8 = values[t.arg_b];
-                            let c: bool8 = (before & t.carry_bit) != 0u16;
-                            let next_carry: bool8 = (a && b) || ((a != b) && c);
+                            let left_flag: bool8 = values[term.arg_a];
+                            let flag: bool8 = values[term.arg_b];
+                            let count: bool8 = (before & term.carry_bit) != 0u16;
+                            let next_carry: bool8 = (left_flag && flag) || ((left_flag != flag) && count);
                             let next_after: u16 = match next_carry {
-                                true -> after | t.carry_bit,
+                                true -> after | term.carry_bit,
                                 false -> after
                             };
-                            values[index] = (a != b) != c;
+                            values[index] = (left_flag != flag) != count;
                             eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, next_after)
                         }
                     },
                 AddOpKind::Subtract ->
-                    match t.arg_a >= index || t.arg_b >= index {
+                    match term.arg_a >= index || term.arg_b >= index {
                         true -> after,
                         false -> {
-                            let a: bool8 = values[t.arg_a];
-                            let b: bool8 = values[t.arg_b];
-                            let c: bool8 = (before & t.carry_bit) != 0u16;
-                            let na: bool8 = !a;
-                            let next_carry: bool8 = (na && b) || ((na != b) && c);
+                            let first_flag: bool8 = values[term.arg_a];
+                            let right_flag: bool8 = values[term.arg_b];
+                            let third: bool8 = (before & term.carry_bit) != 0u16;
+                            let na: bool8 = !first_flag;
+                            let next_carry: bool8 = (na && right_flag) || ((na != right_flag) && third);
                             let next_after: u16 = match next_carry {
-                                true -> after | t.carry_bit,
+                                true -> after | term.carry_bit,
                                 false -> after
                             };
-                            values[index] = (a != b) != c;
+                            values[index] = (first_flag != right_flag) != third;
                             eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, next_after)
                         }
                     }
@@ -138,20 +138,20 @@ machine eval_comparisons(
             match cmp.left >= values.length || cmp.right >= values.length {
                 true -> after,
                 false -> {
-                    let a: bool8 = values[cmp.left] != sign_bit;
-                    let b: bool8 = values[cmp.right] != sign_bit;
+                    let left_flag: bool8 = values[cmp.left] != sign_bit;
+                    let flag: bool8 = values[cmp.right] != sign_bit;
                     let prev: bool8 = (before & cmp.bit) != 0u16;
                     let yes: bool8 = match cmp.test {
-                        OrderTest::Equal -> prev && a == b,
+                        OrderTest::Equal -> prev && left_flag == flag,
                         OrderTest::Strict ->
-                            match a == b {
+                            match left_flag == flag {
                                 true -> prev,
-                                false -> b
+                                false -> flag
                             },
                         OrderTest::NonStrict ->
-                            match a == b {
+                            match left_flag == flag {
                                 true -> prev,
-                                false -> b
+                                false -> flag
                             }
                     };
                     let next_after: u16 = match yes {
@@ -299,18 +299,18 @@ machine step_states_marks(
 }
 
 machine copy_u16_states(
-    dst: @mutable [u16],
-    src: @[u16],
+    destination: @mutable [u16],
+    source: @[u16],
     count: u64,
     index: u64
 )
-    requires index <= count && count <= src.length && count <= dst.length
+    requires index <= count && count <= source.length && count <= destination.length
     terminates by count - index {
     match index == count {
         true -> {},
         false -> {
-            dst[index] = src[index];
-            copy_u16_states(dst, src, count, index + 1u64)
+            destination[index] = source[index];
+            copy_u16_states(destination, source, count, index + 1u64)
         }
     }
 }
@@ -323,7 +323,7 @@ machine run_bit_positions_marks(
     width: u16,
     is_signed: bool8,
     total_rows: u64,
-    pos: u16,
+    position: u16,
     budget: u64,
     values: @mutable [bool8],
     marks_header: @mutable |em|::EpochMarksHeader,
@@ -332,7 +332,7 @@ machine run_bit_positions_marks(
     cur_len: u64,
     next_states: @mutable [u16]
 ) -> StepResult
-    requires pos <= width
+    requires position <= width
         && literal_count <= 64u64
         && total_rows <= 64u64
         && terms.length <= 128u64
@@ -342,23 +342,23 @@ machine run_bit_positions_marks(
         && cur_states.length == next_states.length
         && marks.length == 1024u64
     ensures result.len <= cur_states.length
-    terminates by width - pos {
-    let first: u64 = ((pos as u64) / 64u64) * literal_count;
+    terminates by width - position {
+    let first: u64 = ((position as u64) / 64u64) * literal_count;
     let end: u64 = first + literal_count;
     let cost: u64 = match cur_len <= 1024u64 {
         true -> cur_len * total_rows * (terms.length + comparisons.length),
         false -> MAX_WORK + 1u64
     };
     transition {
-        pos == width -> StepResult { ok: true, len: cur_len },
+        position == width -> StepResult { ok: true, len: cur_len },
         first > end || end > literals.length -> StepResult { ok: false, len: 0u64 },
         // The Rust decision charges one full truth table per live state.
         // Check the entire layer before evaluating any of its rows.
         cost == 0u64 || cost > budget -> StepResult { ok: false, len: 0u64 },
         _ -> {
             let remaining: u64 = budget - cost;
-            let sign_bit: bool8 = is_signed && (pos + 1u16 == width);
-            let literal_bits: u64 = compute_literal_bits(@literals[first..end], (pos % 64u16) as u8, 0u64, 0u64);
+            let sign_bit: bool8 = is_signed && (position + 1u16 == width);
+            let literal_bits: u64 = compute_literal_bits(@literals[first..end], (position % 64u16) as u8, 0u64, 0u64);
             let step: StepResult = step_states_marks(
                 terms,
                 comparisons,
@@ -387,7 +387,7 @@ machine run_bit_positions_marks(
                         width,
                         is_signed,
                         total_rows,
-                        pos + 1u16,
+                        position + 1u16,
                         remaining,
                         values,
                         marks_header,
@@ -413,12 +413,12 @@ machine validate_terms(
     match index == terms.length {
         true -> true,
         false -> {
-            let t: AddTerm = terms[index];
-            let ok: bool8 = match t.kind {
-                AddOpKind::Literal -> t.arg_a < literal_count && t.arg_a < 64u64,
-                AddOpKind::Atom -> t.arg_a < total_rows,
-                AddOpKind::Add -> t.arg_a < index && t.arg_b < index && t.carry_bit < 1024u16,
-                AddOpKind::Subtract -> t.arg_a < index && t.arg_b < index && t.carry_bit < 1024u16
+            let term: AddTerm = terms[index];
+            let ok: bool8 = match term.kind {
+                AddOpKind::Literal -> term.arg_a < literal_count && term.arg_a < 64u64,
+                AddOpKind::Atom -> term.arg_a < total_rows,
+                AddOpKind::Add -> term.arg_a < index && term.arg_b < index && term.carry_bit < 1024u16,
+                AddOpKind::Subtract -> term.arg_a < index && term.arg_b < index && term.carry_bit < 1024u16
             };
             match ok {
                 true -> validate_terms(terms, literal_count, total_rows, index + 1u64),
@@ -459,8 +459,8 @@ machine check_final_states(
     match index == count {
         true -> true,
         false -> {
-            let s: u16 = states[index];
-            match (s & required) == required && (s & goal) == 0u16 {
+            let state: u16 = states[index];
+            match (state & required) == required && (state & goal) == 0u16 {
                 true -> false,
                 false -> check_final_states(states, count, index + 1u64, required, goal)
             }

@@ -115,50 +115,50 @@ const U64_MAX: u64 = 18446744073709551615u64;
 const MAX_ROW_INDEX_U32: u64 = 4294967294u64;
 
 machine zero_u64_prefix(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= arr.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= array.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            arr[idx] = 0u64;
-            zero_u64_prefix(arr, count, idx + 1u64)
+            array[index] = 0u64;
+            zero_u64_prefix(array, count, index + 1u64)
         }
     }
 }
 
 machine zero_bool_prefix(
-    arr: @mutable [bool8],
+    array: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= arr.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= array.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            arr[idx] = false;
-            zero_bool_prefix(arr, count, idx + 1u64)
+            array[index] = false;
+            zero_bool_prefix(array, count, index + 1u64)
         }
     }
 }
 
 machine fill_u32_prefix(
-    arr: @mutable [u32],
+    array: @mutable [u32],
     count: u64,
     value: u32,
-    idx: u64
+    index: u64
 )
-    requires count <= arr.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= array.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            arr[idx] = value;
-            fill_u32_prefix(arr, count, value, idx + 1u64)
+            array[index] = value;
+            fill_u32_prefix(array, count, value, index + 1u64)
         }
     }
 }
@@ -428,16 +428,16 @@ machine is_leaf_inputs_sorted(
     inputs: @[LeafInput],
     start_offset: u64,
     leaf_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires start_offset <= idx && idx <= leaf_count && leaf_count <= inputs.length
-    terminates by leaf_count - idx {
-    transition leaf_count >= 2u64 && idx < leaf_count - 1u64 {
+    requires start_offset <= index && index <= leaf_count && leaf_count <= inputs.length
+    terminates by leaf_count - index {
+    transition leaf_count >= 2u64 && index < leaf_count - 1u64 {
         false -> true,
         true ->
-            match leaf_input_lt(inputs[idx + 1u64], inputs[idx]) {
+            match leaf_input_lt(inputs[index + 1u64], inputs[index]) {
                 true -> false,
-                false -> is_leaf_inputs_sorted(inputs, start_offset, leaf_count, idx + 1u64)
+                false -> is_leaf_inputs_sorted(inputs, start_offset, leaf_count, index + 1u64)
             }
     }
 }
@@ -471,9 +471,9 @@ machine sift_down_leaf_inputs(
                 ) {
                 false -> {},
                 true -> {
-                    let tmp: LeafInput = inputs[root_index];
+                    let temporary: LeafInput = inputs[root_index];
                     inputs[root_index] = inputs[largest_child];
-                    inputs[largest_child] = tmp;
+                    inputs[largest_child] = temporary;
                     sift_down_leaf_inputs(inputs, heap_len, largest_child)
                 }
             }
@@ -483,17 +483,17 @@ machine sift_down_leaf_inputs(
 
 machine build_leaf_inputs_heap(
     inputs: @mutable [LeafInput],
-    cnt: u64,
+    count: u64,
     remaining: u64
 )
-    requires cnt <= inputs.length && remaining <= cnt
+    requires count <= inputs.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_leaf_inputs(inputs, cnt, node_index);
-            build_leaf_inputs_heap(inputs, cnt, node_index)
+            sift_down_leaf_inputs(inputs, count, node_index);
+            build_leaf_inputs_heap(inputs, count, node_index)
         }
     }
 }
@@ -537,16 +537,16 @@ machine sort_leaf_inputs(
 machine is_u32_sorted(
     values: @[u32],
     value_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= value_count && value_count <= values.length
-    terminates by value_count - idx {
-    transition value_count >= 2u64 && idx < value_count - 1u64 {
+    requires index <= value_count && value_count <= values.length
+    terminates by value_count - index {
+    transition value_count >= 2u64 && index < value_count - 1u64 {
         false -> true,
         true ->
-            match values[idx] > values[idx + 1u64] {
+            match values[index] > values[index + 1u64] {
                 true -> false,
-                false -> is_u32_sorted(values, value_count, idx + 1u64)
+                false -> is_u32_sorted(values, value_count, index + 1u64)
             }
     }
 }
@@ -577,9 +577,9 @@ machine sift_down_u32(
             transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
-                    let tmp: u32 = values[root_index];
+                    let temporary: u32 = values[root_index];
                     values[root_index] = values[largest_child];
-                    values[largest_child] = tmp;
+                    values[largest_child] = temporary;
                     sift_down_u32(values, heap_len, largest_child)
                 }
             }
@@ -589,17 +589,17 @@ machine sift_down_u32(
 
 machine build_u32_heap(
     values: @mutable [u32],
-    cnt: u64,
+    count: u64,
     remaining: u64
 )
-    requires cnt <= values.length && remaining <= cnt
+    requires count <= values.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_u32(values, cnt, node_index);
-            build_u32_heap(values, cnt, node_index)
+            sift_down_u32(values, count, node_index);
+            build_u32_heap(values, count, node_index)
         }
     }
 }

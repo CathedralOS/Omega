@@ -87,10 +87,10 @@ public machine symbol_handle_invalid(
 }
 
 public machine symbol_handle_is_valid(
-    h: SymbolHandle
+    handle: SymbolHandle
 ) -> bool8
     reaches none {
-    h.raw != HANDLE_INVALID
+    handle.raw != HANDLE_INVALID
 }
 
 public machine symbol_name_handle_invalid(
@@ -100,11 +100,11 @@ public machine symbol_name_handle_invalid(
 }
 
 public machine source_span_eq(
-    a: SourceSpan,
-    b: SourceSpan
+    left: SourceSpan,
+    right: SourceSpan
 ) -> bool8
     reaches none {
-    a.source_id == b.source_id && a.start == b.start && a.end == b.end
+    left.source_id == right.source_id && left.start == right.start && left.end == right.end
 }
 
 public machine symbol_default(
@@ -240,16 +240,16 @@ machine text_spans_eq(
         sa: u64,
         buf_b: @[u8],
         sb: u64,
-        len: u64,
+        byte_length: u64,
         byte_index: u64
     ) -> bool8
-        requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb, byte_index <= len
+        requires sa <= buf_a.length, byte_length <= buf_a.length - sa, sb <= buf_b.length, byte_length <= buf_b.length - sb, byte_index <= byte_length
         reaches none
-        terminates by len - byte_index {
-        transition byte_index < len {
+        terminates by byte_length - byte_index {
+        transition byte_index < byte_length {
             true -> {
                 transition buf_a[sa + byte_index] == buf_b[sb + byte_index] {
-                    true -> walk(buf_a, sa, buf_b, sb, len, byte_index + 1u64),
+                    true -> walk(buf_a, sa, buf_b, sb, byte_length, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -261,28 +261,28 @@ machine text_spans_eq(
 // Mirrors `SymbolNameStorage::eq`: `SourceSlice` and `OwnedSource` compare
 // equal whenever their retained spelling slice and `source_span` agree.
 public machine symbol_name_eq(
-    a: SymbolName,
+    left: SymbolName,
     buf_a: @[u8],
-    b: SymbolName,
+    right: SymbolName,
     buf_b: @[u8]
 ) -> bool8
     reaches none {
     transition {
-        is_retained_source_spelling(a.storage_kind) && is_retained_source_spelling(b.storage_kind) ->
-            (source_span_eq(a.source_span, b.source_span) && text_spans_eq(
+        is_retained_source_spelling(left.storage_kind) && is_retained_source_spelling(right.storage_kind) ->
+            (source_span_eq(left.source_span, right.source_span) && text_spans_eq(
                 buf_a,
-                a.text_start as u64,
-                a.text_len as u64,
+                left.text_start as u64,
+                left.text_len as u64,
                 buf_b,
-                b.text_start as u64,
-                b.text_len as u64
+                right.text_start as u64,
+                right.text_len as u64
             )),
-        a.storage_kind == NAME_MISSING && b.storage_kind == NAME_MISSING -> true,
-        a.storage_kind == NAME_SOURCE && b.storage_kind == NAME_SOURCE -> source_span_eq(a.source_span, b.source_span),
-        a.storage_kind == NAME_STATIC && b.storage_kind == NAME_STATIC ->
-            text_spans_eq(buf_a, a.text_start as u64, a.text_len as u64, buf_b, b.text_start as u64, b.text_len as u64),
-        a.storage_kind == NAME_OWNED && b.storage_kind == NAME_OWNED ->
-            text_spans_eq(buf_a, a.text_start as u64, a.text_len as u64, buf_b, b.text_start as u64, b.text_len as u64),
+        left.storage_kind == NAME_MISSING && right.storage_kind == NAME_MISSING -> true,
+        left.storage_kind == NAME_SOURCE && right.storage_kind == NAME_SOURCE -> source_span_eq(left.source_span, right.source_span),
+        left.storage_kind == NAME_STATIC && right.storage_kind == NAME_STATIC ->
+            text_spans_eq(buf_a, left.text_start as u64, left.text_len as u64, buf_b, right.text_start as u64, right.text_len as u64),
+        left.storage_kind == NAME_OWNED && right.storage_kind == NAME_OWNED ->
+            text_spans_eq(buf_a, left.text_start as u64, left.text_len as u64, buf_b, right.text_start as u64, right.text_len as u64),
         _ -> false
     }
 }

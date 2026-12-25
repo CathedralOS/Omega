@@ -56,14 +56,14 @@ public machine term_table_begin(
     st.row_count = 0u32;
     st.current_row = 0u32;
     st.len = 0u64;
-    let cnt: |w|::ReadU64Result = |w|::read_bounded_count(rd, input, minimum_row_bytes);
-    match cnt.status != |err|::CODEC_OK {
-        true -> TermTableBeginResult { status: cnt.status, stack: st },
+    let count: |w|::ReadU64Result = |w|::read_bounded_count(rd, input, minimum_row_bytes);
+    match count.status != |err|::CODEC_OK {
+        true -> TermTableBeginResult { status: count.status, stack: st },
         false ->
-            match cnt.value > |w|::U32_MAX_U64 {
+            match count.value > |w|::U32_MAX_U64 {
                 true -> TermTableBeginResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, stack: st },
                 false -> {
-                    st.row_count = cnt.value as u32;
+                    st.row_count = count.value as u32;
                     TermTableBeginResult { status: |err|::CODEC_OK, stack: st }
                 }
             }
@@ -98,32 +98,32 @@ public machine term_table_take_n(
     }
 
     machine check_handles(
-        s: @TermTableStack,
-        r: @mutable |w|::WireReader,
-        buf: @[u8],
+        state: @TermTableStack,
+        reader: @mutable |w|::WireReader,
+        buffer: @[u8],
         enough: bool8,
-        b: u64,
-        pos: u64,
-        n: u64
+        right: u64,
+        position: u64,
+        count: u64
     ) -> u8
-        requires pos <= n
-        terminates by n - pos {
-        match pos == n {
+        requires position <= count
+        terminates by count - position {
+        match position == count {
             true -> |err|::CODEC_OK,
             false -> {
-                let h: |w|::ReadU32Result = |w|::read_u32(r, buf);
-                match h.status != |err|::CODEC_OK {
-                    true -> h.status,
+                let handle: |w|::ReadU32Result = |w|::read_u32(reader, buffer);
+                match handle.status != |err|::CODEC_OK {
+                    true -> handle.status,
                     false ->
-                        match h.value >= s.current_row {
+                        match handle.value >= state.current_row {
                             true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
                             false ->
-                                match enough && b <= TERM_STACK_CAP && pos < TERM_STACK_CAP - b {
+                                match enough && right <= TERM_STACK_CAP && position < TERM_STACK_CAP - right {
                                     false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                                     true ->
-                                        match s.handles[b + pos] == h.value {
+                                        match state.handles[right + position] == handle.value {
                                             false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                            true -> check_handles(s, r, buf, enough, b, pos + 1u64, n)
+                                            true -> check_handles(state, reader, buffer, enough, right, position + 1u64, count)
                                         }
                                 }
                         }
@@ -210,66 +210,66 @@ public machine validate_capacity_scalar_wire(
     }
 
     machine skip_strings(
-        r: @mutable |w|::WireReader,
-        buf: @[u8],
-        rem: u64
+        reader: @mutable |w|::WireReader,
+        buffer: @[u8],
+        remaining: u64
     ) -> u8
-        terminates by rem {
-        match rem == 0u64 {
+        terminates by remaining {
+        match remaining == 0u64 {
             true -> |err|::CODEC_OK,
             false -> {
-                let sp: |w|::ReadSpanResult = |w|::read_string_span(r, buf);
+                let sp: |w|::ReadSpanResult = |w|::read_string_span(reader, buffer);
                 match sp.status != |err|::CODEC_OK {
                     true -> sp.status,
-                    false -> skip_strings(r, buf, rem - 1u64)
+                    false -> skip_strings(reader, buffer, remaining - 1u64)
                 }
             }
         }
     }
 
     machine consume(
-        s: @mutable TermTableStack,
-        r: @mutable |w|::WireReader,
-        buf: @[u8],
+        state: @mutable TermTableStack,
+        reader: @mutable |w|::WireReader,
+        buffer: @[u8],
         kind: u8
     ) -> u8 {
         transition {
             kind == CAP_SCALAR_SUBJECT_FIELD || kind == CAP_SCALAR_RUNTIME_EMBEDDING -> {
-                let cnt: |w|::ReadU64Result = |w|::read_bounded_count(r, buf, 4u64);
-                match cnt.status != |err|::CODEC_OK {
-                    true -> cnt.status,
-                    false -> skip_strings(r, buf, cnt.value)
+                let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, buffer, 4u64);
+                match count.status != |err|::CODEC_OK {
+                    true -> count.status,
+                    false -> skip_strings(reader, buffer, count.value)
                 }
             },
-            kind == CAP_SCALAR_NATURAL -> |w|::read_string_span(r, buf).status,
-            kind == CAP_SCALAR_SUCCESSOR -> term_table_take_n(s, r, buf, 1),
-            kind >= CAP_SCALAR_ADD && kind <= CAP_SCALAR_MULTIPLY -> term_table_take_n(s, r, buf, 2),
+            kind == CAP_SCALAR_NATURAL -> |w|::read_string_span(reader, buffer).status,
+            kind == CAP_SCALAR_SUCCESSOR -> term_table_take_n(state, reader, buffer, 1),
+            kind >= CAP_SCALAR_ADD && kind <= CAP_SCALAR_MULTIPLY -> term_table_take_n(state, reader, buffer, 2),
             _ -> |err|::CODEC_ERR_INVALID_TAG
         }
     }
 
     machine decode_all(
-        s: @mutable TermTableStack,
-        r: @mutable |w|::WireReader,
-        buf: @[u8],
-        rem: u64
+        state: @mutable TermTableStack,
+        reader: @mutable |w|::WireReader,
+        buffer: @[u8],
+        remaining: u64
     ) -> u8
-        terminates by rem {
-        match rem == 0u64 {
+        terminates by remaining {
+        match remaining == 0u64 {
             true -> |err|::CODEC_OK,
             false -> {
-                let tag: |w|::ReadU8Result = |w|::read_u8(r, buf);
+                let tag: |w|::ReadU8Result = |w|::read_u8(reader, buffer);
                 match tag.status != |err|::CODEC_OK {
                     true -> tag.status,
                     false -> {
-                        let body_status: u8 = consume(s, r, buf, tag.value);
+                        let body_status: u8 = consume(state, reader, buffer, tag.value);
                         match body_status != |err|::CODEC_OK {
                             true -> body_status,
                             false -> {
-                                let push_st: u8 = term_table_push_row(s);
+                                let push_st: u8 = term_table_push_row(state);
                                 match push_st != |err|::CODEC_OK {
                                     true -> push_st,
-                                    false -> decode_all(s, r, buf, rem - 1u64)
+                                    false -> decode_all(state, reader, buffer, remaining - 1u64)
                                 }
                             }
                         }

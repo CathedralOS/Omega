@@ -116,18 +116,18 @@ machine arguments_match(
 )
     terminates by remaining {
     let index: u32 = arguments.count -| remaining;
-    let a: u64 = handle_at(arguments, index);
-    let p: u64 = handle_at(formals, index);
+    let left: u64 = handle_at(arguments, index);
+    let position: u64 = handle_at(formals, index);
     transition {
         remaining == 0 || !|types|::is_ok(typed) -> {},
-        a == 0 || a > roots.tables.type_references.arguments.length || p == 0 || p > roots.tables.generics.types.length ->
+        left == 0 || left > roots.tables.type_references.arguments.length || position == 0 || position > roots.tables.generics.types.length ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let actual: u32 = symbol(table, roots.tables.type_references.arguments[a -| 1]);
+            let actual: u32 = symbol(table, roots.tables.type_references.arguments[left -| 1]);
             let id: u64 = actual as u64;
             match id > 0 && id <= table.symbol_kind.length && table.symbol_kind[id - 1] == |symbols|::KIND_CONFORMANCE {
                 true -> {
-                    let formal: |decl|::TypeParameter = roots.tables.generics.types[p -| 1];
+                    let formal: |decl|::TypeParameter = roots.tables.generics.types[position -| 1];
                     let implementation: u64 = local_root(table, root_syms, actual, |symbols|::KIND_CONFORMANCE);
                     match {
                         implementation >= roots.count || implementation >= roots.items.length -> mismatch(typed, formal.name),

@@ -191,14 +191,14 @@ public machine u128_mul_u64(
     let a_hi: u64 = left >> 32u64;
     let b_lo: u64 = right & 0xFFFFFFFFu64;
     let b_hi: u64 = right >> 32u64;
-    let p0: u64 = a_lo *% b_lo;
-    let p1: u64 = a_lo *% b_hi;
+    let first_param: u64 = a_lo *% b_lo;
+    let second_param: u64 = a_lo *% b_hi;
     let p2: u64 = a_hi *% b_lo;
     let p3: u64 = a_hi *% b_hi;
-    let mid_sum1: u64 = (p0 >> 32u64) +% (p1 & 0xFFFFFFFFu64);
+    let mid_sum1: u64 = (first_param >> 32u64) +% (second_param & 0xFFFFFFFFu64);
     let mid_sum2: u64 = mid_sum1 +% (p2 & 0xFFFFFFFFu64);
-    let low_word: u64 = (p0 & 0xFFFFFFFFu64) | ((mid_sum2 & 0xFFFFFFFFu64) << 32u64);
-    let high_word: u64 = p3 +% (p1 >> 32u64) +% (p2 >> 32u64) +% (mid_sum2 >> 32u64);
+    let low_word: u64 = (first_param & 0xFFFFFFFFu64) | ((mid_sum2 & 0xFFFFFFFFu64) << 32u64);
+    let high_word: u64 = p3 +% (second_param >> 32u64) +% (p2 >> 32u64) +% (mid_sum2 >> 32u64);
     Unsigned128 { high: high_word, low: low_word }
 }
 
@@ -464,9 +464,9 @@ public machine emit_matrix_region(
 
 machine eval_matrix_instruction(
     inst: MatrixInstruction,
-    v0: u64,
-    v1: u64,
-    v2: u64,
+    first_value: u64,
+    second_value: u64,
+    third_value: u64,
     out_result: @mutable u64
 ) -> u8 {
     let shift_bits: u64 = inst.shift_amount as u64;
@@ -476,64 +476,64 @@ machine eval_matrix_instruction(
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_COPY_I64 -> {
-            $out_result = v0;
+            $out_result = first_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_WRAP_ADD_I64 -> {
-            $out_result = v0 +% v1;
+            $out_result = first_value +% second_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_WRAP_SUB_I64 -> {
-            $out_result = v0 -% v1;
+            $out_result = first_value -% second_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_WRAP_MUL_I64 -> {
-            $out_result = v0 *% v1;
+            $out_result = first_value *% second_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_WRAP_MUL_I64_IMM -> {
-            $out_result = v0 *% inst.immediate;
+            $out_result = first_value *% inst.immediate;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_BIT_AND_I64 -> {
-            $out_result = v0 & v1;
+            $out_result = first_value & second_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_BIT_OR_I64 -> {
-            $out_result = v0 | v1;
+            $out_result = first_value | second_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_BIT_XOR_I64 -> {
-            $out_result = v0 ^ v1;
+            $out_result = first_value ^ second_value;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_MUL_ADD_I64 -> {
-            $out_result = (v0 *% v1) +% v2;
+            $out_result = (first_value *% second_value) +% third_value;
             MATRIX_STATUS_OK
         },
         shift_bits >= 64u64 -> MATRIX_STATUS_UNSUPPORTED_OP,
         inst.kind == MATRIX_INST_SHL_I64_IMM -> {
-            $out_result = v0 <<% shift_bits;
+            $out_result = first_value <<% shift_bits;
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_ADD_SHL_I64 || inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_ADD -> {
-            $out_result = v0 +% (v1 <<% shift_bits);
+            $out_result = first_value +% (second_value <<% shift_bits);
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_SUB -> {
-            $out_result = v0 -% (v1 <<% shift_bits);
+            $out_result = first_value -% (second_value <<% shift_bits);
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_AND -> {
-            $out_result = v0 & (v1 <<% shift_bits);
+            $out_result = first_value & (second_value <<% shift_bits);
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_OR -> {
-            $out_result = v0 | (v1 <<% shift_bits);
+            $out_result = first_value | (second_value <<% shift_bits);
             MATRIX_STATUS_OK
         },
         inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_XOR -> {
-            $out_result = v0 ^ (v1 <<% shift_bits);
+            $out_result = first_value ^ (second_value <<% shift_bits);
             MATRIX_STATUS_OK
         },
         _ -> MATRIX_STATUS_UNSUPPORTED_OP
@@ -541,31 +541,31 @@ machine eval_matrix_instruction(
 }
 
 machine zero_u8_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     cursor: u64
 ) -> u64
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    match cursor >= buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    match cursor >= buffer.length {
         true -> cursor,
         false -> {
-            buf[cursor] = 0u8;
-            zero_u8_slice_loop(buf, cursor + 1u64)
+            buffer[cursor] = 0u8;
+            zero_u8_slice_loop(buffer, cursor + 1u64)
         }
     }
 }
 
 machine zero_u64_slice_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     cursor: u64
 ) -> u64
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    match cursor >= buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    match cursor >= buffer.length {
         true -> cursor,
         false -> {
-            buf[cursor] = 0u64;
-            zero_u64_slice_loop(buf, cursor + 1u64)
+            buffer[cursor] = 0u64;
+            zero_u64_slice_loop(buffer, cursor + 1u64)
         }
     }
 }
@@ -602,20 +602,20 @@ machine check_ssa_loop(
             let s0: u64 = inst.src0 as u64;
             let s1: u64 = inst.src1 as u64;
             let s2: u64 = inst.src2 as u64;
-            let dst: u64 = inst.destination_reg as u64;
+            let destination: u64 = inst.destination_reg as u64;
             let s0_ok: bool8 = inst.source_count < 1u8 || (s0 < defined.length && defined[s0] != 0u8);
             let s1_ok: bool8 = inst.source_count < 2u8 || (s1 < defined.length && defined[s1] != 0u8);
             let s2_ok: bool8 = inst.source_count < 3u8 || (s2 < defined.length && defined[s2] != 0u8);
             match s0_ok && s1_ok && s2_ok {
                 false -> MATRIX_STATUS_UNDEFINED_READ,
                 true ->
-                    match dst < defined.length {
+                    match destination < defined.length {
                         false -> MATRIX_STATUS_INVALID_REGISTER,
                         true ->
-                            match defined[dst] != 0u8 {
+                            match defined[destination] != 0u8 {
                                 true -> MATRIX_STATUS_MULTIPLE_DEF,
                                 false -> {
-                                    defined[dst] = 1u8;
+                                    defined[destination] = 1u8;
                                     check_ssa_loop(insts, inst_cursor + 1u64, inst_count, defined)
                                 }
                             }
@@ -627,18 +627,19 @@ machine check_ssa_loop(
 
 machine copy_inputs_to_regs_loop(
     inputs: @[u64],
-    regs: @mutable [u64],
+    registers: @mutable [u64],
     cursor: u64
 ) -> u64
     requires cursor <= MATRIX_INPUT_COUNT
     requires MATRIX_INPUT_COUNT <= inputs.length
-    requires MATRIX_INPUT_COUNT <= regs.length
+    requires MATRIX_INPUT_COUNT <=
+    registers.length
     terminates by MATRIX_INPUT_COUNT - cursor {
     match cursor >= MATRIX_INPUT_COUNT {
         true -> cursor,
         false -> {
-            regs[cursor] = inputs[cursor];
-            copy_inputs_to_regs_loop(inputs, regs, cursor + 1u64)
+            registers[cursor] = inputs[cursor];
+            copy_inputs_to_regs_loop(inputs, registers, cursor + 1u64)
         }
     }
 }
@@ -647,7 +648,7 @@ machine execute_insts_loop(
     insts: @[MatrixInstruction],
     inst_cursor: u64,
     inst_count: u64,
-    regs: @mutable [u64]
+    registers: @mutable [u64]
 ) -> u8
     requires inst_cursor <= inst_count
     requires inst_count <= insts.length
@@ -659,29 +660,29 @@ machine execute_insts_loop(
             let s0: u64 = inst.src0 as u64;
             let s1: u64 = inst.src1 as u64;
             let s2: u64 = inst.src2 as u64;
-            let dst: u64 = inst.destination_reg as u64;
-            match dst < regs.length {
+            let destination: u64 = inst.destination_reg as u64;
+            match destination < registers.length {
                 false -> MATRIX_STATUS_INVALID_REGISTER,
                 true -> {
-                    let v0: u64 = match inst.source_count >= 1u8 && s0 < regs.length {
-                        true -> regs[s0],
+                    let first_value: u64 = match inst.source_count >= 1u8 && s0 < registers.length {
+                        true -> registers[s0],
                         false -> 0u64
                     };
-                    let v1: u64 = match inst.source_count >= 2u8 && s1 < regs.length {
-                        true -> regs[s1],
+                    let second_value: u64 = match inst.source_count >= 2u8 && s1 < registers.length {
+                        true -> registers[s1],
                         false -> 0u64
                     };
-                    let v2: u64 = match inst.source_count >= 3u8 && s2 < regs.length {
-                        true -> regs[s2],
+                    let third_value: u64 = match inst.source_count >= 3u8 && s2 < registers.length {
+                        true -> registers[s2],
                         false -> 0u64
                     };
                     mutable result: u64 = 0u64;
-                    let eval_status: u8 = eval_matrix_instruction(inst, v0, v1, v2, @mutable result);
+                    let eval_status: u8 = eval_matrix_instruction(inst, first_value, second_value, third_value, @mutable result);
                     match eval_status != MATRIX_STATUS_OK {
                         true -> eval_status,
                         false -> {
-                            regs[dst] = result;
-                            execute_insts_loop(insts, inst_cursor + 1u64, inst_count, regs)
+                            registers[destination] = result;
+                            execute_insts_loop(insts, inst_cursor + 1u64, inst_count, registers)
                         }
                     }
                 }
@@ -695,14 +696,14 @@ public machine execute_matrix_region(
     insts: @[MatrixInstruction],
     inst_count: u64,
     inputs: @[u64],
-    regs: @mutable [u64]
+    registers: @mutable [u64]
 ) -> u8 {
-    match inst_count <= insts.length && inputs.length >= MATRIX_INPUT_COUNT && regs.length >= MATRIX_REGISTER_COUNT {
+    match inst_count <= insts.length && inputs.length >= MATRIX_INPUT_COUNT && registers.length >= MATRIX_REGISTER_COUNT {
         false -> MATRIX_STATUS_INVALID_REGISTER,
         true -> {
-            _ = zero_u64_slice_loop(regs, 0u64);
-            _ = copy_inputs_to_regs_loop(inputs, regs, 0u64);
-            execute_insts_loop(insts, 0u64, inst_count, regs)
+            _ = zero_u64_slice_loop(registers, 0u64);
+            _ = copy_inputs_to_regs_loop(inputs, registers, 0u64);
+            execute_insts_loop(insts, 0u64, inst_count, registers)
         }
     }
 }
@@ -775,30 +776,31 @@ machine verify_samples_loop(
     sample_index: u64,
     xorshift_state: @mutable u64,
     sample_inputs: @mutable [u64],
-    regs: @mutable [u64]
+    registers: @mutable [u64]
 ) -> u8
     requires sample_index <= 16u64
     requires MATRIX_INPUT_COUNT <= sample_inputs.length
-    requires MATRIX_REGISTER_COUNT <= regs.length
+    requires MATRIX_REGISTER_COUNT <=
+    registers.length
     terminates by 16u64 - sample_index {
     match sample_index >= 16u64 {
         true -> MATRIX_STATUS_OK,
         false -> {
             _ = fill_sample_inputs_loop(sample_index, 0u64, xorshift_state, sample_inputs);
             let expected: MatrixExpectedOutputs = evaluate_matrix_reference(case_spec, sample_inputs);
-            let exec_status: u8 = execute_matrix_region(insts, inst_count, sample_inputs, regs);
+            let exec_status: u8 = execute_matrix_region(insts, inst_count, sample_inputs, registers);
             match exec_status != MATRIX_STATUS_OK {
                 true -> exec_status,
                 false -> {
                     let o0: u64 = summary.out0_reg as u64;
                     let o1: u64 = summary.out1_reg as u64;
                     let o2: u64 = summary.out2_reg as u64;
-                    let m0: bool8 = summary.output_count < 1u64 || (o0 < regs.length && regs[o0] == expected.out0);
-                    let m1: bool8 = summary.output_count < 2u64 || (o1 < regs.length && regs[o1] == expected.out1);
-                    let m2: bool8 = summary.output_count < 3u64 || (o2 < regs.length && regs[o2] == expected.out2);
+                    let m0: bool8 = summary.output_count < 1u64 || (o0 < registers.length && registers[o0] == expected.out0);
+                    let m1: bool8 = summary.output_count < 2u64 || (o1 < registers.length && registers[o1] == expected.out1);
+                    let m2: bool8 = summary.output_count < 3u64 || (o2 < registers.length && registers[o2] == expected.out2);
                     match m0 && m1 && m2 {
                         false -> MATRIX_STATUS_RESULT_MISMATCH,
-                        true -> verify_samples_loop(case_spec, insts, inst_count, summary, sample_index + 1u64, xorshift_state, sample_inputs, regs)
+                        true -> verify_samples_loop(case_spec, insts, inst_count, summary, sample_index + 1u64, xorshift_state, sample_inputs, registers)
                     }
                 }
             }

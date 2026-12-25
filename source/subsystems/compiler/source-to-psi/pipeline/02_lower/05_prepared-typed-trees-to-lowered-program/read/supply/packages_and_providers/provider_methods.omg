@@ -223,17 +223,17 @@ public machine check_provider_method_requirement(
 
 machine is_sorted_headers(
     headers: @[|pkg|::SymbolKey],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= headers.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= headers.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true ->
-            match idx == 0u64 || !|pkg|::sym_key_lt(headers[idx], headers[idx - 1u64]) {
+            match index == 0u64 || !|pkg|::sym_key_lt(headers[index], headers[index - 1u64]) {
                 false -> false,
-                true -> is_sorted_headers(headers, len, idx + 1u64)
+                true -> is_sorted_headers(headers, byte_length, index + 1u64)
             }
     }
 }
@@ -281,17 +281,17 @@ machine sift_down_pairs(
 machine heapify_pairs(
     headers: @mutable [|pkg|::SymbolKey],
     bodies: @mutable [|pkg|::SymbolKey],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= headers.length && len <= bodies.length && remaining <= len
+    requires byte_length <= headers.length && byte_length <= bodies.length && remaining <= byte_length
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_pairs(headers, bodies, root, len);
-            heapify_pairs(headers, bodies, len, root)
+            sift_down_pairs(headers, bodies, root, byte_length);
+            heapify_pairs(headers, bodies, byte_length, root)
         }
     }
 }
@@ -322,30 +322,30 @@ machine drain_heap_pairs(
 machine sort_header_body_pairs(
     headers: @mutable [|pkg|::SymbolKey],
     bodies: @mutable [|pkg|::SymbolKey],
-    len: u64
+    byte_length: u64
 )
-    requires len <= headers.length && len <= bodies.length {
-    match len <= 1u64 || is_sorted_headers(@headers[..], len, 1u64) {
+    requires byte_length <= headers.length && byte_length <= bodies.length {
+    match byte_length <= 1u64 || is_sorted_headers(@headers[..], byte_length, 1u64) {
         true -> {},
         false -> {
-            heapify_pairs(headers, bodies, len, len / 2u64);
-            drain_heap_pairs(headers, bodies, len);
+            heapify_pairs(headers, bodies, byte_length, byte_length / 2u64);
+            drain_heap_pairs(headers, bodies, byte_length);
         }
     };
 }
 
 machine has_dup_headers_loop(
     headers: @[|pkg|::SymbolKey],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= headers.length
-    terminates by headers.length - idx {
-    match headers.length > 1u64 && idx < headers.length - 1u64 && count > 1u64 && idx < count - 1u64 {
+    requires index <= headers.length
+    terminates by headers.length - index {
+    match headers.length > 1u64 && index < headers.length - 1u64 && count > 1u64 && index < count - 1u64 {
         true ->
-            match |pkg|::sym_key_eq(headers[idx], headers[idx + 1u64]) {
+            match |pkg|::sym_key_eq(headers[index], headers[index + 1u64]) {
                 true -> true,
-                false -> has_dup_headers_loop(headers, idx + 1u64, count)
+                false -> has_dup_headers_loop(headers, index + 1u64, count)
             },
         false -> false
     }
@@ -354,33 +354,33 @@ machine has_dup_headers_loop(
 machine collect_method_bodies_loop(
     receipts: @[SpecializationReceipt],
     receipt_count: u64,
-    idx: u64,
+    index: u64,
     supplied_symbol: |pkg|::SymbolKey,
     required_symbol: |pkg|::SymbolKey,
     headers: @mutable [|pkg|::SymbolKey],
     bodies: @mutable [|pkg|::SymbolKey],
     out_count: u64
 ) -> MethodBodiesSliceResult
-    requires idx <= receipts.length
+    requires index <= receipts.length
     requires out_count <= headers.length && out_count <= bodies.length
     ensures result.count <= headers.length && result.count <= bodies.length
-    terminates by receipts.length - idx {
-    match idx < receipt_count && idx < receipts.length {
+    terminates by receipts.length - index {
+    match index < receipt_count && index < receipts.length {
         true -> {
-            let r: SpecializationReceipt = receipts[idx];
-            match !|pkg|::sym_key_eq(r.template, supplied_symbol) {
-                true -> collect_method_bodies_loop(receipts, receipt_count, idx + 1u64, supplied_symbol, required_symbol, headers, bodies, out_count),
+            let range_value: SpecializationReceipt = receipts[index];
+            match !|pkg|::sym_key_eq(range_value.template, supplied_symbol) {
+                true -> collect_method_bodies_loop(receipts, receipt_count, index + 1u64, supplied_symbol, required_symbol, headers, bodies, out_count),
                 false -> {
-                    let req_st: u64 = check_provider_method_requirement(@r, required_symbol);
+                    let req_st: u64 = check_provider_method_requirement(@range_value, required_symbol);
                     match req_st != pm_ok() {
                         true -> MethodBodiesSliceResult { status: req_st, count: 0u64, recorded_generic_template: true },
                         false ->
-                            match !r.has_closed_req {
+                            match !range_value.has_closed_req {
                                 true ->
                                     collect_method_bodies_loop(
                                         receipts,
                                         receipt_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         supplied_symbol,
                                         required_symbol,
                                         headers,
@@ -388,14 +388,14 @@ machine collect_method_bodies_loop(
                                         out_count
                                     ),
                                 false ->
-                                    match !r.matches_contract_scope {
+                                    match !range_value.matches_contract_scope {
                                         true -> MethodBodiesSliceResult {
                                                 status: err_wrong_trait_application(),
                                                 count: 0u64,
                                                 recorded_generic_template: true
                                             },
                                         false ->
-                                            match !r.instance_machine_exists {
+                                            match !range_value.instance_machine_exists {
                                                 true ->
                                                     MethodBodiesSliceResult {
                                                         status: err_lost_instance_machine(),
@@ -411,12 +411,12 @@ machine collect_method_bodies_loop(
                                                                 recorded_generic_template: true
                                                             },
                                                         true -> {
-                                                            headers[out_count] = r.closed_req_symbol;
-                                                            bodies[out_count] = r.instance;
+                                                            headers[out_count] = range_value.closed_req_symbol;
+                                                            bodies[out_count] = range_value.instance;
                                                             collect_method_bodies_loop(
                                                                 receipts,
                                                                 receipt_count,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 supplied_symbol,
                                                                 required_symbol,
                                                                 headers,
@@ -535,16 +535,16 @@ public machine conformance_method_bodies_into(
 machine has_relevant_param_loop(
     params: @[StaticParam],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < count && idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < count && index < params.length {
         true -> {
-            let k: u64 = params[idx].kind;
-            match k == param_type() || k == param_const() || k == param_value() || k == param_machine() || k == param_impl() {
+            let key: u64 = params[index].kind;
+            match key == param_type() || key == param_const() || key == param_value() || key == param_machine() || key == param_impl() {
                 true -> true,
-                false -> has_relevant_param_loop(params, count, idx + 1u64)
+                false -> has_relevant_param_loop(params, count, index + 1u64)
             }
         },
         false -> false
@@ -557,16 +557,16 @@ machine bind_type_and_value_params_loop(
     tmpl_params: @[StaticParam],
     has_tmpl: bool8,
     count: u64,
-    idx: u64,
+    index: u64,
     type_bindings: @mutable u64,
     source_bindings: @mutable u64
 ) -> u64
-    requires idx <= pub_params.length
-    terminates by pub_params.length - idx {
-    match idx < count && idx < pub_params.length && idx < priv_params.length {
+    requires index <= pub_params.length
+    terminates by pub_params.length - index {
+    match index < count && index < pub_params.length && index < priv_params.length {
         true -> {
-            let pu: StaticParam = pub_params[idx];
-            let pr: StaticParam = priv_params[idx];
+            let pu: StaticParam = pub_params[index];
+            let pr: StaticParam = priv_params[index];
             match pu.kind == param_const() || pu.kind == param_value() {
                 true -> {
                     match (pr.kind == param_const() || pr.kind == param_value()) && pr.has_named_ref {
@@ -575,12 +575,12 @@ machine bind_type_and_value_params_loop(
                         },
                         false -> {}
                     };
-                    bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, idx + 1u64, type_bindings, source_bindings)
+                    bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, index + 1u64, type_bindings, source_bindings)
                 },
                 false ->
                     match pu.kind != param_type() {
                         true ->
-                            bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, idx + 1u64, type_bindings, source_bindings),
+                            bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, index + 1u64, type_bindings, source_bindings),
                         false ->
                             match pr.kind != param_type() || pr.strength_rank > pu.strength_rank {
                                 true -> err_stronger_type_contract(),
@@ -592,9 +592,9 @@ machine bind_type_and_value_params_loop(
                                         },
                                         false -> {}
                                     };
-                                    match has_tmpl && idx < tmpl_params.length {
+                                    match has_tmpl && index < tmpl_params.length {
                                         true -> {
-                                            let tp: StaticParam = tmpl_params[idx];
+                                            let tp: StaticParam = tmpl_params[index];
                                             match tp.kind == param_type() && !|pkg|::sym_key_eq(tp.symbol, pu.symbol) {
                                                 true -> {
                                                     $type_bindings = $type_bindings +| 1u64;
@@ -616,7 +616,7 @@ machine bind_type_and_value_params_loop(
                                         tmpl_params,
                                         has_tmpl,
                                         count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         type_bindings,
                                         source_bindings
                                     )
@@ -633,15 +633,15 @@ machine check_callbacks_and_impls_loop(
     pub_params: @[StaticParam],
     priv_params: @[StaticParam],
     count: u64,
-    idx: u64,
+    index: u64,
     conformances_emitted: @mutable u64
 ) -> u64
-    requires idx <= pub_params.length
-    terminates by pub_params.length - idx {
-    match idx < count && idx < pub_params.length && idx < priv_params.length {
+    requires index <= pub_params.length
+    terminates by pub_params.length - index {
+    match index < count && index < pub_params.length && index < priv_params.length {
         true -> {
-            let pu: StaticParam = pub_params[idx];
-            let pr: StaticParam = priv_params[idx];
+            let pu: StaticParam = pub_params[index];
+            let pr: StaticParam = priv_params[index];
             match pu.kind == param_machine() && pr.kind == param_machine() {
                 true ->
                     match pu.callback_nominal_kind != pr.callback_nominal_kind || pu.callback_nominal_id != pr.callback_nominal_id {
@@ -656,7 +656,7 @@ machine check_callbacks_and_impls_loop(
                                         },
                                         false -> {}
                                     };
-                                    check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
+                                    check_callbacks_and_impls_loop(pub_params, priv_params, count, index + 1u64, conformances_emitted)
                                 }
                             }
                     },
@@ -671,13 +671,13 @@ machine check_callbacks_and_impls_loop(
                                         false ->
                                             match !|pkg|::sym_key_eq(pu.bound_trait, pr.bound_trait) || pu.bound_arg_type != pr.bound_arg_type {
                                                 true -> err_impl_bound_mismatch(),
-                                                false -> check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
+                                                false -> check_callbacks_and_impls_loop(pub_params, priv_params, count, index + 1u64, conformances_emitted)
                                             }
                                     },
                                 false ->
                                     match pu.kind == param_impl() || pr.kind == param_impl() {
                                         true -> err_impl_param_mismatch(),
-                                        false -> check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
+                                        false -> check_callbacks_and_impls_loop(pub_params, priv_params, count, index + 1u64, conformances_emitted)
                                     }
                             }
                     }
@@ -772,31 +772,32 @@ public machine check_method_parameters(
 machine select_member_loop(
     receipts: @[SpecializationReceipt],
     receipt_count: u64,
-    idx: u64,
+    index: u64,
     member: |pkg|::SymbolKey,
     requirement: |pkg|::SymbolKey,
     target: |pkg|::SymbolKey,
     found: bool8,
     selected: |pkg|::SymbolKey
 ) -> SelectedMemberResult
-    requires idx <= receipts.length
-    terminates by receipts.length - idx {
-    match idx < receipt_count && idx < receipts.length {
+    requires index <= receipts.length
+    terminates by receipts.length - index {
+    match index < receipt_count && index < receipts.length {
         true -> {
-            let r: SpecializationReceipt = receipts[idx];
-            match !|pkg|::sym_key_eq(r.template, member) {
-                true -> select_member_loop(receipts, receipt_count, idx + 1u64, member, requirement, target, found, selected),
+            let range_value: SpecializationReceipt = receipts[index];
+            match !|pkg|::sym_key_eq(range_value.template, member) {
+                true -> select_member_loop(receipts, receipt_count, index + 1u64, member, requirement, target, found, selected),
                 false -> {
-                    let req_st: u64 = check_provider_method_requirement(@r, requirement);
+                    let req_st: u64 = check_provider_method_requirement(@range_value, requirement);
                     match req_st != pm_ok() {
                         true -> SelectedMemberResult { status: req_st, selected: member },
                         false ->
-                            match r.has_closed_req && |pkg|::sym_key_eq(r.closed_req_symbol, target) {
-                                false -> select_member_loop(receipts, receipt_count, idx + 1u64, member, requirement, target, found, selected),
+                            match range_value.has_closed_req && |pkg|::sym_key_eq(range_value.closed_req_symbol, target) {
+                                false -> select_member_loop(receipts, receipt_count, index + 1u64, member, requirement, target, found, selected),
                                 true ->
-                                    match found && !|pkg|::sym_key_eq(selected, r.instance) {
+                                    match found && !|pkg|::sym_key_eq(selected, range_value.instance) {
                                         true -> SelectedMemberResult { status: err_duplicate_method_body(), selected: member },
-                                        false -> select_member_loop(receipts, receipt_count, idx + 1u64, member, requirement, target, true, r.instance)
+                                        false ->
+                                            select_member_loop(receipts, receipt_count, index + 1u64, member, requirement, target, true, range_value.instance)
                                     }
                             }
                     }

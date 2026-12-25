@@ -15,10 +15,10 @@ public machine element_effects_classify_scalar_type_atom(
 
 public machine element_effects_validate_access_caller_routes(
     routes: @[|access_policies|::CallerRouteRow],
-    len: u64
+    byte_length: u64
 ) -> u8
-    requires len <= routes.length {
-    |access_policies|::validate_access_caller_routes(routes, len)
+    requires byte_length <= routes.length {
+    |access_policies|::validate_access_caller_routes(routes, byte_length)
 }
 
 public machine element_effects_byte_predicate_whole_admitted(
@@ -33,8 +33,8 @@ public machine element_effects_element_view_leaf(
     fields: @[|element_extent|::ElemFieldRow],
     element: u32,
     path: @[|element_extent|::ElemPathSeg],
-    len: u64
+    byte_length: u64
 ) -> |element_extent|::ElemLeafResult
-    requires len <= path.length {
-    |element_extent|::element_view_leaf(types, fields, element, path, len)
+    requires byte_length <= path.length {
+    |element_extent|::element_view_leaf(types, fields, element, path, byte_length)
 }

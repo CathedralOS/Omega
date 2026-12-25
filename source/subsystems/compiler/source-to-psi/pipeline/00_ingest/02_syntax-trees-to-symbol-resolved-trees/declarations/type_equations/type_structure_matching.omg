@@ -144,17 +144,17 @@ machine find_template_param(
 
     machine scan(
         params: @[TemplateParam],
-        idx: u64,
+        index: u64,
         name_hash: u64
     ) -> u32
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx == params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        match index == params.length {
             true -> TE_ABSENT,
             false ->
-                match params[idx].name_hash == name_hash {
-                    true -> clamp_u64_to_u32(idx),
-                    false -> scan(params, idx + 1u64, name_hash)
+                match params[index].name_hash == name_hash {
+                    true -> clamp_u64_to_u32(index),
+                    false -> scan(params, index + 1u64, name_hash)
                 }
         }
     }
@@ -168,17 +168,17 @@ machine is_invocation_lifetime(
 
     machine scan(
         lifetimes: @[u64],
-        idx: u64,
+        index: u64,
         lifetime_hash: u64
     ) -> bool8
-        requires idx <= lifetimes.length
-        terminates by lifetimes.length - idx {
-        match idx == lifetimes.length {
+        requires index <= lifetimes.length
+        terminates by lifetimes.length - index {
+        match index == lifetimes.length {
             true -> false,
             false ->
-                match lifetimes[idx] == lifetime_hash {
+                match lifetimes[index] == lifetime_hash {
                     true -> true,
-                    false -> scan(lifetimes, idx + 1u64, lifetime_hash)
+                    false -> scan(lifetimes, index + 1u64, lifetime_hash)
                 }
         }
     }
@@ -234,11 +234,11 @@ machine push_arg_handles_checked(
         match offset == count {
             true -> PushLenResult { ok: true, len: stack_len },
             false -> {
-                let pos: u64 = start + offset;
-                match pos < arg_handles.length {
+                let position: u64 = start + offset;
+                match position < arg_handles.length {
                     false -> PushLenResult { ok: false, len: stack_len },
                     true -> {
-                        let pushed: PushLenResult = push_u32_checked(stack, stack_len, arg_handles[pos]);
+                        let pushed: PushLenResult = push_u32_checked(stack, stack_len, arg_handles[position]);
                         match pushed.ok {
                             true -> push_step(arg_handles, start, count, offset + 1u64, stack, pushed.len),
                             false -> PushLenResult { ok: false, len: pushed.len }
@@ -309,10 +309,10 @@ public machine has_binder_mention(
                     false -> push_arg_handles_checked(arg_handles, node.arg_start as u64, node.arg_count as u64, work_stack, top_idx)
                 },
             5u32 -> {
-                let p1: PushLenResult = push_arg_handles_checked(arg_handles, node.arg_start as u64, node.arg_count as u64, work_stack, top_idx);
-                match p1.ok {
+                let second_param: PushLenResult = push_arg_handles_checked(arg_handles, node.arg_start as u64, node.arg_count as u64, work_stack, top_idx);
+                match second_param.ok {
                     false -> hit,
-                    true -> push_u32_checked(work_stack, p1.len, node.element_or_carrier)
+                    true -> push_u32_checked(work_stack, second_param.len, node.element_or_carrier)
                 }
             },
             _ -> keep
@@ -335,11 +335,11 @@ public machine has_binder_mention(
             budget == 0u64 -> true,
             _ -> {
                 let top_idx: u64 = stack_len - 1u64;
-                let idx: u64 = work_stack[top_idx] as u64;
-                match idx >= types.length {
+                let index: u64 = work_stack[top_idx] as u64;
+                match index >= types.length {
                     true -> true,
                     false -> {
-                        let next: PushLenResult = step_mentions_node(types[idx], arg_handles, params, invocation_lifetimes, work_stack, top_idx);
+                        let next: PushLenResult = step_mentions_node(types[index], arg_handles, params, invocation_lifetimes, work_stack, top_idx);
                         match next.ok {
                             false -> true,
                             true -> drain(types, arg_handles, params, invocation_lifetimes, work_stack, next.len, budget - 1u64)
@@ -355,11 +355,11 @@ public machine classify_constructor_head(
     handle: u32,
     types: @[TypeNode]
 ) -> ConstructorHead {
-    let idx: u64 = handle as u64;
-    match idx >= types.length {
+    let index: u64 = handle as u64;
+    match index >= types.length {
         true -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 },
         false -> {
-            let node: TypeNode = types[idx];
+            let node: TypeNode = types[index];
             match node.kind {
                 1u32 -> ConstructorHead { kind: HEAD_ARRAY, detail: 0u32 },
                 2u32 -> ConstructorHead { kind: HEAD_SLICE, detail: 0u32 },
@@ -719,7 +719,7 @@ machine match_type_app_item(
         (pnode.element_or_carrier == TE_ABSENT) != (anode.element_or_carrier == TE_ABSENT) ->
             MatchStepOutcome { status: MATCH_ERR_CONSTRUCTOR, next_len: top_idx },
         _ -> {
-            let p1: PushLenResult = push_app_arg_items(
+            let second_param: PushLenResult = push_app_arg_items(
                 pnode.arg_start as u64,
                 anode.arg_start as u64,
                 pnode.param_spec_start as u64,
@@ -729,14 +729,14 @@ machine match_type_app_item(
                 worklist,
                 top_idx
             );
-            match p1.ok {
+            match second_param.ok {
                 false -> MatchStepOutcome { status: MATCH_ERR_OPEN_LEAF, next_len: top_idx },
                 true -> {
                     let p2: PushLenResult = match pnode.element_or_carrier != TE_ABSENT && anode.element_or_carrier != TE_ABSENT {
                         true ->
                             push_match_item(
                                 worklist,
-                                p1.len,
+                                second_param.len,
                                 MatchWorkItem {
                                     work_kind: MATCH_WORK_TYPE,
                                     pattern_handle: pnode.element_or_carrier,
@@ -744,7 +744,7 @@ machine match_type_app_item(
                                     spec_index: TE_ABSENT
                                 }
                             ),
-                        false -> p1
+                        false -> second_param
                     };
                     match p2.ok {
                         false -> MatchStepOutcome { status: MATCH_ERR_OPEN_LEAF, next_len: top_idx },
@@ -823,7 +823,7 @@ machine step_match_type_item(
             match anode.kind == TYPE_KIND_FIXED_ARRAY && !anode.length_is_param {
                 false -> MatchStepOutcome { status: MATCH_ERR_CONSTRUCTOR, next_len: top_idx },
                 true -> {
-                    let p1: PushLenResult = push_match_item(
+                    let second_param: PushLenResult = push_match_item(
                         worklist,
                         top_idx,
                         MatchWorkItem {
@@ -833,12 +833,12 @@ machine step_match_type_item(
                             spec_index: TE_ABSENT
                         }
                     );
-                    match p1.ok {
+                    match second_param.ok {
                         false -> MatchStepOutcome { status: MATCH_ERR_OPEN_LEAF, next_len: top_idx },
                         true -> {
                             let p2: PushLenResult = push_match_item(
                                 worklist,
-                                p1.len,
+                                second_param.len,
                                 MatchWorkItem {
                                     work_kind: MATCH_WORK_TYPE,
                                     pattern_handle: pnode.element_or_carrier,

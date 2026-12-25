@@ -81,10 +81,10 @@ public machine psi_selections_is_empty(
 }
 
 public machine psi_selections_eq(
-    a: PsiOptimizationSelections,
-    b: PsiOptimizationSelections
+    left: PsiOptimizationSelections,
+    right: PsiOptimizationSelections
 ) -> bool8 {
-    a.mask == b.mask
+    left.mask == right.mask
 }
 
 public machine psi_selections_contains(
@@ -108,14 +108,14 @@ public machine psi_selections_count(
     machine count_loop(
         mask: u16,
         step_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires step_index <= 9u64 && acc <= step_index
+        requires step_index <= 9u64 && accumulator <= step_index
         ensures result <= 9u64
         terminates by 9u64 - step_index {
         transition mask != 0u16 && step_index < 9u64 {
-            true -> count_loop(mask & (mask - 1u16), step_index + 1u64, acc + 1u64),
-            false -> acc
+            true -> count_loop(mask & (mask - 1u16), step_index + 1u64, accumulator + 1u64),
+            false -> accumulator
         }
     }
 }
@@ -198,10 +198,10 @@ public machine psi_selections_to_tags(
         mask: u16,
         tag: u8,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> u64
         requires tag >= 1u8 && tag <= 10u8
-        requires pos <= (tag - 1u8) as u64
+        requires position <= (tag - 1u8) as u64
         requires out.length >= 9u64
         ensures result <= 9u64
         terminates by 10u8 - tag {
@@ -209,12 +209,12 @@ public machine psi_selections_to_tags(
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true -> {
-                        out[pos] = tag;
-                        emit(mask, tag + 1u8, out, pos + 1u64)
+                        out[position] = tag;
+                        emit(mask, tag + 1u8, out, position + 1u64)
                     },
-                    false -> emit(mask, tag + 1u8, out, pos)
+                    false -> emit(mask, tag + 1u8, out, position)
                 },
-            false -> pos
+            false -> position
         }
     }
 }
@@ -263,26 +263,26 @@ public machine psi_selections_encode(
         mask: u16,
         tag: u8,
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         limit: u64
     ) -> u64
         requires tag >= 1u8 && tag <= 10u8
-        requires pos <= limit && limit <= out.length
+        requires position <= limit && limit <= out.length
         terminates by 10u8 - tag {
         transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true ->
-                        match pos < limit {
+                        match position < limit {
                             true -> {
-                                out[pos] = tag;
-                                emit_tags(mask, tag + 1u8, out, pos + 1u64, limit)
+                                out[position] = tag;
+                                emit_tags(mask, tag + 1u8, out, position + 1u64, limit)
                             },
-                            false -> pos
+                            false -> position
                         },
-                    false -> emit_tags(mask, tag + 1u8, out, pos, limit)
+                    false -> emit_tags(mask, tag + 1u8, out, position, limit)
                 },
-            false -> pos
+            false -> position
         }
     }
 }
@@ -416,13 +416,13 @@ public machine psi_selections_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     sel: PsiOptimizationSelections
 ) -> [u8; 32] {
-    mutable buf: [u8; 25];
-    let res: PsiEncodeResult = psi_selections_encode(sel, @mutable buf[..]);
-    let len: u64 = match res.written <= 25u64 {
-        true -> res.written,
+    mutable buffer: [u8; 25];
+    let outcome: PsiEncodeResult = psi_selections_encode(sel, @mutable buffer[..]);
+    let length: u64 = match outcome.written <= 25u64 {
+        true -> outcome.written,
         false -> 25u64
     };
     |dde|::dde_init(enc, @PSI_IDENTITY_DOMAIN[..]);
-    |dde|::dde_bytes(enc, @buf[..len]);
+    |dde|::dde_bytes(enc, @buffer[..length]);
     |dde|::dde_finish(enc)
 }

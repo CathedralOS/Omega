@@ -59,9 +59,9 @@ machine analyze(
     edges: @[Successor],
     states: @mutable [State]
 ) -> bool8 {
-    let n: u64 = states.length;
+    let count: u64 = states.length;
     transition {
-        n != graph.length || n != bodies.length || entry >= n || n >= NONE / 5 -> false,
+        count != graph.length || count != bodies.length || entry >= count || count >= NONE / 5 -> false,
         edges.length != targets.length || incoming.length < targets.length -> false,
         !prepare(policy, policies, input, bodies, graph, states, 0, 0, 0, targets.length) -> false,
         _ -> {
@@ -71,12 +71,12 @@ machine analyze(
                     states[entry].entry_clean = !policy.may_enter_dirty;
                     states[entry].unproven = !policy.may_enter_dirty;
                     let seed: u64 = seed_queue(graph, states, 0, NONE);
-                    transition settle(bodies, graph, targets, incoming, edges, states, seed, false, n * 5) {
+                    transition settle(bodies, graph, targets, incoming, edges, states, seed, false, count * 5) {
                         false -> false,
                         true -> {
                             states[entry].entry_dirty = policy.may_enter_dirty;
                             let roots: u64 = seed_queue(graph, states, 0, NONE);
-                            settle(bodies, graph, targets, incoming, edges, states, roots, true, n * 2)
+                            settle(bodies, graph, targets, incoming, edges, states, roots, true, count * 2)
                         }
                     }
                 }
@@ -92,23 +92,23 @@ machine prepare(
     bodies: @[Body],
     graph: @[|cfg|::Block],
     states: @mutable [State],
-    i: u64,
+    index: u64,
     first: u64,
     edge: u64,
     total: u64
 ) -> bool8
-    requires i <= states.length && bodies.length == states.length && graph.length == states.length
-    terminates by states.length - i {
-    transition i < states.length {
+    requires index <= states.length && bodies.length == states.length && graph.length == states.length
+    terminates by states.length - index {
+    transition index < states.length {
         false -> first == input.length && edge == total,
         true -> {
-            let body: Body = bodies[i];
-            let g: |cfg|::Block = graph[i];
+            let body: Body = bodies[index];
+            let group: |cfg|::Block = graph[index];
             transition {
-                first > body.end || body.end > input.length || g.first != edge || edge > g.end || g.end > total -> false,
-                g.pred_first > g.pred_end || g.pred_end > total -> false,
-                body.returns && g.first != g.end -> false,
-                body.jump && (edge == NONE || g.end != edge + 1) -> false,
+                first > body.end || body.end > input.length || group.first != edge || edge > group.end || group.end > total -> false,
+                group.pred_first > group.pred_end || group.pred_end > total -> false,
+                body.returns && group.first != group.end -> false,
+                body.jump && (edge == NONE || group.end != edge + 1) -> false,
                 _ -> {
                     mutable row: State = State { first: first, transparent: true, .. };
                     transition summarize(input, policies, first, body.end, @mutable row) {
@@ -116,8 +116,8 @@ machine prepare(
                         true -> {
                             row.clear_exit = body.returns && policy.emit_before_return;
                             row.needs_clean = row.needs_clean || (row.transparent && row.clear_exit);
-                            states[i] = row;
-                            prepare(policy, policies, input, bodies, graph, states, i + 1, body.end, g.end, total)
+                            states[index] = row;
+                            prepare(policy, policies, input, bodies, graph, states, index + 1, body.end, group.end, total)
                         }
                     }
                 }
@@ -129,16 +129,16 @@ machine prepare(
 machine summarize(
     input: @[|inst|::BlockInstructionItem],
     policies: @[|ym|::Policy],
-    i: u64,
+    index: u64,
     end: u64,
     row: @mutable State
 ) -> bool8
-    requires i <= end && end <= input.length
-    terminates by end - i {
-    transition i < end {
+    requires index <= end && end <= input.length
+    terminates by end - index {
+    transition index < end {
         false -> true,
         true -> {
-            let valid: bool8 = match |zero|::effect(input[i], policies) {
+            let valid: bool8 = match |zero|::effect(input[index], policies) {
                 |zero|::Effect::Invalid -> false,
                 |zero|::Effect::Preserve -> true,
                 |zero|::Effect::Dirty -> {
@@ -167,7 +167,7 @@ machine summarize(
             };
             transition valid {
                 false -> false,
-                true -> summarize(input, policies, i + 1, end, row)
+                true -> summarize(input, policies, index + 1, end, row)
             }
         }
     }
@@ -176,15 +176,15 @@ machine summarize(
 machine enqueue(
     states: @mutable [State],
     head: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i < states.length {
-    transition states[i].queued {
+    requires index < states.length {
+    transition states[index].queued {
         true -> head,
         false -> {
-            states[i].queued = true;
-            states[i].next = head;
-            i
+            states[index].queued = true;
+            states[index].next = head;
+            index
         }
     }
 }
@@ -192,19 +192,19 @@ machine enqueue(
 machine seed_queue(
     graph: @[|cfg|::Block],
     states: @mutable [State],
-    i: u64,
+    index: u64,
     head: u64
 ) -> u64
-    requires i <= states.length && graph.length == states.length
-    terminates by states.length - i {
-    transition i < states.length {
+    requires index <= states.length && graph.length == states.length
+    terminates by states.length - index {
+    transition index < states.length {
         false -> head,
         true -> {
-            let work: u64 = match graph[i].tin != 0 {
-                true -> enqueue(states, head, i),
+            let work: u64 = match graph[index].tin != 0 {
+                true -> enqueue(states, head, index),
                 false -> head
             };
-            seed_queue(graph, states, i + 1, work)
+            seed_queue(graph, states, index + 1, work)
         }
     }
 }
@@ -242,10 +242,10 @@ machine settle(
         budget == 0 || head >= states.length -> false,
         _ -> {
             let row: State = states[head];
-            let g: |cfg|::Block = graph[head];
+            let group: |cfg|::Block = graph[head];
             states[head].queued = false;
-            let backward: u64 = match !dirty_phase && row.needs_clean && g.pred_first <= g.pred_end {
-                true -> notify_predecessors(bodies, graph, targets, incoming, edges, states, head, g.pred_first, g.pred_end, row.next),
+            let backward: u64 = match !dirty_phase && row.needs_clean && group.pred_first <= group.pred_end {
+                true -> notify_predecessors(bodies, graph, targets, incoming, edges, states, head, group.pred_first, group.pred_end, row.next),
                 false -> row.next
             };
             let clean: bool8 = row.clear_exit || row.transfer == CLEAN || (row.transfer == PASS && row.entry_clean);
@@ -258,8 +258,8 @@ machine settle(
                 row.unproven && row.requires_avx -> false,
                 backward == states.length || (dirty_phase && row.needs_clean && row.entry_clean && row.entry_dirty) -> false,
                 _ -> {
-                    let next: u64 = match send && g.first <= g.end {
-                        true -> forward(graph, targets, states, g.first, g.end, backward, dirty_phase, unproven),
+                    let next: u64 = match send && group.first <= group.end {
+                        true -> forward(graph, targets, states, group.first, group.end, backward, dirty_phase, unproven),
                         false -> backward
                     };
                     settle(bodies, graph, targets, incoming, edges, states, next, dirty_phase, budget - 1)
@@ -273,24 +273,24 @@ machine forward(
     graph: @[|cfg|::Block],
     targets: @[u64],
     states: @mutable [State],
-    i: u64,
+    index: u64,
     end: u64,
     head: u64,
     dirty: bool8,
     unproven: bool8
 ) -> u64
     requires graph.length == states.length
-    requires i <= end
-    terminates by end - i {
+    requires index <= end
+    terminates by end - index {
     transition {
-        i == end -> head,
-        i > end || i >= targets.length -> states.length,
+        index == end -> head,
+        index > end || index >= targets.length -> states.length,
         _ -> {
-            let dst: u64 = targets[i];
-            transition dst < states.length && graph[dst].tin != 0 {
+            let destination: u64 = targets[index];
+            transition destination < states.length && graph[destination].tin != 0 {
                 false -> states.length,
                 true -> {
-                    let row: State = states[dst];
+                    let row: State = states[destination];
                     let gain: bool8 = match dirty {
                         true -> !row.entry_dirty && !(row.needs_clean && row.entry_clean),
                         false -> !row.entry_clean || (unproven && !row.unproven)
@@ -298,13 +298,13 @@ machine forward(
                     let next: u64 = match gain {
                         false -> head,
                         true -> {
-                            states[dst].entry_dirty = dirty || row.entry_dirty;
-                            states[dst].entry_clean = !dirty || row.entry_clean;
-                            states[dst].unproven = row.unproven || unproven;
-                            enqueue(states, head, dst)
+                            states[destination].entry_dirty = dirty || row.entry_dirty;
+                            states[destination].entry_clean = !dirty || row.entry_clean;
+                            states[destination].unproven = row.unproven || unproven;
+                            enqueue(states, head, destination)
                         }
                     };
-                    forward(graph, targets, states, i + 1, end, next, dirty, unproven)
+                    forward(graph, targets, states, index + 1, end, next, dirty, unproven)
                 }
             }
         }
@@ -318,43 +318,43 @@ machine notify_predecessors(
     incoming: @[u64],
     edges: @[Successor],
     states: @mutable [State],
-    dst: u64,
-    i: u64,
+    destination: u64,
+    index: u64,
     end: u64,
     head: u64
 ) -> u64
-    requires dst < states.length && bodies.length == states.length && graph.length == states.length && edges.length == targets.length
-    requires i <= end
-    terminates by end - i {
+    requires destination < states.length && bodies.length == states.length && graph.length == states.length && edges.length == targets.length
+    requires index <= end
+    terminates by end - index {
     transition {
-        i == end -> head,
-        i > end || i >= incoming.length -> states.length,
+        index == end -> head,
+        index > end || index >= incoming.length -> states.length,
         _ -> {
-            let src: u64 = incoming[i];
-            transition src < states.length {
+            let source: u64 = incoming[index];
+            transition source < states.length {
                 false -> states.length,
                 true -> {
-                    let row: State = states[src];
-                    let g: |cfg|::Block = graph[src];
+                    let row: State = states[source];
+                    let group: |cfg|::Block = graph[source];
                     let demand: bool8 = row.transparent && !row.needs_clean;
-                    let force: bool8 = g.first <= g.end && states[dst].entry_clean && !row.clear_exit && blocked(
-                        bodies[src],
-                        bodies[dst],
+                    let force: bool8 = group.first <= group.end && states[destination].entry_clean && !row.clear_exit && blocked(
+                        bodies[source],
+                        bodies[destination],
                         targets,
                         edges,
-                        dst,
-                        g.first,
-                        g.end
+                        destination,
+                        group.first,
+                        group.end
                     );
-                    let next: u64 = match g.tin != 0 && (demand || force) {
+                    let next: u64 = match group.tin != 0 && (demand || force) {
                         false -> head,
                         true -> {
-                            states[src].needs_clean = row.needs_clean || demand;
-                            states[src].clear_exit = row.clear_exit || force;
-                            enqueue(states, head, src)
+                            states[source].needs_clean = row.needs_clean || demand;
+                            states[source].clear_exit = row.clear_exit || force;
+                            enqueue(states, head, source)
                         }
                     };
-                    notify_predecessors(bodies, graph, targets, incoming, edges, states, dst, i + 1, end, next)
+                    notify_predecessors(bodies, graph, targets, incoming, edges, states, destination, index + 1, end, next)
                 }
             }
         }
@@ -366,18 +366,18 @@ machine blocked(
     target: Body,
     targets: @[u64],
     edges: @[Successor],
-    dst: u64,
-    i: u64,
+    destination: u64,
+    index: u64,
     end: u64
 ) -> bool8
     requires edges.length == targets.length
-    requires i <= end
-    terminates by end - i {
+    requires index <= end
+    terminates by end - index {
     transition {
-        i == end -> false,
-        i > end || i >= targets.length -> true,
-        targets[i] == dst && !split_allowed(body, target, edges[i]) -> true,
-        _ -> blocked(body, target, targets, edges, dst, i + 1, end)
+        index == end -> false,
+        index > end || index >= targets.length -> true,
+        targets[index] == destination && !split_allowed(body, target, edges[index]) -> true,
+        _ -> blocked(body, target, targets, edges, destination, index + 1, end)
     }
 }
 
@@ -450,25 +450,25 @@ machine emit_blocks(
     output: @mutable [|inst|::BlockInstructionItem],
     positions: @mutable [|zero|::Position],
     layouts: @mutable [Layout],
-    i: u64,
+    index: u64,
     result: Result
 ) -> Result
-    requires i <= bodies.length
-    terminates by bodies.length - i {
+    requires index <= bodies.length
+    terminates by bodies.length - index {
     let start: u64 = result.instruction_count;
     transition {
-        i == bodies.length -> result,
-        i >= bodies.length || i >= graph.length || i >= states.length || i >= layouts.length || start > output.length -> Result { .. },
+        index == bodies.length -> result,
+        index >= bodies.length || index >= graph.length || index >= states.length || index >= layouts.length || start > output.length -> Result { .. },
         _ -> {
-            let row: State = states[i];
-            let end: u64 = bodies[i].end;
+            let row: State = states[index];
+            let end: u64 = bodies[index].end;
             transition {
-                row.first > end || end > input.length || i >= positions.length || row.first >= positions.length - i || end >= positions.length - i ->
+                row.first > end || end > input.length || index >= positions.length || row.first >= positions.length - index || end >= positions.length - index ->
                     Result { .. },
                 row.needs_clean && row.entry_dirty && row.entry_clean -> Result { .. },
                 _ -> {
-                    let pos: u64 = i + row.first;
-                    let written: |zero|::Result = match graph[i].tin != 0 {
+                    let position: u64 = index + row.first;
+                    let written: |zero|::Result = match graph[index].tin != 0 {
                         true ->
                             |zero|::rewrite(
                                 @input[row.first..end],
@@ -477,22 +477,22 @@ machine emit_blocks(
                                 row.clear_exit,
                                 result.next_id,
                                 @mutable output[start..],
-                                @mutable positions[pos..]
+                                @mutable positions[position..]
                             ),
-                        false -> copy_unreachable(@input[row.first..end], @mutable output[start..], @mutable positions[pos..], 0, result.next_id)
+                        false -> copy_unreachable(@input[row.first..end], @mutable output[start..], @mutable positions[position..], 0, result.next_id)
                     };
                     transition !written.valid || written.count > output.length - start || start > NONE - written.count {
                         true -> Result { .. },
                         false -> {
                             let after: u64 = start + written.count;
-                            layouts[i] = Layout { first: start, end: after, position_start: pos };
+                            layouts[index] = Layout { first: start, end: after, position_start: position };
                             let next: Result = Result {
                                 valid: true,
                                 instruction_count: after,
                                 block_count: result.block_count,
                                 next_id: written.next_id
                             };
-                            emit_blocks(policies, input, bodies, graph, states, output, positions, layouts, i + 1, next)
+                            emit_blocks(policies, input, bodies, graph, states, output, positions, layouts, index + 1, next)
                         }
                     }
                 }
@@ -505,21 +505,21 @@ machine copy_unreachable(
     input: @[|inst|::BlockInstructionItem],
     output: @mutable [|inst|::BlockInstructionItem],
     positions: @mutable [|zero|::Position],
-    i: u64,
+    entry_index: u64,
     id: u32
 ) -> |zero|::Result
-    requires i <= input.length
-    terminates by input.length - i {
+    requires entry_index <= input.length
+    terminates by input.length - entry_index {
     transition {
-        i >= positions.length || i > 4294967295u64 -> |zero|::Result { .. },
+        entry_index >= positions.length || entry_index > 4294967295u64 -> |zero|::Result { .. },
         _ -> {
-            positions[i] = |zero|::Position { index: i as u32, .. };
+            positions[entry_index] = |zero|::Position { index: entry_index as u32, .. };
             transition {
-                i == input.length -> |zero|::Result { valid: true, count: i, next_id: id, .. },
-                i >= input.length || i >= output.length -> |zero|::Result { .. },
+                entry_index == input.length -> |zero|::Result { valid: true, count: entry_index, next_id: id, .. },
+                entry_index >= input.length || entry_index >= output.length -> |zero|::Result { .. },
                 _ -> {
-                    output[i] = input[i];
-                    copy_unreachable(input, output, positions, i + 1, id)
+                    output[entry_index] = input[entry_index];
+                    copy_unreachable(input, output, positions, entry_index + 1, id)
                 }
             }
         }
@@ -533,43 +533,43 @@ machine route_edges(
     edges: @[Successor],
     states: @[State],
     routes: @mutable [Route],
-    src: u64,
-    i: u64,
+    source: u64,
+    index: u64,
     result: Result,
     budget: u64
 ) -> Result
-    requires i <= targets.length && src <= graph.length
+    requires index <= targets.length && source <= graph.length
     terminates by budget {
     transition {
-        i == targets.length -> result,
-        budget == 0 || src >= graph.length || src >= states.length || src >= bodies.length -> Result { .. },
-        i >= graph[src].end -> route_edges(bodies, graph, targets, edges, states, routes, src + 1, i, result, budget - 1),
-        i >= targets.length || i >= edges.length || i >= routes.length -> Result { .. },
+        index == targets.length -> result,
+        budget == 0 || source >= graph.length || source >= states.length || source >= bodies.length -> Result { .. },
+        index >= graph[source].end -> route_edges(bodies, graph, targets, edges, states, routes, source + 1, index, result, budget - 1),
+        index >= targets.length || index >= edges.length || index >= routes.length -> Result { .. },
         _ -> {
-            let dst: u64 = targets[i];
+            let destination: u64 = targets[index];
             transition {
-                dst >= states.length || dst >= bodies.length -> Result { .. },
+                destination >= states.length || destination >= bodies.length -> Result { .. },
                 _ -> {
-                    let origin: State = states[src];
-                    let demand: State = states[dst];
-                    let split: bool8 = graph[src].tin != 0 && dirty_exit(origin) && demand.needs_clean && demand.entry_clean;
-                    let edge: Successor = edges[i];
+                    let origin: State = states[source];
+                    let demand: State = states[destination];
+                    let split: bool8 = graph[source].tin != 0 && dirty_exit(origin) && demand.needs_clean && demand.entry_clean;
+                    let edge: Successor = edges[index];
                     let id: u32 = result.next_id;
                     transition {
                         !split -> {
-                            routes[i] = Route::Direct { target: dst };
-                            route_edges(bodies, graph, targets, edges, states, routes, src, i + 1, result, budget - 1)
+                            routes[index] = Route::Direct { target: destination };
+                            route_edges(bodies, graph, targets, edges, states, routes, source, index + 1, result, budget - 1)
                         },
                         origin.entry_clean && origin.transfer == PASS -> Result { .. },
-                        !split_allowed(bodies[src], bodies[dst], edge) || result.block_count >= 4294967295u64 || id > 4294967293u32 -> Result { .. },
+                        !split_allowed(bodies[source], bodies[destination], edge) || result.block_count >= 4294967295u64 || id > 4294967293u32 -> Result { .. },
                         _ -> {
-                            routes[i] = Route::Transfer {
+                            routes[index] = Route::Transfer {
                                 block_index: result.block_count,
                                 psi_edge: edge.psi_edge,
                                 source_target: edge.source_target,
                                 clear: |inst|::BlockInstructionItem { kind_tag: |inst|::INST_VZEROUPPER, instruction_id: id, .. },
                                 jump_id: id + 1u32,
-                                continuation: dst
+                                continuation: destination
                             };
                             let next: Result = Result {
                                 valid: true,
@@ -577,7 +577,7 @@ machine route_edges(
                                 instruction_count: result.instruction_count,
                                 next_id: id + 2u32
                             };
-                            route_edges(bodies, graph, targets, edges, states, routes, src, i + 1, next, budget - 1)
+                            route_edges(bodies, graph, targets, edges, states, routes, source, index + 1, next, budget - 1)
                         }
                     }
                 }

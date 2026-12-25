@@ -87,13 +87,13 @@ public machine insert_body(
     transition count <= out.length {
         false -> count + 1,
         true -> {
-            let pos: u64 = find_insert_pos(out, count, item, 0);
+            let position: u64 = find_insert_pos(out, count, item, 0);
             transition {
-                pos < count && body_binding_eq(out[pos], item) -> count,
+                position < count && body_binding_eq(out[position], item) -> count,
                 count >= out.length -> count + 1,
                 _ -> {
-                    shift_right(out, pos, count);
-                    out[pos] = item;
+                    shift_right(out, position, count);
+                    out[position] = item;
                     count + 1
                 }
             }
@@ -102,35 +102,35 @@ public machine insert_body(
 
     machine find_insert_pos(
         out: @[BodyBindingPair],
-        len: u64,
+        byte_length: u64,
         item: BodyBindingPair,
-        idx: u64
+        index: u64
     ) -> u64
-        requires len <= out.length && idx <= len
-        ensures result <= len
-        terminates by len - idx {
-        transition idx < len {
-            false -> len,
+        requires byte_length <= out.length && index <= byte_length
+        ensures result <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
+            false -> byte_length,
             true ->
-                match body_binding_lt(out[idx], item) {
-                    true -> find_insert_pos(out, len, item, idx + 1u64),
-                    false -> idx
+                match body_binding_lt(out[index], item) {
+                    true -> find_insert_pos(out, byte_length, item, index + 1u64),
+                    false -> index
                 }
         }
     }
 
     machine shift_right(
         out: @mutable [BodyBindingPair],
-        pos: u64,
+        position: u64,
         cursor: u64
     )
-        requires pos <= cursor && cursor < out.length
-        terminates by cursor - pos {
-        transition cursor > pos {
+        requires position <= cursor && cursor < out.length
+        terminates by cursor - position {
+        transition cursor > position {
             false -> {},
             true -> {
                 out[cursor] = out[cursor - 1u64];
-                shift_right(out, pos, cursor - 1u64)
+                shift_right(out, position, cursor - 1u64)
             }
         }
     }
@@ -151,17 +151,17 @@ public machine body_bindings_equal(
     machine cmp_loop(
         left: @[BodyBindingPair],
         right: @[BodyBindingPair],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= left.length && len <= right.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= left.length && byte_length <= right.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match body_binding_eq(left[idx], right[idx]) {
+                match body_binding_eq(left[index], right[index]) {
                     false -> false,
-                    true -> cmp_loop(left, right, len, idx + 1u64)
+                    true -> cmp_loop(left, right, byte_length, index + 1u64)
                 }
         }
     }
@@ -311,26 +311,26 @@ machine collect(
     candidates: @[|sel|::ProviderCandidateConformance],
     bodies: @mutable [BodyBindingPair],
     output: @mutable [|fc|::FoldedConstantDependencySpec],
-    i: u64,
+    index: u64,
     current: FoldedClosure
 ) -> FoldedClosure
-    requires i <= rows.length && plans.length == independent.length
-    terminates by rows.length - i {
+    requires index <= rows.length && plans.length == independent.length
+    terminates by rows.length - index {
     transition {
-        i == rows.length || current.status != FOLD_OK -> current,
+        index == rows.length || current.status != FOLD_OK -> current,
         _ -> {
-            let row: |sel|::SelectedCheckedInvocationRow = rows[i];
-            let p: u64 = row.plan_index;
+            let row: |sel|::SelectedCheckedInvocationRow = rows[index];
+            let position: u64 = row.plan_index;
             let first: u64 = row.candidates_start;
             let count: u64 = row.candidates_len;
             transition {
-                p >= plans.length || first > choices.length || count > choices.length - first -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
-                plans[p].target_id == 0 -> FoldedClosure { status: FOLD_ERR_MISSING_PLAN_TARGET, .. },
-                plans[p].target_id != target -> FoldedClosure { status: FOLD_ERR_WRONG_PLAN_TARGET, .. },
+                position >= plans.length || first > choices.length || count > choices.length - first -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
+                plans[position].target_id == 0 -> FoldedClosure { status: FOLD_ERR_MISSING_PLAN_TARGET, .. },
+                plans[position].target_id != target -> FoldedClosure { status: FOLD_ERR_WRONG_PLAN_TARGET, .. },
                 _ -> {
                     let next: FoldedClosure = bind_row(
-                        plans[p],
-                        independent[p],
+                        plans[position],
+                        independent[position],
                         layout,
                         reached,
                         @choices[first..first + count],
@@ -340,7 +340,7 @@ machine collect(
                         0,
                         current
                     );
-                    collect(target, layout, reached, plans, independent, rows, choices, candidates, bodies, output, i + 1, next)
+                    collect(target, layout, reached, plans, independent, rows, choices, candidates, bodies, output, index + 1, next)
                 }
             }
         }
@@ -356,20 +356,20 @@ machine bind_row(
     candidates: @[|sel|::ProviderCandidateConformance],
     bodies: @mutable [BodyBindingPair],
     output: @mutable [|fc|::FoldedConstantDependencySpec],
-    i: u64,
+    index: u64,
     current: FoldedClosure
 ) -> FoldedClosure
-    requires i <= choices.length
-    terminates by choices.length - i {
+    requires index <= choices.length
+    terminates by choices.length - index {
     transition {
-        i == choices.length -> current,
+        index == choices.length -> current,
         current.body_count == 18446744073709551615u64 -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
-        choices[i].candidate_index >= candidates.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
+        choices[index].candidate_index >= candidates.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
         _ -> {
-            let c: |sel|::ProviderCandidateConformance = candidates[choices[i].candidate_index];
+            let count: |sel|::ProviderCandidateConformance = candidates[choices[index].candidate_index];
             let body: BodyBindingPair = BodyBindingPair {
-                boundary_id: c.boundary_id,
-                machine_id: c.candidate_machine_id
+                boundary_id: count.boundary_id,
+                machine_id: count.candidate_machine_id
             };
             mutable next: FoldedClosure = current;
             match independent {
@@ -393,12 +393,12 @@ machine bind_row(
                 true -> {
                     let dep: |fc|::FoldedConstantDependencySpec = |fc|::FoldedConstantDependencySpec {
                         target_id: plan.target_id,
-                        requirement_id: c.source_requirement_identity,
+                        requirement_id: count.source_requirement_identity,
                         plan_digest: plan.plan_digest,
                         has_candidate: true,
                         boundary_id: body.boundary_id,
                         machine_id: body.machine_id,
-                        provider_declaration_id: c.provider_declaration_id
+                        provider_declaration_id: count.provider_declaration_id
                     };
                     next.target = plan.target_id;
                     next.dependency_count = insert_dependency(output, current.dependency_count, dep, 0);
@@ -407,7 +407,7 @@ machine bind_row(
             transition {
                 body.boundary_id == 0 || body.machine_id == 0 -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
                 next.dependency_count > output.length || next.body_count > bodies.length -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
-                _ -> bind_row(plan, independent, layout, reached, choices, candidates, bodies, output, i + 1, next)
+                _ -> bind_row(plan, independent, layout, reached, choices, candidates, bodies, output, index + 1, next)
             }
         }
     }
@@ -416,15 +416,15 @@ machine bind_row(
 // Rust orders dependencies by deployment, requirement, plan and optional
 // candidate. The deployment is common and every checked row has a candidate.
 machine precedes(
-    a: |fc|::FoldedConstantDependencySpec,
-    b: |fc|::FoldedConstantDependencySpec
+    left: |fc|::FoldedConstantDependencySpec,
+    right: |fc|::FoldedConstantDependencySpec
 ) -> bool8 {
     match {
-        a.requirement_id != b.requirement_id -> a.requirement_id < b.requirement_id,
-        !|si|::digest_eq(a.plan_digest, b.plan_digest) -> |si|::digest_lt(a.plan_digest, b.plan_digest),
-        a.boundary_id != b.boundary_id -> a.boundary_id < b.boundary_id,
-        a.machine_id != b.machine_id -> a.machine_id < b.machine_id,
-        _ -> a.provider_declaration_id < b.provider_declaration_id
+        left.requirement_id != right.requirement_id -> left.requirement_id < right.requirement_id,
+        !|si|::digest_eq(left.plan_digest, right.plan_digest) -> |si|::digest_lt(left.plan_digest, right.plan_digest),
+        left.boundary_id != right.boundary_id -> left.boundary_id < right.boundary_id,
+        left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
+        _ -> left.provider_declaration_id < right.provider_declaration_id
     }
 }
 
@@ -433,18 +433,18 @@ machine insert_dependency(
     output: @mutable [|fc|::FoldedConstantDependencySpec],
     count: u64,
     dep: |fc|::FoldedConstantDependencySpec,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= count
-    terminates by count - i {
+    requires index <= count
+    terminates by count - index {
     transition {
         count > output.length -> count,
-        i < count && precedes(output[i], dep) -> insert_dependency(output, count, dep, i + 1),
-        i < count && !precedes(dep, output[i]) -> count,
+        index < count && precedes(output[index], dep) -> insert_dependency(output, count, dep, index + 1),
+        index < count && !precedes(dep, output[index]) -> count,
         count >= output.length -> 18446744073709551615u64,
         _ -> {
-            shift(output, i, count);
-            output[i] = dep;
+            shift(output, index, count);
+            output[index] = dep;
             count + 1
         }
     }
@@ -452,15 +452,15 @@ machine insert_dependency(
     machine shift(
         output: @mutable [|fc|::FoldedConstantDependencySpec],
         start: u64,
-        i: u64
+        index: u64
     )
-        requires start <= i && i < output.length
-        terminates by i - start {
-        transition i > start {
+        requires start <= index && index < output.length
+        terminates by index - start {
+        transition index > start {
             false -> {},
             true -> {
-                output[i] = output[i - 1];
-                shift(output, start, i - 1)
+                output[index] = output[index - 1];
+                shift(output, start, index - 1)
             }
         }
     }

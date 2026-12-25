@@ -470,14 +470,14 @@ machine guarded_read(
                         }
                     },
                     |exprs|::ExpressionNode::Binary { expression } -> {
-                        let a: u64 = slot(expression.left, 0);
-                        let b: u64 = slot(expression.right, 0);
-                        match a < index && b < index && expression.left.generation == read.generation && expression.right.generation == read.generation {
+                        let left_value: u64 = slot(expression.left, 0);
+                        let second: u64 = slot(expression.right, 0);
+                        match left_value < index && second < index && expression.left.generation == read.generation && expression.right.generation == read.generation {
                             false -> empty,
                             true -> {
                                 let conjunction: bool8 = expression.operator in |exprs|::BinaryOperator::And && !expression.negation && resolved.expr_syms[index] == 0;
-                                let left: Guard = rows[a];
-                                let right: Guard = rows[b];
+                                let left: Guard = rows[left_value];
+                                let right: Guard = rows[second];
                                 let active: bool8 = conjunction && left.proves_case;
                                 Guard {
                                     proves_case: conjunction && (left.proves_case || right.proves_case),

@@ -45,68 +45,68 @@ public data BlockRangeSpan [copy] {
 }
 
 public machine i128_from_i64(
-    v: i64
+    value: i64
 ) -> I128 {
-    match v < 0i64 {
+    match value < 0i64 {
         true -> {
-            let neg_m1: i64 = -(v + 1i64);
+            let neg_m1: i64 = -(value + 1i64);
             let mag_m1: u64 = neg_m1 as u64;
             I128 { hi: -1i64, lo: 18446744073709551615u64 - mag_m1 }
         },
-        false -> I128 { hi: 0i64, lo: v as u64 }
+        false -> I128 { hi: 0i64, lo: value as u64 }
     }
 }
 
 public machine i128_from_u64(
-    v: u64
+    value: u64
 ) -> I128 {
-    I128 { hi: 0i64, lo: v }
+    I128 { hi: 0i64, lo: value }
 }
 
 public machine i128_eq(
-    a: I128,
-    b: I128
+    left: I128,
+    right: I128
 ) -> bool8 {
-    a.hi == b.hi && a.lo == b.lo
+    left.hi == right.hi && left.lo == right.lo
 }
 
 public machine i128_gt(
-    a: I128,
-    b: I128
+    left: I128,
+    right: I128
 ) -> bool8 {
-    match a.hi == b.hi {
-        true -> a.lo > b.lo,
-        false -> a.hi > b.hi
+    match left.hi == right.hi {
+        true -> left.lo > right.lo,
+        false -> left.hi > right.hi
     }
 }
 
 public machine i128_lt(
-    a: I128,
-    b: I128
+    left: I128,
+    right: I128
 ) -> bool8 {
-    match a.hi == b.hi {
-        true -> a.lo < b.lo,
-        false -> a.hi < b.hi
+    match left.hi == right.hi {
+        true -> left.lo < right.lo,
+        false -> left.hi < right.hi
     }
 }
 
 public machine i128_max(
-    a: I128,
-    b: I128
+    left: I128,
+    right: I128
 ) -> I128 {
-    match i128_gt(a, b) {
-        true -> a,
-        false -> b
+    match i128_gt(left, right) {
+        true -> left,
+        false -> right
     }
 }
 
 public machine i128_min(
-    a: I128,
-    b: I128
+    left: I128,
+    right: I128
 ) -> I128 {
-    match i128_lt(a, b) {
-        true -> a,
-        false -> b
+    match i128_lt(left, right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -121,19 +121,19 @@ public machine value_range_new(
 }
 
 public machine value_range_intersect(
-    a: ValueRange,
-    b: ValueRange
+    left: ValueRange,
+    right: ValueRange
 ) -> OptValueRange {
-    let lo: I128 = i128_max(a.min, b.min);
-    let hi: I128 = i128_min(a.max, b.max);
+    let lo: I128 = i128_max(left.min, right.min);
+    let hi: I128 = i128_min(left.max, right.max);
     value_range_new(lo, hi)
 }
 
 public machine value_range_eq(
-    a: ValueRange,
-    b: ValueRange
+    left: ValueRange,
+    right: ValueRange
 ) -> bool8 {
-    i128_eq(a.min, b.min) && i128_eq(a.max, b.max)
+    i128_eq(left.min, right.min) && i128_eq(left.max, right.max)
 }
 
 machine empty_opt_value_range(
@@ -283,27 +283,27 @@ machine verify_sorted_register_ranges_slice(
 
     machine scan(
         entries: @[RegisterRangeEntry],
-        idx: u64,
+        index: u64,
         end: u64,
         has_prev: bool8,
         prev_reg: u32,
         unsorted: bool8
     ) -> u8
-        requires end <= entries.length && idx <= end
-        terminates by end - idx {
-        match idx < end {
+        requires end <= entries.length && index <= end
+        terminates by end - index {
+        match index < end {
             false ->
                 match unsorted {
                     true -> SVR_ERR_NOT_STRICTLY_SORTED,
                     false -> SVR_OK
                 },
             true -> {
-                let entry: RegisterRangeEntry = entries[idx];
+                let entry: RegisterRangeEntry = entries[index];
                 match i128_gt(entry.range.min, entry.range.max) {
                     true -> SVR_ERR_INVERTED_BOUNDS,
                     false -> {
                         let next_unsorted: bool8 = unsorted || (has_prev && prev_reg >= entry.register);
-                        scan(entries, idx + 1u64, end, true, entry.register, next_unsorted)
+                        scan(entries, index + 1u64, end, true, entry.register, next_unsorted)
                     }
                 }
             }
@@ -352,18 +352,18 @@ public machine verify_invariants_slices(
         block_offset_count: u64,
         block_entries: @[RegisterRangeEntry],
         block_entry_count: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires block_offset_count <= block_offsets.length && block_entry_count <= block_entries.length && idx <= block_offset_count
-        terminates by block_offset_count - idx {
-        match idx < block_offset_count {
+        requires block_offset_count <= block_offsets.length && block_entry_count <= block_entries.length && index <= block_offset_count
+        terminates by block_offset_count - index {
+        match index < block_offset_count {
             false -> SVR_OK,
             true -> {
-                let next_idx: u64 = idx + 1u64;
+                let next_idx: u64 = index + 1u64;
                 match next_idx < block_offset_count {
                     false -> SVR_OK,
                     true -> {
-                        let start: u64 = block_offsets[idx] as u64;
+                        let start: u64 = block_offsets[index] as u64;
                         let end: u64 = block_offsets[next_idx] as u64;
                         match start <= end && end <= block_entry_count {
                             false -> SVR_ERR_CSR_NON_MONOTONIC_OR_OOB,
@@ -384,19 +384,19 @@ public machine verify_invariants_slices(
 
 machine u32_slice_strictly_sorted(
     ids: @[u32],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= ids.length && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= ids.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             match next < count {
                 false -> true,
                 true ->
-                    match ids[idx] < ids[next] {
+                    match ids[index] < ids[next] {
                         false -> false,
                         true -> u32_slice_strictly_sorted(ids, next, count)
                     }
@@ -421,11 +421,11 @@ machine binary_search_u32_slice(
                 false -> false,
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let cur: u32 = ids[mid];
-                    match cur == target {
+                    let current: u32 = ids[mid];
+                    match current == target {
                         true -> true,
                         false ->
-                            match cur < target {
+                            match current < target {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
@@ -445,18 +445,18 @@ machine binary_search_u32_slice(
 
 machine linear_contains_u32_slice(
     ids: @[u32],
-    idx: u64,
+    index: u64,
     count: u64,
     target: u32
 ) -> bool8
-    requires count <= ids.length && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= ids.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match ids[idx] == target {
+            match ids[index] == target {
                 true -> true,
-                false -> linear_contains_u32_slice(ids, idx + 1u64, count, target)
+                false -> linear_contains_u32_slice(ids, index + 1u64, count, target)
             }
     }
 }
@@ -481,17 +481,17 @@ machine register_declared_slice(
 
 machine blocks_are_dense_slice(
     block_ids: @[u32],
-    idx: u64,
+    index: u64,
     block_count: u64
 ) -> bool8
-    requires block_count <= block_ids.length && idx <= block_count
-    terminates by block_count - idx {
-    match idx < block_count {
+    requires block_count <= block_ids.length && index <= block_count
+    terminates by block_count - index {
+    match index < block_count {
         false -> true,
         true ->
-            match (block_ids[idx] as u64) == idx {
+            match (block_ids[index] as u64) == index {
                 false -> false,
-                true -> blocks_are_dense_slice(block_ids, idx + 1u64, block_count)
+                true -> blocks_are_dense_slice(block_ids, index + 1u64, block_count)
             }
     }
 }
@@ -576,16 +576,16 @@ public machine verify_for_function_slices(
         vregs_sorted: bool8,
         virtual_register_ids: @[u32],
         virtual_register_count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= entries.length && virtual_register_count <= virtual_register_ids.length && idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires count <= entries.length && virtual_register_count <= virtual_register_ids.length && index <= count
+        terminates by count - index {
+        match index < count {
             false -> true,
             true ->
-                match register_declared_slice(ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, entries[idx].register) {
+                match register_declared_slice(ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, entries[index].register) {
                     false -> false,
-                    true -> check_entries_declared(entries, count, ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, idx + 1u64)
+                    true -> check_entries_declared(entries, count, ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, index + 1u64)
                 }
         }
     }

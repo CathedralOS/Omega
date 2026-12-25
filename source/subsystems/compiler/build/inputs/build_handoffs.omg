@@ -358,19 +358,19 @@ machine insert_required_instance_slice(
 machine required_table_is_strictly_sorted(
     entries: @[HandoffInstanceKey],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= entries.length && idx <= count
+    requires count <= entries.length && index <= count
     reaches none
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> required_table_is_strictly_sorted(entries, count, idx + 1u64),
+            match index > 0u64 {
+                false -> required_table_is_strictly_sorted(entries, count, index + 1u64),
                 true ->
-                    match compare_instance_key(entries[idx - 1u64], entries[idx]) < 0i8 {
-                        true -> required_table_is_strictly_sorted(entries, count, idx + 1u64),
+                    match compare_instance_key(entries[index - 1u64], entries[index]) < 0i8 {
+                        true -> required_table_is_strictly_sorted(entries, count, index + 1u64),
                         false -> false
                     }
             }
@@ -585,15 +585,15 @@ public machine collect_required_handoff_instances_into(
 machine zero_seen_flags(
     seen: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= seen.length && idx <= count
+    requires count <= seen.length && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            seen[idx] = false;
-            zero_seen_flags(seen, count, idx + 1u64)
+            seen[index] = false;
+            zero_seen_flags(seen, count, index + 1u64)
         },
         false -> {}
     }

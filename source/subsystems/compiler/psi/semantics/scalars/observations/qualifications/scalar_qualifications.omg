@@ -112,22 +112,22 @@ public machine matches_arithmetic_policy(
 public machine u64_slice_strictly_ascending_loop(
     items: @[u64],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (len > 1u64 && start < items.length && len <= items.length - start && idx < len - 1u64 && idx < items.length - start) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (byte_length > 1u64 && start < items.length && byte_length <= items.length - start && index < byte_length - 1u64 && index < items.length - start) {
         false -> true,
         true -> {
-            let pos: u64 = start + idx;
-            let next: u64 = pos + 1u64;
+            let position: u64 = start + index;
+            let next: u64 = position + 1u64;
             transition (next >= items.length) {
                 true -> true,
                 false -> {
-                    transition (items[pos] >= items[next]) {
+                    transition (items[position] >= items[next]) {
                         true -> false,
-                        false -> u64_slice_strictly_ascending_loop(items, start, len, idx + 1u64)
+                        false -> u64_slice_strictly_ascending_loop(items, start, byte_length, index + 1u64)
                     }
                 }
             }
@@ -139,23 +139,23 @@ public machine sets_canonical_loop(
     sets: @[ScalarSetRow],
     set_count: u64,
     dom_pool: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= set_count
-    terminates by set_count - idx {
-    transition (idx >= set_count || idx >= sets.length) {
+    requires index <= set_count
+    terminates by set_count - index {
+    transition (index >= set_count || index >= sets.length) {
         true -> true,
         false -> {
-            let row: ScalarSetRow = sets[idx];
+            let row: ScalarSetRow = sets[index];
             transition (row.id == 0u64 || row.dom_len == 0u64) {
                 true -> false,
                 false -> {
                     transition (!u64_slice_strictly_ascending_loop(dom_pool, row.dom_start, row.dom_len, 0u64)) {
                         true -> false,
                         false -> {
-                            transition (idx > 0u64 && sets[idx - 1u64].id >= row.id) {
+                            transition (index > 0u64 && sets[index - 1u64].id >= row.id) {
                                 true -> false,
-                                false -> sets_canonical_loop(sets, set_count, dom_pool, idx + 1u64)
+                                false -> sets_canonical_loop(sets, set_count, dom_pool, index + 1u64)
                             }
                         }
                     }
@@ -168,16 +168,16 @@ public machine sets_canonical_loop(
 public machine domains_sorted_loop(
     domains: @[ScalarDomainRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    transition (count <= 1u64 || idx >= count - 1u64 || count > domains.length) {
+    requires index <= count
+    terminates by count - index {
+    transition (count <= 1u64 || index >= count - 1u64 || count > domains.length) {
         true -> true,
         false -> {
-            transition (domains[idx].id >= domains[idx + 1u64].id) {
+            transition (domains[index].id >= domains[index + 1u64].id) {
                 true -> false,
-                false -> domains_sorted_loop(domains, count, idx + 1u64)
+                false -> domains_sorted_loop(domains, count, index + 1u64)
             }
         }
     }
@@ -240,11 +240,11 @@ public machine find_domain_idx_sorted(
 public machine u64_contains_sorted(
     items: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8 {
-    match start <= items.length && len <= items.length - start {
-        true -> search(items, target, start, len),
+    match start <= items.length && byte_length <= items.length - start {
+        true -> search(items, target, start, byte_length),
         false -> false
     }
 
@@ -291,16 +291,16 @@ public machine find_domain_idx_loop(
     domains: @[ScalarDomainRow],
     count: u64,
     id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx >= count || idx >= domains.length) {
+    requires index <= count
+    terminates by count - index {
+    transition (index >= count || index >= domains.length) {
         true -> count,
         false -> {
-            transition (domains[idx].id == id) {
-                true -> idx,
-                false -> find_domain_idx_loop(domains, count, id, idx + 1u64)
+            transition (domains[index].id == id) {
+                true -> index,
+                false -> find_domain_idx_loop(domains, count, id, index + 1u64)
             }
         }
     }
@@ -309,42 +309,42 @@ public machine find_domain_idx_loop(
 public machine u64_contains_loop(
     items: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || start >= items.length || len > items.length - start) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || start >= items.length || byte_length > items.length - start) {
         true -> false,
         false -> {
-            transition (items[start + idx] == target) {
+            transition (items[start + index] == target) {
                 true -> true,
-                false -> u64_contains_loop(items, start, len, target, idx + 1u64)
+                false -> u64_contains_loop(items, start, byte_length, target, index + 1u64)
             }
         }
     }
 }
 
 public machine u64_slices_equal_loop(
-    a: @[u64],
+    left_slice: @[u64],
     a_start: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (a_start >= a.length || len > a.length - a_start || b_start >= b.length || len > b.length - b_start) {
+            transition (a_start >= left_slice.length || byte_length > left_slice.length - a_start || b_start >= bytes.length || byte_length > bytes.length - b_start) {
                 true -> false,
                 false -> {
-                    transition (a[a_start + idx] != b[b_start + idx]) {
+                    transition (left_slice[a_start + index] != bytes[b_start + index]) {
                         true -> false,
-                        false -> u64_slices_equal_loop(a, a_start, b, b_start, len, idx + 1u64)
+                        false -> u64_slices_equal_loop(left_slice, a_start, bytes, b_start, byte_length, index + 1u64)
                     }
                 }
             }
@@ -359,16 +359,16 @@ public machine any_erased_loop(
     dst_doms: @[u64],
     dst_start: u64,
     dst_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= src_len
-    terminates by src_len - idx {
-    transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+    requires index <= src_len
+    terminates by src_len - index {
+    transition (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
         false -> {
-            transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, src_doms[src_start + idx])) {
+            transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, src_doms[src_start + index])) {
                 true -> true,
-                false -> any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
+                false -> any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
             }
         }
     }
@@ -383,23 +383,23 @@ public machine any_erased_access_rules_loop(
     dst_doms: @[u64],
     dst_start: u64,
     dst_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= src_len
-    terminates by src_len - idx {
-    transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+    requires index <= src_len
+    terminates by src_len - index {
+    transition (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
         false -> {
-            let dom_id: u64 = src_doms[src_start + idx];
+            let dom_id: u64 = src_doms[src_start + index];
             transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, dom_id)) {
                 true -> {
-                    let pos: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
-                    transition (pos < domain_count && pos < domains.length && domains[pos].has_access_rules) {
+                    let position: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
+                    transition (position < domain_count && position < domains.length && domains[position].has_access_rules) {
                         true -> true,
-                        false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
+                        false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
                     }
                 },
-                false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
+                false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
             }
         }
     }
@@ -419,16 +419,16 @@ public machine validate_added_coercion_domains_loop(
     invariant_count: u64,
     completion_domains: @[u64],
     completion_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= dst_len
-    terminates by dst_len - idx {
-    transition (idx >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
+    requires index <= dst_len
+    terminates by dst_len - index {
+    transition (index >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
         true -> COERCION_OK,
         false -> {
-            let dom_id: u64 = dst_doms[dst_start + idx];
-            let pos: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
-            transition (pos >= domain_count || pos >= domains.length) {
+            let dom_id: u64 = dst_doms[dst_start + index];
+            let position: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
+            transition (position >= domain_count || position >= domains.length) {
                 true -> COERCION_MISSING_DOMAIN,
                 false -> {
                     transition (u64_contains_sorted(src_doms, src_start, src_len, dom_id)) {
@@ -447,10 +447,10 @@ public machine validate_added_coercion_domains_loop(
                                 invariant_count,
                                 completion_domains,
                                 completion_count,
-                                idx + 1u64
+                                index + 1u64
                             ),
                         false -> {
-                            let decl: ScalarDomainRow = domains[pos];
+                            let decl: ScalarDomainRow = domains[position];
                             transition (decl.has_predicate && !u64_contains_loop(invariant_domains, 0u64, invariant_count, dom_id, 0u64)) {
                                 true -> COERCION_MISSING_PREDICATE_ARRIVAL,
                                 false -> {
@@ -472,7 +472,7 @@ public machine validate_added_coercion_domains_loop(
                                                 invariant_count,
                                                 completion_domains,
                                                 completion_count,
-                                                idx + 1u64
+                                                index + 1u64
                                             ),
                                         false -> {
                                             transition (!u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64)) {
@@ -492,7 +492,7 @@ public machine validate_added_coercion_domains_loop(
                                                         invariant_count,
                                                         completion_domains,
                                                         completion_count,
-                                                        idx + 1u64
+                                                        index + 1u64
                                                     )
                                             }
                                         }

@@ -243,37 +243,37 @@ public machine intervals_subset(
 }
 
 public machine intervals_equal(
-    a: BitIntervals,
-    b: BitIntervals
+    left: BitIntervals,
+    right: BitIntervals
 ) -> bool8 {
-    a.valid == b.valid && a.count == b.count && a.lo0 == b.lo0 && a.hi0 == b.hi0 && a.lo1 == b.lo1 && a.hi1 == b.hi1
+    left.valid == right.valid && left.count == right.count && left.lo0 == right.lo0 && left.hi0 == right.hi0 && left.lo1 == right.lo1 && left.hi1 == right.hi1
 }
 
 machine leaves_relation_loop(
-    src: @[RepLeaf],
-    dst: @[RepLeaf],
+    source: @[RepLeaf],
+    destination: @[RepLeaf],
     access: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires src.length == dst.length
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition (idx == src.length) {
+    requires source.length == destination.length
+    requires index <= source.length
+    terminates by source.length - index {
+    transition (index == source.length) {
         true -> true,
         false -> {
-            let s: RepLeaf = src[idx];
-            let t: RepLeaf = dst[idx];
-            let s_size: u64 = scalar_size(s.scalar_kind, s.bits, s.is_address);
-            let t_size: u64 = scalar_size(t.scalar_kind, t.bits, t.is_address);
-            transition (s.offset != t.offset || s_size == 0u64 || s_size != t_size) {
+            let state: RepLeaf = source[index];
+            let target: RepLeaf = destination[index];
+            let s_size: u64 = scalar_size(state.scalar_kind, state.bits, state.is_address);
+            let t_size: u64 = scalar_size(target.scalar_kind, target.bits, target.is_address);
+            transition (state.offset != target.offset || s_size == 0u64 || s_size != t_size) {
                 true -> false,
                 false -> {
-                    let s_iv: BitIntervals = leaf_bit_intervals(s);
-                    let t_iv: BitIntervals = leaf_bit_intervals(t);
+                    let s_iv: BitIntervals = leaf_bit_intervals(state);
+                    let t_iv: BitIntervals = leaf_bit_intervals(target);
                     let ok: bool8 = intervals_subset(s_iv, t_iv) && (access != ACCESS_MUTABLE || intervals_equal(s_iv, t_iv));
                     transition (!ok) {
                         true -> false,
-                        false -> leaves_relation_loop(src, dst, access, idx + 1u64)
+                        false -> leaves_relation_loop(source, destination, access, index + 1u64)
                     }
                 }
             }

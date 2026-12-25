@@ -92,8 +92,8 @@ public data LocationLookup [copy] {
 
 public machine zero_digest(
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    d
+    mutable depth: [u8; 32];
+    depth
 }
 
 public machine custody_simple(
@@ -1891,14 +1891,14 @@ machine read_declarations(
                 match {
                     tag.status.code != |record_limits|::REC_OK -> tag.status,
                     tag.value == 0u8 -> {
-                        mutable c: DeclarationCustody = custody_simple(CUSTODY_MISSING);
-                        let status_custody: |record_limits|::RecordStatus = read_custody_into(reader, bytes, @mutable c);
+                        mutable count: DeclarationCustody = custody_simple(CUSTODY_MISSING);
+                        let status_custody: |record_limits|::RecordStatus = read_custody_into(reader, bytes, @mutable count);
                         match status_custody.code != |record_limits|::REC_OK {
                             true -> status_custody,
                             false -> {
                                 row_out.declaration = declaration_id.value;
                                 row_out.is_ok = true;
-                                row_out.custody = c;
+                                row_out.custody = count;
                                 row_out.err_msg = |machine_provenance|::text_span_empty();
                                 |record_limits|::status_ok(reader.position)
                             }

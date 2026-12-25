@@ -46,13 +46,13 @@ public machine mark_calls(
         table: @|values|::ExpressionTable,
         statements: @[|flow|::StatementNode],
         rows: @mutable [|uses|::Occurrence],
-        i: u64
+        index: u64
     )
-        requires i <= statements.length
-        terminates by statements.length - i {
-        transition i < statements.length {
+        requires index <= statements.length
+        terminates by statements.length - index {
+        transition index < statements.length {
             true -> {
-                let statement: |flow|::StatementNode = statements[i];
+                let statement: |flow|::StatementNode = statements[index];
                 match statement {
                     |flow|::StatementNode::Call { value } -> {
                         let at: u64 = value.expression.arena_index as u64;
@@ -98,7 +98,7 @@ public machine mark_calls(
                     |flow|::StatementNode::Assignment -> {},
                     |flow|::StatementNode::Expression -> {}
                 };
-                visit(source, table, statements, rows, i + 1)
+                visit(source, table, statements, rows, index + 1)
             },
             false -> {}
         }
@@ -198,15 +198,15 @@ public machine close_machine(
         parameters: @[|decl|::TypeParameter],
         body: |rel|::SyntaxSpan,
         rows: @mutable [|uses|::Occurrence],
-        i: u64
+        index: u64
     )
-        requires i <= parameters.length
-        terminates by parameters.length - i {
+        requires index <= parameters.length
+        terminates by parameters.length - index {
         transition {
-            i == parameters.length -> {},
-            !named(source, parameters[i].name, "Build") -> bind(source, parameters, body, rows, i + 1),
+            index == parameters.length -> {},
+            !named(source, parameters[index].name, "Build") -> bind(source, parameters, body, rows, index + 1),
             _ -> {
-                let parameter: |decl|::TypeParameter = parameters[i];
+                let parameter: |decl|::TypeParameter = parameters[index];
                 match parameter.kind {
                     |decl|::TypeParameterKind::Const { type_reference } -> |uses|::record_build_binder(rows, body, false, type_reference),
                     |decl|::TypeParameterKind::Type -> |uses|::record_build_binder(rows, body, true, |rel|::PageHandle { .. }),

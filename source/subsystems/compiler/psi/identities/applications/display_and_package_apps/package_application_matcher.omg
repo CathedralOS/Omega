@@ -59,9 +59,9 @@ public machine check_witness_substitution(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = witnesses.length - remaining;
-                let cur_id: u32 = witnesses[idx].formal_atom_id;
-                match contains_formal(witnesses, cur_id, idx) {
+                let index: u64 = witnesses.length - remaining;
+                let cur_id: u32 = witnesses[index].formal_atom_id;
+                match contains_formal(witnesses, cur_id, index) {
                     true -> true,
                     false -> has_duplicate_formal(witnesses, remaining - 1u64)
                 }
@@ -72,17 +72,17 @@ public machine check_witness_substitution(
     machine contains_formal(
         witnesses: @[WitnessMapping],
         needle: u32,
-        len: u64
+        byte_length: u64
     ) -> bool8
-        requires len <= witnesses.length
-        terminates by len {
-        transition len > 0u64 {
+        requires byte_length <= witnesses.length
+        terminates by byte_length {
+        transition byte_length > 0u64 {
             false -> false,
             true -> {
-                let pos: u64 = len - 1u64;
-                match witnesses[pos].formal_atom_id == needle {
+                let position: u64 = byte_length - 1u64;
+                match witnesses[position].formal_atom_id == needle {
                     true -> true,
-                    false -> contains_formal(witnesses, needle, pos)
+                    false -> contains_formal(witnesses, needle, position)
                 }
             }
         }
@@ -98,9 +98,9 @@ public machine check_witness_substitution(
         transition remaining > 0u64 {
             false -> 18446744073709551615u64,
             true -> {
-                let pos: u64 = witnesses.length - remaining;
-                match witnesses[pos].formal_atom_id == formal_id {
-                    true -> witnesses[pos].actual_node_idx,
+                let position: u64 = witnesses.length - remaining;
+                match witnesses[position].formal_atom_id == formal_id {
+                    true -> witnesses[position].actual_node_idx,
                     false -> find_witness_actual(witnesses, formal_id, remaining - 1u64)
                 }
             }
@@ -206,11 +206,11 @@ public machine check_witness_substitution(
     }
 
     machine fail_sp(
-        cap: u64
+        capacity: u64
     ) -> u64 {
-        match cap < 18446744073709551615u64 {
-            true -> cap + 1u64,
-            false -> cap
+        match capacity < 18446744073709551615u64 {
+            true -> capacity + 1u64,
+            false -> capacity
         }
     }
 }
@@ -275,7 +275,7 @@ public machine application_uses_witness(
         nodes: @[TypeAppNode],
         arg_indices: @[u64],
         witness_atom_id: u32,
-        cur: u64,
+        current: u64,
         remaining: u64,
         stack: @mutable [u64],
         sp: u64
@@ -285,26 +285,26 @@ public machine application_uses_witness(
         transition remaining > 0u64 {
             false -> sp,
             true ->
-                match cur >= arg_indices.length {
+                match current >= arg_indices.length {
                     true -> sp,
                     false -> {
-                        let arg_idx: u64 = arg_indices[cur];
+                        let arg_idx: u64 = arg_indices[current];
                         match arg_idx >= nodes.length {
-                            true -> scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp),
+                            true -> scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp),
                             false -> {
                                 let arg_node: TypeAppNode = nodes[arg_idx];
                                 match arg_node.kind == 0u8 {
                                     true ->
                                         match arg_node.id == witness_atom_id {
                                             true -> 18446744073709551615u64,
-                                            false -> scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp)
+                                            false -> scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp)
                                         },
                                     false ->
                                         match sp < stack.length {
-                                            false -> scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp),
+                                            false -> scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp),
                                             true -> {
                                                 stack[sp] = arg_idx;
-                                                scan_args(nodes, arg_indices, witness_atom_id, cur + 1u64, remaining - 1u64, stack, sp + 1u64)
+                                                scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp + 1u64)
                                             }
                                         }
                                 }

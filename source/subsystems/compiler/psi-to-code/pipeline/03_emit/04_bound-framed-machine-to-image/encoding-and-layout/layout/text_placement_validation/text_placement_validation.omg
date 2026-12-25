@@ -51,37 +51,37 @@ public machine padded_function_byte_count(
 
 machine x86_64_nop_byte(
     step: u64,
-    idx: u64
+    index: u64
 ) -> u8 {
     match step {
         1u64 -> 0x90u8,
         2u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x66u8,
                 _ -> 0x90u8
             },
         3u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x0fu8,
                 1u64 -> 0x1fu8,
                 _ -> 0x00u8
             },
         4u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x0fu8,
                 1u64 -> 0x1fu8,
                 2u64 -> 0x40u8,
                 _ -> 0x00u8
             },
         5u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x0fu8,
                 1u64 -> 0x1fu8,
                 2u64 -> 0x44u8,
                 _ -> 0x00u8
             },
         6u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x66u8,
                 1u64 -> 0x0fu8,
                 2u64 -> 0x1fu8,
@@ -89,21 +89,21 @@ machine x86_64_nop_byte(
                 _ -> 0x00u8
             },
         7u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x0fu8,
                 1u64 -> 0x1fu8,
                 2u64 -> 0x80u8,
                 _ -> 0x00u8
             },
         8u64 ->
-            match idx {
+            match index {
                 0u64 -> 0x0fu8,
                 1u64 -> 0x1fu8,
                 2u64 -> 0x84u8,
                 _ -> 0x00u8
             },
         _ ->
-            match idx {
+            match index {
                 0u64 -> 0x66u8,
                 1u64 -> 0x0fu8,
                 2u64 -> 0x1fu8,
@@ -116,17 +116,17 @@ machine x86_64_nop_byte(
 machine match_nop_chunk_loop(
     bytes: @[u8],
     base: u64,
-    pos: u64,
+    position: u64,
     end: u64,
     step: u64
 ) -> bool8
-    requires base <= pos && pos <= end && end <= bytes.length
-    terminates by end - pos {
-    transition (pos < end) {
+    requires base <= position && position <= end && end <= bytes.length
+    terminates by end - position {
+    transition (position < end) {
         false -> true,
         true ->
-            match bytes[pos] == x86_64_nop_byte(step, pos - base) {
-                true -> match_nop_chunk_loop(bytes, base, pos + 1u64, end, step),
+            match bytes[position] == x86_64_nop_byte(step, position - base) {
+                true -> match_nop_chunk_loop(bytes, base, position + 1u64, end, step),
                 false -> false
             }
     }
@@ -134,21 +134,21 @@ machine match_nop_chunk_loop(
 
 machine matches_nop_loop(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= bytes.length
-    terminates by bytes.length - pos {
-    transition (pos < bytes.length) {
+    requires position <= bytes.length
+    terminates by bytes.length - position {
+    transition (position < bytes.length) {
         false -> true,
         true -> {
-            let rem: u64 = bytes.length - pos;
-            match rem >= 9u64 {
+            let remaining: u64 = bytes.length - position;
+            match remaining >= 9u64 {
                 true ->
-                    match match_nop_chunk_loop(bytes, pos, pos, pos + 9u64, 9u64) {
-                        true -> matches_nop_loop(bytes, pos + 9u64),
+                    match match_nop_chunk_loop(bytes, position, position, position + 9u64, 9u64) {
+                        true -> matches_nop_loop(bytes, position + 9u64),
                         false -> false
                     },
-                false -> match_nop_chunk_loop(bytes, pos, pos, bytes.length, rem)
+                false -> match_nop_chunk_loop(bytes, position, position, bytes.length, remaining)
             }
         }
     }
@@ -165,38 +165,38 @@ public machine matches_x86_64_nop_padding(
 machine write_nop_chunk_loop(
     out: @mutable [u8],
     base: u64,
-    pos: u64,
+    position: u64,
     end: u64,
     step: u64
 )
-    requires base <= pos && pos <= end && end <= out.length
-    terminates by end - pos {
-    transition (pos < end) {
+    requires base <= position && position <= end && end <= out.length
+    terminates by end - position {
+    transition (position < end) {
         false -> {},
         true -> {
-            out[pos] = x86_64_nop_byte(step, pos - base);
-            write_nop_chunk_loop(out, base, pos + 1u64, end, step)
+            out[position] = x86_64_nop_byte(step, position - base);
+            write_nop_chunk_loop(out, base, position + 1u64, end, step)
         }
     }
 }
 
 machine write_nop_loop(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     end: u64
 )
-    requires pos <= end && end <= out.length
-    terminates by end - pos {
-    transition (pos < end) {
+    requires position <= end && end <= out.length
+    terminates by end - position {
+    transition (position < end) {
         false -> {},
         true -> {
-            let rem: u64 = end - pos;
-            match rem >= 9u64 {
+            let remaining: u64 = end - position;
+            match remaining >= 9u64 {
                 true -> {
-                    write_nop_chunk_loop(out, pos, pos, pos + 9u64, 9u64);
-                    write_nop_loop(out, pos + 9u64, end)
+                    write_nop_chunk_loop(out, position, position, position + 9u64, 9u64);
+                    write_nop_loop(out, position + 9u64, end)
                 },
-                false -> write_nop_chunk_loop(out, pos, pos, end, rem)
+                false -> write_nop_chunk_loop(out, position, position, end, remaining)
             }
         }
     }
@@ -205,41 +205,41 @@ machine write_nop_loop(
 // Mirrors `text_placement::append_x86_64_nop_padding` into a caller buffer.
 public machine write_x86_64_nop_padding(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     count: u64
 ) -> bool8 {
-    match pos <= out.length && count <= out.length - pos {
+    match position <= out.length && count <= out.length - position {
         false -> false,
         true -> {
-            write_nop_loop(out, pos, pos + count);
+            write_nop_loop(out, position, position + count);
             true
         }
     }
 }
 
 machine patch_span_lt(
-    a: PatchSpan,
-    b: PatchSpan
+    left: PatchSpan,
+    right: PatchSpan
 ) -> bool8 {
-    a.start < b.start || (a.start == b.start && a.end < b.end)
+    left.start < right.start || (left.start == right.start && left.end < right.end)
 }
 
 machine patches_is_sorted_loop(
     patches: @[PatchSpan],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= patches.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= patches.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> patches_is_sorted_loop(patches, count, 1u64),
                 false ->
-                    match patch_span_lt(patches[idx], patches[idx - 1u64]) {
+                    match patch_span_lt(patches[index], patches[index - 1u64]) {
                         true -> false,
-                        false -> patches_is_sorted_loop(patches, count, idx + 1u64)
+                        false -> patches_is_sorted_loop(patches, count, index + 1u64)
                     }
             }
     }
@@ -343,48 +343,48 @@ machine sort_patches_heapsort(
 }
 
 machine eq_byte_range(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     lo: u64,
     hi: u64
 ) -> bool8
-    requires a.length == b.length && lo <= hi && hi <= a.length
+    requires left_slice.length == bytes.length && lo <= hi && hi <= left_slice.length
     terminates by hi - lo {
     transition (lo < hi) {
         false -> true,
         true ->
-            match a[lo] == b[lo] {
-                true -> eq_byte_range(a, b, lo + 1u64, hi),
+            match left_slice[lo] == bytes[lo] {
+                true -> eq_byte_range(left_slice, bytes, lo + 1u64, hi),
                 false -> false
             }
     }
 }
 
 machine walk_unchanged_loop(
-    src: @[u8],
+    source: @[u8],
     cand: @[u8],
     patches: @[PatchSpan],
     count: u64,
-    idx: u64,
+    index: u64,
     cursor: u64
 ) -> u8
-    requires src.length == cand.length && count <= patches.length && idx <= count && cursor <= src.length
-    terminates by count - idx {
-    transition (idx < count) {
+    requires source.length == cand.length && count <= patches.length && index <= count && cursor <= source.length
+    terminates by count - index {
+    transition (index < count) {
         false ->
-            match eq_byte_range(src, cand, cursor, src.length) {
+            match eq_byte_range(source, cand, cursor, source.length) {
                 true -> TPV_OK,
                 false -> TPV_ERR_ARTIFACT_MISMATCH
             },
         true -> {
-            let s: u64 = patches[idx].start;
-            let e: u64 = patches[idx].end;
-            match s >= cursor && s <= src.length && e >= s && e <= src.length {
+            let state: u64 = patches[index].start;
+            let entry: u64 = patches[index].end;
+            match state >= cursor && state <= source.length && entry >= state && entry <= source.length {
                 false -> TPV_ERR_ARTIFACT_MISMATCH,
                 true ->
-                    match eq_byte_range(src, cand, cursor, s) {
+                    match eq_byte_range(source, cand, cursor, state) {
                         false -> TPV_ERR_ARTIFACT_MISMATCH,
-                        true -> walk_unchanged_loop(src, cand, patches, count, idx + 1u64, e)
+                        true -> walk_unchanged_loop(source, cand, patches, count, index + 1u64, entry)
                     }
             }
         }
@@ -423,18 +423,18 @@ public machine validate_unchanged_bytes(
 
 machine find_trampoline_edge(
     trampolines: @[TrampolineEdge],
-    cur: u32,
-    idx: u64
+    current: u32,
+    index: u64
 ) -> u64
-    requires idx <= trampolines.length
+    requires index <= trampolines.length
     ensures result <= trampolines.length
-    terminates by trampolines.length - idx {
-    transition (idx < trampolines.length) {
+    terminates by trampolines.length - index {
+    transition (index < trampolines.length) {
         false -> trampolines.length,
         true ->
-            match trampolines[idx].from_machine == cur {
-                true -> idx,
-                false -> find_trampoline_edge(trampolines, cur, idx + 1u64)
+            match trampolines[index].from_machine == current {
+                true -> index,
+                false -> find_trampoline_edge(trampolines, current, index + 1u64)
             }
     }
 }
@@ -442,14 +442,14 @@ machine find_trampoline_edge(
 machine chase_trampoline_loop(
     trampolines: @[TrampolineEdge],
     start: u32,
-    cur: u32,
+    current: u32,
     hops: u64
 ) -> u32
     requires hops <= trampolines.length
     terminates by trampolines.length - hops {
-    let found: u64 = find_trampoline_edge(trampolines, cur, 0u64);
+    let found: u64 = find_trampoline_edge(trampolines, current, 0u64);
     transition (found < trampolines.length) {
-        false -> cur,
+        false -> current,
         true ->
             match hops < trampolines.length {
                 false -> start,
@@ -487,18 +487,18 @@ public machine trampoline_sources_sorted(
 
     machine scan_sorted(
         ids: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        requires index >= 1u64 && index <= ids.length
+        terminates by ids.length - index {
+        transition index < ids.length {
             false -> true,
             true -> {
-                let prev: u32 = ids[idx - 1u64];
-                let curr: u32 = ids[idx];
+                let prev: u32 = ids[index - 1u64];
+                let curr: u32 = ids[index];
                 match prev <= curr {
                     false -> false,
-                    true -> scan_sorted(ids, idx + 1u64)
+                    true -> scan_sorted(ids, index + 1u64)
                 }
             }
         }
@@ -525,21 +525,21 @@ public machine resolve_internal_call_target_soa(
         ids: @[u32],
         target: u32,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> u64
-        requires lo <= ids.length && len <= ids.length - lo
+        requires lo <= ids.length && byte_length <= ids.length - lo
         ensures result <= ids.length
-        terminates by len {
-        match len == 0u64 {
+        terminates by byte_length {
+        match byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match ids[mid] < target {
-                            true -> lower_bound_u32(ids, target, mid + 1u64, len - half - 1u64),
+                            true -> lower_bound_u32(ids, target, mid + 1u64, byte_length - half - 1u64),
                             false -> lower_bound_u32(ids, target, lo, half)
                         }
                     }
@@ -551,17 +551,17 @@ public machine resolve_internal_call_target_soa(
     machine find_linear_u32(
         ids: @[u32],
         target: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ids.length
+        requires index <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        terminates by ids.length - index {
+        transition index < ids.length {
             false -> ids.length,
             true ->
-                match ids[idx] == target {
-                    true -> idx,
-                    false -> find_linear_u32(ids, target, idx + 1u64)
+                match ids[index] == target {
+                    true -> index,
+                    false -> find_linear_u32(ids, target, index + 1u64)
                 }
         }
     }
@@ -574,11 +574,11 @@ public machine resolve_internal_call_target_soa(
         ensures result <= ids.length {
         match sorted {
             true -> {
-                let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
-                match pos < ids.length {
+                let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+                match position < ids.length {
                     true ->
-                        match ids[pos] == target {
-                            true -> pos,
+                        match ids[position] == target {
+                            true -> position,
                             false -> ids.length
                         },
                     false -> ids.length
@@ -592,15 +592,15 @@ public machine resolve_internal_call_target_soa(
         froms: @[u32],
         tos: @[u32],
         start: u32,
-        cur: u32,
+        current: u32,
         hops: u64,
         sorted: bool8
     ) -> u32
         requires froms.length == tos.length && hops <= froms.length
         terminates by froms.length - hops {
-        let found: u64 = find_edge_soa(froms, cur, sorted);
+        let found: u64 = find_edge_soa(froms, current, sorted);
         transition found < froms.length {
-            false -> cur,
+            false -> current,
             true ->
                 match hops < froms.length {
                     false -> start,

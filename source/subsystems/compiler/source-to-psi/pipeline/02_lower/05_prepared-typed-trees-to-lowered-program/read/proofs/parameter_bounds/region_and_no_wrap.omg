@@ -181,21 +181,21 @@ machine retain_split_region_no_wrap(
         machine_id: u32,
         base_local: u32,
         len_local: u32,
-        idx: u64,
+        index: u64,
         limit: u64
     ) -> bool8
-        requires idx <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by limit - index {
+        transition index >= limit {
             true -> false,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[idx];
+                let row: |ir|::EmbedEquation = program.embed_equations[index];
                 let hit: bool8 = row.machine_id == machine_id && !row.is_ensures && row.relation == |ir|::EMBED_REL_SPLIT_ADJ && row.term_count == 4u8
                     && ((row.terms[0].second.local == base_local && row.terms[1].second.local == len_local) || (row.terms[2].second.local == base_local
                     && row.terms[3].second.local == len_local));
                 match hit {
                     true -> true,
-                    false -> matches_split_pair(program, machine_id, base_local, len_local, idx + 1u64, limit)
+                    false -> matches_split_pair(program, machine_id, base_local, len_local, index + 1u64, limit)
                 }
             }
         }
@@ -380,9 +380,9 @@ machine retain_region_measure_identity(
                                 && first_a <= tables.expressions.expression_handles.length {
                             false -> 0,
                             true -> {
-                                let h: |rel|::PageHandle = tables.expressions.expression_handles[first_a - 1];
-                                match h.generation == generation {
-                                    true -> h.arena_index as u64,
+                                let handle: |rel|::PageHandle = tables.expressions.expression_handles[first_a - 1];
+                                match handle.generation == generation {
+                                    true -> handle.arena_index as u64,
                                     false -> 0
                                 }
                             }
@@ -522,18 +522,18 @@ machine retain_region_measure_identity(
             program: @|ir|::LoweredProgram,
             machine_id: u32,
             relation: u8,
-            idx: u64,
+            index: u64,
             limit: u64
         ) -> bool8
-            requires idx <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
-            terminates by limit - idx {
-            transition idx >= limit {
+            requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
+            terminates by limit - index {
+            transition index >= limit {
                 true -> false,
                 false -> {
-                    let row: |ir|::EmbedEquation = program.embed_equations[idx];
+                    let row: |ir|::EmbedEquation = program.embed_equations[index];
                     match row.machine_id == machine_id && !row.is_ensures && row.relation == relation {
                         true -> true,
-                        false -> scan(program, machine_id, relation, idx + 1u64, limit)
+                        false -> scan(program, machine_id, relation, index + 1u64, limit)
                     }
                 }
             }
@@ -739,7 +739,7 @@ machine retain_region_measure_identity(
                                     false -> {
                                         let a_sym: u32 = call_symbol(tables, resolved, typed, generation, a_id - 1);
                                         let b_sym: u32 = call_symbol(tables, resolved, typed, generation, b_id - 1);
-                                        let p1: u32 = unwrap_borrow_param(
+                                        let second_param: u32 = unwrap_borrow_param(
                                             tables,
                                             resolved,
                                             generation,
@@ -756,7 +756,7 @@ machine retain_region_measure_identity(
                                             program
                                         );
                                         let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-                                        let p1_id: u64 = p1 as u64;
+                                        let p1_id: u64 = second_param as u64;
                                         let p2_id: u64 = p2 as u64;
                                         let s1: u32 = match p1_id > 0 && p1_id <= program.locals.length {
                                             true -> region_address_space(resolved, typed, program.locals[p1_id - 1].type_id as u32, region_name),
@@ -767,8 +767,14 @@ machine retain_region_measure_identity(
                                             false -> 0u32
                                         };
                                         let r_space: u32 = region_address_space(resolved, typed, target.return_type, region_name);
-                                        a_sym == rhs_sym && b_sym == rhs_sym && p1 != 0 && p2 != 0 && p1 != p2 && s1 != 0u32 && s1 == s2 && s1 == r_space
-                                            && unwrap_borrow_result(tables, resolved, generation, single_call_arg(tables, generation, rhs - 1), target.sym_id)
+                                        a_sym == rhs_sym && b_sym == rhs_sym && second_param != 0 && p2 != 0 && second_param != p2 && s1 != 0u32
+                                            && s1 == s2 && s1 == r_space && unwrap_borrow_result(
+                                            tables,
+                                            resolved,
+                                            generation,
+                                            single_call_arg(tables, generation, rhs - 1),
+                                            target.sym_id
+                                        )
                                     }
                                 }
                             }

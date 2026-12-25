@@ -53,17 +53,17 @@ public data CollectResult [copy] {
 machine formal_scalar_loop(
     slots: @[FormalSlot],
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> false,
         true -> {
-            let s: FormalSlot = slots[idx];
-            match !s.erased && s.has_scalar_value && s.scalar_value_id == value_id {
+            let slot: FormalSlot = slots[index];
+            match !slot.erased && slot.has_scalar_value && slot.scalar_value_id == value_id {
                 true -> true,
-                false -> formal_scalar_loop(slots, value_id, idx + 1u64)
+                false -> formal_scalar_loop(slots, value_id, index + 1u64)
             }
         }
     }
@@ -72,25 +72,25 @@ machine formal_scalar_loop(
 machine formal_place_root_loop(
     slots: @[FormalSlot],
     target_root: u64,
-    idx: u64,
+    index: u64,
     place_counter: u64
 ) -> bool8
-    requires idx <= slots.length
-    requires place_counter <= idx
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    requires place_counter <= index
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> false,
         true -> {
-            let s: FormalSlot = slots[idx];
-            match !s.erased && (s.is_borrowed || s.is_record) {
+            let slot: FormalSlot = slots[index];
+            match !slot.erased && (slot.is_borrowed || slot.is_record) {
                 true -> {
                     let place_id: u64 = place_counter + 1u64;
                     match place_id == target_root {
                         true -> true,
-                        false -> formal_place_root_loop(slots, target_root, idx + 1u64, place_id)
+                        false -> formal_place_root_loop(slots, target_root, index + 1u64, place_id)
                     }
                 },
-                false -> formal_place_root_loop(slots, target_root, idx + 1u64, place_counter)
+                false -> formal_place_root_loop(slots, target_root, index + 1u64, place_counter)
             }
         }
     }
@@ -110,19 +110,19 @@ public machine formal_subject_matches(
 
 machine contains_u64(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= items.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= items.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> contains_u64(items, len, needle, idx + 1u64)
+                false -> contains_u64(items, byte_length, needle, index + 1u64)
             }
     }
 }
@@ -140,11 +140,11 @@ machine walk_parent_chain(
     match current >= defs.length {
         true -> chain_len,
         false -> {
-            let d: DomainDef = defs[current];
-            match d.has_parent {
+            let depth: DomainDef = defs[current];
+            match depth.has_parent {
                 false -> chain_len,
                 true -> {
-                    let next: u64 = d.parent_domain;
+                    let next: u64 = depth.parent_domain;
                     match next == origin || contains_u64(@chain[..], chain_len, next, 0u64) {
                         true -> chain_len,
                         false ->
@@ -164,19 +164,19 @@ machine walk_parent_chain(
 
 machine append_chain_rev(
     chain: @[u64],
-    pos: u64,
+    position: u64,
     members: @[u64],
     ancestors: @mutable [u64],
     anc_len: u64
 ) -> u64
-    requires pos <= chain.length
+    requires position <= chain.length
     requires anc_len <= ancestors.length
     ensures result <= ancestors.length
-    terminates by pos {
-    match pos == 0u64 {
+    terminates by position {
+    match position == 0u64 {
         true -> anc_len,
         false -> {
-            let next_pos: u64 = pos - 1u64;
+            let next_pos: u64 = position - 1u64;
             let cand: u64 = chain[next_pos];
             let already_member: bool8 = contains_u64(members, members.length, cand, 0u64);
             let already_anc: bool8 = contains_u64(@ancestors[..], anc_len, cand, 0u64);
@@ -198,25 +198,25 @@ machine append_chain_rev(
 machine ancestor_members_loop(
     defs: @[DomainDef],
     members: @[u64],
-    idx: u64,
+    index: u64,
     chain: @mutable [u64],
     ancestors: @mutable [u64],
     anc_len: u64
 ) -> AncestorResult
-    requires idx <= members.length
+    requires index <= members.length
     requires anc_len <= ancestors.length
     ensures result.out_len <= ancestors.length
-    terminates by members.length - idx {
-    match idx < members.length {
+    terminates by members.length - index {
+    match index < members.length {
         false -> AncestorResult { status: PRED_OK, out_len: anc_len },
         true -> {
-            let inst: u64 = members[idx];
+            let inst: u64 = members[index];
             let c_len: u64 = walk_parent_chain(defs, inst, inst, chain, 0u64);
             let next_len: u64 = match c_len == 0u64 {
                 true -> anc_len,
                 false -> append_chain_rev(@chain[..], c_len, members, ancestors, anc_len)
             };
-            ancestor_members_loop(defs, members, idx + 1u64, chain, ancestors, next_len)
+            ancestor_members_loop(defs, members, index + 1u64, chain, ancestors, next_len)
         }
     }
 }
@@ -258,16 +258,16 @@ data FactAction [copy] {
 machine completed(
     expanded: @[Expansion],
     key: Expansion,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= expanded.length
-    terminates by expanded.length - idx {
-    match idx < expanded.length {
+    requires index <= expanded.length
+    terminates by expanded.length - index {
+    match index < expanded.length {
         false -> false,
         true ->
-            match expanded[idx].dom == key.dom && expanded[idx].nested == key.nested {
+            match expanded[index].dom == key.dom && expanded[index].nested == key.nested {
                 true -> true,
-                false -> completed(expanded, key, idx + 1u64)
+                false -> completed(expanded, key, index + 1u64)
             }
     }
 }
@@ -275,16 +275,16 @@ machine completed(
 machine visiting(
     frames: @[CollectFrame],
     dom: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= frames.length
-    terminates by frames.length - idx {
-    match idx < frames.length {
+    requires index <= frames.length
+    terminates by frames.length - index {
+    match index < frames.length {
         false -> false,
         true ->
-            match frames[idx].key.dom == dom {
+            match frames[index].key.dom == dom {
                 true -> true,
-                false -> visiting(frames, dom, idx + 1u64)
+                false -> visiting(frames, dom, index + 1u64)
             }
     }
 }

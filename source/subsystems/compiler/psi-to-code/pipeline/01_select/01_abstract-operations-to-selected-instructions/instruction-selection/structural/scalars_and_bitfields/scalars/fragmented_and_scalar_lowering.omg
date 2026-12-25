@@ -167,12 +167,12 @@ machine push_inst(
     insts: @mutable [EmittedInst],
     inst: EmittedInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> SEL_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             SEL_OK
         }
     }
@@ -183,12 +183,12 @@ machine push_footprint(
     fps: @mutable [EmittedFootprint],
     fp: EmittedFootprint
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    transition idx >= fps.length {
+    let index: u64 = st.fp_len;
+    transition index >= fps.length {
         true -> SEL_ERR_CAPACITY,
         false -> {
-            fps[idx] = fp;
-            st.fp_len = idx + 1u64;
+            fps[index] = fp;
+            st.fp_len = index + 1u64;
             SEL_OK
         }
     }
@@ -200,9 +200,9 @@ machine alloc_vreg(
     transition st.next_vreg == 4294967295u32 {
         true -> EmitVregResult { status: SEL_ERR_CAPACITY, vreg: 0u32 },
         false -> {
-            let v: u32 = st.next_vreg;
-            st.next_vreg = v + 1u32;
-            EmitVregResult { status: SEL_OK, vreg: v }
+            let value: u32 = st.next_vreg;
+            st.next_vreg = value + 1u32;
+            EmitVregResult { status: SEL_OK, vreg: value }
         }
     }
 }
@@ -285,7 +285,7 @@ public machine emit_constant(
     transition vr.status != SEL_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 EmittedInst {
@@ -303,8 +303,8 @@ public machine emit_constant(
                     op5: 0u32
                 }
             );
-            transition p != SEL_OK {
-                true -> EmitVregResult { status: p, vreg: 0u32 },
+            transition position != SEL_OK {
+                true -> EmitVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -324,7 +324,7 @@ public machine emit_binary(
     transition vr.status != SEL_OK {
         true -> vr,
         false -> {
-            let p: u8 = push_inst(
+            let position: u8 = push_inst(
                 st,
                 insts,
                 EmittedInst {
@@ -342,8 +342,8 @@ public machine emit_binary(
                     op5: 0u32
                 }
             );
-            transition p != SEL_OK {
-                true -> EmitVregResult { status: p, vreg: 0u32 },
+            transition position != SEL_OK {
+                true -> EmitVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
@@ -373,7 +373,7 @@ public machine emit_shift(
                                 true -> IK_SHIFT_LEFT_I64_IMM,
                                 false -> IK_SHIFT_RIGHT_U64_IMM
                             };
-                            let p: u8 = push_inst(
+                            let position: u8 = push_inst(
                                 st,
                                 insts,
                                 EmittedInst {
@@ -391,8 +391,8 @@ public machine emit_shift(
                                     op5: 0u32
                                 }
                             );
-                            transition p != SEL_OK {
-                                true -> EmitVregResult { status: p, vreg: 0u32 },
+                            transition position != SEL_OK {
+                                true -> EmitVregResult { status: position, vreg: 0u32 },
                                 false -> vr
                             }
                         }
@@ -446,7 +446,7 @@ public machine emit_mask_low_bits(
         transition vr.status != SEL_OK {
             true -> vr,
             false -> {
-                let p: u8 = push_inst(
+                let position: u8 = push_inst(
                     st,
                     insts,
                     EmittedInst {
@@ -464,8 +464,8 @@ public machine emit_mask_low_bits(
                         op5: 0u32
                     }
                 );
-                transition p != SEL_OK {
-                    true -> EmitVregResult { status: p, vreg: 0u32 },
+                transition position != SEL_OK {
+                    true -> EmitVregResult { status: position, vreg: 0u32 },
                     false -> vr
                 }
             }
@@ -481,13 +481,13 @@ machine load_container_loop(
     target: StorageTarget,
     offset: u32,
     width: u32,
-    pos: u32,
+    position: u32,
     has_acc: bool8,
     acc_vreg: u32
 ) -> EmitVregResult
-    requires pos <= width && width <= 8u32
-    terminates by width - pos {
-    transition pos >= width {
+    requires position <= width && width <= 8u32
+    terminates by width - position {
+    transition position >= width {
         true -> {
             transition has_acc {
                 true -> EmitVregResult { status: SEL_OK, vreg: acc_vreg },
@@ -495,10 +495,10 @@ machine load_container_loop(
             }
         },
         false -> {
-            transition offset > 4294967295u32 - pos || !st.keys.has_load8 {
+            transition offset > 4294967295u32 - position || !st.keys.has_load8 {
                 true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
                 false -> {
-                    let byte_off: u32 = offset + pos;
+                    let byte_off: u32 = offset + position;
                     let fp_st: u8 = emit_storage_footprint(st, fps, target, byte_off, 1u32, false, false);
                     transition fp_st != SEL_OK {
                         true -> EmitVregResult { status: fp_st, vreg: 0u32 },
@@ -529,18 +529,28 @@ machine load_container_loop(
                                     transition l_st != SEL_OK {
                                         true -> EmitVregResult { status: l_st, vreg: 0u32 },
                                         false -> {
-                                            let sh: EmitVregResult = emit_shift(st, insts, br.vreg, (pos as u64) * 8u64, true);
+                                            let sh: EmitVregResult = emit_shift(st, insts, br.vreg, (position as u64) * 8u64, true);
                                             transition sh.status != SEL_OK {
                                                 true -> sh,
                                                 false -> {
                                                     transition !has_acc {
-                                                        true -> load_container_loop(st, insts, fps, target, offset, width, pos + 1u32, true, sh.vreg),
+                                                        true -> load_container_loop(st, insts, fps, target, offset, width, position + 1u32, true, sh.vreg),
                                                         false -> {
                                                             let merged: EmitVregResult = emit_binary(st, insts, IK_BITWISE_OR_I64, acc_vreg, sh.vreg);
                                                             transition merged.status != SEL_OK {
                                                                 true -> merged,
                                                                 false ->
-                                                                    load_container_loop(st, insts, fps, target, offset, width, pos + 1u32, true, merged.vreg)
+                                                                    load_container_loop(
+                                                                        st,
+                                                                        insts,
+                                                                        fps,
+                                                                        target,
+                                                                        offset,
+                                                                        width,
+                                                                        position + 1u32,
+                                                                        true,
+                                                                        merged.vreg
+                                                                    )
                                                             }
                                                         }
                                                     }
@@ -585,18 +595,18 @@ machine store_container_loop(
     width: u32,
     bits_vreg: u32,
     is_scalar_write: bool8,
-    pos: u32
+    position: u32
 ) -> u8
-    requires pos <= width && width <= 8u32
-    terminates by width - pos {
-    transition pos >= width {
+    requires position <= width && width <= 8u32
+    terminates by width - position {
+    transition position >= width {
         true -> SEL_OK,
         false -> {
-            transition offset > 4294967295u32 - pos {
+            transition offset > 4294967295u32 - position {
                 true -> SEL_ERR_INVALID,
                 false -> {
-                    let byte_off: u32 = offset + pos;
-                    let pay: EmitVregResult = emit_shift(st, insts, bits_vreg, (pos as u64) * 8u64, false);
+                    let byte_off: u32 = offset + position;
+                    let pay: EmitVregResult = emit_shift(st, insts, bits_vreg, (position as u64) * 8u64, false);
                     transition pay.status != SEL_OK {
                         true -> pay.status,
                         false -> {
@@ -625,7 +635,7 @@ machine store_container_loop(
                                     );
                                     transition s_st != SEL_OK {
                                         true -> s_st,
-                                        false -> store_container_loop(st, insts, fps, target, offset, width, bits_vreg, is_scalar_write, pos + 1u32)
+                                        false -> store_container_loop(st, insts, fps, target, offset, width, bits_vreg, is_scalar_write, position + 1u32)
                                     }
                                 }
                             }
@@ -661,20 +671,20 @@ data EnvelopeFirstResult [copy] {
 
 machine envelope_first_loop(
     frags: @[BitFragmentRow],
-    idx: u64,
+    index: u64,
     min_off: u64
 ) -> EnvelopeFirstResult
-    requires idx <= frags.length
-    terminates by frags.length - idx {
-    transition idx >= frags.length {
+    requires index <= frags.length
+    terminates by frags.length - index {
+    transition index >= frags.length {
         true -> EnvelopeFirstResult { ok: true, first: min_off },
         false -> {
-            let cur: u64 = frags[idx].container_byte_offset;
-            let next_min: u64 = match cur < min_off {
-                true -> cur,
+            let current: u64 = frags[index].container_byte_offset;
+            let next_min: u64 = match current < min_off {
+                true -> current,
                 false -> min_off
             };
-            envelope_first_loop(frags, idx + 1u64, next_min)
+            envelope_first_loop(frags, index + 1u64, next_min)
         }
     }
 }
@@ -697,15 +707,15 @@ machine compute_prefix_offset(
 
 // Wrapping left shift for destination_mask computation (`checked_shl` in Rust).
 machine shl_u64_exact(
-    val: u64,
+    value: u64,
     shift: u64
 ) -> u64
     requires shift < 64u64
     terminates by shift {
     transition shift == 0u64 {
-        true -> val,
+        true -> value,
         false -> {
-            let low63: u64 = val & 9223372036854775807u64;
+            let low63: u64 = value & 9223372036854775807u64;
             shl_u64_exact(low63 * 2u64, shift - 1u64)
         }
     }
@@ -719,13 +729,13 @@ machine fragmented_read_loop(
     target: StorageTarget,
     prefix: u32,
     frags: @[BitFragmentRow],
-    idx: u64,
+    index: u64,
     has_val: bool8,
     acc_vreg: u32
 ) -> EmitVregResult
-    requires idx <= frags.length
-    terminates by frags.length - idx {
-    transition idx >= frags.length {
+    requires index <= frags.length
+    terminates by frags.length - index {
+    transition index >= frags.length {
         true -> {
             transition has_val {
                 true -> EmitVregResult { status: SEL_OK, vreg: acc_vreg },
@@ -733,12 +743,17 @@ machine fragmented_read_loop(
             }
         },
         false -> {
-            let f: BitFragmentRow = frags[idx];
-            let cv: |ssb|::ContainerValidation = |ssb|::validate_bit_fragment(f.container_width_bits, f.destination_lsb, f.source_lsb, f.width);
-            transition !cv.valid || cv.width_bytes > 8u64 || f.container_byte_offset > U32_MAX_U64 {
+            let field_value: BitFragmentRow = frags[index];
+            let cv: |ssb|::ContainerValidation = |ssb|::validate_bit_fragment(
+                field_value.container_width_bits,
+                field_value.destination_lsb,
+                field_value.source_lsb,
+                field_value.width
+            );
+            transition !cv.valid || cv.width_bytes > 8u64 || field_value.container_byte_offset > U32_MAX_U64 {
                 true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
                 false -> {
-                    let c_off_u32: u32 = f.container_byte_offset as u32;
+                    let c_off_u32: u32 = field_value.container_byte_offset as u32;
                     transition prefix > 4294967295u32 - c_off_u32 {
                         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
                         false -> {
@@ -746,20 +761,20 @@ machine fragmented_read_loop(
                             transition cont.status != SEL_OK {
                                 true -> cont,
                                 false -> {
-                                    let s1: EmitVregResult = emit_shift(st, insts, cont.vreg, f.destination_lsb, false);
+                                    let s1: EmitVregResult = emit_shift(st, insts, cont.vreg, field_value.destination_lsb, false);
                                     transition s1.status != SEL_OK {
                                         true -> s1,
                                         false -> {
-                                            let m1: EmitVregResult = emit_mask_low_bits(st, insts, s1.vreg, f.width);
+                                            let m1: EmitVregResult = emit_mask_low_bits(st, insts, s1.vreg, field_value.width);
                                             transition m1.status != SEL_OK {
                                                 true -> m1,
                                                 false -> {
-                                                    let s2: EmitVregResult = emit_shift(st, insts, m1.vreg, f.source_lsb, true);
+                                                    let s2: EmitVregResult = emit_shift(st, insts, m1.vreg, field_value.source_lsb, true);
                                                     transition s2.status != SEL_OK {
                                                         true -> s2,
                                                         false -> {
                                                             transition !has_val {
-                                                                true -> fragmented_read_loop(st, insts, fps, target, prefix, frags, idx + 1u64, true, s2.vreg),
+                                                                true -> fragmented_read_loop(st, insts, fps, target, prefix, frags, index + 1u64, true, s2.vreg),
                                                                 false -> {
                                                                     let or_r: EmitVregResult = emit_binary(st, insts, IK_BITWISE_OR_I64, acc_vreg, s2.vreg);
                                                                     transition or_r.status != SEL_OK {
@@ -772,7 +787,7 @@ machine fragmented_read_loop(
                                                                                 target,
                                                                                 prefix,
                                                                                 frags,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 true,
                                                                                 or_r.vreg
                                                                             )
@@ -821,7 +836,7 @@ public machine emit_fragmented_read(
                             transition out.status != SEL_OK {
                                 true -> out,
                                 false -> {
-                                    let p: u8 = push_inst(
+                                    let position: u8 = push_inst(
                                         st,
                                         insts,
                                         EmittedInst {
@@ -839,8 +854,8 @@ public machine emit_fragmented_read(
                                             op5: 0u32
                                         }
                                     );
-                                    transition p != SEL_OK {
-                                        true -> EmitVregResult { status: p, vreg: 0u32 },
+                                    transition position != SEL_OK {
+                                        true -> EmitVregResult { status: position, vreg: 0u32 },
                                         false -> out
                                     }
                                 }
@@ -863,30 +878,35 @@ machine fragmented_write_loop(
     frags: @[BitFragmentRow],
     value_vreg: u32,
     is_scalar_write: bool8,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= frags.length
-    terminates by frags.length - idx {
-    transition idx >= frags.length {
+    requires index <= frags.length
+    terminates by frags.length - index {
+    transition index >= frags.length {
         true -> SEL_OK,
         false -> {
-            let f: BitFragmentRow = frags[idx];
-            let cv: |ssb|::ContainerValidation = |ssb|::validate_bit_fragment(f.container_width_bits, f.destination_lsb, f.source_lsb, f.width);
-            transition !cv.valid || cv.width_bytes > 8u64 || f.container_byte_offset > U32_MAX_U64 || f.destination_lsb >= 64u64 {
+            let field_value: BitFragmentRow = frags[index];
+            let cv: |ssb|::ContainerValidation = |ssb|::validate_bit_fragment(
+                field_value.container_width_bits,
+                field_value.destination_lsb,
+                field_value.source_lsb,
+                field_value.width
+            );
+            transition !cv.valid || cv.width_bytes > 8u64 || field_value.container_byte_offset > U32_MAX_U64 || field_value.destination_lsb >= 64u64 {
                 true -> SEL_ERR_INVALID,
                 false -> {
-                    let c_off_u32: u32 = f.container_byte_offset as u32;
+                    let c_off_u32: u32 = field_value.container_byte_offset as u32;
                     transition prefix > 4294967295u32 - c_off_u32 {
                         true -> SEL_ERR_INVALID,
                         false -> {
-                            let off: u32 = prefix + c_off_u32;
-                            let w: u32 = cv.width_bytes as u32;
-                            let cont: EmitVregResult = emit_load_container(st, insts, fps, target, off, w);
+                            let offset: u32 = prefix + c_off_u32;
+                            let word: u32 = cv.width_bytes as u32;
+                            let cont: EmitVregResult = emit_load_container(st, insts, fps, target, offset, word);
                             transition cont.status != SEL_OK {
                                 true -> cont.status,
                                 false -> {
-                                    let src_mask: u64 = |ssb|::low_bit_mask_u64(f.width);
-                                    let dst_mask: u64 = shl_u64_exact(src_mask, f.destination_lsb);
+                                    let src_mask: u64 = |ssb|::low_bit_mask_u64(field_value.width);
+                                    let dst_mask: u64 = shl_u64_exact(src_mask, field_value.destination_lsb);
                                     let keep_bits: u64 = dst_mask ^ U64_MAX;
                                     let keep_r: EmitVregResult = emit_constant(st, insts, keep_bits);
                                     transition keep_r.status != SEL_OK {
@@ -896,15 +916,15 @@ machine fragmented_write_loop(
                                             transition pres.status != SEL_OK {
                                                 true -> pres.status,
                                                 false -> {
-                                                    let p1: EmitVregResult = emit_shift(st, insts, value_vreg, f.source_lsb, false);
-                                                    transition p1.status != SEL_OK {
-                                                        true -> p1.status,
+                                                    let second_param: EmitVregResult = emit_shift(st, insts, value_vreg, field_value.source_lsb, false);
+                                                    transition second_param.status != SEL_OK {
+                                                        true -> second_param.status,
                                                         false -> {
-                                                            let p2: EmitVregResult = emit_mask_low_bits(st, insts, p1.vreg, f.width);
+                                                            let p2: EmitVregResult = emit_mask_low_bits(st, insts, second_param.vreg, field_value.width);
                                                             transition p2.status != SEL_OK {
                                                                 true -> p2.status,
                                                                 false -> {
-                                                                    let p3: EmitVregResult = emit_shift(st, insts, p2.vreg, f.destination_lsb, true);
+                                                                    let p3: EmitVregResult = emit_shift(st, insts, p2.vreg, field_value.destination_lsb, true);
                                                                     transition p3.status != SEL_OK {
                                                                         true -> p3.status,
                                                                         false -> {
@@ -923,8 +943,8 @@ machine fragmented_write_loop(
                                                                                         insts,
                                                                                         fps,
                                                                                         target,
-                                                                                        off,
-                                                                                        w,
+                                                                                        offset,
+                                                                                        word,
                                                                                         merged.vreg,
                                                                                         is_scalar_write
                                                                                     );
@@ -940,7 +960,7 @@ machine fragmented_write_loop(
                                                                                                 frags,
                                                                                                 value_vreg,
                                                                                                 is_scalar_write,
-                                                                                                idx + 1u64
+                                                                                                index + 1u64
                                                                                             )
                                                                                     }
                                                                                 }
@@ -1003,7 +1023,7 @@ public machine emit_encoded_backing_address(
             transition vr.status != SEL_OK {
                 true -> vr,
                 false -> {
-                    let p: u8 = push_inst(
+                    let position: u8 = push_inst(
                         st,
                         insts,
                         EmittedInst {
@@ -1021,8 +1041,8 @@ public machine emit_encoded_backing_address(
                             op5: 0u32
                         }
                     );
-                    transition p != SEL_OK {
-                        true -> EmitVregResult { status: p, vreg: 0u32 },
+                    transition position != SEL_OK {
+                        true -> EmitVregResult { status: position, vreg: 0u32 },
                         false -> vr
                     }
                 }
@@ -1045,13 +1065,13 @@ public machine emit_encoded_read(
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
             let out: EmitVregResult = alloc_vreg(st);
-            let cur: EmitVregResult = alloc_vreg(st);
-            let cnt: EmitVregResult = alloc_vreg(st);
+            let current: EmitVregResult = alloc_vreg(st);
+            let count: EmitVregResult = alloc_vreg(st);
             let byt: EmitVregResult = alloc_vreg(st);
-            transition out.status != SEL_OK || cur.status != SEL_OK || cnt.status != SEL_OK || byt.status != SEL_OK {
+            transition out.status != SEL_OK || current.status != SEL_OK || count.status != SEL_OK || byt.status != SEL_OK {
                 true -> EmitVregResult { status: SEL_ERR_CAPACITY, vreg: 0u32 },
                 false -> {
-                    let p: u8 = push_inst(
+                    let position: u8 = push_inst(
                         st,
                         insts,
                         EmittedInst {
@@ -1063,14 +1083,14 @@ public machine emit_encoded_read(
                             op_count: 6u8,
                             op0: address_vreg,
                             op1: codec_vreg,
-                            op2: cur.vreg,
-                            op3: cnt.vreg,
+                            op2: current.vreg,
+                            op3: count.vreg,
                             op4: byt.vreg,
                             op5: out.vreg
                         }
                     );
-                    transition p != SEL_OK {
-                        true -> EmitVregResult { status: p, vreg: 0u32 },
+                    transition position != SEL_OK {
+                        true -> EmitVregResult { status: position, vreg: 0u32 },
                         false -> out
                     }
                 }
@@ -1094,10 +1114,10 @@ public machine emit_encoded_write(
     transition !kind_ok || !scalar_type_matches || !keys.has_store_encoded {
         true -> SEL_ERR_INVALID,
         false -> {
-            let cur: EmitVregResult = alloc_vreg(st);
-            let cnt: EmitVregResult = alloc_vreg(st);
+            let current: EmitVregResult = alloc_vreg(st);
+            let count: EmitVregResult = alloc_vreg(st);
             let pay: EmitVregResult = alloc_vreg(st);
-            transition cur.status != SEL_OK || cnt.status != SEL_OK || pay.status != SEL_OK {
+            transition current.status != SEL_OK || count.status != SEL_OK || pay.status != SEL_OK {
                 true -> SEL_ERR_CAPACITY,
                 false ->
                     push_inst(
@@ -1113,8 +1133,8 @@ public machine emit_encoded_write(
                             op0: address_vreg,
                             op1: codec_vreg,
                             op2: value_vreg,
-                            op3: cur.vreg,
-                            op4: cnt.vreg,
+                            op3: current.vreg,
+                            op4: count.vreg,
                             op5: pay.vreg
                         }
                     )
@@ -1379,7 +1399,7 @@ public machine emit_atomic_outcome(
                     match nv.status != SEL_OK {
                         true -> nv,
                         false -> {
-                            let p: u8 = push_inst(
+                            let position: u8 = push_inst(
                                 st,
                                 insts,
                                 EmittedInst {
@@ -1397,8 +1417,8 @@ public machine emit_atomic_outcome(
                                     op5: 0u32
                                 }
                             );
-                            match p != SEL_OK {
-                                true -> EmitVregResult { status: p, vreg: 0u32 },
+                            match position != SEL_OK {
+                                true -> EmitVregResult { status: position, vreg: 0u32 },
                                 false -> nv
                             }
                         }
@@ -1630,20 +1650,20 @@ public machine emit_atomic_outcome(
 // Mirrors `ieee_float_classify.rs::establish`.
 machine slot_already_exists_loop(
     slots: @[EmittedLocalSlot],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     operation: u64,
     place: u64
 ) -> bool8
-    requires len <= slots.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= slots.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> false,
         false -> {
-            let s: EmittedLocalSlot = slots[idx];
-            transition s.operation == operation && s.place == place {
+            let slot: EmittedLocalSlot = slots[index];
+            transition slot.operation == operation && slot.place == place {
                 true -> true,
-                false -> slot_already_exists_loop(slots, len, idx + 1u64, operation, place)
+                false -> slot_already_exists_loop(slots, byte_length, index + 1u64, operation, place)
             }
         }
     }

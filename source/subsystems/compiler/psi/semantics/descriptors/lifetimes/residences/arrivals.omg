@@ -20,27 +20,27 @@ public data ContentsStepRow [copy] {
 
 // Mirrors O(1) `DescriptorContentsStep::may_match`.
 public machine contents_step_may_match(
-    a: ContentsStepRow,
-    b: ContentsStepRow
+    left: ContentsStepRow,
+    right: ContentsStepRow
 ) -> bool8 {
-    transition a.kind == STEP_ELEMENT {
+    transition left.kind == STEP_ELEMENT {
         true -> {
-            transition b.kind == STEP_ELEMENT {
+            transition right.kind == STEP_ELEMENT {
                 true -> {
-                    a.id_or_index == b.id_or_index
+                    left.id_or_index == right.id_or_index
                 },
                 false -> {
-                    b.kind == STEP_ADDR_FIXED_INDEX
+                    right.kind == STEP_ADDR_FIXED_INDEX
                 }
             }
         },
         false -> {
-            transition b.kind == STEP_ELEMENT {
+            transition right.kind == STEP_ELEMENT {
                 true -> {
-                    a.kind == STEP_ADDR_FIXED_INDEX
+                    left.kind == STEP_ADDR_FIXED_INDEX
                 },
                 false -> {
-                    a.kind == b.kind && a.id_or_index == b.id_or_index
+                    left.kind == right.kind && left.id_or_index == right.id_or_index
                 }
             }
         }

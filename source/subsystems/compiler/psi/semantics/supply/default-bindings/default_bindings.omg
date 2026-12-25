@@ -62,7 +62,7 @@ machine bsearch_db_type_step(
                 false -> types.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     transition mid < types.length {
                         false -> types.length,
                         true -> {
@@ -72,8 +72,8 @@ machine bsearch_db_type_step(
                                 false -> {
                                     transition mid_id < type_id {
                                         true -> {
-                                            transition rem >= 1u64 {
-                                                true -> bsearch_db_type_step(types, mid + 1u64, rem - 1u64, type_id),
+                                            transition remaining >= 1u64 {
+                                                true -> bsearch_db_type_step(types, mid + 1u64, remaining - 1u64, type_id),
                                                 false -> types.length
                                             }
                                         },
@@ -91,18 +91,18 @@ machine bsearch_db_type_step(
 
 machine db_types_strictly_sorted(
     types: @[DbTypeRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
+    requires index <= types.length
+    terminates by types.length - index {
     transition types.length <= 1u64 {
         true -> true,
         false -> {
-            transition idx >= types.length - 1u64 {
+            transition index >= types.length - 1u64 {
                 true -> true,
                 false -> {
-                    transition types[idx].type_id < types[idx + 1u64].type_id {
-                        true -> db_types_strictly_sorted(types, idx + 1u64),
+                    transition types[index].type_id < types[index + 1u64].type_id {
+                        true -> db_types_strictly_sorted(types, index + 1u64),
                         false -> false
                     }
                 }
@@ -125,33 +125,33 @@ const MAX_DB_BUDGET_COMPONENT: u64 = 0x0FFF_FFFF_FFFF_FFFFu64;
 machine clear_db_marks(
     marks: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= marks.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= marks.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            marks[idx] = DB_MARK_WHITE;
-            clear_db_marks(marks, count, idx + 1u64)
+            marks[index] = DB_MARK_WHITE;
+            clear_db_marks(marks, count, index + 1u64)
         }
     }
 }
 
 machine sum_db_type_fields(
     types: @[DbTypeRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= types.length && acc <= MAX_DB_BUDGET_COMPONENT
+    requires index <= types.length && accumulator <= MAX_DB_BUDGET_COMPONENT
     ensures result <= MAX_DB_BUDGET_COMPONENT
-    terminates by types.length - idx {
-    transition idx < types.length {
-        false -> acc,
+    terminates by types.length - index {
+    transition index < types.length {
+        false -> accumulator,
         true -> {
-            let add: u64 = types[idx].fields_len;
-            transition add <= MAX_DB_BUDGET_COMPONENT - acc {
-                true -> sum_db_type_fields(types, idx + 1u64, acc + add),
+            let add: u64 = types[index].fields_len;
+            transition add <= MAX_DB_BUDGET_COMPONENT - accumulator {
+                true -> sum_db_type_fields(types, index + 1u64, accumulator + add),
                 false -> MAX_DB_BUDGET_COMPONENT
             }
         }
@@ -222,33 +222,33 @@ machine step_zero_defaults_pending(
 ) -> DbDfsStep
     requires sp <= stack.length && types.length <= marks.length
     ensures result.sp <= stack.length {
-    let pos: u64 = bsearch_db_type_step(types, 0u64, types.length, pending_carrier);
-    match pos >= types.length {
+    let position: u64 = bsearch_db_type_step(types, 0u64, types.length, pending_carrier);
+    match position >= types.length {
         true -> db_dfs_done(0u8),
         false -> {
-            let color: u8 = marks[pos];
+            let color: u8 = marks[position];
             match {
                 color == DB_MARK_GRAY -> db_dfs_done(0u8),
                 color == DB_MARK_BLACK -> db_dfs_next(sp, false, 0u32, false),
                 _ -> {
-                    let row: DbTypeRow = types[pos];
+                    let row: DbTypeRow = types[position];
                     let is_direct_zero: bool8 = row.shape == DB_SHAPE_PRIMITIVE || row.shape == DB_SHAPE_ATOMIC_UNBOUNDED || row.shape == DB_SHAPE_SHARED_VIEW;
                     let is_compound: bool8 = row.shape == DB_SHAPE_RECORD || (row.shape == DB_SHAPE_SUM && row.has_zero_case);
                     match {
                         is_direct_zero -> {
-                            marks[pos] = DB_MARK_BLACK;
+                            marks[position] = DB_MARK_BLACK;
                             db_dfs_next(sp, false, 0u32, false)
                         },
                         row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL && row.literal_len == 0u64 -> {
-                            marks[pos] = DB_MARK_BLACK;
+                            marks[position] = DB_MARK_BLACK;
                             db_dfs_next(sp, false, 0u32, false)
                         },
                         row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL ->
                             match sp < stack.length {
                                 false -> db_dfs_done(0u8),
                                 true -> {
-                                    marks[pos] = DB_MARK_GRAY;
-                                    stack[sp] = DfsFrame { node_pos: pos, idx: 0u64, end: 0u64 };
+                                    marks[position] = DB_MARK_GRAY;
+                                    stack[sp] = DfsFrame { node_pos: position, idx: 0u64, end: 0u64 };
                                     db_dfs_next(sp + 1u64, true, row.child_type, false)
                                 }
                             },
@@ -260,7 +260,7 @@ machine step_zero_defaults_pending(
                                     let elem: DbTypeRow = types[elem_pos];
                                     match elem.shape == DB_SHAPE_PRIMITIVE && !elem.has_requires && !elem.has_scalar_restriction {
                                         true -> {
-                                            marks[pos] = DB_MARK_BLACK;
+                                            marks[position] = DB_MARK_BLACK;
                                             db_dfs_next(sp, false, 0u32, false)
                                         },
                                         false -> db_dfs_done(0u8)
@@ -272,14 +272,14 @@ machine step_zero_defaults_pending(
                         row.fields_start > fields.length -> db_dfs_done(0u8),
                         row.fields_len > fields.length - row.fields_start -> db_dfs_done(0u8),
                         row.fields_len == 0u64 -> {
-                            marks[pos] = DB_MARK_BLACK;
+                            marks[position] = DB_MARK_BLACK;
                             db_dfs_next(sp, false, 0u32, false)
                         },
                         sp >= stack.length -> db_dfs_done(0u8),
                         _ -> {
-                            marks[pos] = DB_MARK_GRAY;
+                            marks[position] = DB_MARK_GRAY;
                             stack[sp] = DfsFrame {
-                                node_pos: pos,
+                                node_pos: position,
                                 idx: row.fields_start,
                                 end: row.fields_start + row.fields_len
                             };
@@ -398,37 +398,37 @@ machine step_type_has_defaults_pending(
 ) -> DbDfsStep
     requires sp <= stack.length && types.length <= marks.length
     ensures result.sp <= stack.length {
-    let pos: u64 = bsearch_db_type_step(types, 0u64, types.length, pending_type);
-    match pos >= types.length {
+    let position: u64 = bsearch_db_type_step(types, 0u64, types.length, pending_type);
+    match position >= types.length {
         true -> db_dfs_done(DEF_MISSING_ERR),
         false -> {
-            let color: u8 = marks[pos];
+            let color: u8 = marks[position];
             match {
                 color == DB_MARK_GRAY -> db_dfs_done(DEF_CYCLE_ERR),
                 color == DB_MARK_BLACK -> db_dfs_next(sp, false, 0u32, acc_found),
                 _ -> {
-                    let row: DbTypeRow = types[pos];
+                    let row: DbTypeRow = types[position];
                     let next_found: bool8 = acc_found || row.has_requires;
                     let is_array: bool8 = row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL || row.shape == DB_SHAPE_FIXED_ARRAY_SYMBOLIC;
                     match {
                         row.shape > DB_SHAPE_OTHER -> db_dfs_done(DEF_MISSING_ERR),
                         is_array && sp >= stack.length -> db_dfs_done(DEF_CYCLE_ERR),
                         is_array -> {
-                            marks[pos] = DB_MARK_GRAY;
-                            stack[sp] = DfsFrame { node_pos: pos, idx: 0u64, end: 0u64 };
+                            marks[position] = DB_MARK_GRAY;
+                            stack[sp] = DfsFrame { node_pos: position, idx: 0u64, end: 0u64 };
                             db_dfs_next(sp + 1u64, true, row.child_type, next_found)
                         },
                         row.fields_start > fields.length -> db_dfs_done(DEF_MISSING_ERR),
                         row.fields_len > fields.length - row.fields_start -> db_dfs_done(DEF_MISSING_ERR),
                         row.fields_len == 0u64 -> {
-                            marks[pos] = DB_MARK_BLACK;
+                            marks[position] = DB_MARK_BLACK;
                             db_dfs_next(sp, false, 0u32, next_found)
                         },
                         sp >= stack.length -> db_dfs_done(DEF_CYCLE_ERR),
                         _ -> {
-                            marks[pos] = DB_MARK_GRAY;
+                            marks[position] = DB_MARK_GRAY;
                             stack[sp] = DfsFrame {
-                                node_pos: pos,
+                                node_pos: position,
                                 idx: row.fields_start,
                                 end: row.fields_start + row.fields_len
                             };

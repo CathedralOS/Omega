@@ -23,11 +23,11 @@ public machine direct_bit_address(
 
 public machine fragmented_bit_address(
     frags: @[|ov|::FragmentSpec],
-    len: u64,
+    byte_length: u64,
     bit: u64
 ) -> u64
-    requires len <= frags.length {
-    |ov|::fragmented_bit_address(frags, len, bit)
+    requires byte_length <= frags.length {
+    |ov|::fragmented_bit_address(frags, byte_length, bit)
 }
 
 public machine overlay_check_group_values(
@@ -43,50 +43,50 @@ public machine overlay_check_group_values(
 
 public machine overlay_member_group_lookup(
     rows: @[|ov|::OverlayMemberRow],
-    len: u64,
+    byte_length: u64,
     record: u32,
     field: u32
 ) -> u64
-    requires len <= rows.length {
-    |ov|::overlay_member_group_lookup(rows, len, record, field)
+    requires byte_length <= rows.length {
+    |ov|::overlay_member_group_lookup(rows, byte_length, record, field)
 }
 
 // --- target_layouts.omg ---
 
 public machine overlapping_fields_from_sorted_intervals(
     intervals: @[|tl|::BitInterval],
-    len: u64,
+    byte_length: u64,
     out: @mutable [|tl|::OverlapPair]
 ) -> |tl|::OverlapSweepResult
-    requires len <= intervals.length
+    requires byte_length <= intervals.length
     ensures result.count <= out.length {
-    |tl|::overlapping_fields_from_sorted_intervals(intervals, len, out)
+    |tl|::overlapping_fields_from_sorted_intervals(intervals, byte_length, out)
 }
 
 public machine overlapping_fields_intersects(
     pairs: @[|tl|::OverlapPair],
-    len: u64,
-    a: u32,
-    b: u32
+    byte_length: u64,
+    left: u32,
+    right: u32
 ) -> bool8
-    requires len <= pairs.length {
-    |tl|::overlapping_fields_intersects(pairs, len, a, b)
+    requires byte_length <= pairs.length {
+    |tl|::overlapping_fields_intersects(pairs, byte_length, left, right)
 }
 
 public machine overlapping_fields_siblings_count(
     pairs: @[|tl|::OverlapPair],
-    len: u64,
+    byte_length: u64,
     field: u32
 ) -> u64
-    requires len <= pairs.length {
-    |tl|::overlapping_fields_siblings_count(pairs, len, field)
+    requires byte_length <= pairs.length {
+    |tl|::overlapping_fields_siblings_count(pairs, byte_length, field)
 }
 
 public machine realization_overlay_group(
     members: @[|tl|::TargetOverlayMember],
-    len: u64,
+    byte_length: u64,
     field: u32
 ) -> u64
-    requires len <= members.length {
-    |tl|::realization_overlay_group(members, len, field)
+    requires byte_length <= members.length {
+    |tl|::realization_overlay_group(members, byte_length, field)
 }

@@ -135,16 +135,16 @@ public machine should_collect_data_fact_scopes(
 
 machine any_value_param_step(
     param_is_value: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= param_is_value.length
-    terminates by param_is_value.length - idx {
-    match idx >= param_is_value.length {
+    requires index <= param_is_value.length
+    terminates by param_is_value.length - index {
+    match index >= param_is_value.length {
         true -> false,
         false ->
-            match param_is_value[idx] {
+            match param_is_value[index] {
                 true -> true,
-                false -> any_value_param_step(param_is_value, idx + 1u64)
+                false -> any_value_param_step(param_is_value, index + 1u64)
             }
     }
 }

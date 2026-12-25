@@ -45,13 +45,13 @@ public machine preparations_write_identity_slice(
     machine write_loop(
         items: @[DependencyPreparation],
         enc: @mutable |dde|::DomainDigestEncoder,
-        i: u64
+        index: u64
     )
-        requires i <= items.length
-        terminates by items.length - i {
-        transition i < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             true -> {
-                let ev: DependencyPreparation = items[i];
+                let ev: DependencyPreparation = items[index];
                 |dde|::dde_byte(enc, ev.purpose);
                 |dde|::dde_len(enc, ev.request_ordinal);
                 |dde|::dde_raw(enc, @ev.package_digest[..]);
@@ -74,7 +74,7 @@ public machine preparations_write_identity_slice(
                         |dde|::dde_byte(enc, 0u8);
                     }
                 };
-                write_loop(items, enc, i + 1u64)
+                write_loop(items, enc, index + 1u64)
             },
             false -> {}
         }
@@ -108,10 +108,15 @@ public machine native_build_evaluation_identity_digest_slice(
 }
 
 public machine digest_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
-    requires a.length == 32u64 && b.length == 32u64 {
-    |byte_obs|::load_u64_le(a, 0u64) == |byte_obs|::load_u64_le(b, 0u64) && |byte_obs|::load_u64_le(a, 8u64) == |byte_obs|::load_u64_le(b, 8u64)
-        && |byte_obs|::load_u64_le(a, 16u64) == |byte_obs|::load_u64_le(b, 16u64) && |byte_obs|::load_u64_le(a, 24u64) == |byte_obs|::load_u64_le(b, 24u64)
+    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    |byte_obs|::load_u64_le(left_slice, 0u64) == |byte_obs|::load_u64_le(bytes, 0u64) && |byte_obs|::load_u64_le(left_slice, 8u64) == |byte_obs|::load_u64_le(
+        bytes,
+        8u64
+    ) && |byte_obs|::load_u64_le(left_slice, 16u64) == |byte_obs|::load_u64_le(bytes, 16u64) && |byte_obs|::load_u64_le(left_slice, 24u64) == |byte_obs|::load_u64_le(
+        bytes,
+        24u64
+    )
 }

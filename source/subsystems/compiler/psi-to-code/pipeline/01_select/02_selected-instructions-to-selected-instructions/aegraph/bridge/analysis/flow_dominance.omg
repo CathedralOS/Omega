@@ -143,15 +143,15 @@ public machine flow_build_predecessors(
 
     machine clear(
         preds: @mutable [Predecessor],
-        i: u64
+        index: u64
     )
-        requires i <= preds.length
-        terminates by preds.length - i {
-        transition i < preds.length {
+        requires index <= preds.length
+        terminates by preds.length - index {
+        transition index < preds.length {
             false -> {},
             true -> {
-                preds[i] = Predecessor::Absent;
-                clear(preds, i + 1)
+                preds[index] = Predecessor::Absent;
+                clear(preds, index + 1)
             }
         }
     }
@@ -179,21 +179,21 @@ public machine flow_build_predecessors(
     machine build(
         blocks: @[FlowBlockSpec],
         preds: @mutable [Predecessor],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <=
+        requires index <=
         blocks.length
         terminates by
-        blocks.length - i {
-        transition i < blocks.length {
+        blocks.length - index {
+        transition index < blocks.length {
             false -> true,
             true -> {
-                let block: FlowBlockSpec = blocks[i];
+                let block: FlowBlockSpec = blocks[index];
                 transition {
                     block.succ_count > 2 || (block.has_test && block.succ_count != 2) -> false,
-                    block.succ_count >= 1 && !record(preds, block.succ0, i, 0) -> false,
-                    block.succ_count == 2 && !record(preds, block.succ1, i, 1) -> false,
-                    _ -> build(blocks, preds, i + 1)
+                    block.succ_count >= 1 && !record(preds, block.succ0, index, 0) -> false,
+                    block.succ_count == 2 && !record(preds, block.succ1, index, 1) -> false,
+                    _ -> build(blocks, preds, index + 1)
                 }
             }
         }
@@ -203,15 +203,15 @@ public machine flow_build_predecessors(
 machine clear_flow_seen_loop(
     block_count: u64,
     seen: @mutable [bool8],
-    idx: u64
+    index: u64
 )
     requires block_count <= seen.length
-    requires idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         true -> {
-            seen[idx] = false;
-            clear_flow_seen_loop(block_count, seen, idx + 1u64)
+            seen[index] = false;
+            clear_flow_seen_loop(block_count, seen, index + 1u64)
         },
         false -> {}
     }
@@ -243,17 +243,17 @@ machine flow_reaches_dfs_loop(
                         true -> true,
                         false -> {
                             seen[block] = true;
-                            let blk: FlowBlockSpec = blocks[block];
-                            match blk.succ_count >= 1u8 && $stack_len < dfs_stack.length {
+                            let block_id: FlowBlockSpec = blocks[block];
+                            match block_id.succ_count >= 1u8 && $stack_len < dfs_stack.length {
                                 true -> {
-                                    dfs_stack[$stack_len] = blk.succ0;
+                                    dfs_stack[$stack_len] = block_id.succ0;
                                     $stack_len = $stack_len + 1u64;
                                 },
                                 false -> {}
                             };
-                            match blk.succ_count >= 2u8 && $stack_len < dfs_stack.length {
+                            match block_id.succ_count >= 2u8 && $stack_len < dfs_stack.length {
                                 true -> {
-                                    dfs_stack[$stack_len] = blk.succ1;
+                                    dfs_stack[$stack_len] = block_id.succ1;
                                     $stack_len = $stack_len + 1u64;
                                 },
                                 false -> {}
@@ -317,42 +317,42 @@ public machine flow_dominates(
 }
 
 machine i64_max(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
 machine i64_min(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    match a <= b {
-        true -> a,
-        _ -> b
+    match left <= right {
+        true -> left,
+        _ -> right
     }
 }
 
 machine u64_max(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
 machine u64_min(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= b {
-        true -> a,
-        _ -> b
+    match left <= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -717,28 +717,28 @@ data BlockOfPosResult [copy] {
 machine find_block_of_pos_loop(
     block_starts: @[u64],
     block_count: u64,
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> BlockOfPosResult
     requires block_count <= 4294967295u64
     requires block_count + 1u64 <= block_starts.length
-    requires idx <= block_count
+    requires index <= block_count
     ensures !result.valid || result.block < block_count {
-    transition idx == 0u64 && block_count > 0u64 {
+    transition index == 0u64 && block_count > 0u64 {
         true -> {
-            let hit: BlockOfPosResult = bsearch(block_starts, block_count, pos, 0u64, block_count);
+            let hit: BlockOfPosResult = bsearch(block_starts, block_count, position, 0u64, block_count);
             transition hit.valid {
                 true -> hit,
-                false -> scan(block_starts, block_count, pos, 0u64)
+                false -> scan(block_starts, block_count, position, 0u64)
             }
         },
-        false -> scan(block_starts, block_count, pos, idx)
+        false -> scan(block_starts, block_count, position, index)
     }
 
     machine bsearch(
         block_starts: @[u64],
         block_count: u64,
-        pos: u64,
+        position: u64,
         lo: u64,
         span: u64
     ) -> BlockOfPosResult
@@ -760,9 +760,9 @@ machine find_block_of_pos_loop(
                             false -> BlockOfPosResult { valid: false, block: 0u64 },
                             true -> {
                                 transition {
-                                    pos < block_starts[mid] -> bsearch(block_starts, block_count, pos, lo, half),
-                                    pos < block_starts[mid + 1u64] -> BlockOfPosResult { valid: true, block: mid },
-                                    _ -> bsearch(block_starts, block_count, pos, mid + 1u64, last - half)
+                                    position < block_starts[mid] -> bsearch(block_starts, block_count, position, lo, half),
+                                    position < block_starts[mid + 1u64] -> BlockOfPosResult { valid: true, block: mid },
+                                    _ -> bsearch(block_starts, block_count, position, mid + 1u64, last - half)
                                 }
                             }
                         }
@@ -775,7 +775,7 @@ machine find_block_of_pos_loop(
     machine scan(
         block_starts: @[u64],
         block_count: u64,
-        pos: u64,
+        position: u64,
         cursor: u64
     ) -> BlockOfPosResult
         requires block_count <= 4294967295u64
@@ -786,9 +786,9 @@ machine find_block_of_pos_loop(
         transition cursor < block_count {
             false -> BlockOfPosResult { valid: false, block: 0u64 },
             true ->
-                match block_starts[cursor] <= pos && pos < block_starts[cursor + 1u64] {
+                match block_starts[cursor] <= position && position < block_starts[cursor + 1u64] {
                     true -> BlockOfPosResult { valid: true, block: cursor },
-                    false -> scan(block_starts, block_count, pos, cursor + 1u64)
+                    false -> scan(block_starts, block_count, position, cursor + 1u64)
                 }
         }
     }
@@ -806,7 +806,7 @@ machine flow_reaches_sum_into(
     block_count: u64,
     blocks: @[FlowBlockSpec],
     block_starts: @[u64],
-    regs: @[SumRegInfo],
+    registers: @[SumRegInfo],
     source: u64,
     consumer: u64,
     seen: @mutable [bool8],
@@ -820,14 +820,14 @@ machine flow_reaches_sum_into(
     requires 2u64 * block_count <= dfs_stack.length
     ensures !result.valid || result.writer_block < block_count {
     let none: ReachesSumResult = ReachesSumResult { valid: false, writer: 0u64, writer_block: 0u64 };
-    transition source < regs.length {
+    transition source < registers.length {
         false -> none,
         true -> {
-            let reg: SumRegInfo = regs[source];
-            match reg.integer && reg.class_id == 0u16 && reg.definitions == 1u32 && reg.has_producer {
+            let register: SumRegInfo = registers[source];
+            match register.integer && register.class_id == 0u16 && register.definitions == 1u32 && register.has_producer {
                 false -> none,
                 true -> {
-                    let writer: u64 = reg.producer;
+                    let writer: u64 = register.producer;
                     let wblk: BlockOfPosResult = find_block_of_pos_loop(block_starts, block_count, writer, 0u64);
                     let cblk: BlockOfPosResult = find_block_of_pos_loop(block_starts, block_count, consumer, 0u64);
                     match wblk.valid && cblk.valid {
@@ -865,7 +865,7 @@ public machine flow_check_kept_decrement(
     blocks: @[FlowBlockSpec],
     block_starts: @[u64],
     rows: @[SumRowInfo],
-    regs: @[SumRegInfo],
+    registers: @[SumRegInfo],
     span_block: u64,
     span_start: u64,
     span_width: u64,
@@ -881,21 +881,21 @@ public machine flow_check_kept_decrement(
             transition b_start <= b_end && span_start < b_end - b_start && span_start <= FLOW_U64_MAX - b_start {
                 false -> 0u64,
                 true -> {
-                    let pos: u64 = b_start + span_start;
-                    transition pos < rows.length {
+                    let position: u64 = b_start + span_start;
+                    transition position < rows.length {
                         false -> 0u64,
                         true -> {
-                            let row: SumRowInfo = rows[pos];
+                            let row: SumRowInfo = rows[position];
                             let read_idx: u64 = row.read0;
                             let write_idx: u64 = row.write0;
-                            transition read_idx < regs.length && write_idx < regs.length {
+                            transition read_idx < registers.length && write_idx < registers.length {
                                 false -> 0u64,
                                 true -> {
                                     transition row.op_kind == SUM_OP_EXACT_SUB_IMM && row.read_count == 1u8 && row.write_count == 1u8 && row.imm_u64 != 0u64 {
                                         false -> 0u64,
                                         true -> {
-                                            let src_reg: SumRegInfo = regs[read_idx];
-                                            let dst_reg: SumRegInfo = regs[write_idx];
+                                            let src_reg: SumRegInfo = registers[read_idx];
+                                            let dst_reg: SumRegInfo = registers[write_idx];
                                             let regs_ok: bool8 = src_reg.definitions == 1u32 && src_reg.unsigned_word && src_reg.class_id == 0u16
                                                 && dst_reg.definitions == 1u32 && dst_reg.unsigned_word && dst_reg.class_id == 0u16;
                                             match regs_ok {
@@ -906,9 +906,9 @@ public machine flow_check_kept_decrement(
                                                         block_count,
                                                         blocks,
                                                         block_starts,
-                                                        regs,
+                                                        registers,
                                                         read_idx,
-                                                        pos,
+                                                        position,
                                                         seen,
                                                         dfs_stack
                                                     );
@@ -941,7 +941,7 @@ machine walk_pred_unsigned_guard_loop(
     blocks: @[FlowBlockSpec],
     guards: @[FlowUnsignedGuard],
     block_starts: @[u64],
-    regs: @[SumRegInfo],
+    registers: @[SumRegInfo],
     source: u64,
     writer: u64,
     defining_block: u64,
@@ -984,18 +984,18 @@ machine walk_pred_unsigned_guard_loop(
                             let reach_ok: bool8 = match dom_ok && p_end >= 2u64 {
                                 false -> false,
                                 true -> {
-                                    let r: ReachesSumResult = flow_reaches_sum_into(
+                                    let range_value: ReachesSumResult = flow_reaches_sum_into(
                                         entry,
                                         block_count,
                                         blocks,
                                         block_starts,
-                                        regs,
+                                        registers,
                                         source,
                                         p_end - 2u64,
                                         seen,
                                         dfs_stack
                                     );
-                                    r.valid && r.writer == writer
+                                    range_value.valid && range_value.writer == writer
                                 }
                             };
                             match reach_ok {
@@ -1007,7 +1007,7 @@ machine walk_pred_unsigned_guard_loop(
                                         blocks,
                                         guards,
                                         block_starts,
-                                        regs,
+                                        registers,
                                         source,
                                         writer,
                                         defining_block,
@@ -1035,24 +1035,24 @@ public data SumEvalTask [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> UpperOpt {
-    transition a <= FLOW_U64_MAX - b {
-        true -> UpperOpt { found: true, value: a + b },
+    transition left <= FLOW_U64_MAX - right {
+        true -> UpperOpt { found: true, value: left + right },
         false -> UpperOpt { found: false, value: 0u64 }
     }
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> UpperOpt {
-    transition a == 0u64 {
+    transition left == 0u64 {
         true -> UpperOpt { found: true, value: 0u64 },
         false -> {
-            transition b <= FLOW_U64_MAX / a {
-                true -> UpperOpt { found: true, value: a *% b },
+            transition right <= FLOW_U64_MAX / left {
+                true -> UpperOpt { found: true, value: left *% right },
                 false -> UpperOpt { found: false, value: 0u64 }
             }
         }
@@ -1066,7 +1066,7 @@ machine eval_upper_stack_loop(
     guards: @[FlowUnsignedGuard],
     block_starts: @[u64],
     rows: @[SumRowInfo],
-    regs: @[SumRegInfo],
+    registers: @[SumRegInfo],
     flags: u32,
     tasks: @mutable [SumEvalTask],
     task_len: u64,
@@ -1124,7 +1124,7 @@ machine eval_upper_stack_loop(
                                                 guards,
                                                 block_starts,
                                                 rows,
-                                                regs,
+                                                registers,
                                                 flags,
                                                 tasks,
                                                 top_idx,
@@ -1146,23 +1146,23 @@ machine eval_upper_stack_loop(
                                 block_count,
                                 blocks,
                                 block_starts,
-                                regs,
+                                registers,
                                 task.source,
                                 task.consumer,
                                 seen,
                                 dfs_stack
                             );
-                            transition reach.valid && task.source < regs.length && reach.writer < rows.length {
+                            transition reach.valid && task.source < registers.length && reach.writer < rows.length {
                                 false -> none,
                                 true -> {
-                                    let reg: SumRegInfo = regs[task.source];
+                                    let register: SumRegInfo = registers[task.source];
                                     let row: SumRowInfo = rows[reach.writer];
-                                    match reg.has_literal && row.read_count == 0u8 {
+                                    match register.has_literal && row.read_count == 0u8 {
                                         true -> {
                                             transition val_len < vals.length {
                                                 false -> none,
                                                 true -> {
-                                                    vals[val_len] = reg.literal;
+                                                    vals[val_len] = register.literal;
                                                     eval_upper_stack_loop(
                                                         entry,
                                                         block_count,
@@ -1170,7 +1170,7 @@ machine eval_upper_stack_loop(
                                                         guards,
                                                         block_starts,
                                                         rows,
-                                                        regs,
+                                                        registers,
                                                         flags,
                                                         tasks,
                                                         top_idx,
@@ -1195,7 +1195,7 @@ machine eval_upper_stack_loop(
                                                         blocks,
                                                         guards,
                                                         block_starts,
-                                                        regs,
+                                                        registers,
                                                         task.source,
                                                         reach.writer,
                                                         reach.writer_block,
@@ -1221,7 +1221,7 @@ machine eval_upper_stack_loop(
                                                                 guards,
                                                                 block_starts,
                                                                 rows,
-                                                                regs,
+                                                                registers,
                                                                 flags,
                                                                 tasks,
                                                                 top_idx,
@@ -1246,7 +1246,7 @@ machine eval_upper_stack_loop(
                                                                 guards,
                                                                 block_starts,
                                                                 rows,
-                                                                regs,
+                                                                registers,
                                                                 flags,
                                                                 tasks,
                                                                 task_len,
@@ -1259,7 +1259,7 @@ machine eval_upper_stack_loop(
                                                             )
                                                         },
                                                         false ->
-                                                            match reg.unsigned_word && row.read_count == 2u8 && (row.op_kind == SUM_OP_EXACT_ADD_I64
+                                                            match register.unsigned_word && row.read_count == 2u8 && (row.op_kind == SUM_OP_EXACT_ADD_I64
                                                                     || row.op_kind == SUM_OP_EXACT_MUL_I64) {
                                                                 false -> none,
                                                                 true -> {
@@ -1288,7 +1288,7 @@ machine eval_upper_stack_loop(
                                                                                 guards,
                                                                                 block_starts,
                                                                                 rows,
-                                                                                regs,
+                                                                                registers,
                                                                                 flags,
                                                                                 tasks,
                                                                                 top_idx + 3u64,
@@ -1324,7 +1324,7 @@ machine eval_upper_at_into(
     guards: @[FlowUnsignedGuard],
     block_starts: @[u64],
     rows: @[SumRowInfo],
-    regs: @[SumRegInfo],
+    registers: @[SumRegInfo],
     source: u64,
     consumer: u64,
     flags: u32,
@@ -1357,7 +1357,7 @@ machine eval_upper_at_into(
                 guards,
                 block_starts,
                 rows,
-                regs,
+                registers,
                 flags,
                 eval_tasks,
                 1u64,
@@ -1375,16 +1375,16 @@ machine eval_upper_at_into(
 machine find_kept_decrement_loop(
     kept: @[KeptDecrementEntry],
     writer: u64,
-    idx: u64
+    index: u64
 ) -> UpperOpt
-    requires idx <= kept.length
-    terminates by kept.length - idx {
-    transition idx < kept.length {
+    requires index <= kept.length
+    terminates by kept.length - index {
+    transition index < kept.length {
         false -> UpperOpt { found: false, value: 0u64 },
         true ->
-            match kept[idx].row_pos == writer {
-                true -> UpperOpt { found: true, value: kept[idx].amount },
-                false -> find_kept_decrement_loop(kept, writer, idx + 1u64)
+            match kept[index].row_pos == writer {
+                true -> UpperOpt { found: true, value: kept[index].amount },
+                false -> find_kept_decrement_loop(kept, writer, index + 1u64)
             }
     }
 }
@@ -1399,7 +1399,7 @@ public machine flow_prove_erased_unsigned_add(
     guards: @[FlowUnsignedGuard],
     block_starts: @[u64],
     rows: @[SumRowInfo],
-    regs: @[SumRegInfo],
+    registers: @[SumRegInfo],
     kept_decrements: @[KeptDecrementEntry],
     site: SumRowInfo,
     flags: u32,
@@ -1417,20 +1417,20 @@ public machine flow_prove_erased_unsigned_add(
     };
     transition block_count > 0u64 && block_count <= 4294967295u64 && block_count <= blocks.length && block_count <= guards.length && block_count + 1u64 <= block_starts.length
             && block_count <= preds.length && block_count <= seen.length && 2u64 * block_count <= dfs_stack.length && site.write_count >= 1u8
-            && site.write0 < regs.length {
+            && site.write0 < registers.length {
         false -> none,
         true -> {
-            let dst_reg: SumRegInfo = regs[site.write0];
+            let dst_reg: SumRegInfo = registers[site.write0];
             match dst_reg.has_producer {
                 false -> none,
                 true -> {
                     let position: u64 = dst_reg.producer;
                     match site.op_kind == SUM_OP_EXACT_ADD_I64 && site.read_count == 2u8 {
                         true -> {
-                            transition site.read0 < regs.length && site.read1 < regs.length && (flags == FLOW_FLAGS_X86 || flags == FLOW_FLAGS_ARM64) {
+                            transition site.read0 < registers.length && site.read1 < registers.length && (flags == FLOW_FLAGS_X86 || flags == FLOW_FLAGS_ARM64) {
                                 false -> none,
                                 true ->
-                                    match regs[site.read0].unsigned_word && regs[site.read1].unsigned_word {
+                                    match registers[site.read0].unsigned_word && registers[site.read1].unsigned_word {
                                         false -> none,
                                         true -> {
                                             let left: UpperOpt = eval_upper_at_into(
@@ -1440,7 +1440,7 @@ public machine flow_prove_erased_unsigned_add(
                                                 guards,
                                                 block_starts,
                                                 rows,
-                                                regs,
+                                                registers,
                                                 site.read0,
                                                 position,
                                                 flags,
@@ -1460,7 +1460,7 @@ public machine flow_prove_erased_unsigned_add(
                                                         guards,
                                                         block_starts,
                                                         rows,
-                                                        regs,
+                                                        registers,
                                                         site.read1,
                                                         position,
                                                         flags,
@@ -1491,10 +1491,10 @@ public machine flow_prove_erased_unsigned_add(
                             match site.op_kind == SUM_OP_EXACT_ADD_IMM && site.read_count == 1u8 {
                                 false -> none,
                                 true -> {
-                                    transition site.read0 < regs.length {
+                                    transition site.read0 < registers.length {
                                         false -> none,
                                         true ->
-                                            match regs[site.read0].unsigned_word {
+                                            match registers[site.read0].unsigned_word {
                                                 false -> none,
                                                 true -> {
                                                     let reach: ReachesSumResult = flow_reaches_sum_into(
@@ -1502,7 +1502,7 @@ public machine flow_prove_erased_unsigned_add(
                                                         block_count,
                                                         blocks,
                                                         block_starts,
-                                                        regs,
+                                                        registers,
                                                         site.read0,
                                                         position,
                                                         seen,

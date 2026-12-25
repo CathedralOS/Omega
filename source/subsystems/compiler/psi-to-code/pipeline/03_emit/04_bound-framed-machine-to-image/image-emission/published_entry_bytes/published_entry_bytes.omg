@@ -62,41 +62,43 @@ machine u32_at_in_bounds(
 }
 
 machine u32_eq_at(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     offset: u64
 ) -> bool8
-    requires a.length >= 4u64
-    requires b.length >= 4u64
-    requires offset <= a.length - 4u64
-    requires offset <= b.length - 4u64 {
-    a[offset] == b[offset] && a[offset + 1u64] == b[offset + 1u64] && a[offset + 2u64] == b[offset + 2u64] && a[offset + 3u64] == b[offset + 3u64]
+    requires left_slice.length >= 4u64
+    requires bytes.length >= 4u64
+    requires offset <= left_slice.length - 4u64
+    requires offset <= bytes.length - 4u64 {
+    left_slice[offset] == bytes[offset] && left_slice[offset + 1u64] == bytes[offset + 1u64] && left_slice[offset + 2u64] == bytes[offset + 2u64]
+        && left_slice[offset + 3u64] == bytes[offset + 3u64]
 }
 
 machine range_equal_loop(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     start: u64,
     end: u64
 ) -> bool8
     requires start <= end
-    requires end <= a.length
-    requires end <= b.length
+    requires end <= left_slice.length
+    requires end <= bytes.length
     terminates by end - start {
     match end >= 8u64 && start <= end - 8u64 {
         true ->
-            match a[start] == b[start] && a[start + 1u64] == b[start + 1u64] && a[start + 2u64] == b[start + 2u64] && a[start + 3u64] == b[start + 3u64]
-                    && a[start + 4u64] == b[start + 4u64] && a[start + 5u64] == b[start + 5u64] && a[start + 6u64] == b[start + 6u64] && a[start + 7u64] == b[start + 7u64] {
+            match left_slice[start] == bytes[start] && left_slice[start + 1u64] == bytes[start + 1u64] && left_slice[start + 2u64] == bytes[start + 2u64]
+                    && left_slice[start + 3u64] == bytes[start + 3u64] && left_slice[start + 4u64] == bytes[start + 4u64] && left_slice[start + 5u64] == bytes[start + 5u64]
+                    && left_slice[start + 6u64] == bytes[start + 6u64] && left_slice[start + 7u64] == bytes[start + 7u64] {
                 false -> false,
-                true -> range_equal_loop(a, b, start + 8u64, end)
+                true -> range_equal_loop(left_slice, bytes, start + 8u64, end)
             },
         false ->
             match start >= end {
                 true -> true,
                 false ->
-                    match a[start] == b[start] {
+                    match left_slice[start] == bytes[start] {
                         false -> false,
-                        true -> range_equal_loop(a, b, start + 1u64, end)
+                        true -> range_equal_loop(left_slice, bytes, start + 1u64, end)
                     }
             }
     }
@@ -117,8 +119,8 @@ public machine verify_entry_bridge_envelope(
                 false -> {
                     let arch_ok: bool8 = match arch == ARCH_AARCH64 {
                         true -> {
-                            let w: u32 = u32_at_in_bounds(actual, call_field_offset);
-                            (w & 0xfc000000u32) == 0x94000000u32
+                            let width: u32 = u32_at_in_bounds(actual, call_field_offset);
+                            (width & 0xfc000000u32) == 0x94000000u32
                         },
                         false -> arch == ARCH_X86_64
                     };

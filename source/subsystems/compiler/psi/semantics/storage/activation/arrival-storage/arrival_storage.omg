@@ -100,15 +100,15 @@ public machine access_admits_referent(
 machine find_unique_type_loop(
     types: @[TypeDescriptorMeta],
     type_id: u64,
-    idx: u64,
+    index: u64,
     found_idx: u64,
     matches: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     requires found_idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> {
             transition (matches == 1u64) {
                 true -> found_idx,
@@ -116,14 +116,14 @@ machine find_unique_type_loop(
             }
         },
         false -> {
-            transition (types[idx].type_id == type_id) {
+            transition (types[index].type_id == type_id) {
                 true -> {
                     transition (matches >= 1u64) {
                         true -> types.length,
-                        false -> find_unique_type_loop(types, type_id, idx + 1u64, idx, 1u64)
+                        false -> find_unique_type_loop(types, type_id, index + 1u64, index, 1u64)
                     }
                 },
-                false -> find_unique_type_loop(types, type_id, idx + 1u64, found_idx, matches)
+                false -> find_unique_type_loop(types, type_id, index + 1u64, found_idx, matches)
             }
         }
     }
@@ -281,18 +281,18 @@ machine find_block_param_pos_loop(
     places: @[PlaceDecl],
     block_id: u64,
     place_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= places.length
+    requires index <= places.length
     ensures result <= places.length
-    terminates by places.length - idx {
-    transition (idx == places.length) {
+    terminates by places.length - index {
+    transition (index == places.length) {
         true -> places.length,
         false -> {
-            let row: PlaceDecl = places[idx];
+            let row: PlaceDecl = places[index];
             transition (row.place_id == place_id && row.kind == PLACE_BLOCK_PARAM && row.block_id == block_id) {
-                true -> idx,
-                false -> find_block_param_pos_loop(places, block_id, place_id, idx + 1u64)
+                true -> index,
+                false -> find_block_param_pos_loop(places, block_id, place_id, index + 1u64)
             }
         }
     }
@@ -303,15 +303,15 @@ machine scan_forwards_loop(
     pred_block_id: u64,
     target_block_id: u64,
     param_position: u64,
-    idx: u64,
+    index: u64,
     has_cur: bool8,
     cur_root: u64,
     cur_empty: bool8,
     cur_tag: u64
 ) -> ProjectionBeforeResult
-    requires idx <= forwards.length
-    terminates by forwards.length - idx {
-    transition (idx == forwards.length) {
+    requires index <= forwards.length
+    terminates by forwards.length - index {
+    transition (index == forwards.length) {
         true -> ProjectionBeforeResult {
                 found: has_cur,
                 root_place: cur_root,
@@ -319,9 +319,9 @@ machine scan_forwards_loop(
                 path_tag: cur_tag
             },
         false -> {
-            let row: EdgeForwardRow = forwards[idx];
+            let row: EdgeForwardRow = forwards[index];
             transition (row.pred_block_id == pred_block_id && row.target_block_id == target_block_id && row.param_position == param_position) {
-                false -> scan_forwards_loop(forwards, pred_block_id, target_block_id, param_position, idx + 1u64, has_cur, cur_root, cur_empty, cur_tag),
+                false -> scan_forwards_loop(forwards, pred_block_id, target_block_id, param_position, index + 1u64, has_cur, cur_root, cur_empty, cur_tag),
                 true -> {
                     transition (has_cur && (cur_root != row.arg_place_id || cur_empty != row.path_empty || cur_tag != row.path_tag)) {
                         true -> ProjectionBeforeResult {
@@ -336,7 +336,7 @@ machine scan_forwards_loop(
                                 pred_block_id,
                                 target_block_id,
                                 param_position,
-                                idx + 1u64,
+                                index + 1u64,
                                 true,
                                 row.arg_place_id,
                                 row.path_empty,
@@ -414,17 +414,17 @@ machine pair_lower_bound(
 
 machine pair_shift_right(
     pairs: @mutable [BlockPlacePair],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < pairs.length
-    terminates by cur - pos {
-    match cur == pos {
+    requires position <= current && current < pairs.length
+    terminates by current - position {
+    match current == position {
         true -> {},
         false -> {
-            let prev: u64 = cur - 1u64;
-            pairs[cur] = pairs[prev];
-            pair_shift_right(pairs, pos, prev)
+            let prev: u64 = current - 1u64;
+            pairs[current] = pairs[prev];
+            pair_shift_right(pairs, position, prev)
         }
     }
 }
@@ -439,9 +439,9 @@ public machine storage_names_contains(
         false -> false,
         true -> {
             let target: BlockPlacePair = BlockPlacePair { block_id: block_id, place_id: place_id };
-            let pos: u64 = pair_lower_bound(behind, 0u64, count, target);
-            match pos < count && pos < behind.length {
-                true -> pair_eq(behind[pos], target),
+            let position: u64 = pair_lower_bound(behind, 0u64, count, target);
+            match position < count && position < behind.length {
+                true -> pair_eq(behind[position], target),
                 false -> false
             }
         }
@@ -502,20 +502,20 @@ machine enqueue_preds_loop(
 
 machine edges_sorted_by_target_loop(
     edges: @[PredecessorEdge],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition (idx == edges.length) {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition (index == edges.length) {
         true -> true,
         false -> {
-            let sorted_here: bool8 = match idx == 0u64 {
+            let sorted_here: bool8 = match index == 0u64 {
                 true -> true,
-                false -> edges[idx - 1u64].target <= edges[idx].target
+                false -> edges[index - 1u64].target <= edges[index].target
             };
             transition (sorted_here) {
                 false -> false,
-                true -> edges_sorted_by_target_loop(edges, idx + 1u64)
+                true -> edges_sorted_by_target_loop(edges, index + 1u64)
             }
         }
     }
@@ -638,16 +638,16 @@ machine storage_names_loop(
 machine has_incoming_edge_loop(
     edges: @[PredecessorEdge],
     target_block: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition (idx == edges.length) {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition (index == edges.length) {
         true -> false,
         false -> {
-            transition (edges[idx].target == target_block) {
+            transition (edges[index].target == target_block) {
                 true -> true,
-                false -> has_incoming_edge_loop(edges, target_block, idx + 1u64)
+                false -> has_incoming_edge_loop(edges, target_block, index + 1u64)
             }
         }
     }

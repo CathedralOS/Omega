@@ -239,11 +239,11 @@ public machine decode_immediate_port_read_u8_3(
 }
 
 machine bytes_equal_4(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
-    requires a.length == IMMEDIATE_PORT_WRITE_WIDTH && b.length == IMMEDIATE_PORT_WRITE_WIDTH {
-    a[0u64] == b[0u64] && a[1u64] == b[1u64] && a[2u64] == b[2u64] && a[3u64] == b[3u64]
+    requires left_slice.length == IMMEDIATE_PORT_WRITE_WIDTH && bytes.length == IMMEDIATE_PORT_WRITE_WIDTH {
+    left_slice[0u64] == bytes[0u64] && left_slice[1u64] == bytes[1u64] && left_slice[2u64] == bytes[2u64] && left_slice[3u64] == bytes[3u64]
 }
 
 public machine validate_metadata_port_effect_custody(
@@ -348,26 +348,35 @@ machine find_sole_return_edge_loop(
 
 public machine validate_direct_port_read_custody(
     machine_id: u64,
-    env: DirectPortReadEnvelope,
+    environment: DirectPortReadEnvelope,
     attributions: @[ReturnAttributionRow],
     settlement_machine_bytes: @[u8],
     machine_ret_byte: u8,
     object_ret_byte: u8,
     image_ret_byte: u8
 ) -> bool8 {
-    let shape_ok: bool8 = env.architecture == ARCH_X86_64 && env.scalar_arg_count == 0u64 && env.runtime_scalar_arg_count == 0u64 && env.byte_seq_arg_count == 0u64
-        && env.byte_count == IMMEDIATE_PORT_READ_U8_WIDTH && env.is_u8_result && env.result_reg == REG_X86_RAX && env.result_byte_offset == 0u64
-        && env.result_byte_size == 1u64 && !env.has_unit_stack && env.has_scalar_stack && env.op_result_matches && env.decl_result_matches;
-    match shape_ok && env.settlement_ordinal < MAX_U64 && env.settlement_code_offset <= MAX_U64 - env.byte_count {
+    let shape_ok: bool8 = environment.architecture == ARCH_X86_64 && environment.scalar_arg_count == 0u64 && environment.runtime_scalar_arg_count == 0u64
+        && environment.byte_seq_arg_count == 0u64 && environment.byte_count == IMMEDIATE_PORT_READ_U8_WIDTH && environment.is_u8_result && environment.result_reg == REG_X86_RAX
+        && environment.result_byte_offset == 0u64 && environment.result_byte_size == 1u64 && !environment.has_unit_stack && environment.has_scalar_stack
+        && environment.op_result_matches && environment.decl_result_matches;
+    match shape_ok && environment.settlement_ordinal < MAX_U64 && environment.settlement_code_offset <= MAX_U64 - environment.byte_count {
         false -> false,
         true -> {
-            let return_ordinal: u64 = env.settlement_ordinal + 1u64;
-            let return_offset: u64 = env.settlement_code_offset + env.byte_count;
-            let ret: ReturnMatch = find_sole_return_edge_loop(machine_id, env.return_edge_id, return_ordinal, return_offset, attributions, 0u64, 0u64, 0u64);
-            ret.ok && ret.text_offset >= env.function_text_offset && ret.text_offset - env.function_text_offset == return_offset && decode_immediate_port_read_u8_3(
-                settlement_machine_bytes,
-                env.expected_port
-            ) && machine_ret_byte == 0xc3u8 && object_ret_byte == 0xc3u8 && image_ret_byte == 0xc3u8
+            let return_ordinal: u64 = environment.settlement_ordinal + 1u64;
+            let return_offset: u64 = environment.settlement_code_offset + environment.byte_count;
+            let ret: ReturnMatch = find_sole_return_edge_loop(
+                machine_id,
+                environment.return_edge_id,
+                return_ordinal,
+                return_offset,
+                attributions,
+                0u64,
+                0u64,
+                0u64
+            );
+            ret.ok && ret.text_offset >= environment.function_text_offset && ret.text_offset - environment.function_text_offset == return_offset
+                && decode_immediate_port_read_u8_3(settlement_machine_bytes, environment.expected_port) && machine_ret_byte == 0xc3u8 && object_ret_byte == 0xc3u8
+                && image_ret_byte == 0xc3u8
         }
     }
 }

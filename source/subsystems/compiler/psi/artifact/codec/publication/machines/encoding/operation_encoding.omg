@@ -19,19 +19,19 @@ machine write_one_scalar_op(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
     offset: u64,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
     let pref: |bwire|::WireCursor = |bwire|::encode_operation_prefix(
         out,
         offset,
         |bwire|::OperationPrefix {
-            operation_id: op.id,
+            operation_id: operation.id,
             has_static_reach_binding: false,
             static_reach_binding: 0u32,
             has_required_contract: false,
             required_contract: 0u64,
-            result_tag: match op.kind == |scalar|::UNIT_CALL {
+            result_tag: match operation.kind == |scalar|::UNIT_CALL {
                 true -> |bwire|::TAG_OP_RESULT_UNIT,
                 false -> |bwire|::TAG_OP_RESULT_SCALAR
             }
@@ -39,49 +39,60 @@ machine write_one_scalar_op(
     );
     let w2: |codec_bytes|::WriteResult = match {
         pref.code != |bwire|::OK -> fail,
-        op.kind == |scalar|::UNIT_CALL ->
+        operation.kind == |scalar|::UNIT_CALL ->
             |codec_bytes|::WriteResult {
-                ok: op.result.id == 0u64 && |scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()),
+                ok: operation.result.id == 0u64 && |scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()),
                 next_pos: pref.offset
             },
-        _ -> |canon|::write_publication_value(out, pref.offset, op.result)
+        _ -> |canon|::write_publication_value(out, pref.offset, operation.result)
     };
     let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
+        true -> |codec_bytes|::write_byte(out, w2.next_pos, operation.kind),
         _ -> w2
     };
     let w4: |codec_bytes|::WriteResult = match w3.ok {
         false -> w3,
         true ->
             match {
-                op.kind == |scalar|::INTEGER_CONSTANT -> |scalar|::write_integer_constant(out, w3.next_pos, op),
-                op.kind == |scalar|::BOOLEAN_CONSTANT && op.constant <= 1u64 && |scalar|::is_boolean(op.result.scalar_type) ->
-                    |codec_bytes|::write_byte(out, w3.next_pos, op.constant as u8),
-                |scalar|::leaf_arity(op.kind) == 1u8 && op.left != 0u64 -> |codec_bytes|::write_u64(out, w3.next_pos, op.left),
-                |scalar|::leaf_arity(op.kind) == 2u8 && op.left != 0u64 && op.right != 0u64 -> {
-                    let a0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, w3.next_pos, op.left);
-                    match a0.ok {
-                        true -> |codec_bytes|::write_u64(out, a0.next_pos, op.right),
-                        _ -> a0
+                operation.kind == |scalar|::INTEGER_CONSTANT -> |scalar|::write_integer_constant(out, w3.next_pos, operation),
+                operation.kind == |scalar|::BOOLEAN_CONSTANT && operation.constant <= 1u64 && |scalar|::is_boolean(operation.result.scalar_type) ->
+                    |codec_bytes|::write_byte(out, w3.next_pos, operation.constant as u8),
+                |scalar|::leaf_arity(operation.kind) == 1u8 && operation.left != 0u64 -> |codec_bytes|::write_u64(out, w3.next_pos, operation.left),
+                |scalar|::leaf_arity(operation.kind) == 2u8 && operation.left != 0u64 && operation.right != 0u64 -> {
+                    let first_arg: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, w3.next_pos, operation.left);
+                    match first_arg.ok {
+                        true -> |codec_bytes|::write_u64(out, first_arg.next_pos, operation.right),
+                        _ -> first_arg
                     }
                 },
-                |scalar|::direct_call(op.kind) ->
-                    match op.callee != 0u64 && op.callee <= input.machine_count && op.callee <= input.machines.length && input.arg_count <= |canon|::CANONICAL_MAX_ARGS
-                            && op.argument_start <= input.arg_count && op.argument_count <= input.arg_count - op.argument_start {
+                |scalar|::direct_call(operation.kind) ->
+                    match operation.callee != 0u64 && operation.callee <= input.machine_count && operation.callee <= input.machines.length && input.arg_count <= |canon|::CANONICAL_MAX_ARGS
+                            && operation.argument_start <= input.arg_count && operation.argument_count <= input.arg_count - operation.argument_start {
                         false -> fail,
                         true -> {
-                            let c0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, w3.next_pos, op.callee);
+                            let c0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, w3.next_pos, operation.callee);
                             let c1: |codec_bytes|::WriteResult = match c0.ok {
                                 true ->
-                                    |publication_lists|::write_u64_list(out, c0.next_pos, @input.args[op.argument_start..op.argument_start + op.argument_count]),
+                                    |publication_lists|::write_u64_list(
+                                        out,
+                                        c0.next_pos,
+                                        @input.args[operation.argument_start..operation.argument_start + operation.argument_count]
+                                    ),
                                 _ -> c0
                             };
                             // For unconditional crashes substitution preserves each
                             // route. The callee owns the exact continuation list.
-                            let callee: |canon|::PublishedMachineSpec = input.machines[op.callee - 1];
-                            match callee.id == op.callee {
+                            let callee: |canon|::PublishedMachineSpec = input.machines[operation.callee - 1];
+                            match callee.id == operation.callee {
                                 false -> fail,
-                                true -> |scalar|::write_call_tail(out, c1, op.kind == |scalar|::UNIT_CALL, op.requirements, callee.promises.crash_mask)
+                                true ->
+                                    |scalar|::write_call_tail(
+                                        out,
+                                        c1,
+                                        operation.kind == |scalar|::UNIT_CALL,
+                                        operation.requirements,
+                                        callee.promises.crash_mask
+                                    )
                             }
                         }
                     },
@@ -97,7 +108,7 @@ machine write_one_scalar_op(
 machine encode_struct_op_establish_and_fields(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
-    w: @mutable |decl_wire|::WireWriter,
+    writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
     requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
@@ -107,20 +118,20 @@ machine encode_struct_op_establish_and_fields(
     mutable op_path: |places|::StructuralPathList;
     mutable canon_path: [|sfields|::CanonicalStructuralSegment; 16];
     match {
-        sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL -> |sop_enc|::encode_establish_zeroed_structural(w, out),
-        sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> |sop_enc|::encode_establish_structural_local(w, out),
+        sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL -> |sop_enc|::encode_establish_zeroed_structural(writer, out),
+        sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> |sop_enc|::encode_establish_structural_local(writer, out),
         sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
             match fa <= input.struct_id_count && ca <= input.struct_id_count - fa && fa <= input.struct_ids.length && ca <= input.struct_ids.length - fa {
-                true -> |sop_enc|::encode_establish_array(w, out, sop.op_tag, @input.struct_ids[fa..fa + ca]),
+                true -> |sop_enc|::encode_establish_array(writer, out, sop.op_tag, @input.struct_ids[fa..fa + ca]),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD || sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
-            |operand_paths|::encode_constructor(input, out, w, sop),
+            |operand_paths|::encode_constructor(input, out, writer, sop),
         sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD ->
             match ca <= 16u64 && |operand_paths|::materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
                 true ->
                     |sop_enc|::encode_structural_scalar_field_read(
-                        w,
+                        writer,
                         out,
                         sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD,
                         sop.id_a,
@@ -131,29 +142,29 @@ machine encode_struct_op_establish_and_fields(
             },
         sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
-                true -> |sop_enc|::encode_structural_case_membership(w, out, sop.id_a, @op_path, sop.id_b),
+                true -> |sop_enc|::encode_structural_case_membership(writer, out, sop.id_a, @op_path, sop.id_b),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
-                true -> |sop_enc|::encode_structural_leaf_copy(w, out, sop.id_a, @op_path),
+                true -> |sop_enc|::encode_structural_leaf_copy(writer, out, sop.id_a, @op_path),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_LEAF_COPY ->
             match ca <= 16u64 && |operand_paths|::materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
-                true -> |sop_enc|::encode_structural_case_leaf_copy(w, out, sop.id_a, @canon_path[0u64..ca]),
+                true -> |sop_enc|::encode_structural_case_leaf_copy(writer, out, sop.id_a, @canon_path[0u64..ca]),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
-                true -> |sop_enc|::encode_byte_view_field_store(w, out, sop.id_a, @op_path, sop.id_b, sop.id_c),
+                true -> |sop_enc|::encode_byte_view_field_store(writer, out, sop.id_a, @op_path, sop.id_b, sop.id_c),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
                 true ->
                     |sop_enc|::encode_structural_scalar_field_store(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @op_path,
@@ -168,7 +179,7 @@ machine encode_struct_op_establish_and_fields(
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
                 true ->
                     |sop_enc|::encode_write_only_primitive_store(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @op_path,
@@ -178,10 +189,10 @@ machine encode_struct_op_establish_and_fields(
                     ),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
-        sop.op_tag == |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL -> |sop_enc|::encode_establish_primitive_local(w, out, sop.id_a, sop.flag, sop.id_b),
+        sop.op_tag == |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL -> |sop_enc|::encode_establish_primitive_local(writer, out, sop.id_a, sop.flag, sop.id_b),
         sop.op_tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ || sop.op_tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
-                true -> |sop_enc|::encode_primitive_scalar_read(w, out, sop.id_a, @op_path),
+                true -> |sop_enc|::encode_primitive_scalar_read(writer, out, sop.id_a, @op_path),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
@@ -191,7 +202,7 @@ machine encode_struct_op_establish_and_fields(
 machine encode_struct_op_move_ref_view(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
-    w: @mutable |decl_wire|::WireWriter,
+    writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
@@ -205,12 +216,12 @@ machine encode_struct_op_move_ref_view(
     match {
         sop.op_tag == |sop_enc|::OP_MOVE_STRUCTURAL_FIELD ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
-                true -> |sop_enc|::encode_move_structural_field(w, out, sop.id_a, @op_path, sop.id_b),
+                true -> |sop_enc|::encode_move_structural_field(writer, out, sop.id_a, @op_path, sop.id_b),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_MOVE_STRUCTURAL_VALUE ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
-                true -> |sop_enc|::encode_move_structural_value(w, out, @sarg),
+                true -> |sop_enc|::encode_move_structural_value(writer, out, @sarg),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING ->
@@ -231,7 +242,7 @@ machine encode_struct_op_move_ref_view(
                         field: sop.id_b,
                         value: sarg
                     };
-                    |sstores|::encode_store_structural_field(w, out, @store)
+                    |sstores|::encode_store_structural_field(writer, out, @store)
                 },
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
@@ -242,7 +253,7 @@ machine encode_struct_op_move_ref_view(
                     mutable er: |eref|::EstablishReference;
                     er.source = sarg;
                     transition {
-                        sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE -> |eref|::encode_establish_reference(w, out, @er),
+                        sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE -> |eref|::encode_establish_reference(writer, out, @er),
                         stored == 0 || stored > input.structural_type_count || stored > input.structural_types.length ->
                             |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> {
@@ -250,7 +261,7 @@ machine encode_struct_op_move_ref_view(
                             er.storage_view.byte_offset = sop.id_a;
                             er.storage_view.has_scalar = true;
                             er.storage_view.stored_scalar = input.structural_types[stored - 1].primitive_scalar;
-                            |eref|::encode_establish_reference(w, out, @er)
+                            |eref|::encode_establish_reference(writer, out, @er)
                         }
                     }
                 },
@@ -258,13 +269,13 @@ machine encode_struct_op_move_ref_view(
             },
         sop.op_tag == |sop_enc|::OP_RELEASE_REFERENCE || sop.op_tag == |sop_enc|::OP_RELEASE_REFERENCE_PROJECTED ->
             match |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path) {
-                true -> |sop_enc|::encode_release_reference(w, out, sop.id_a, @op_path),
+                true -> |sop_enc|::encode_release_reference(writer, out, sop.id_a, @op_path),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
             match fa <= input.name_len && ca <= input.name_len - fa && fa <= |canon|::CANONICAL_MAX_NAMES && ca <= |canon|::CANONICAL_MAX_NAMES - fa
                     && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
-                true -> |sop_enc|::encode_establish_byte_sequence_literal(w, out, sop.id_a, @input.name_pool[fa..fa + ca], @input.struct_ids[fb..fb + cb]),
+                true -> |sop_enc|::encode_establish_byte_sequence_literal(writer, out, sop.id_a, @input.name_pool[fa..fa + ca], @input.struct_ids[fb..fb + cb]),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_ESTABLISH_ELEMENT_VIEW || sop.op_tag == |sop_enc|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
@@ -275,20 +286,20 @@ machine encode_struct_op_move_ref_view(
                         true -> input.struct_ids[fb],
                         false -> 0u64
                     };
-                    let reg: |sop_enc|::ElementViewRegionWire = |sop_enc|::ElementViewRegionWire {
+                    let register: |sop_enc|::ElementViewRegionWire = |sop_enc|::ElementViewRegionWire {
                         tag: sop.sub_tag,
                         start_or_length: sop.id_c,
                         end: sop.id_d,
                         obligation: ob
                     };
                     |sop_enc|::encode_establish_element_view(
-                        w,
+                        writer,
                         out,
                         sop.op_tag == |sop_enc|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
                         sop.id_a,
                         @sarg,
                         sop.id_b,
-                        @reg
+                        @register
                     )
                 },
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -299,19 +310,20 @@ machine encode_struct_op_move_ref_view(
                     fb,
                     @mutable sarg
                 ) {
-                true -> |sop_enc|::encode_element_view_write(w, out, @sarg, @op_path, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
+                true -> |sop_enc|::encode_element_view_write(writer, out, @sarg, @op_path, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_PREDICATE ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
-                true -> |sop_enc|::encode_byte_sequence_predicate(w, out, @sarg, sop.id_b, sop.id_a),
+                true -> |sop_enc|::encode_byte_sequence_predicate(writer, out, @sarg, sop.id_b, sop.id_a),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE ->
             match {
                 !|operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE -> |sop_enc|::encode_byte_sequence_write(w, out, @sarg, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
-                _ -> |sop_enc|::encode_byte_sequence_read(w, out, @sarg, sop.id_a, sop.id_b, sop.id_c)
+                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE ->
+                    |sop_enc|::encode_byte_sequence_write(writer, out, @sarg, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
+                _ -> |sop_enc|::encode_byte_sequence_read(writer, out, @sarg, sop.id_a, sop.id_b, sop.id_c)
             },
         sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && |operand_paths|::materialize_operand_path(
@@ -329,18 +341,19 @@ machine encode_struct_op_move_ref_view(
                         obligation: sop.id_c,
                         path: op_path
                     };
-                    |view_reads|::encode_element_view_read(w, out, @read)
+                    |view_reads|::encode_element_view_read(writer, out, @read)
                 },
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         |sop_enc|::is_structural_measure(sop.op_tag) ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
-                true -> |sop_enc|::encode_structural_measure(w, out, sop.op_tag, @sarg),
+                true -> |sop_enc|::encode_structural_measure(writer, out, sop.op_tag, @sarg),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) {
-                true -> |sop_enc|::encode_subslice(w, out, sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE, @sarg, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
+                true ->
+                    |sop_enc|::encode_subslice(writer, out, sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE, @sarg, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
@@ -350,8 +363,8 @@ machine encode_struct_op_move_ref_view(
 machine encode_struct_op_calls(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
-    w: @mutable |decl_wire|::WireWriter,
-    op: |scalar|::ScalarOperation,
+    writer: @mutable |decl_wire|::WireWriter,
+    operation: |scalar|::ScalarOperation,
     sop: |canon|::PublishedStructOp,
     sargs: @mutable [|spwire|::StructuralArgument]
 ) -> u8
@@ -361,8 +374,8 @@ machine encode_struct_op_calls(
     let ca: u64 = sop.count_a as u64;
     let fb: u64 = sop.first_b as u64;
     let cb: u64 = sop.count_b as u64;
-    let astart: u64 = op.argument_start;
-    let acnt: u64 = op.argument_count;
+    let astart: u64 = operation.argument_start;
+    let acnt: u64 = operation.argument_count;
     mutable crash_causes: [u8; 2];
     let empty_claims: [|spwire|::ClaimTransfer; 0] = [];
     match {
@@ -372,7 +385,7 @@ machine encode_struct_op_calls(
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |sop_enc|::encode_call_scalar(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @input.args[astart..astart + acnt],
@@ -389,7 +402,7 @@ machine encode_struct_op_calls(
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |sop_enc|::encode_call_unit(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @input.args[astart..astart + acnt],
@@ -408,7 +421,7 @@ machine encode_struct_op_calls(
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |sop_enc|::encode_call_structural_scalar(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @input.args[astart..astart + acnt],
@@ -426,7 +439,7 @@ machine encode_struct_op_calls(
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |sop_enc|::encode_call_structural(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @sargs[0u64..ca],
@@ -444,7 +457,7 @@ machine encode_struct_op_calls(
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |sop_enc|::encode_call_structural_with_scalars(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @input.args[astart..astart + acnt],
@@ -462,7 +475,7 @@ machine encode_struct_op_calls(
                     && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
                 true ->
                     |sop_enc|::encode_boundary_call(
-                        w,
+                        writer,
                         out,
                         sop.id_a,
                         @input.args[astart..astart + acnt],
@@ -478,27 +491,31 @@ machine encode_struct_op_calls(
 
 machine encode_struct_op_arith_and_bits(
     out: @mutable [u8],
-    w: @mutable |decl_wire|::WireWriter,
+    writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8 {
     match {
-        sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST -> |sop_enc|::encode_integer_exact_cast(w, out, sop.id_a, sop.id_b),
+        sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST -> |sop_enc|::encode_integer_exact_cast(writer, out, sop.id_a, sop.id_b),
         sop.op_tag >= |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT && sop.op_tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER ->
-            |sop_enc|::encode_safety_binary_integer_op(w, out, sop.op_tag, sop.id_a, sop.id_b, sop.id_c),
+            |sop_enc|::encode_safety_binary_integer_op(writer, out, sop.op_tag, sop.id_a, sop.id_b, sop.id_c),
         sop.op_tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT ->
             match {
                 sop.sub_tag == |places|::FLOAT_BINARY32 && sop.id_a <= 4294967295u64 ->
-                    |sop_enc|::encode_ieee_float_constant(w, out, |sop_enc|::FloatConstantWire { format: sop.sub_tag, bits32: sop.id_a as u32, bits64: 0u64 }),
+                    |sop_enc|::encode_ieee_float_constant(
+                        writer,
+                        out,
+                        |sop_enc|::FloatConstantWire { format: sop.sub_tag, bits32: sop.id_a as u32, bits64: 0u64 }
+                    ),
                 sop.sub_tag == |places|::FLOAT_BINARY64 ->
-                    |sop_enc|::encode_ieee_float_constant(w, out, |sop_enc|::FloatConstantWire { format: sop.sub_tag, bits32: 0u32, bits64: sop.id_a }),
+                    |sop_enc|::encode_ieee_float_constant(writer, out, |sop_enc|::FloatConstantWire { format: sop.sub_tag, bits32: 0u32, bits64: sop.id_a }),
                 _ -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
-        sop.op_tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE -> |sop_enc|::encode_ieee_float_compare(w, out, sop.sub_tag, sop.id_a, sop.id_b),
+        sop.op_tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE -> |sop_enc|::encode_ieee_float_compare(writer, out, sop.sub_tag, sop.id_a, sop.id_b),
         sop.op_tag == |sop_enc|::OP_TRAPPING_INTEGER ->
-            |sop_enc|::encode_trapping_integer(w, out, |sop_enc|::TrappingIntegerWire { primitive: sop.sub_tag, first: sop.id_a, second: sop.id_b }),
+            |sop_enc|::encode_trapping_integer(writer, out, |sop_enc|::TrappingIntegerWire { primitive: sop.sub_tag, first: sop.id_a, second: sop.id_b }),
         sop.op_tag == |sop_enc|::OP_FLOAT_RESULT_POLICY ->
-            |sop_enc|::encode_float_result_policy(w, out, |sop_enc|::FloatPolicyWire { policy: sop.sub_tag, raw_result: sop.id_a, eligible: sop.id_b }),
-        sop.op_tag == |sop_enc|::OP_INTEGER_BIT_OP -> |sop_enc|::encode_integer_bit_op(w, out, sop.sub_tag, sop.id_a),
+            |sop_enc|::encode_float_result_policy(writer, out, |sop_enc|::FloatPolicyWire { policy: sop.sub_tag, raw_result: sop.id_a, eligible: sop.id_b }),
+        sop.op_tag == |sop_enc|::OP_INTEGER_BIT_OP -> |sop_enc|::encode_integer_bit_op(writer, out, sop.sub_tag, sop.id_a),
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -507,24 +524,24 @@ machine write_one_struct_op(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
     offset: u64,
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     sargs: @mutable [|spwire|::StructuralArgument]
 ) -> |codec_bytes|::WriteResult {
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-    transition input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS && op.constant < input.struct_op_count && op.constant < |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+    transition input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS && operation.constant < input.struct_op_count && operation.constant < |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
             && input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
             && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
             && input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS && input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-            && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.name_len <= |canon|::CANONICAL_MAX_NAMES && op.argument_start <= input.arg_count
-            && op.argument_count <= input.arg_count - op.argument_start {
+            && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.name_len <= |canon|::CANONICAL_MAX_NAMES && operation.argument_start <= input.arg_count
+            && operation.argument_count <= input.arg_count - operation.argument_start {
         false -> fail,
         true -> {
-            let sop: |canon|::PublishedStructOp = input.struct_ops[op.constant];
+            let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
             let pref: |bwire|::WireCursor = |bwire|::encode_operation_prefix(
                 out,
                 offset,
                 |bwire|::OperationPrefix {
-                    operation_id: op.id,
+                    operation_id: operation.id,
                     has_static_reach_binding: false,
                     static_reach_binding: 0u32,
                     has_required_contract: false,
@@ -535,17 +552,17 @@ machine write_one_struct_op(
             let after_res: |codec_bytes|::WriteResult = match {
                 pref.code != |bwire|::OK -> fail,
                 sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT -> |codec_bytes|::WriteResult { ok: true, next_pos: pref.offset },
-                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR -> |canon|::write_publication_value(out, pref.offset, op.result),
+                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR -> |canon|::write_publication_value(out, pref.offset, operation.result),
                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL -> {
                     let ridx: u64 = sop.result_idx as u64;
                     match ridx < input.struct_op_result_count && ridx < |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS {
                         false -> fail,
                         true -> {
-                            let r: |canon|::PublishedStructOpResult = input.struct_op_results[ridx];
-                            let qf: u64 = r.first_qual as u64;
-                            let qc: u64 = r.qual_count as u64;
-                            let pqf: u64 = r.first_proj_qual as u64;
-                            let pqc: u64 = r.proj_qual_count as u64;
+                            let range_value: |canon|::PublishedStructOpResult = input.struct_op_results[ridx];
+                            let qf: u64 = range_value.first_qual as u64;
+                            let qc: u64 = range_value.qual_count as u64;
+                            let pqf: u64 = range_value.first_proj_qual as u64;
+                            let pqc: u64 = range_value.proj_qual_count as u64;
                             mutable pqs: [|bwire|::PathQualificationWire; 16];
                             let empty_pqs: [|bwire|::PathQualificationWire; 0] = [];
                             let empty_est: [|bwire|::QualificationEstablishmentWire; 0] = [];
@@ -555,9 +572,9 @@ machine write_one_struct_op(
                                 false -> fail,
                                 true -> {
                                     let rh: |bwire|::StructuralResultHeader = |bwire|::StructuralResultHeader {
-                                        place_id: r.place_id,
-                                        structural_type: r.structural_type,
-                                        multiplicity: r.multiplicity
+                                        place_id: range_value.place_id,
+                                        structural_type: range_value.structural_type,
+                                        multiplicity: range_value.multiplicity
                                     };
                                     let rc: |bwire|::WireCursor = |bwire|::encode_structural_operation_result_payload(
                                         out,
@@ -583,28 +600,28 @@ machine write_one_struct_op(
             transition !after_res.ok {
                 true -> fail,
                 false -> {
-                    mutable w: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
+                    mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
                         offset: after_res.next_pos,
                         role: |decl_wire|::ROLE_CLOSED_PUBLICATION
                     };
                     let st0: u8 = match sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL {
-                        true -> encode_struct_op_calls(input, out, @mutable w, op, sop, sargs),
-                        false -> encode_struct_op_establish_and_fields(input, out, @mutable w, sop)
+                        true -> encode_struct_op_calls(input, out, @mutable writer, operation, sop, sargs),
+                        false -> encode_struct_op_establish_and_fields(input, out, @mutable writer, sop)
                     };
                     let st1: u8 = match st0 == |decl_err|::CODEC_ERR_INVALID_TAG {
-                        true -> encode_struct_op_move_ref_view(input, out, @mutable w, sop),
+                        true -> encode_struct_op_move_ref_view(input, out, @mutable writer, sop),
                         false -> st0
                     };
                     let st2: u8 = match st1 == |decl_err|::CODEC_ERR_INVALID_TAG {
-                        true -> encode_struct_op_calls(input, out, @mutable w, op, sop, sargs),
+                        true -> encode_struct_op_calls(input, out, @mutable writer, operation, sop, sargs),
                         false -> st1
                     };
                     let st: u8 = match st2 == |decl_err|::CODEC_ERR_INVALID_TAG {
-                        true -> encode_struct_op_arith_and_bits(out, @mutable w, sop),
+                        true -> encode_struct_op_arith_and_bits(out, @mutable writer, sop),
                         false -> st2
                     };
                     match st == |decl_err|::CODEC_OK {
-                        true -> |codec_bytes|::write_byte(out, w.offset, 0u8),
+                        true -> |codec_bytes|::write_byte(out, writer.offset, 0u8),
                         false -> fail
                     }
                 }

@@ -128,14 +128,14 @@ public data MathApplicationHeader [copy] {
 machine hash_prefix_signature(
     sig: @[KernelDeclaration],
     prefix: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires prefix <= sig.length && idx <= prefix
-    terminates by prefix - idx {
-    transition idx < prefix {
-        true -> hash_prefix_signature(sig, prefix, idx + 1u64, acc ^ sig[idx].decl_hash),
-        false -> acc
+    requires prefix <= sig.length && index <= prefix
+    terminates by prefix - index {
+    transition index < prefix {
+        true -> hash_prefix_signature(sig, prefix, index + 1u64, accumulator ^ sig[index].decl_hash),
+        false -> accumulator
     }
 }
 
@@ -159,14 +159,14 @@ machine carriers_are_sorted(
 
     machine walk(
         carriers: @[CarrierRow],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= carriers.length
-        terminates by carriers.length - i {
-        transition i < carriers.length {
+        requires index >= 1u64 && index <= carriers.length
+        terminates by carriers.length - index {
+        transition index < carriers.length {
             true ->
-                match carriers[i - 1u64].type_identity <= carriers[i].type_identity {
-                    true -> walk(carriers, i + 1u64),
+                match carriers[index - 1u64].type_identity <= carriers[index].type_identity {
+                    true -> walk(carriers, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -181,9 +181,9 @@ machine find_carrier_key_fast(
 ) -> u64 {
     match sorted {
         true -> {
-            let pos: u64 = pp(carriers, 0u64, carriers.length, type_id);
-            match pos < carriers.length && carriers[pos].type_identity == type_id {
-                true -> carriers[pos].carrier_key,
+            let position: u64 = pp(carriers, 0u64, carriers.length, type_id);
+            match position < carriers.length && carriers[position].type_identity == type_id {
+                true -> carriers[position].carrier_key,
                 false -> 0u64
             }
         },
@@ -220,15 +220,15 @@ machine find_carrier_key(
     carriers: @[CarrierRow],
     count: u64,
     type_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= carriers.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= carriers.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match carriers[idx].type_identity == type_id {
-                true -> carriers[idx].carrier_key,
-                false -> find_carrier_key(carriers, count, type_id, idx + 1u64)
+            match carriers[index].type_identity == type_id {
+                true -> carriers[index].carrier_key,
+                false -> find_carrier_key(carriers, count, type_id, index + 1u64)
             },
         false -> 0u64
     }
@@ -239,20 +239,20 @@ machine scope_matches_scalar(
     count: u64,
     value_id: u64,
     scalar_type: u64,
-    idx: u64,
+    index: u64,
     found: bool8
 ) -> bool8
-    requires count <= params.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= params.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match params[idx].value_id == value_id {
+            match params[index].value_id == value_id {
                 true ->
-                    match params[idx].scalar_type != scalar_type {
+                    match params[index].scalar_type != scalar_type {
                         true -> false,
-                        false -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, true)
+                        false -> scope_matches_scalar(params, count, value_id, scalar_type, index + 1u64, true)
                     },
-                false -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, found)
+                false -> scope_matches_scalar(params, count, value_id, scalar_type, index + 1u64, found)
             },
         false -> found
     }
@@ -327,14 +327,14 @@ machine prepare_args_loop_slice(
     expected_carriers: @[CarrierRow],
     expected_sorted: bool8,
     terms: @[TermNode],
-    idx: u64,
+    index: u64,
     result_term: u64
 ) -> u64
-    requires idx <= args.length
-    terminates by args.length - idx {
-    transition idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
         true -> {
-            let arg: MathArg = args[idx];
+            let arg: MathArg = args[index];
             let carrier_key: u64 = resolve_arg_carrier_key_slice(
                 arg,
                 caller,
@@ -375,7 +375,7 @@ machine prepare_args_loop_slice(
                                                         expected_carriers,
                                                         expected_sorted,
                                                         terms,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         fn_node.body_or_codomain
                                                     )
                                             }
@@ -554,16 +554,16 @@ machine peel_lambda_pi_telescope_unbounded(
 machine check_flat_subject_origins(
     origins: @[SubjectOrigin],
     base: u64,
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires base <= origins.length && n <= origins.length - base && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires base <= origins.length && count <= origins.length - base && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match origins[base + i].start > origins[base + i].end {
+            match origins[base + index].start > origins[base + index].end {
                 true -> false,
-                false -> check_flat_subject_origins(origins, base, n, i + 1u64)
+                false -> check_flat_subject_origins(origins, base, count, index + 1u64)
             },
         false -> true
     }
@@ -572,16 +572,16 @@ machine check_flat_subject_origins(
 machine check_flat_subject_carriers(
     carriers: @[u64],
     base: u64,
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires base <= carriers.length && n <= carriers.length - base && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires base <= carriers.length && count <= carriers.length - base && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match carriers[base + i] == 0u64 {
+            match carriers[base + index] == 0u64 {
                 true -> false,
-                false -> check_flat_subject_carriers(carriers, base, n, i + 1u64)
+                false -> check_flat_subject_carriers(carriers, base, count, index + 1u64)
             },
         false -> true
     }
@@ -594,15 +594,15 @@ machine receive_catalog_rows_flat(
     signature: @[KernelDeclaration],
     terms: @[TermNode],
     replay_kernel: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            let row: FlatIdentityFormationRow = rows[idx];
-            let ordered: bool8 = match idx > 0u64 {
-                true -> rows[idx - 1u64].declaration < row.declaration,
+            let row: FlatIdentityFormationRow = rows[index];
+            let ordered: bool8 = match index > 0u64 {
+                true -> rows[index - 1u64].declaration < row.declaration,
                 false -> true
             };
             match !ordered {
@@ -651,7 +651,7 @@ machine receive_catalog_rows_flat(
                                                                                         signature,
                                                                                         terms,
                                                                                         replay_kernel,
-                                                                                        idx + 1u64
+                                                                                        index + 1u64
                                                                                     )
                                                                             }
                                                                     }
@@ -725,22 +725,23 @@ machine flat_subjects_match(
     expected_carriers: @[u64],
     e_base: u64,
     expected_origins: @[SubjectOrigin],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires a_cbase <= actual_carriers.length && n <= actual_carriers.length - a_cbase
-    requires a_obase <= actual_origins.length && n <= actual_origins.length - a_obase
-    requires e_base <= expected_carriers.length && n <= expected_carriers.length - e_base
-    requires e_base <= expected_origins.length && n <= expected_origins.length - e_base
-    requires i <= n
-    terminates by n - i {
-    transition i < n {
+    requires a_cbase <= actual_carriers.length && count <= actual_carriers.length - a_cbase
+    requires a_obase <= actual_origins.length && count <= actual_origins.length - a_obase
+    requires e_base <= expected_carriers.length && count <= expected_carriers.length - e_base
+    requires e_base <= expected_origins.length && count <= expected_origins.length - e_base
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let ao: SubjectOrigin = actual_origins[a_obase + i];
-            let eo: SubjectOrigin = expected_origins[e_base + i];
-            match actual_carriers[a_cbase + i] != expected_carriers[e_base + i] || ao.start != eo.start || ao.end != eo.end {
+            let ao: SubjectOrigin = actual_origins[a_obase + index];
+            let eo: SubjectOrigin = expected_origins[e_base + index];
+            match actual_carriers[a_cbase + index] != expected_carriers[e_base + index] || ao.start != eo.start || ao.end != eo.end {
                 true -> false,
-                false -> flat_subjects_match(actual_carriers, a_cbase, actual_origins, a_obase, expected_carriers, e_base, expected_origins, n, i + 1u64)
+                false ->
+                    flat_subjects_match(actual_carriers, a_cbase, actual_origins, a_obase, expected_carriers, e_base, expected_origins, count, index + 1u64)
             }
         },
         false -> true
@@ -757,23 +758,23 @@ machine verify_rows_against_expected_flat(
     signature: @[KernelDeclaration],
     terms: @[TermNode],
     prefix: u64,
-    pos: u64
+    position: u64
 ) -> u64
     requires rows.length == expected_rows.length
     requires prefix <= signature.length
     requires rows.length == signature.length - prefix
-    requires pos <= rows.length
-    terminates by rows.length - pos {
-    transition pos < rows.length {
+    requires position <= rows.length
+    terminates by rows.length - position {
+    transition position < rows.length {
         true -> {
-            let row: FlatIdentityFormationRow = rows[pos];
-            let trusted: FlatExpectedFormationRow = expected_rows[pos];
+            let row: FlatIdentityFormationRow = rows[position];
+            let trusted: FlatExpectedFormationRow = expected_rows[position];
             let s_base: u64 = row.subject_start as u64;
             let o_base: u64 = row.origin_start as u64;
             let e_base: u64 = trusted.subject_start as u64;
             let sc: u64 = row.subject_count as u64;
             let esc: u64 = trusted.subject_count as u64;
-            match row.declaration != prefix + pos || row.source_owner != trusted.source_owner || row.source_carrier != trusted.source_carrier
+            match row.declaration != prefix + position || row.source_owner != trusted.source_owner || row.source_carrier != trusted.source_carrier
                     || sc != esc {
                 true -> ERR_CARRIER_OR_SUBJECT_MISMATCH,
                 false ->
@@ -810,7 +811,7 @@ machine verify_rows_against_expected_flat(
                                                                         signature,
                                                                         terms,
                                                                         prefix,
-                                                                        pos + 1u64
+                                                                        position + 1u64
                                                                     )
                                                             }
                                                         }

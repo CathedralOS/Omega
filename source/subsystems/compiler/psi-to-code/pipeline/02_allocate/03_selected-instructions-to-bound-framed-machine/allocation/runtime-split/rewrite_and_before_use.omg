@@ -45,23 +45,23 @@ machine in_use_blocks_step(
     use_blocks: @[u64],
     use_blocks_len: u64,
     block_idx: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= use_blocks_len
-    terminates by use_blocks_len - idx {
-    match idx < use_blocks_len && idx < use_blocks.length {
+    requires index <= use_blocks_len
+    terminates by use_blocks_len - index {
+    match index < use_blocks_len && index < use_blocks.length {
         false -> false,
         true ->
-            match use_blocks[idx] == block_idx {
+            match use_blocks[index] == block_idx {
                 true -> true,
-                false -> in_use_blocks_step(use_blocks, use_blocks_len, block_idx, idx + 1u64)
+                false -> in_use_blocks_step(use_blocks, use_blocks_len, block_idx, index + 1u64)
             }
     }
 }
 
 machine rewrite_split_operands_step(
     operands: @mutable [|ad|::SplitOperandRow],
-    idx: u64,
+    index: u64,
     victim_vreg: u64,
     fresh_vreg: u64,
     def_block: u64,
@@ -70,32 +70,32 @@ machine rewrite_split_operands_step(
     use_blocks_len: u64,
     rewritten: u64
 ) -> u64
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index < operands.length {
         false -> rewritten,
         true -> {
-            let op: |ad|::SplitOperandRow = operands[idx];
-            let in_ub: bool8 = in_use_blocks_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
-            let after_def: bool8 = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
-            match in_ub && after_def && op.vreg == victim_vreg {
+            let operation: |ad|::SplitOperandRow = operands[index];
+            let in_ub: bool8 = in_use_blocks_step(use_blocks, use_blocks_len, operation.block_idx, 0u64);
+            let after_def: bool8 = operation.is_terminator || operation.block_idx != def_block || operation.instr_idx > def_instr;
+            match in_ub && after_def && operation.vreg == victim_vreg {
                 true -> {
-                    operands[idx] = |ad|::SplitOperandRow {
-                        block_idx: op.block_idx,
-                        instr_idx: op.instr_idx,
-                        is_terminator: op.is_terminator,
-                        operand_slot: op.operand_slot,
+                    operands[index] = |ad|::SplitOperandRow {
+                        block_idx: operation.block_idx,
+                        instr_idx: operation.instr_idx,
+                        is_terminator: operation.is_terminator,
+                        operand_slot: operation.operand_slot,
                         vreg: fresh_vreg,
-                        access: op.access,
-                        has_fixed_view: op.has_fixed_view,
-                        has_tied_to: op.has_tied_to,
-                        tied_to_slot: op.tied_to_slot,
-                        early_clobber: op.early_clobber,
-                        reg_class: op.reg_class
+                        access: operation.access,
+                        has_fixed_view: operation.has_fixed_view,
+                        has_tied_to: operation.has_tied_to,
+                        tied_to_slot: operation.tied_to_slot,
+                        early_clobber: operation.early_clobber,
+                        reg_class: operation.reg_class
                     };
                     rewrite_split_operands_step(
                         operands,
-                        idx + 1u64,
+                        index + 1u64,
                         victim_vreg,
                         fresh_vreg,
                         def_block,
@@ -105,7 +105,8 @@ machine rewrite_split_operands_step(
                         |ad|::sat_add_u64(rewritten, 1u64)
                     )
                 },
-                false -> rewrite_split_operands_step(operands, idx + 1u64, victim_vreg, fresh_vreg, def_block, def_instr, use_blocks, use_blocks_len, rewritten)
+                false ->
+                    rewrite_split_operands_step(operands, index + 1u64, victim_vreg, fresh_vreg, def_block, def_instr, use_blocks, use_blocks_len, rewritten)
             }
         }
     }
@@ -113,32 +114,32 @@ machine rewrite_split_operands_step(
 
 machine rewrite_split_edges_step(
     edges: @mutable [|ad|::EdgeBindingRow],
-    idx: u64,
+    index: u64,
     victim_vreg: u64,
     fresh_vreg: u64,
     use_blocks: @[u64],
     use_blocks_len: u64,
     rewritten: u64
 ) -> u64
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    match idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    match index < edges.length {
         false -> rewritten,
         true -> {
-            let e: |ad|::EdgeBindingRow = edges[idx];
-            let in_ub: bool8 = in_use_blocks_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
-            match in_ub && e.argument_vreg == victim_vreg {
+            let edge: |ad|::EdgeBindingRow = edges[index];
+            let in_ub: bool8 = in_use_blocks_step(use_blocks, use_blocks_len, edge.block_idx, 0u64);
+            match in_ub && edge.argument_vreg == victim_vreg {
                 true -> {
-                    edges[idx] = |ad|::EdgeBindingRow {
-                        block_idx: e.block_idx,
+                    edges[index] = |ad|::EdgeBindingRow {
+                        block_idx: edge.block_idx,
                         argument_vreg: fresh_vreg,
-                        parameter_vreg: e.parameter_vreg,
-                        semantic_value: e.semantic_value,
-                        semantic_scalar_kind: e.semantic_scalar_kind
+                        parameter_vreg: edge.parameter_vreg,
+                        semantic_value: edge.semantic_value,
+                        semantic_scalar_kind: edge.semantic_scalar_kind
                     };
-                    rewrite_split_edges_step(edges, idx + 1u64, victim_vreg, fresh_vreg, use_blocks, use_blocks_len, |ad|::sat_add_u64(rewritten, 1u64))
+                    rewrite_split_edges_step(edges, index + 1u64, victim_vreg, fresh_vreg, use_blocks, use_blocks_len, |ad|::sat_add_u64(rewritten, 1u64))
                 },
-                false -> rewrite_split_edges_step(edges, idx + 1u64, victim_vreg, fresh_vreg, use_blocks, use_blocks_len, rewritten)
+                false -> rewrite_split_edges_step(edges, index + 1u64, victim_vreg, fresh_vreg, use_blocks, use_blocks_len, rewritten)
             }
         }
     }
@@ -147,24 +148,25 @@ machine rewrite_split_edges_step(
 // Preflight: verifies no settlement that would be shifted has `instruction_index == U64_MAX`.
 machine settlements_can_shift_step(
     settlements: @[SettlementRow],
-    idx: u64,
+    index: u64,
     block_idx: u64,
     anchor: u64,
     strict: bool8
 ) -> bool8
-    requires idx <= settlements.length
-    terminates by settlements.length - idx {
-    match idx < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    match index < settlements.length {
         false -> true,
         true -> {
-            let s: SettlementRow = settlements[idx];
-            let should_shift: bool8 = s.block_idx == block_idx && match strict {
-                true -> s.instruction_index > anchor,
-                false -> s.instruction_index >= anchor
-            };
-            match should_shift && s.instruction_index == |ad|::U64_MAX {
+            let state: SettlementRow = settlements[index];
+            let should_shift: bool8 =
+            state.block_idx == block_idx && match strict {
+                true -> state.instruction_index > anchor, false -> state.instruction_index >= anchor
+            }
+            ;
+            match should_shift && state.instruction_index == |ad|::U64_MAX {
                 true -> false,
-                false -> settlements_can_shift_step(settlements, idx + 1u64, block_idx, anchor, strict)
+                false -> settlements_can_shift_step(settlements, index + 1u64, block_idx, anchor, strict)
             }
         }
     }
@@ -175,31 +177,32 @@ machine settlements_can_shift_step(
 // for before-use copy insertion at `insertion`).
 machine shift_settlements_step(
     settlements: @mutable [SettlementRow],
-    idx: u64,
+    index: u64,
     block_idx: u64,
     anchor: u64,
     strict: bool8,
     shifted: u64
 ) -> u64
-    requires idx <= settlements.length
-    terminates by settlements.length - idx {
-    match idx < settlements.length {
+    requires index <= settlements.length
+    terminates by settlements.length - index {
+    match index < settlements.length {
         false -> shifted,
         true -> {
-            let s: SettlementRow = settlements[idx];
-            let should_shift: bool8 = s.block_idx == block_idx && match strict {
-                true -> s.instruction_index > anchor,
-                false -> s.instruction_index >= anchor
-            };
+            let state: SettlementRow = settlements[index];
+            let should_shift: bool8 =
+            state.block_idx == block_idx && match strict {
+                true -> state.instruction_index > anchor, false -> state.instruction_index >= anchor
+            }
+            ;
             match should_shift {
                 true -> {
-                    settlements[idx] = SettlementRow {
-                        block_idx: s.block_idx,
-                        instruction_index: |ad|::sat_add_u64(s.instruction_index, 1u64)
+                    settlements[index] = SettlementRow {
+                        block_idx: state.block_idx,
+                        instruction_index: |ad|::sat_add_u64(state.instruction_index, 1u64)
                     };
-                    shift_settlements_step(settlements, idx + 1u64, block_idx, anchor, strict, |ad|::sat_add_u64(shifted, 1u64))
+                    shift_settlements_step(settlements, index + 1u64, block_idx, anchor, strict, |ad|::sat_add_u64(shifted, 1u64))
                 },
-                false -> shift_settlements_step(settlements, idx + 1u64, block_idx, anchor, strict, shifted)
+                false -> shift_settlements_step(settlements, index + 1u64, block_idx, anchor, strict, shifted)
             }
         }
     }
@@ -271,18 +274,21 @@ machine find_fixed_use_step(
     block_is_source_or_op: @[bool8],
     victim_vreg: u64,
     victim_class: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index < operands.length {
         false -> operands.length,
         true -> {
-            let op: |ad|::SplitOperandRow = operands[idx];
-            let block_ok: bool8 = op.block_idx < block_is_source_or_op.length && block_is_source_or_op[op.block_idx];
-            match block_ok && !op.is_terminator && op.vreg == victim_vreg && op.has_fixed_view && |ad|::rebindable_use(op, victim_class) {
-                true -> idx,
-                false -> find_fixed_use_step(operands, block_is_source_or_op, victim_vreg, victim_class, idx + 1u64)
+            let operation: |ad|::SplitOperandRow = operands[index];
+            let block_ok: bool8 = operation.block_idx < block_is_source_or_op.length && block_is_source_or_op[operation.block_idx];
+            match block_ok && !operation.is_terminator && operation.vreg == victim_vreg && operation.has_fixed_view && |ad|::rebindable_use(
+                    operation,
+                    victim_class
+                ) {
+                true -> index,
+                false -> find_fixed_use_step(operands, block_is_source_or_op, victim_vreg, victim_class, index + 1u64)
             }
         }
     }
@@ -293,17 +299,17 @@ machine any_operand_tied_to_step(
     block_idx: u64,
     instr_idx: u64,
     target_slot: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index < operands.length {
         false -> false,
         true -> {
-            let op: |ad|::SplitOperandRow = operands[idx];
-            match !op.is_terminator && op.block_idx == block_idx && op.instr_idx == instr_idx && op.has_tied_to && op.tied_to_slot == target_slot {
+            let operation: |ad|::SplitOperandRow = operands[index];
+            match !operation.is_terminator && operation.block_idx == block_idx && operation.instr_idx == instr_idx && operation.has_tied_to && operation.tied_to_slot == target_slot {
                 true -> true,
-                false -> any_operand_tied_to_step(operands, block_idx, instr_idx, target_slot, idx + 1u64)
+                false -> any_operand_tied_to_step(operands, block_idx, instr_idx, target_slot, index + 1u64)
             }
         }
     }

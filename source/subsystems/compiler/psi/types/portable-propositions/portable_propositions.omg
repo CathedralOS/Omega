@@ -87,31 +87,31 @@ public data DigestResult [copy] {
 }
 
 machine mix_u64(
-    h: u64,
-    v: u64
+    handle: u64,
+    value: u64
 ) -> u64 {
-    let x: u64 = h ^ v;
-    x *% FNV1A_PRIME
+    let first_value: u64 = handle ^ value;
+    first_value *% FNV1A_PRIME
 }
 
 machine mix_byte(
-    h: u64,
-    b: u8
+    handle: u64,
+    byte: u8
 ) -> u64 {
-    mix_u64(h, b as u64)
+    mix_u64(handle, byte as u64)
 }
 
 machine id_is_nonempty(
     identities: @[IdentityText],
     id_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires id_len <= identities.length {
-    transition idx < id_len {
+    transition index < id_len {
         false -> false,
         true -> {
-            let e: IdentityText = identities[idx];
-            e.present && e.non_empty
+            let entry: IdentityText = identities[index];
+            entry.present && entry.non_empty
         }
     }
 }
@@ -119,19 +119,19 @@ machine id_is_nonempty(
 machine id_digest(
     identities: @[IdentityText],
     id_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires id_len <= identities.length {
-    transition idx < id_len {
+    transition index < id_len {
         false -> 0u64,
-        true -> identities[idx].digest
+        true -> identities[index].digest
     }
 }
 
 machine bump_match_count(
-    c: u64
+    count: u64
 ) -> u64 {
-    transition c == 0u64 {
+    transition count == 0u64 {
         true -> 1u64,
         false -> 2u64
     }
@@ -168,7 +168,7 @@ machine scan_type_matches_step(
 }
 
 public machine encode_type_id(
-    h: u64,
+    handle: u64,
     types: @[StructuralTypeEntry],
     types_len: u64,
     identities: @[IdentityText],
@@ -182,12 +182,12 @@ public machine encode_type_id(
     transition matched.count == 1u64 && id_is_nonempty(identities, id_len, matched.identity) {
         true -> DigestResult {
                 ok: true,
-                digest: mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, matched.identity))
+                digest: mix_u64(mix_byte(handle, 1u8), id_digest(identities, id_len, matched.identity))
             },
         false -> {
             transition strict {
                 true -> DigestResult { ok: false, digest: 0u64 },
-                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(handle, 0u8), target_id) }
             }
         }
     }
@@ -239,7 +239,7 @@ machine scan_field_matches_step(
 }
 
 public machine encode_field_id(
-    h: u64,
+    handle: u64,
     fields: @[StructuralFieldEntry],
     fields_len: u64,
     identities: @[IdentityText],
@@ -264,19 +264,19 @@ public machine encode_field_id(
             transition matched.has_case {
                 false -> DigestResult {
                         ok: true,
-                        digest: mix_u64(mix_u64(mix_byte(h, 1u8), owner_d), field_d)
+                        digest: mix_u64(mix_u64(mix_byte(handle, 1u8), owner_d), field_d)
                     },
                 true -> {
                     transition id_is_nonempty(identities, id_len, matched.case_identity) {
                         true ->
                             DigestResult {
                                 ok: true,
-                                digest: mix_u64(mix_u64(mix_u64(mix_byte(h, 2u8), owner_d), id_digest(identities, id_len, matched.case_identity)), field_d)
+                                digest: mix_u64(mix_u64(mix_u64(mix_byte(handle, 2u8), owner_d), id_digest(identities, id_len, matched.case_identity)), field_d)
                             },
                         false -> {
                             transition strict {
                                 true -> DigestResult { ok: false, digest: 0u64 },
-                                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+                                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(handle, 0u8), target_id) }
                             }
                         }
                     }
@@ -286,7 +286,7 @@ public machine encode_field_id(
         false -> {
             transition strict {
                 true -> DigestResult { ok: false, digest: 0u64 },
-                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(handle, 0u8), target_id) }
             }
         }
     }
@@ -334,7 +334,7 @@ machine scan_case_matches_step(
 }
 
 public machine encode_case_id(
-    h: u64,
+    handle: u64,
     cases: @[StructuralCaseEntry],
     cases_len: u64,
     identities: @[IdentityText],
@@ -351,21 +351,21 @@ public machine encode_case_id(
             DigestResult {
                 ok: true,
                 digest: mix_u64(
-                    mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, matched.owner_identity)),
+                    mix_u64(mix_byte(handle, 1u8), id_digest(identities, id_len, matched.owner_identity)),
                     id_digest(identities, id_len, matched.case_identity)
                 )
             },
         false -> {
             transition strict {
                 true -> DigestResult { ok: false, digest: 0u64 },
-                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(handle, 0u8), target_id) }
             }
         }
     }
 }
 
 machine encode_segment(
-    h: u64,
+    handle: u64,
     fields: @[StructuralFieldEntry],
     fields_len: u64,
     cases: @[StructuralCaseEntry],
@@ -379,16 +379,16 @@ machine encode_segment(
     requires cases_len <= cases.length
     requires id_len <= identities.length {
     transition seg.kind == SEG_FIELD {
-        true -> encode_field_id(mix_byte(h, 0u8), fields, fields_len, identities, id_len, strict, seg.value),
+        true -> encode_field_id(mix_byte(handle, 0u8), fields, fields_len, identities, id_len, strict, seg.value),
         false -> {
             transition seg.kind == SEG_FIXED_INDEX {
-                true -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 1u8), seg.value) },
+                true -> DigestResult { ok: true, digest: mix_u64(mix_byte(handle, 1u8), seg.value) },
                 false -> {
                     transition seg.kind == SEG_CASE {
-                        true -> encode_case_id(mix_byte(h, 2u8), cases, cases_len, identities, id_len, strict, seg.value),
+                        true -> encode_case_id(mix_byte(handle, 2u8), cases, cases_len, identities, id_len, strict, seg.value),
                         false -> {
                             transition seg.kind == SEG_REFERENT {
-                                true -> DigestResult { ok: true, digest: mix_byte(h, 3u8) },
+                                true -> DigestResult { ok: true, digest: mix_byte(handle, 3u8) },
                                 false -> DigestResult { ok: false, digest: 0u64 }
                             }
                         }
@@ -400,7 +400,7 @@ machine encode_segment(
 }
 
 machine encode_path_step(
-    h: u64,
+    handle: u64,
     fields: @[StructuralFieldEntry],
     fields_len: u64,
     cases: @[StructuralCaseEntry],
@@ -419,9 +419,9 @@ machine encode_path_step(
     requires end <= segments.length
     terminates by end - segment_index {
     transition segment_index == end {
-        true -> DigestResult { ok: true, digest: h },
+        true -> DigestResult { ok: true, digest: handle },
         false -> {
-            let step_result: DigestResult = encode_segment(h, fields, fields_len, cases, cases_len, identities, id_len, strict, segments[segment_index]);
+            let step_result: DigestResult = encode_segment(handle, fields, fields_len, cases, cases_len, identities, id_len, strict, segments[segment_index]);
             transition step_result.ok {
                 false -> step_result,
                 true ->
@@ -432,7 +432,7 @@ machine encode_path_step(
 }
 
 public machine encode_path(
-    h: u64,
+    handle: u64,
     fields: @[StructuralFieldEntry],
     fields_len: u64,
     cases: @[StructuralCaseEntry],
@@ -442,25 +442,25 @@ public machine encode_path(
     strict: bool8,
     segments: @[CanonicalPathSegment],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> DigestResult
     requires fields_len <= fields.length
     requires cases_len <= cases.length
     requires id_len <= identities.length {
-    let h1: u64 = mix_u64(h, len);
+    let h1: u64 = mix_u64(handle, byte_length);
     transition start <= segments.length {
         false -> DigestResult { ok: false, digest: 0u64 },
         true -> {
-            transition len <= segments.length - start {
+            transition byte_length <= segments.length - start {
                 false -> DigestResult { ok: false, digest: 0u64 },
-                true -> encode_path_step(h1, fields, fields_len, cases, cases_len, identities, id_len, strict, segments, start, start + len)
+                true -> encode_path_step(h1, fields, fields_len, cases, cases_len, identities, id_len, strict, segments, start, start + byte_length)
             }
         }
     }
 }
 
 machine encode_scalar_term(
-    h: u64,
+    handle: u64,
     fields: @[StructuralFieldEntry],
     fields_len: u64,
     cases: @[StructuralCaseEntry],
@@ -480,7 +480,7 @@ machine encode_scalar_term(
                 true -> DigestResult { ok: false, digest: 0u64 },
                 false -> DigestResult {
                         ok: true,
-                        digest: mix_u64(mix_u64(mix_byte(h, 1u8), term.root_or_value), term.scalar_type_detail)
+                        digest: mix_u64(mix_u64(mix_byte(handle, 1u8), term.root_or_value), term.scalar_type_detail)
                     }
             }
         },
@@ -488,13 +488,13 @@ machine encode_scalar_term(
             transition term.kind == TERM_INTEGER_LITERAL {
                 true -> DigestResult {
                         ok: true,
-                        digest: mix_u64(mix_u64(mix_byte(h, 34u8), term.scalar_type_detail), term.root_or_value)
+                        digest: mix_u64(mix_u64(mix_byte(handle, 34u8), term.scalar_type_detail), term.root_or_value)
                     },
                 false -> {
                     transition term.kind == TERM_INTEGER_FIELD {
                         false -> DigestResult { ok: false, digest: 0u64 },
                         true -> {
-                            let h1: u64 = mix_u64(mix_byte(h, 6u8), term.root_or_value);
+                            let h1: u64 = mix_u64(mix_byte(handle, 6u8), term.root_or_value);
                             let path_res: DigestResult = encode_path(
                                 h1,
                                 fields,

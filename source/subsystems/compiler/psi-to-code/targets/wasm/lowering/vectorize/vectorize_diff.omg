@@ -90,17 +90,17 @@ machine find_block_index_by_id(
         items: @[|ir|::AbstractBlockEntry],
         limit: u64,
         wanted: u64,
-        idx: u64
+        entry_index: u64
     ) -> OptBlockIndex
-        requires limit <= items.length && idx <= limit
+        requires limit <= items.length && entry_index <= limit
         ensures !result.found || result.index < limit
-        terminates by limit - idx {
-        transition idx >= limit {
+        terminates by limit - entry_index {
+        transition entry_index >= limit {
             true -> OptBlockIndex { found: false, index: 0u64 },
             false -> {
-                transition (items[idx].row.block_id as u64) == wanted {
-                    true -> OptBlockIndex { found: true, index: idx },
-                    false -> scan(items, limit, wanted, idx + 1u64)
+                transition (items[entry_index].row.block_id as u64) == wanted {
+                    true -> OptBlockIndex { found: true, index: entry_index },
+                    false -> scan(items, limit, wanted, entry_index + 1u64)
                 }
             }
         }
@@ -119,17 +119,17 @@ machine find_boolean_constant(
         items: @[|ir|::AbstractOperationEntry],
         end: u64,
         wanted: u64,
-        idx: u64
+        index: u64
     ) -> OptBool
-        requires end <= items.length && idx <= end
-        terminates by end - idx {
-        transition idx >= end {
+        requires end <= items.length && index <= end
+        terminates by end - index {
+        transition index >= end {
             true -> OptBool { found: false, value: false },
             false -> {
-                let op: |ir|::AbstractOperationEntry = items[idx];
-                transition op.operation_kind == |ir|::ADMIT_OP_CONST_BOOL && op.result_value_id == wanted {
-                    true -> OptBool { found: true, value: op.immediate_magnitude != 0u64 },
-                    false -> scan(items, end, wanted, idx + 1u64)
+                let operation: |ir|::AbstractOperationEntry = items[index];
+                transition operation.operation_kind == |ir|::ADMIT_OP_CONST_BOOL && operation.result_value_id == wanted {
+                    true -> OptBool { found: true, value: operation.immediate_magnitude != 0u64 },
+                    false -> scan(items, end, wanted, index + 1u64)
                 }
             }
         }
@@ -150,19 +150,19 @@ machine is_zero_int_constant(
         end: u64,
         wanted: u64,
         require_signed: bool8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires end <= items.length && idx <= end
-        terminates by end - idx {
-        transition idx >= end {
+        requires end <= items.length && index <= end
+        terminates by end - index {
+        transition index >= end {
             true -> false,
             false -> {
-                let op: |ir|::AbstractOperationEntry = items[idx];
-                let matches_zero: bool8 = op.operation_kind == |ir|::ADMIT_OP_CONST_INT && op.result_value_id == wanted && op.immediate_magnitude == 0u64
-                    && !op.immediate_negative && (!require_signed || |ir|::signed_integer(op.result_scalar_type));
+                let operation: |ir|::AbstractOperationEntry = items[index];
+                let matches_zero: bool8 = operation.operation_kind == |ir|::ADMIT_OP_CONST_INT && operation.result_value_id == wanted && operation.immediate_magnitude == 0u64
+                    && !operation.immediate_negative && (!require_signed || |ir|::signed_integer(operation.result_scalar_type));
                 match matches_zero {
                     true -> true,
-                    false -> scan(items, end, wanted, require_signed, idx + 1u64)
+                    false -> scan(items, end, wanted, require_signed, index + 1u64)
                 }
             }
         }
@@ -170,13 +170,13 @@ machine is_zero_int_constant(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    match a <= b {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right {
+    match left <= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -206,31 +206,31 @@ machine resolve_comparison(
                     true_when_left_ge: false
                 },
             false -> {
-                let idx: u64 = remaining - 1u64;
-                let op: |ir|::AbstractOperationEntry = ops[idx];
-                transition op.result_value_id != target {
-                    true -> step(ops, idx, target, inverted, consumed_end),
+                let index: u64 = remaining - 1u64;
+                let operation: |ir|::AbstractOperationEntry = ops[index];
+                transition operation.result_value_id != target {
+                    true -> step(ops, index, target, inverted, consumed_end),
                     false -> {
-                        transition op.operation_kind == |ir|::ADMIT_OP_NOT {
-                            true -> step(ops, idx, op.left_value_id, !inverted, idx),
+                        transition operation.operation_kind == |ir|::ADMIT_OP_NOT {
+                            true -> step(ops, index, operation.left_value_id, !inverted, index),
                             false -> {
-                                transition op.operation_kind == |ir|::ADMIT_OP_COMPARE {
-                                    false -> step(ops, idx, target, inverted, consumed_end),
+                                transition operation.operation_kind == |ir|::ADMIT_OP_COMPARE {
+                                    false -> step(ops, index, target, inverted, consumed_end),
                                     true -> {
-                                        transition op.comparison.predicate == |ir|::COMPARE_EQUAL && op.comparison.left_type == |ir|::SCALAR_TYPE_BOOL
-                                                && op.comparison.right_type == |ir|::SCALAR_TYPE_BOOL {
+                                        transition operation.comparison.predicate == |ir|::COMPARE_EQUAL && operation.comparison.left_type == |ir|::SCALAR_TYPE_BOOL
+                                                && operation.comparison.right_type == |ir|::SCALAR_TYPE_BOOL {
                                             true -> {
-                                                let rhs_const: OptBool = find_boolean_constant(ops, idx, op.right_value_id);
+                                                let rhs_const: OptBool = find_boolean_constant(ops, index, operation.right_value_id);
                                                 transition rhs_const.found {
                                                     true -> {
                                                         let next_inv: bool8 = match rhs_const.value {
                                                             true -> inverted,
                                                             false -> !inverted
                                                         };
-                                                        step(ops, idx, op.left_value_id, next_inv, idx)
+                                                        step(ops, index, operation.left_value_id, next_inv, index)
                                                     },
                                                     false -> {
-                                                        let lhs_const: OptBool = find_boolean_constant(ops, idx, op.left_value_id);
+                                                        let lhs_const: OptBool = find_boolean_constant(ops, index, operation.left_value_id);
                                                         transition lhs_const.found {
                                                             false ->
                                                                 ComparisonMatch {
@@ -245,23 +245,23 @@ machine resolve_comparison(
                                                                     true -> inverted,
                                                                     false -> !inverted
                                                                 };
-                                                                step(ops, idx, op.right_value_id, next_inv, idx)
+                                                                step(ops, index, operation.right_value_id, next_inv, index)
                                                             }
                                                         }
                                                     }
                                                 }
                                             },
                                             false -> {
-                                                transition op.comparison.predicate == |ir|::COMPARE_LESS_THAN || op.comparison.predicate == |ir|::COMPARE_LESS_OR_EQUAL {
+                                                transition operation.comparison.predicate == |ir|::COMPARE_LESS_THAN || operation.comparison.predicate == |ir|::COMPARE_LESS_OR_EQUAL {
                                                     true ->
                                                         ComparisonMatch {
                                                             found: true,
-                                                            consumed_start: min_u64(idx, consumed_end),
-                                                            left: op.left_value_id,
-                                                            right: op.right_value_id,
+                                                            consumed_start: min_u64(index, consumed_end),
+                                                            left: operation.left_value_id,
+                                                            right: operation.right_value_id,
                                                             true_when_left_ge: inverted
                                                         },
-                                                    false -> step(ops, idx, target, inverted, consumed_end)
+                                                    false -> step(ops, index, target, inverted, consumed_end)
                                                 }
                                             }
                                         }
@@ -292,19 +292,19 @@ machine scan_zero_prefix(
     machine step(
         items: @[|ir|::AbstractOperationEntry],
         limit: u64,
-        idx: u64,
+        index: u64,
         has_zero: bool8,
         zero_id: u64
     ) -> PrefixZeroScan
-        requires limit <= items.length && idx <= limit
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires limit <= items.length && index <= limit
+        terminates by limit - index {
+        transition index >= limit {
             true -> PrefixZeroScan { ok: true, has_zero: has_zero, zero_value_id: zero_id },
             false -> {
-                let op: |ir|::AbstractOperationEntry = items[idx];
-                let is_zero: bool8 = op.operation_kind == |ir|::ADMIT_OP_CONST_INT && op.immediate_magnitude == 0u64 && !op.immediate_negative;
+                let operation: |ir|::AbstractOperationEntry = items[index];
+                let is_zero: bool8 = operation.operation_kind == |ir|::ADMIT_OP_CONST_INT && operation.immediate_magnitude == 0u64 && !operation.immediate_negative;
                 transition is_zero {
-                    true -> step(items, limit, idx + 1u64, true, op.result_value_id),
+                    true -> step(items, limit, index + 1u64, true, operation.result_value_id),
                     false -> PrefixZeroScan { ok: false, has_zero: false, zero_value_id: 0u64 }
                 }
             }

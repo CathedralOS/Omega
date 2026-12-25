@@ -41,22 +41,22 @@ public machine syntax_table_total_count(
     counts: SyntaxTableCounts
 ) -> OptU64
     reaches none {
-    let a: u64 = counts.item_count;
-    let b: u64 = counts.expression_count;
-    let c: u64 = counts.statement_count;
-    let d: u64 = counts.type_reference_count;
+    let left: u64 = counts.item_count;
+    let right: u64 = counts.expression_count;
+    let count: u64 = counts.statement_count;
+    let depth: u64 = counts.type_reference_count;
     let u64_max: u64 = 18446744073709551615u64;
-    match b > u64_max - a {
+    match right > u64_max - left {
         true -> OptU64 { has: false, value: 0u64 },
         false -> {
-            let ab: u64 = a + b;
-            match c > u64_max - ab {
+            let ab: u64 = left + right;
+            match count > u64_max - ab {
                 true -> OptU64 { has: false, value: 0u64 },
                 false -> {
-                    let abc: u64 = ab + c;
-                    match d > u64_max - abc {
+                    let abc: u64 = ab + count;
+                    match depth > u64_max - abc {
                         true -> OptU64 { has: false, value: 0u64 },
-                        false -> OptU64 { has: true, value: abc + d }
+                        false -> OptU64 { has: true, value: abc + depth }
                     }
                 }
             }
@@ -103,18 +103,18 @@ public machine dense_handle_index_is_empty(
 
 machine fill_gap_ranges(
     page_ranges_out: @mutable [PageDenseRange],
-    idx: u64,
+    index: u64,
     end_idx: u64,
     dense_base: u32
 )
-    requires idx <= end_idx && end_idx <= page_ranges_out.length
-    terminates by end_idx - idx
+    requires index <= end_idx && end_idx <= page_ranges_out.length
+    terminates by end_idx - index
     reaches none {
-    match idx >= end_idx {
+    match index >= end_idx {
         true -> {},
         false -> {
-            page_ranges_out[idx] = PageDenseRange { dense_base: dense_base, slot_count: 0u32 };
-            fill_gap_ranges(page_ranges_out, idx + 1u64, end_idx, dense_base)
+            page_ranges_out[index] = PageDenseRange { dense_base: dense_base, slot_count: 0u32 };
+            fill_gap_ranges(page_ranges_out, index + 1u64, end_idx, dense_base)
         }
     }
 }
@@ -179,24 +179,24 @@ public machine dense_handle_index_build(
     machine walk(
         hs: @[|rel|::PageHandle],
         out: @mutable [PageDenseRange],
-        idx: u64,
+        index: u64,
         first_gen: u32,
         range_len: u64,
         running_base: u32,
         active_gen: u32,
         active_slots: u32
     ) -> BuildDenseIndexResult
-        requires idx <= hs.length && range_len <= out.length && (active_gen == 0u32 || active_gen >= first_gen)
+        requires index <= hs.length && range_len <= out.length && (active_gen == 0u32 || active_gen >= first_gen)
         ensures result.header.page_range_count <= out.length
-        terminates by hs.length - idx
+        terminates by hs.length - index
         reaches none {
-        match idx >= hs.length {
+        match index >= hs.length {
             true -> {
                 match active_gen == 0u32 {
                     true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
                     false -> {
-                        let rec: RecordRangeResult = record_page_range(out, range_len, first_gen, active_gen, running_base, active_slots);
-                        match !rec.ok || active_slots > U32_MAX - running_base {
+                        let record: RecordRangeResult = record_page_range(out, range_len, first_gen, active_gen, running_base, active_slots);
+                        match !record.ok || active_slots > U32_MAX - running_base {
                             true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
                             false -> {
                                 let final_total: u64 = (running_base + active_slots) as u64;
@@ -207,7 +207,7 @@ public machine dense_handle_index_build(
                                             ok: true,
                                             header: DenseHandleIndexHeader {
                                                 first_generation: first_gen,
-                                                page_range_count: rec.next_len,
+                                                page_range_count: record.next_len,
                                                 total_count: final_total
                                             }
                                         }
@@ -218,9 +218,9 @@ public machine dense_handle_index_build(
                 }
             },
             false -> {
-                let h: |rel|::PageHandle = hs[idx];
-                let gen: u32 = h.generation;
-                let aidx: u32 = h.arena_index;
+                let handle: |rel|::PageHandle = hs[index];
+                let gen: u32 = handle.generation;
+                let aidx: u32 = handle.arena_index;
                 match gen == 0u32 || aidx == 0u32 {
                     true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
                     false -> {
@@ -228,7 +228,7 @@ public machine dense_handle_index_build(
                             true -> {
                                 match aidx != 1u32 {
                                     true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
-                                    false -> walk(hs, out, idx + 1u64, gen, range_len, running_base, gen, 1u32)
+                                    false -> walk(hs, out, index + 1u64, gen, range_len, running_base, gen, 1u32)
                                 }
                             },
                             false -> {
@@ -240,7 +240,7 @@ public machine dense_handle_index_build(
                                                 let next_slots: u32 = active_slots + 1u32;
                                                 match aidx != next_slots {
                                                     true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
-                                                    false -> walk(hs, out, idx + 1u64, first_gen, range_len, running_base, active_gen, next_slots)
+                                                    false -> walk(hs, out, index + 1u64, first_gen, range_len, running_base, active_gen, next_slots)
                                                 }
                                             }
                                         }
@@ -249,7 +249,7 @@ public machine dense_handle_index_build(
                                         match gen < active_gen || aidx != 1u32 {
                                             true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
                                             false -> {
-                                                let rec: RecordRangeResult = record_page_range(
+                                                let record_entry: RecordRangeResult = record_page_range(
                                                     out,
                                                     range_len,
                                                     first_gen,
@@ -257,9 +257,10 @@ public machine dense_handle_index_build(
                                                     running_base,
                                                     active_slots
                                                 );
-                                                match !rec.ok || active_slots > U32_MAX - running_base {
+                                                match !record_entry.ok || active_slots > U32_MAX - running_base {
                                                     true -> BuildDenseIndexResult { ok: false, header: dense_handle_index_empty() },
-                                                    false -> walk(hs, out, idx + 1u64, first_gen, rec.next_len, running_base + active_slots, gen, 1u32)
+                                                    false ->
+                                                        walk(hs, out, index + 1u64, first_gen, record_entry.next_len, running_base + active_slots, gen, 1u32)
                                                 }
                                             }
                                         }
@@ -312,10 +313,10 @@ public machine dense_slot_index(
     handle: |rel|::PageHandle
 ) -> OptU32
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has || idx.value > U32_MAX_U64 {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has || index.value > U32_MAX_U64 {
         true -> OptU32 { has: false, value: 0u32 },
-        false -> OptU32 { has: true, value: idx.value as u32 }
+        false -> OptU32 { has: true, value: index.value as u32 }
     }
 }
 
@@ -434,18 +435,18 @@ public machine dense_collect_handles(
         gen: u32,
         slot_idx: u32,
         slot_count: u32,
-        dst: @mutable [|rel|::PageHandle],
+        destination: @mutable [|rel|::PageHandle],
         written: u64
     ) -> u64
-        requires slot_idx <= slot_count && written <= dst.length
-        ensures result <= dst.length
+        requires slot_idx <= slot_count && written <= destination.length
+        ensures result <= destination.length
         terminates by slot_count - slot_idx
         reaches none {
-        match slot_idx >= slot_count || written >= dst.length || slot_idx >= U32_MAX {
+        match slot_idx >= slot_count || written >= destination.length || slot_idx >= U32_MAX {
             true -> written,
             false -> {
-                dst[written] = |rel|::PageHandle { arena_index: slot_idx + 1u32, generation: gen };
-                walk_slots(gen, slot_idx + 1u32, slot_count, dst, written + 1u64)
+                destination[written] = |rel|::PageHandle { arena_index: slot_idx + 1u32, generation: gen };
+                walk_slots(gen, slot_idx + 1u32, slot_count, destination, written + 1u64)
             }
         }
     }
@@ -453,24 +454,24 @@ public machine dense_collect_handles(
     machine walk_pages(
         first_gen: u32,
         ranges: @[PageDenseRange],
-        lim: u64,
+        limit: u64,
         page_off: u64,
-        dst: @mutable [|rel|::PageHandle],
+        destination: @mutable [|rel|::PageHandle],
         written: u64
     ) -> u64
-        requires page_off <= lim && lim <= ranges.length && written <= dst.length
-        ensures result <= dst.length
-        terminates by lim - page_off
+        requires page_off <= limit && limit <= ranges.length && written <= destination.length
+        ensures result <= destination.length
+        terminates by limit - page_off
         reaches none {
-        match page_off >= lim || written >= dst.length || page_off > U32_MAX_U64 {
+        match page_off >= limit || written >= destination.length || page_off > U32_MAX_U64 {
             true -> written,
             false -> {
                 let off_u32: u32 = page_off as u32;
                 match off_u32 > U32_MAX - first_gen {
                     true -> written,
                     false -> {
-                        let next_w: u64 = walk_slots(first_gen + off_u32, 0u32, ranges[page_off].slot_count, dst, written);
-                        walk_pages(first_gen, ranges, lim, page_off + 1u64, dst, next_w)
+                        let next_w: u64 = walk_slots(first_gen + off_u32, 0u32, ranges[page_off].slot_count, destination, written);
+                        walk_pages(first_gen, ranges, limit, page_off + 1u64, destination, next_w)
                     }
                 }
             }
@@ -509,19 +510,19 @@ public machine dense_side_table_init_u64(
     fill(slots, 0u64, count, initial_value)
 
     machine fill(
-        dst: @mutable [u64],
-        idx: u64,
-        lim: u64,
-        val: u64
+        destination: @mutable [u64],
+        index: u64,
+        limit: u64,
+        value: u64
     )
-        requires idx <= lim && lim <= dst.length
-        terminates by lim - idx
+        requires index <= limit && limit <= destination.length
+        terminates by limit - index
         reaches none {
-        match idx >= lim {
+        match index >= limit {
             true -> {},
             false -> {
-                dst[idx] = val;
-                fill(dst, idx + 1u64, lim, val)
+                destination[index] = value;
+                fill(destination, index + 1u64, limit, value)
             }
         }
     }
@@ -560,10 +561,10 @@ public machine dense_side_table_get_u64(
     handle: |rel|::PageHandle
 ) -> OptU64
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> OptU64 { has: false, value: 0u64 },
-        false -> dense_side_table_get_slot_u64(slots, idx.value)
+        false -> dense_side_table_get_slot_u64(slots, index.value)
     }
 }
 
@@ -575,10 +576,10 @@ public machine dense_side_table_set_u64(
     value: u64
 ) -> bool8
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> false,
-        false -> dense_side_table_set_slot_u64(slots, idx.value, value)
+        false -> dense_side_table_set_slot_u64(slots, index.value, value)
     }
 }
 
@@ -593,18 +594,18 @@ public machine dense_sentinel_init(
     fill(slots, 0u64, count)
 
     machine fill(
-        dst: @mutable [u32],
-        idx: u64,
-        lim: u64
+        destination: @mutable [u32],
+        index: u64,
+        limit: u64
     )
-        requires idx <= lim && lim <= dst.length
-        terminates by lim - idx
+        requires index <= limit && limit <= destination.length
+        terminates by limit - index
         reaches none {
-        match idx >= lim {
+        match index >= limit {
             true -> {},
             false -> {
-                dst[idx] = SENTINEL_NONE;
-                fill(dst, idx + 1u64, lim)
+                destination[index] = SENTINEL_NONE;
+                fill(destination, index + 1u64, limit)
             }
         }
     }
@@ -689,10 +690,10 @@ public machine dense_sentinel_get_raw(
     handle: |rel|::PageHandle
 ) -> OptU32
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> OptU32 { has: false, value: 0u32 },
-        false -> dense_sentinel_get_raw_slot(slots, idx.value)
+        false -> dense_sentinel_get_raw_slot(slots, index.value)
     }
 }
 
@@ -704,10 +705,10 @@ public machine dense_sentinel_set_raw(
     value: u32
 ) -> bool8
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> false,
-        false -> dense_sentinel_set_raw_slot(slots, idx.value, value)
+        false -> dense_sentinel_set_raw_slot(slots, index.value, value)
     }
 }
 
@@ -718,10 +719,10 @@ public machine dense_sentinel_clear(
     handle: |rel|::PageHandle
 ) -> bool8
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> false,
-        false -> dense_sentinel_clear_slot(slots, idx.value)
+        false -> dense_sentinel_clear_slot(slots, index.value)
     }
 }
 
@@ -732,10 +733,10 @@ public machine dense_sentinel_get_encoded_index(
     handle: |rel|::PageHandle
 ) -> OptU32
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> OptU32 { has: false, value: 0u32 },
-        false -> dense_sentinel_get_encoded_index_slot(slots, idx.value)
+        false -> dense_sentinel_get_encoded_index_slot(slots, index.value)
     }
 }
 
@@ -747,10 +748,10 @@ public machine dense_sentinel_set_encoded_index(
     target_index: u32
 ) -> bool8
     reaches none {
-    let idx: OptU64 = dense_index(header, page_ranges, handle);
-    match !idx.has {
+    let index: OptU64 = dense_index(header, page_ranges, handle);
+    match !index.has {
         true -> false,
-        false -> dense_sentinel_set_encoded_index_slot(slots, idx.value, target_index)
+        false -> dense_sentinel_set_encoded_index_slot(slots, index.value, target_index)
     }
 }
 

@@ -29,44 +29,44 @@ public machine axes_all(
 }
 
 public machine axes_of_policy(
-    p: PolicyAxes
+    position: PolicyAxes
 ) -> KnownAxes {
     KnownAxes {
-        reach: p.has_reach,
-        invokes: p.has_invokes,
-        suspends: p.has_suspends,
-        blocks: p.has_blocks
+        reach: position.has_reach,
+        invokes: position.has_invokes,
+        suspends: position.has_suspends,
+        blocks: position.has_blocks
     }
 }
 
 public machine axes_intersect(
-    a: KnownAxes,
-    b: KnownAxes
+    left: KnownAxes,
+    right: KnownAxes
 ) -> KnownAxes {
     KnownAxes {
-        reach: a.reach && b.reach,
-        invokes: a.invokes && b.invokes,
-        suspends: a.suspends && b.suspends,
-        blocks: a.blocks && b.blocks
+        reach: left.reach && right.reach,
+        invokes: left.invokes && right.invokes,
+        suspends: left.suspends && right.suspends,
+        blocks: left.blocks && right.blocks
     }
 }
 
 public machine axes_with_policy(
-    a: KnownAxes,
-    p: PolicyAxes
+    left: KnownAxes,
+    position: PolicyAxes
 ) -> KnownAxes {
     KnownAxes {
-        reach: a.reach || p.has_reach,
-        invokes: a.invokes || p.has_invokes,
-        suspends: a.suspends || p.has_suspends,
-        blocks: a.blocks || p.has_blocks
+        reach: left.reach || position.has_reach,
+        invokes: left.invokes || position.has_invokes,
+        suspends: left.suspends || position.has_suspends,
+        blocks: left.blocks || position.has_blocks
     }
 }
 
 public machine axes_is_complete(
-    a: KnownAxes
+    left: KnownAxes
 ) -> bool8 {
-    a.reach && a.invokes && a.suspends && a.blocks
+    left.reach && left.invokes && left.suspends && left.blocks
 }
 
 // A declared axis stays fixed unless a used callback can contribute to it.

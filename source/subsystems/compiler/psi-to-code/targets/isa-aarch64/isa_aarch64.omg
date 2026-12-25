@@ -91,12 +91,12 @@ public machine aarch64_address_word_count(
 }
 
 public machine aarch64_word_rr(
-    op: u32,
+    operation: u32,
     rd: u8,
     rn: u8
 ) -> u32
     requires rd < 32u8 && rn < 32u8 {
-    |sfs|::word_rr(op, rd, rn)
+    |sfs|::word_rr(operation, rd, rn)
 }
 
 public machine aarch64_word_fmadd(

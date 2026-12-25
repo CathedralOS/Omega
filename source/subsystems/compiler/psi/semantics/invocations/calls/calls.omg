@@ -250,16 +250,16 @@ machine find_type(
     machine scan(
         types: @[CallTypeDesc],
         id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= types.length
+        requires index <= types.length
         ensures result <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == id {
-                    true -> idx,
-                    _ -> scan(types, id, idx + 1u64)
+                match types[index].id == id {
+                    true -> index,
+                    _ -> scan(types, id, index + 1u64)
                 },
             _ -> types.length
         }
@@ -276,16 +276,16 @@ machine find_binding(
     machine scan(
         bindings: @[ParamBinding],
         callee_param_id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= bindings.length
+        requires index <= bindings.length
         ensures result <= bindings.length
-        terminates by bindings.length - idx {
-        transition idx < bindings.length {
+        terminates by bindings.length - index {
+        transition index < bindings.length {
             true ->
-                match bindings[idx].callee_param_id == callee_param_id {
-                    true -> idx,
-                    _ -> scan(bindings, callee_param_id, idx + 1u64)
+                match bindings[index].callee_param_id == callee_param_id {
+                    true -> index,
+                    _ -> scan(bindings, callee_param_id, index + 1u64)
                 },
             _ -> bindings.length
         }
@@ -349,8 +349,8 @@ public machine dependent_argument_matches(
 }
 
 machine compare(
-    a: CallTypeDesc,
-    e: CallTypeDesc,
+    left: CallTypeDesc,
+    entry: CallTypeDesc,
     fields: @[CallFieldDesc],
     cases: @[CallCaseDesc],
     context: CallContext,
@@ -360,53 +360,54 @@ machine compare(
 ) -> bool8 {
     // Identity still requires substituting array extents nested anywhere
     // inside the type, including restriction, quotient and inline carriers.
-    let identical: bool8 = a.id == e.id;
+    let identical: bool8 = left.id == entry.id;
     transition {
-        identical && e.abstract_opaque -> true,
-        identical && e.has_quotient && !push(pairs, head, e.quotient_carrier, e.quotient_carrier) -> false,
-        identical && e.has_restriction && !push(pairs, head, e.restriction_carrier, e.restriction_carrier) -> false,
-        !identical && !metadata_matches(a, e, context) -> false,
-        e.shape == SHAPE_FIXED_ARRAY -> extent_matches(a, e, context, bindings) && push(pairs, head, a.child_type, e.child_type),
+        identical && entry.abstract_opaque -> true,
+        identical && entry.has_quotient && !push(pairs, head, entry.quotient_carrier, entry.quotient_carrier) -> false,
+        identical && entry.has_restriction && !push(pairs, head, entry.restriction_carrier, entry.restriction_carrier) -> false,
+        !identical && !metadata_matches(left, entry, context) -> false,
+        entry.shape == SHAPE_FIXED_ARRAY -> extent_matches(left, entry, context, bindings) && push(pairs, head, left.child_type, entry.child_type),
         !identical && !context.has_const_args -> false,
-        e.shape == SHAPE_REFERENCE -> a.access == e.access && push(pairs, head, a.child_type, e.child_type),
-        e.shape == SHAPE_ELEMENT_VIEW -> element_view_access_admits(a.access, e.access, context.formal_access) && push(pairs, head, a.child_type, e.child_type),
-        !identical && !aggregate_matches(a, e, cases) -> false,
-        _ -> push_fields(fields, a.fields_start, e.fields_start, e.fields_len, pairs, head, 0u64)
+        entry.shape == SHAPE_REFERENCE -> left.access == entry.access && push(pairs, head, left.child_type, entry.child_type),
+        entry.shape == SHAPE_ELEMENT_VIEW ->
+            element_view_access_admits(left.access, entry.access, context.formal_access) && push(pairs, head, left.child_type, entry.child_type),
+        !identical && !aggregate_matches(left, entry, cases) -> false,
+        _ -> push_fields(fields, left.fields_start, entry.fields_start, entry.fields_len, pairs, head, 0u64)
     }
 }
 
 machine metadata_matches(
-    a: CallTypeDesc,
-    e: CallTypeDesc,
+    left: CallTypeDesc,
+    entry: CallTypeDesc,
     context: CallContext
 ) -> bool8 {
-    a.shape == e.shape && a.decl_identity == e.decl_identity && a.owns_linear_claim == e.owns_linear_claim && a.multiplicity == e.multiplicity
-        && a.no_code_affine_cleanup == e.no_code_affine_cleanup && a.descriptor_cleanup == e.descriptor_cleanup && !a.has_nominal_cleanup && !e.has_nominal_cleanup
-        && !a.has_quotient && !e.has_quotient && !a.has_restriction && !e.has_restriction && a.requires_len == e.requires_len && (context.same_family_transport
-        || a.requires_hash == e.requires_hash)
+    left.shape == entry.shape && left.decl_identity == entry.decl_identity && left.owns_linear_claim == entry.owns_linear_claim && left.multiplicity == entry.multiplicity
+        && left.no_code_affine_cleanup == entry.no_code_affine_cleanup && left.descriptor_cleanup == entry.descriptor_cleanup && !left.has_nominal_cleanup
+        && !entry.has_nominal_cleanup && !left.has_quotient && !entry.has_quotient && !left.has_restriction && !entry.has_restriction && left.requires_len == entry.requires_len
+        && (context.same_family_transport || left.requires_hash == entry.requires_hash)
 }
 
 machine extent_matches(
-    a: CallTypeDesc,
-    e: CallTypeDesc,
+    left: CallTypeDesc,
+    entry: CallTypeDesc,
     context: CallContext,
     bindings: @[ParamBinding]
 ) -> bool8 {
     transition {
-        e.extent_kind != EXTENT_PARAMETER ->
-            a.extent_kind == e.extent_kind && a.extent_owner == e.extent_owner && a.extent_value_or_len == e.extent_value_or_len,
-        e.extent_owner != context.callee_id -> false,
+        entry.extent_kind != EXTENT_PARAMETER ->
+            left.extent_kind == entry.extent_kind && left.extent_owner == entry.extent_owner && left.extent_value_or_len == entry.extent_value_or_len,
+        entry.extent_owner != context.callee_id -> false,
         _ -> {
-            let index: u64 = find_binding(bindings, e.extent_value_or_len);
+            let index: u64 = find_binding(bindings, entry.extent_value_or_len);
             transition index < bindings.length {
                 false -> false,
                 _ -> {
-                    let b: ParamBinding = bindings[index];
+                    let right: ParamBinding = bindings[index];
                     transition {
-                        a.extent_kind == EXTENT_LITERAL -> b.has_literal_const && b.literal_const == a.extent_value_or_len,
-                        a.extent_kind == EXTENT_PARAMETER ->
-                            (a.extent_owner == context.caller_id && a.extent_value_or_len == b.actual_value_id) || (context.has_const_args && a.extent_owner == b.folded_match_owner
-                                && a.extent_value_or_len == b.folded_match_param_id),
+                        left.extent_kind == EXTENT_LITERAL -> right.has_literal_const && right.literal_const == left.extent_value_or_len,
+                        left.extent_kind == EXTENT_PARAMETER ->
+                            (left.extent_owner == context.caller_id && left.extent_value_or_len == right.actual_value_id) || (context.has_const_args
+                                && left.extent_owner == right.folded_match_owner && left.extent_value_or_len == right.folded_match_param_id),
                         _ -> false
                     }
                 }
@@ -416,16 +417,16 @@ machine extent_matches(
 }
 
 machine aggregate_matches(
-    a: CallTypeDesc,
-    e: CallTypeDesc,
+    left: CallTypeDesc,
+    entry: CallTypeDesc,
     cases: @[CallCaseDesc]
 ) -> bool8 {
-    let stored: bool8 = e.shape == SHAPE_RECORD || e.shape == SHAPE_TARGET_SUM;
+    let stored: bool8 = entry.shape == SHAPE_RECORD || entry.shape == SHAPE_TARGET_SUM;
     transition {
-        a.decl_identity == 0u32 || a.cases_len != e.cases_len || a.fields_len != e.fields_len -> false,
-        stored && a.record_storage != e.record_storage -> false,
-        !stored && e.shape != SHAPE_SUM && e.shape != SHAPE_MIXED -> false,
-        _ -> cases_match(cases, a.cases_start, e.cases_start, e.cases_len, 0u64)
+        left.decl_identity == 0u32 || left.cases_len != entry.cases_len || left.fields_len != entry.fields_len -> false,
+        stored && left.record_storage != entry.record_storage -> false,
+        !stored && entry.shape != SHAPE_SUM && entry.shape != SHAPE_MIXED -> false,
+        _ -> cases_match(cases, left.cases_start, entry.cases_start, entry.cases_len, 0u64)
     }
 }
 
@@ -433,21 +434,21 @@ machine cases_match(
     cases: @[CallCaseDesc],
     left: u64,
     right: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
     transition {
         left > cases.length || right > cases.length -> false,
-        len > cases.length - left || len > cases.length - right -> false,
-        offset == len -> true,
+        byte_length > cases.length - left || byte_length > cases.length - right -> false,
+        offset == byte_length -> true,
         _ -> {
-            let a: CallCaseDesc = cases[left + offset];
-            let e: CallCaseDesc = cases[right + offset];
+            let first: CallCaseDesc = cases[left + offset];
+            let entry: CallCaseDesc = cases[right + offset];
             transition {
-                a.identity != e.identity || a.decl_identity != e.decl_identity || a.fields_len != e.fields_len -> false,
-                _ -> cases_match(cases, left, right, len, offset + 1u64)
+                first.identity != entry.identity || first.decl_identity != entry.decl_identity || first.fields_len != entry.fields_len -> false,
+                _ -> cases_match(cases, left, right, byte_length, offset + 1u64)
             }
         }
     }
@@ -457,27 +458,28 @@ machine push_fields(
     fields: @[CallFieldDesc],
     left: u64,
     right: u64,
-    len: u64,
+    byte_length: u64,
     pairs: @mutable [PairSlot],
     head: @mutable u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
     transition {
         left > fields.length || right > fields.length -> false,
-        len > fields.length - left || len > fields.length - right -> false,
-        offset == len -> true,
+        byte_length > fields.length - left || byte_length > fields.length - right -> false,
+        offset == byte_length -> true,
         _ -> {
-            let a: CallFieldDesc = fields[left + offset];
-            let e: CallFieldDesc = fields[right + offset];
+            let first: CallFieldDesc = fields[left + offset];
+            let entry: CallFieldDesc = fields[right + offset];
             transition {
-                a.identity != e.identity || a.decl_identity != e.decl_identity || a.relevance != e.relevance || a.storage != e.storage -> false,
-                a.is_structural != e.is_structural || a.has_inline_carrier != e.has_inline_carrier -> false,
-                !a.is_structural && a.leaf_tag != e.leaf_tag -> false,
-                a.is_structural && !push(pairs, head, a.structural_target, e.structural_target) -> false,
-                a.has_inline_carrier && !push(pairs, head, a.inline_carrier, e.inline_carrier) -> false,
-                _ -> push_fields(fields, left, right, len, pairs, head, offset + 1u64)
+                first.identity != entry.identity || first.decl_identity != entry.decl_identity || first.relevance != entry.relevance || first.storage != entry.storage ->
+                    false,
+                first.is_structural != entry.is_structural || first.has_inline_carrier != entry.has_inline_carrier -> false,
+                !first.is_structural && first.leaf_tag != entry.leaf_tag -> false,
+                first.is_structural && !push(pairs, head, first.structural_target, entry.structural_target) -> false,
+                first.has_inline_carrier && !push(pairs, head, first.inline_carrier, entry.inline_carrier) -> false,
+                _ -> push_fields(fields, left, right, byte_length, pairs, head, offset + 1u64)
             }
         }
     }

@@ -45,15 +45,15 @@ public machine emit(
     // BinPos := POne | PX0 BinPos | PX1 BinPos
     let ends: [u64; 3] = [0, 1, 2];
     let bits: [|plain|::Field; 2] = [|plain|::Field::Recursive, |plain|::Field::Recursive];
-    let pos: u32 = |plain|::emit(state, terms, memo, work, decls, @ends[..], @bits[..], @mutable ctors[..], @mutable domains[..], @mutable recursive[..]);
-    ops.bin_pos = pos;
-    ops.pos_one = pos +| 1;
-    ops.pos_x0 = pos +| 2;
-    ops.pos_x1 = pos +| 3;
-    ops.pos_rec = pos +| 4;
+    let position: u32 = |plain|::emit(state, terms, memo, work, decls, @ends[..], @bits[..], @mutable ctors[..], @mutable domains[..], @mutable recursive[..]);
+    ops.bin_pos = position;
+    ops.pos_one = position +| 1;
+    ops.pos_x0 = position +| 2;
+    ops.pos_x1 = position +| 3;
+    ops.pos_rec = position +| 4;
 
     // BinInt := BZero | BPos BinPos | BNeg BinPos
-    let positive: u32 = |ico|::term_constant_zero(state, terms, pos);
+    let positive: u32 = |ico|::term_constant_zero(state, terms, position);
     let magnitude: |plain|::Field = |plain|::Field::Payload { ty: positive };
     let signs: [|plain|::Field; 2] = [magnitude, magnitude];
     let signed: u32 = |plain|::emit(state, terms, memo, work, decls, @ends[..], @signs[..], @mutable ctors[..], @mutable domains[..], @mutable recursive[..]);

@@ -73,16 +73,16 @@ machine span_is_in_bounds(
 machine spans_all_in_bounds(
     spans: @[ByteSpan],
     pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= spans.length
-    terminates by spans.length - idx {
-    match idx < spans.length {
+    requires index <= spans.length
+    terminates by spans.length - index {
+    match index < spans.length {
         false -> true,
         true ->
-            match span_is_in_bounds(pool_len, spans[idx]) {
+            match span_is_in_bounds(pool_len, spans[index]) {
                 false -> false,
-                true -> spans_all_in_bounds(spans, pool_len, idx + 1u64)
+                true -> spans_all_in_bounds(spans, pool_len, index + 1u64)
             }
     }
 }

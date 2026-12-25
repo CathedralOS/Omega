@@ -477,12 +477,12 @@ machine write_ymm_range_units(
     terminates by ymm_count - ymm_index {
     transition ymm_index < ymm_count {
         true -> {
-            let dst: u64 = base + ymm_index * 2u64;
-            transition dst < unit_pool.length && dst + 1u64 < unit_pool.length {
+            let destination: u64 = base + ymm_index * 2u64;
+            transition destination < unit_pool.length && destination + 1u64 < unit_pool.length {
                 true -> {
                     let u_lo: u16 = (64u64 + ymm_index * 2u64) as u16;
-                    unit_pool[dst] = u_lo;
-                    unit_pool[dst + 1u64] = u_lo + 1u16;
+                    unit_pool[destination] = u_lo;
+                    unit_pool[destination + 1u64] = u_lo + 1u16;
                     write_ymm_range_units(unit_pool, base, ymm_index + 1u64, ymm_count)
                 },
                 false -> {}
@@ -624,17 +624,17 @@ public machine append_packed_lane_row(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    cur: |ck|::CallRowPoolCursor,
+    current: |ck|::CallRowPoolCursor,
     key: |cc|::RegisterConstraintKey,
     operands: u64,
     inputs: u64,
     clob_set: u8
 ) -> |ck|::CallRowPoolCursor {
-    let row_i: u64 = cur.row_len;
-    let op_s: u64 = cur.op_len;
-    let u_s: u64 = cur.unit_len;
+    let row_i: u64 = current.row_len;
+    let op_s: u64 = current.op_len;
+    let u_s: u64 = current.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
+    transition current.ok && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
             && operands <= 16u64 && inputs <= operands {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, operands, inputs, clob_set),
         false -> fail
@@ -694,11 +694,11 @@ public machine append_packed_lane_row(
         terminates by operands - operand_index {
         transition operand_index < operands {
             true -> {
-                let acc: u8 = match operand_index < inputs {
+                let accumulator: u8 = match operand_index < inputs {
                     true -> |cc|::OP_ACCESS_USE,
                     false -> |cc|::OP_ACCESS_DEF
                 };
-                op_pool[base + operand_index] = alloc_op(operand_index as u16, acc, |pm|::CLASS_GPR64, false);
+                op_pool[base + operand_index] = alloc_op(operand_index as u16, accumulator, |pm|::CLASS_GPR64, false);
                 write_lane_ops(op_pool, base, operand_index + 1u64, operands, inputs)
             },
             false -> {}
@@ -711,16 +711,16 @@ public machine append_packed_reg_row(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    cur: |ck|::CallRowPoolCursor,
+    current: |ck|::CallRowPoolCursor,
     key: |cc|::RegisterConstraintKey,
     shape: u8,
     clob_set: u8
 ) -> |ck|::CallRowPoolCursor {
-    let row_i: u64 = cur.row_len;
-    let op_s: u64 = cur.op_len;
-    let u_s: u64 = cur.unit_len;
+    let row_i: u64 = current.row_len;
+    let op_s: u64 = current.op_len;
+    let u_s: u64 = current.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
+    transition current.ok && shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
             && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
         false -> fail
@@ -770,170 +770,170 @@ public machine append_packed_reg_row(
 
     machine write_shape_ops(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        b: u64,
+        right: u64,
         shape: u8
     )
-        requires b <= 1000000000u64 && b + 6u64 <= op_pool.length {
-        let u: u8 = |cc|::OP_ACCESS_USE;
-        let d: u8 = |cc|::OP_ACCESS_DEF;
-        let g: u16 = |pm|::CLASS_GPR64;
+        requires right <= 1000000000u64 && right + 6u64 <= op_pool.length {
+        let unit_value: u8 = |cc|::OP_ACCESS_USE;
+        let depth: u8 = |cc|::OP_ACCESS_DEF;
+        let group: u16 = |pm|::CLASS_GPR64;
         let v128: u16 = |pm|::CLASS_VECTOR128;
         let v256: u16 = |pm|::CLASS_VECTOR256;
         let v512: u16 = |pm|::CLASS_VECTOR512;
         match shape {
             0u8 -> {
-                op_pool[b] = alloc_op(0u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, depth, v128, false);
             },
             1u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v128, false);
             },
             2u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v128, true);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v128, true);
             },
             3u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v128, false);
             },
             4u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v128, true);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v128, true);
             },
             5u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
-                op_pool[b + 3u64] = alloc_op(3u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v128, false);
+                op_pool[right + 3u64] = alloc_op(3u16, depth, v128, false);
             },
             6u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v128, false);
             },
             7u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
             },
             8u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, group, false);
             },
             9u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v128, false);
             },
             10u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v128, false);
             },
             11u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v256, false);
             },
             12u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v256, false);
             },
             13u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v256, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v256, false);
             },
             14u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v256, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v256, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v256, false);
             },
             15u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v256, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v256, false);
-                op_pool[b + 3u64] = alloc_op(3u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v256, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v256, false);
+                op_pool[right + 3u64] = alloc_op(3u16, depth, v256, false);
             },
             16u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v256, false);
             },
             17u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v256, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v128, false);
             },
             18u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v128, true);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v128, true);
-                op_pool[b + 3u64] = alloc_op(3u16, d, v128, true);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v128, true);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v128, true);
+                op_pool[right + 3u64] = alloc_op(3u16, depth, v128, true);
             },
             19u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v128, true);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v128, true);
-                op_pool[b + 3u64] = alloc_op(3u16, d, v128, true);
-                op_pool[b + 4u64] = alloc_op(4u16, d, v128, true);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v128, true);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v128, true);
+                op_pool[right + 3u64] = alloc_op(3u16, depth, v128, true);
+                op_pool[right + 4u64] = alloc_op(4u16, depth, v128, true);
             },
             20u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
-                op_pool[b + 3u64] = alloc_op(3u16, u, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v128, false);
+                op_pool[right + 3u64] = alloc_op(3u16, unit_value, v128, false);
             },
             21u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v128, false);
-                op_pool[b + 3u64] = alloc_op(3u16, u, v128, false);
-                op_pool[b + 4u64] = alloc_op(4u16, u, v128, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v128, false);
+                op_pool[right + 3u64] = alloc_op(3u16, unit_value, v128, false);
+                op_pool[right + 4u64] = alloc_op(4u16, unit_value, v128, false);
             },
             22u8 -> {
-                op_pool[b] = alloc_op(0u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, depth, v256, false);
             },
             23u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v512, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v512, false);
             },
             24u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v512, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v512, false);
             },
             25u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v512, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v512, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v512, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, v512, false);
             },
             26u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v512, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v512, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v512, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v512, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v512, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v512, false);
             },
             27u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v512, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v512, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v512, false);
-                op_pool[b + 3u64] = tied_alloc_op(3u16, d, v512, 2u16);
+                op_pool[right] = alloc_op(0u16, unit_value, v512, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v512, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v512, false);
+                op_pool[right + 3u64] = tied_alloc_op(3u16, depth, v512, 2u16);
             },
             28u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v256, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v256, false);
-                op_pool[b + 3u64] = tied_alloc_op(3u16, d, v256, 2u16);
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v256, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v256, false);
+                op_pool[right + 3u64] = tied_alloc_op(3u16, depth, v256, 2u16);
             },
             29u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v256, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v256, false);
-                op_pool[b + 2u64] = alloc_op(2u16, u, v256, false);
-                op_pool[b + 3u64] = alloc_op(3u16, d, v256, true);
-                op_pool[b + 4u64] = alloc_op(4u16, d, v256, true);
-                op_pool[b + 5u64] = alloc_op(5u16, d, v256, true);
+                op_pool[right] = alloc_op(0u16, unit_value, v256, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v256, false);
+                op_pool[right + 2u64] = alloc_op(2u16, unit_value, v256, false);
+                op_pool[right + 3u64] = alloc_op(3u16, depth, v256, true);
+                op_pool[right + 4u64] = alloc_op(4u16, depth, v256, true);
+                op_pool[right + 5u64] = alloc_op(5u16, depth, v256, true);
             },
             30u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v128, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v128, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v256, false);
+                op_pool[right] = alloc_op(0u16, unit_value, v128, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, v128, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, v256, false);
             },
             _ -> {
-                op_pool[b] = alloc_op(0u16, d, v128, false);
+                op_pool[right] = alloc_op(0u16, depth, v128, false);
             }
         }
     }
@@ -943,13 +943,13 @@ public machine append_packed_reg_row(
 public machine append_vzeroupper_row(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     unit_pool: @mutable [u16],
-    cur: |ck|::CallRowPoolCursor
+    current: |ck|::CallRowPoolCursor
 ) -> |ck|::CallRowPoolCursor {
-    let row_i: u64 = cur.row_len;
-    let op_s: u64 = cur.op_len;
-    let u_s: u64 = cur.unit_len;
+    let row_i: u64 = current.row_len;
+    let op_s: u64 = current.op_len;
+    let u_s: u64 = current.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64 {
+    transition current.ok && row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64 {
         true -> apply(rows, unit_pool, row_i, op_s, u_s),
         false -> fail
     }
@@ -1031,17 +1031,17 @@ public machine append_core_instruction_row(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    cur: |ck|::CallRowPoolCursor,
+    current: |ck|::CallRowPoolCursor,
     key: |cc|::RegisterConstraintKey,
     op_shape: u8,
     imp_tag: u8,
     clob_tag: u8
 ) -> |ck|::CallRowPoolCursor {
-    let row_i: u64 = cur.row_len;
-    let op_s: u64 = cur.op_len;
-    let u_s: u64 = cur.unit_len;
+    let row_i: u64 = current.row_len;
+    let op_s: u64 = current.op_len;
+    let u_s: u64 = current.unit_len;
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
-    transition cur.ok && op_shape <= OP_SHAPE_ATOMIC_BITWISE && imp_tag <= IMP_CTRL_USE_DEF && clob_tag <= CLOB_RAX_RDX_R10_R11 && row_i < rows.length
+    transition current.ok && op_shape <= OP_SHAPE_ATOMIC_BITWISE && imp_tag <= IMP_CTRL_USE_DEF && clob_tag <= CLOB_RAX_RDX_R10_R11 && row_i < rows.length
             && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, op_shape, imp_tag, clob_tag),
         false -> fail
@@ -1099,89 +1099,89 @@ public machine append_core_instruction_row(
 
     machine write_core_ops(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        b: u64,
+        right: u64,
         op_shape: u8
     ) -> bool8
-        requires b <= 1000000000u64 && b + 4u64 <= op_pool.length {
-        let u: u8 = |cc|::OP_ACCESS_USE;
-        let d: u8 = |cc|::OP_ACCESS_DEF;
-        let g: u16 = |pm|::CLASS_GPR64;
-        let v: u16 = |pm|::CLASS_VECTOR128;
+        requires right <= 1000000000u64 && right + 4u64 <= op_pool.length {
+        let unit_value: u8 = |cc|::OP_ACCESS_USE;
+        let depth: u8 = |cc|::OP_ACCESS_DEF;
+        let group: u16 = |pm|::CLASS_GPR64;
+        let value: u16 = |pm|::CLASS_VECTOR128;
         match op_shape {
             0u8 -> true,
             1u8 -> {
-                op_pool[b] = alloc_op(0u16, d, g, false);
+                op_pool[right] = alloc_op(0u16, depth, group, false);
                 true
             },
             2u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
                 true
             },
             3u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, group, false);
                 true
             },
             4u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
                 true
             },
             5u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
                 true
             },
             6u8 -> {
-                op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
+                op_pool[right] = fixed_op(0u16, unit_value, group, |pm|::VIEW_RAX);
                 true
             },
             7u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, g, true);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, group, true);
                 true
             },
             8u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, g, true);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, group, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, group, true);
                 true
             },
             9u8 -> {
-                op_pool[b] = alloc_op(0u16, u, g, false);
-                op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
-                op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, group, false);
+                op_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |pm|::VIEW_RCX);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
                 true
             },
             10u8 -> {
-                op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
-                op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
-                op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_RAX);
-                op_pool[b + 3u64] = fixed_op(3u16, d, g, |pm|::VIEW_RDX);
+                op_pool[right] = fixed_op(0u16, unit_value, group, |pm|::VIEW_RAX);
+                op_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |pm|::VIEW_RCX);
+                op_pool[right + 2u64] = fixed_op(2u16, depth, group, |pm|::VIEW_RAX);
+                op_pool[right + 3u64] = fixed_op(3u16, depth, group, |pm|::VIEW_RDX);
                 true
             },
             11u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, v, false);
+                op_pool[right] = alloc_op(0u16, unit_value, value, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, value, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, value, false);
                 true
             },
             12u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v, false);
-                op_pool[b + 1u64] = alloc_op(1u16, d, v, false);
+                op_pool[right] = alloc_op(0u16, unit_value, value, false);
+                op_pool[right + 1u64] = alloc_op(1u16, depth, value, false);
                 true
             },
             13u8 -> {
-                op_pool[b] = alloc_op(0u16, u, v, false);
-                op_pool[b + 1u64] = alloc_op(1u16, u, v, false);
-                op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+                op_pool[right] = alloc_op(0u16, unit_value, value, false);
+                op_pool[right + 1u64] = alloc_op(1u16, unit_value, value, false);
+                op_pool[right + 2u64] = alloc_op(2u16, depth, group, false);
                 true
             },
             14u8 -> {
-                op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RDX);
-                op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
-                op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_R8);
+                op_pool[right] = fixed_op(0u16, unit_value, group, |pm|::VIEW_RDX);
+                op_pool[right + 1u64] = fixed_op(1u16, unit_value, group, |pm|::VIEW_RCX);
+                op_pool[right + 2u64] = fixed_op(2u16, depth, group, |pm|::VIEW_R8);
                 true
             },
             _ -> false
@@ -1190,163 +1190,163 @@ public machine append_core_instruction_row(
 
     machine write_imp_uses(
         unit_pool: @mutable [u16],
-        b: u64,
+        right: u64,
         imp_tag: u8
     ) -> u64
-        requires b <= 1000000000u64 && b + 8u64 <= unit_pool.length
-        ensures result >= b && result <= b + 5u64 {
+        requires right <= 1000000000u64 && right + 8u64 <= unit_pool.length
+        ensures result >= right && result <= right + 5u64 {
         match imp_tag {
             2u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_CONDITION_FLAGS;
+                right + 1u64
             },
             3u8 -> {
-                unit_pool[b] = |fe|::UNIT_RIP;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_RIP;
+                right + 1u64
             },
             4u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
-                unit_pool[b + 1u64] = |fe|::UNIT_RIP;
-                b + 2u64
+                unit_pool[right] = |fe|::UNIT_CONDITION_FLAGS;
+                unit_pool[right + 1u64] = |fe|::UNIT_RIP;
+                right + 2u64
             },
             5u8 -> {
                 // rsp = units 28..31
-                unit_pool[b] = 28u16;
-                unit_pool[b + 1u64] = 29u16;
-                unit_pool[b + 2u64] = 30u16;
-                unit_pool[b + 3u64] = 31u16;
-                b + 4u64
+                unit_pool[right] = 28u16;
+                unit_pool[right + 1u64] = 29u16;
+                unit_pool[right + 2u64] = 30u16;
+                unit_pool[right + 3u64] = 31u16;
+                right + 4u64
             },
             6u8 -> {
-                unit_pool[b] = |fe|::UNIT_MXCSR;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_MXCSR;
+                right + 1u64
             },
             7u8 -> {
-                unit_pool[b] = 28u16;
-                unit_pool[b + 1u64] = 29u16;
-                unit_pool[b + 2u64] = 30u16;
-                unit_pool[b + 3u64] = 31u16;
-                unit_pool[b + 4u64] = |fe|::UNIT_MXCSR;
-                b + 5u64
+                unit_pool[right] = 28u16;
+                unit_pool[right + 1u64] = 29u16;
+                unit_pool[right + 2u64] = 30u16;
+                unit_pool[right + 3u64] = 31u16;
+                unit_pool[right + 4u64] = |fe|::UNIT_MXCSR;
+                right + 5u64
             },
             8u8 -> {
-                unit_pool[b] = 28u16;
-                unit_pool[b + 1u64] = 29u16;
-                unit_pool[b + 2u64] = 30u16;
-                unit_pool[b + 3u64] = 31u16;
-                b + 4u64
+                unit_pool[right] = 28u16;
+                unit_pool[right + 1u64] = 29u16;
+                unit_pool[right + 2u64] = 30u16;
+                unit_pool[right + 3u64] = 31u16;
+                right + 4u64
             },
             9u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONTROL_FLAGS;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_CONTROL_FLAGS;
+                right + 1u64
             },
-            _ -> b
+            _ -> right
         }
     }
 
     machine write_imp_defs(
         unit_pool: @mutable [u16],
-        b: u64,
+        right: u64,
         imp_tag: u8
     ) -> u64
-        requires b <= 1000000005u64 && b + 8u64 <= unit_pool.length
-        ensures result >= b && result <= b + 5u64 {
+        requires right <= 1000000005u64 && right + 8u64 <= unit_pool.length
+        ensures result >= right && result <= right + 5u64 {
         match imp_tag {
             1u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_CONDITION_FLAGS;
+                right + 1u64
             },
             3u8 -> {
-                unit_pool[b] = |fe|::UNIT_RIP;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_RIP;
+                right + 1u64
             },
             4u8 -> {
-                unit_pool[b] = |fe|::UNIT_RIP;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_RIP;
+                right + 1u64
             },
             5u8 -> {
-                unit_pool[b] = 28u16;
-                unit_pool[b + 1u64] = 29u16;
-                unit_pool[b + 2u64] = 30u16;
-                unit_pool[b + 3u64] = 31u16;
-                unit_pool[b + 4u64] = |fe|::UNIT_RIP;
-                b + 5u64
+                unit_pool[right] = 28u16;
+                unit_pool[right + 1u64] = 29u16;
+                unit_pool[right + 2u64] = 30u16;
+                unit_pool[right + 3u64] = 31u16;
+                unit_pool[right + 4u64] = |fe|::UNIT_RIP;
+                right + 5u64
             },
             8u8 -> {
-                unit_pool[b] = |fe|::UNIT_MXCSR;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_MXCSR;
+                right + 1u64
             },
             9u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONTROL_FLAGS;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_CONTROL_FLAGS;
+                right + 1u64
             },
-            _ -> b
+            _ -> right
         }
     }
 
     machine write_core_clobs(
         unit_pool: @mutable [u16],
-        b: u64,
+        right: u64,
         clob_tag: u8
     ) -> u64
-        requires b <= 1000000010u64 && b + 16u64 <= unit_pool.length
-        ensures result >= b && result <= b + 16u64 {
+        requires right <= 1000000010u64 && right + 16u64 <= unit_pool.length
+        ensures result >= right && result <= right + 16u64 {
         match clob_tag {
             1u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_CONDITION_FLAGS;
+                right + 1u64
             },
             2u8 -> {
-                unit_pool[b] = |fe|::UNIT_CONTROL_FLAGS;
-                b + 1u64
+                unit_pool[right] = |fe|::UNIT_CONTROL_FLAGS;
+                right + 1u64
             },
             3u8 -> {
-                unit_pool[b] = 0u16;
-                unit_pool[b + 1u64] = 1u16;
-                unit_pool[b + 2u64] = 2u16;
-                unit_pool[b + 3u64] = 3u16;
-                unit_pool[b + 4u64] = |fe|::UNIT_CONDITION_FLAGS;
-                b + 5u64
+                unit_pool[right] = 0u16;
+                unit_pool[right + 1u64] = 1u16;
+                unit_pool[right + 2u64] = 2u16;
+                unit_pool[right + 3u64] = 3u16;
+                unit_pool[right + 4u64] = |fe|::UNIT_CONDITION_FLAGS;
+                right + 5u64
             },
             4u8 -> {
-                unit_pool[b] = 12u16;
-                unit_pool[b + 1u64] = 13u16;
-                unit_pool[b + 2u64] = 14u16;
-                unit_pool[b + 3u64] = 15u16;
-                unit_pool[b + 4u64] = |fe|::UNIT_CONDITION_FLAGS;
-                b + 5u64
+                unit_pool[right] = 12u16;
+                unit_pool[right + 1u64] = 13u16;
+                unit_pool[right + 2u64] = 14u16;
+                unit_pool[right + 3u64] = 15u16;
+                unit_pool[right + 4u64] = |fe|::UNIT_CONDITION_FLAGS;
+                right + 5u64
             },
             5u8 -> {
-                unit_pool[b] = 0u16;
-                unit_pool[b + 1u64] = 1u16;
-                unit_pool[b + 2u64] = 2u16;
-                unit_pool[b + 3u64] = 3u16;
-                unit_pool[b + 4u64] = 12u16;
-                unit_pool[b + 5u64] = 13u16;
-                unit_pool[b + 6u64] = 14u16;
-                unit_pool[b + 7u64] = 15u16;
-                b + 8u64
+                unit_pool[right] = 0u16;
+                unit_pool[right + 1u64] = 1u16;
+                unit_pool[right + 2u64] = 2u16;
+                unit_pool[right + 3u64] = 3u16;
+                unit_pool[right + 4u64] = 12u16;
+                unit_pool[right + 5u64] = 13u16;
+                unit_pool[right + 6u64] = 14u16;
+                unit_pool[right + 7u64] = 15u16;
+                right + 8u64
             },
             6u8 -> {
-                unit_pool[b] = 0u16;
-                unit_pool[b + 1u64] = 1u16;
-                unit_pool[b + 2u64] = 2u16;
-                unit_pool[b + 3u64] = 3u16;
-                unit_pool[b + 4u64] = 12u16;
-                unit_pool[b + 5u64] = 13u16;
-                unit_pool[b + 6u64] = 14u16;
-                unit_pool[b + 7u64] = 15u16;
-                unit_pool[b + 8u64] = 40u16;
-                unit_pool[b + 9u64] = 41u16;
-                unit_pool[b + 10u64] = 42u16;
-                unit_pool[b + 11u64] = 43u16;
-                unit_pool[b + 12u64] = 44u16;
-                unit_pool[b + 13u64] = 45u16;
-                unit_pool[b + 14u64] = 46u16;
-                unit_pool[b + 15u64] = 47u16;
-                b + 16u64
+                unit_pool[right] = 0u16;
+                unit_pool[right + 1u64] = 1u16;
+                unit_pool[right + 2u64] = 2u16;
+                unit_pool[right + 3u64] = 3u16;
+                unit_pool[right + 4u64] = 12u16;
+                unit_pool[right + 5u64] = 13u16;
+                unit_pool[right + 6u64] = 14u16;
+                unit_pool[right + 7u64] = 15u16;
+                unit_pool[right + 8u64] = 40u16;
+                unit_pool[right + 9u64] = 41u16;
+                unit_pool[right + 10u64] = 42u16;
+                unit_pool[right + 11u64] = 43u16;
+                unit_pool[right + 12u64] = 44u16;
+                unit_pool[right + 13u64] = 45u16;
+                unit_pool[right + 14u64] = 46u16;
+                unit_pool[right + 15u64] = 47u16;
+                right + 16u64
             },
-            _ -> b
+            _ -> right
         }
     }
 }
@@ -1569,11 +1569,11 @@ machine make_decl(
 machine fail_decl(
     semantic: u16,
     variant: u32,
-    err: u8
+    error: u8
 ) -> X86MachineEffectDecl {
     X86MachineEffectDecl {
         ok: false,
-        error_code: err,
+        error_code: error,
         semantic: semantic,
         variant: variant,
         alt_count: 0u8,
@@ -1921,9 +1921,9 @@ public machine x86_64_machine_effect_decl(
 
     machine subtract_ladder(
         sem: u16,
-        v: u32
+        value: u32
     ) -> X86MachineEffectDecl {
-        match v {
+        match value {
             0u32 ->
                 make_decl(
                     sem,
@@ -2012,15 +2012,15 @@ public machine x86_64_machine_effect_decl(
                     true,
                     false
                 ),
-            _ -> fail_decl(sem, v, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            _ -> fail_decl(sem, value, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
         }
     }
 
     machine multiply_ladder(
         sem: u16,
-        v: u32
+        value: u32
     ) -> X86MachineEffectDecl {
-        match v {
+        match value {
             0u32 ->
                 make_decl(
                     sem,
@@ -2109,7 +2109,7 @@ public machine x86_64_machine_effect_decl(
                     true,
                     false
                 ),
-            _ -> fail_decl(sem, v, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            _ -> fail_decl(sem, value, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
         }
     }
 }
@@ -2394,19 +2394,19 @@ public machine x86_64_normalized_foreign_call_decl(
         transition !supervisor && !table_dispatch && cb_bytes > 65530u16 {
             true -> fail,
             false -> {
-                let v0: u32 = match reg_d != 0u16 {
+                let first_value: u32 = match reg_d != 0u16 {
                     true -> 1u32,
                     false -> 0u32
                 };
-                let v1: u32 = match fld_d != 0u16 {
+                let second_value: u32 = match fld_d != 0u16 {
                     true -> 2u32,
                     false -> 0u32
                 };
-                let v2: u32 = match stk_d != 0u16 {
+                let third_value: u32 = match stk_d != 0u16 {
                     true -> 4u32,
                     false -> 0u32
                 };
-                let variant: u32 = v0 | v1 | v2;
+                let variant: u32 = first_value | second_value | third_value;
                 let byte_count: u16 = match supervisor {
                     true -> 12u16,
                     false -> {

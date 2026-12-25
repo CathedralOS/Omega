@@ -100,20 +100,20 @@ public machine path_slices_eq_loop(
     start_a: u64,
     pool_b: @[PathSegment],
     start_b: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (start_a >= pool_a.length || len > pool_a.length - start_a || start_b >= pool_b.length || len > pool_b.length - start_b) {
+            transition (start_a >= pool_a.length || byte_length > pool_a.length - start_a || start_b >= pool_b.length || byte_length > pool_b.length - start_b) {
                 true -> false,
                 false -> {
-                    transition (path_segment_eq(pool_a[start_a + idx], pool_b[start_b + idx])) {
+                    transition (path_segment_eq(pool_a[start_a + index], pool_b[start_b + index])) {
                         false -> false,
-                        true -> path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx + 1u64)
+                        true -> path_slices_eq_loop(pool_a, start_a, pool_b, start_b, byte_length, index + 1u64)
                     }
                 }
             }
@@ -153,19 +153,19 @@ public machine qualification_prefix_matches_loop(
     query_pool: @[PathSegment],
     query_start: u64,
     query_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= query_len
-    terminates by query_len - idx {
-    transition (idx >= query_len) {
+    requires index <= query_len
+    terminates by query_len - index {
+    transition (index >= query_len) {
         true -> true,
         false -> {
             transition (decl_start >= decl_pool.length || query_len > decl_pool.length - decl_start || query_start >= query_pool.length || query_len > query_pool.length - query_start) {
                 true -> false,
                 false -> {
-                    transition (qualification_step_matches(decl_pool[decl_start + idx], query_pool[query_start + idx])) {
+                    transition (qualification_step_matches(decl_pool[decl_start + index], query_pool[query_start + index])) {
                         false -> false,
-                        true -> qualification_prefix_matches_loop(decl_pool, decl_start, query_pool, query_start, query_len, idx + 1u64)
+                        true -> qualification_prefix_matches_loop(decl_pool, decl_start, query_pool, query_start, query_len, index + 1u64)
                     }
                 }
             }
@@ -174,9 +174,9 @@ public machine qualification_prefix_matches_loop(
 }
 
 public machine memberships_is_empty(
-    m: MembershipsSummary
+    mask: MembershipsSummary
 ) -> bool8 {
-    m.whole_len == 0u64 && m.projected_len == 0u64
+    mask.whole_len == 0u64 && mask.projected_len == 0u64
 }
 
 public machine default_requirement_same_clause(
@@ -210,16 +210,16 @@ public machine is_exclusive_borrow(
 public machine any_writes_default_storage_loop(
     effects: @[u8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= effects.length
-    terminates by effects.length - idx {
-    transition (idx >= count || idx >= effects.length) {
+    requires index <= effects.length
+    terminates by effects.length - index {
+    transition (index >= count || index >= effects.length) {
         true -> false,
         false -> {
-            transition (writes_default_storage(effects[idx])) {
+            transition (writes_default_storage(effects[index])) {
                 true -> true,
-                false -> any_writes_default_storage_loop(effects, count, idx + 1u64)
+                false -> any_writes_default_storage_loop(effects, count, index + 1u64)
             }
         }
     }
@@ -228,16 +228,16 @@ public machine any_writes_default_storage_loop(
 public machine any_exclusive_borrow_loop(
     accesses: @[u8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= accesses.length
-    terminates by accesses.length - idx {
-    transition (idx >= count || idx >= accesses.length) {
+    requires index <= accesses.length
+    terminates by accesses.length - index {
+    transition (index >= count || index >= accesses.length) {
         true -> false,
         false -> {
-            transition (is_exclusive_borrow(accesses[idx])) {
+            transition (is_exclusive_borrow(accesses[index])) {
                 true -> true,
-                false -> any_exclusive_borrow_loop(accesses, count, idx + 1u64)
+                false -> any_exclusive_borrow_loop(accesses, count, index + 1u64)
             }
         }
     }
@@ -255,18 +255,18 @@ public machine operation_writes_default_storage(
 public machine u64_slice_contains_loop(
     items: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || start >= items.length || len > items.length - start) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || start >= items.length || byte_length > items.length - start) {
         true -> false,
         false -> {
-            transition (items[start + idx] == target) {
+            transition (items[start + index] == target) {
                 true -> true,
-                false -> u64_slice_contains_loop(items, start, len, target, idx + 1u64)
+                false -> u64_slice_contains_loop(items, start, byte_length, target, index + 1u64)
             }
         }
     }
@@ -275,12 +275,12 @@ public machine u64_slice_contains_loop(
 public machine u64_slice_contains(
     items: @[u64],
     start: u64,
-    len: u64,
+    length: u64,
     target: u64
 ) -> bool8 {
-    transition (len == 0u64) {
+    transition (length == 0u64) {
         true -> false,
-        false -> u64_slice_contains_loop(items, start, len, target, 0u64)
+        false -> u64_slice_contains_loop(items, start, length, target, 0u64)
     }
 }
 
@@ -288,16 +288,16 @@ public machine declared_find_row_loop(
     rows: @[DeclaredRootRow],
     count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= count || idx >= rows.length) {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition (index >= count || index >= rows.length) {
         true -> count,
         false -> {
-            transition (rows[idx].place == place) {
-                true -> idx,
-                false -> declared_find_row_loop(rows, count, place, idx + 1u64)
+            transition (rows[index].place == place) {
+                true -> index,
+                false -> declared_find_row_loop(rows, count, place, index + 1u64)
             }
         }
     }
@@ -307,26 +307,26 @@ machine declared_find_row_unique_scan(
     rows: @[DeclaredRootRow],
     count: u64,
     place: u64,
-    idx: u64,
+    index: u64,
     found_idx: u64,
     match_count: u64
 ) -> u64
-    requires count <= rows.length && idx <= count && found_idx <= count && match_count <= count
-    terminates by count - idx {
-    transition (idx == count) {
+    requires count <= rows.length && index <= count && found_idx <= count && match_count <= count
+    terminates by count - index {
+    transition (index == count) {
         true ->
             match match_count == 1u64 {
                 true -> found_idx,
                 false -> count
             },
         false -> {
-            transition (rows[idx].place == place) {
+            transition (rows[index].place == place) {
                 true ->
                     match match_count >= 1u64 {
                         true -> count,
-                        false -> declared_find_row_unique_scan(rows, count, place, idx + 1u64, idx, match_count + 1u64)
+                        false -> declared_find_row_unique_scan(rows, count, place, index + 1u64, index, match_count + 1u64)
                     },
-                false -> declared_find_row_unique_scan(rows, count, place, idx + 1u64, found_idx, match_count)
+                false -> declared_find_row_unique_scan(rows, count, place, index + 1u64, found_idx, match_count)
             }
         }
     }
@@ -351,42 +351,51 @@ public machine memberships_has_any_at_loop(
     query_paths: @[PathSegment],
     query_start: u64,
     query_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= proj_len
-    terminates by proj_len - idx {
-    transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
+    requires index <= proj_len
+    terminates by proj_len - index {
+    transition (index >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
         true -> false,
         false -> {
-            let row: ProjectedMembership = projected[proj_start + idx];
+            let row: ProjectedMembership = projected[proj_start + index];
             let r_start: u64 = row.path_start;
             let r_len: u64 = row.path_len;
             transition (r_len >= query_len && qualification_prefix_matches_loop(decl_paths, r_start, query_paths, query_start, query_len, 0u64)) {
                 true -> true,
-                false -> memberships_has_any_at_loop(projected, proj_start, proj_len, decl_paths, query_paths, query_start, query_len, idx + 1u64)
+                false -> memberships_has_any_at_loop(projected, proj_start, proj_len, decl_paths, query_paths, query_start, query_len, index + 1u64)
             }
         }
     }
 }
 
 public machine memberships_empty_at(
-    m: MembershipsSummary,
+    mask: MembershipsSummary,
     projected: @[ProjectedMembership],
     decl_paths: @[PathSegment],
     query_paths: @[PathSegment],
     query_start: u64,
     query_len: u64
 ) -> bool8 {
-    transition (memberships_is_empty(m)) {
+    transition (memberships_is_empty(mask)) {
         true -> true,
         false -> {
             transition (query_len == 0u64) {
                 true -> false,
                 false -> {
-                    transition (m.projected_len == 0u64) {
+                    transition (mask.projected_len == 0u64) {
                         true -> true,
                         false ->
-                            !memberships_has_any_at_loop(projected, m.projected_start, m.projected_len, decl_paths, query_paths, query_start, query_len, 0u64)
+                            !memberships_has_any_at_loop(
+                                projected,
+                                mask.projected_start,
+                                mask.projected_len,
+                                decl_paths,
+                                query_paths,
+                                query_start,
+                                query_len,
+                                0u64
+                            )
                     }
                 }
             }
@@ -397,18 +406,18 @@ public machine memberships_empty_at(
 public machine memberships_whole_at_copy_loop(
     whole_pool: @[u64],
     start: u64,
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     out_domains: @mutable [u64],
     out_count: u64
 ) -> u64
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || start >= whole_pool.length || len > whole_pool.length - start || out_count >= out_domains.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || start >= whole_pool.length || byte_length > whole_pool.length - start || out_count >= out_domains.length) {
         true -> out_count,
         false -> {
-            out_domains[out_count] = whole_pool[start + idx];
-            memberships_whole_at_copy_loop(whole_pool, start, len, idx + 1u64, out_domains, out_count + 1u64)
+            out_domains[out_count] = whole_pool[start + index];
+            memberships_whole_at_copy_loop(whole_pool, start, byte_length, index + 1u64, out_domains, out_count + 1u64)
         }
     }
 }
@@ -421,16 +430,16 @@ public machine memberships_whole_at_projected_loop(
     query_paths: @[PathSegment],
     query_start: u64,
     query_len: u64,
-    idx: u64,
+    index: u64,
     out_domains: @mutable [u64],
     out_count: u64
 ) -> u64
-    requires idx <= proj_len
-    terminates by proj_len - idx {
-    transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start || out_count >= out_domains.length) {
+    requires index <= proj_len
+    terminates by proj_len - index {
+    transition (index >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start || out_count >= out_domains.length) {
         true -> out_count,
         false -> {
-            let row: ProjectedMembership = projected[proj_start + idx];
+            let row: ProjectedMembership = projected[proj_start + index];
             let r_start: u64 = row.path_start;
             let r_len: u64 = row.path_len;
             transition (r_len == query_len && qualification_prefix_matches_loop(decl_paths, r_start, query_paths, query_start, query_len, 0u64)) {
@@ -444,7 +453,7 @@ public machine memberships_whole_at_projected_loop(
                         query_paths,
                         query_start,
                         query_len,
-                        idx + 1u64,
+                        index + 1u64,
                         out_domains,
                         out_count + 1u64
                     )
@@ -458,7 +467,7 @@ public machine memberships_whole_at_projected_loop(
                         query_paths,
                         query_start,
                         query_len,
-                        idx + 1u64,
+                        index + 1u64,
                         out_domains,
                         out_count
                     )
@@ -468,7 +477,7 @@ public machine memberships_whole_at_projected_loop(
 }
 
 public machine memberships_whole_at(
-    m: MembershipsSummary,
+    mask: MembershipsSummary,
     whole_pool: @[u64],
     projected: @[ProjectedMembership],
     decl_paths: @[PathSegment],
@@ -478,15 +487,15 @@ public machine memberships_whole_at(
     out_domains: @mutable [u64]
 ) -> u64 {
     transition (query_len == 0u64) {
-        true -> memberships_whole_at_copy_loop(whole_pool, m.whole_start, m.whole_len, 0u64, out_domains, 0u64),
+        true -> memberships_whole_at_copy_loop(whole_pool, mask.whole_start, mask.whole_len, 0u64, out_domains, 0u64),
         false -> {
-            transition (m.projected_len == 0u64) {
+            transition (mask.projected_len == 0u64) {
                 true -> 0u64,
                 false ->
                     memberships_whole_at_projected_loop(
                         projected,
-                        m.projected_start,
-                        m.projected_len,
+                        mask.projected_start,
+                        mask.projected_len,
                         decl_paths,
                         query_paths,
                         query_start,
@@ -509,24 +518,24 @@ public machine projected_contains_exact_loop(
     req_start: u64,
     req_len: u64,
     domain: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= proj_len
-    terminates by proj_len - idx {
-    transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
+    requires index <= proj_len
+    terminates by proj_len - index {
+    transition (index >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
         true -> false,
         false -> {
-            let row: ProjectedMembership = projected[proj_start + idx];
+            let row: ProjectedMembership = projected[proj_start + index];
             transition (row.domain == domain && path_slices_eq(decl_paths, row.path_start, row.path_len, req_paths, req_start, req_len)) {
                 true -> true,
-                false -> projected_contains_exact_loop(projected, proj_start, proj_len, decl_paths, req_paths, req_start, req_len, domain, idx + 1u64)
+                false -> projected_contains_exact_loop(projected, proj_start, proj_len, decl_paths, req_paths, req_start, req_len, domain, index + 1u64)
             }
         }
     }
 }
 
 public machine formal_requirement_covered(
-    m: MembershipsSummary,
+    mask: MembershipsSummary,
     whole_pool: @[u64],
     projected_pool: @[ProjectedMembership],
     decl_paths: @[PathSegment],
@@ -534,12 +543,12 @@ public machine formal_requirement_covered(
     req: DomainRequirementRow
 ) -> bool8 {
     transition (req.path_len == 0u64) {
-        true -> u64_slice_contains(whole_pool, m.whole_start, m.whole_len, req.domain),
+        true -> u64_slice_contains(whole_pool, mask.whole_start, mask.whole_len, req.domain),
         false ->
             projected_contains_exact_loop(
                 projected_pool,
-                m.projected_start,
-                m.projected_len,
+                mask.projected_start,
+                mask.projected_len,
                 decl_paths,
                 req_paths,
                 req.path_start,
@@ -559,20 +568,20 @@ public machine formal_domains_cover_requirements_loop(
     reqs: @[DomainRequirementRow],
     req_count: u64,
     req_paths: @[PathSegment],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= reqs.length
-    terminates by reqs.length - idx {
-    transition (idx >= req_count || idx >= reqs.length) {
+    requires index <= reqs.length
+    terminates by reqs.length - index {
+    transition (index >= req_count || index >= reqs.length) {
         true -> true,
         false -> {
-            let req: DomainRequirementRow = reqs[idx];
-            let pos: u64 = req.argument_index;
-            transition (pos >= formal_count || pos >= formals.length) {
+            let req: DomainRequirementRow = reqs[index];
+            let cursor_position: u64 = req.argument_index;
+            transition (cursor_position >= formal_count || cursor_position >= formals.length) {
                 true -> false,
                 false -> {
-                    let formal: FormalDeclarationRow = formals[pos];
-                    transition (formal.position != pos) {
+                    let formal: FormalDeclarationRow = formals[cursor_position];
+                    transition (formal.position != cursor_position) {
                         true -> false,
                         false -> {
                             transition (formal_requirement_covered(formal.memberships, whole_pool, projected_pool, decl_paths, req_paths, req)) {
@@ -587,7 +596,7 @@ public machine formal_domains_cover_requirements_loop(
                                         reqs,
                                         req_count,
                                         req_paths,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         }
@@ -716,11 +725,11 @@ public machine declared_find_row_sorted(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < count && mid < rows.length {
                     false -> count,
                     true -> {
-                        let cur: u64 = rows[mid].place;
-                        match cur == place {
+                        let current: u64 = rows[mid].place;
+                        match current == place {
                             true -> mid,
                             false ->
-                                match cur < place {
+                                match current < place {
                                     true -> bsearch_rows(rows, count, place, mid + 1u64, hi),
                                     false -> bsearch_rows(rows, count, place, lo, mid)
                                 }
@@ -751,26 +760,26 @@ public machine collect_borrowed_block_params(
     out_places: @mutable [u64]
 ) -> u64
     ensures result <= out_places.length {
-    let n: u64 = candidates.length;
-    transition n == 0u64 || n > scratch_blocks.length || n > scratch_block_counts.length || n > scratch_candidates.length || n > scratch_place_counts.length
-            || n > scratch_place_matches.length || n > out_places.length {
+    let total_count: u64 = candidates.length;
+    transition total_count == 0u64 || total_count > scratch_blocks.length || total_count > scratch_block_counts.length || total_count > scratch_candidates.length
+            || total_count > scratch_place_counts.length || total_count > scratch_place_matches.length || total_count > out_places.length {
         true -> 0u64,
         false -> {
             copy_candidate_blocks(candidates, scratch_blocks, 0u64);
-            sort_u64s(scratch_blocks, n);
-            let unique_blocks: u64 = dedup_u64s(scratch_blocks, n, 1u64, 1u64);
+            sort_u64s(scratch_blocks, total_count);
+            let unique_blocks: u64 = dedup_u64s(scratch_blocks, total_count, 1u64, 1u64);
             zero_u8s(scratch_block_counts, unique_blocks, 0u64);
             count_blocks(block_ids, scratch_blocks, unique_blocks, scratch_block_counts, 0u64);
 
             copy_candidates(candidates, scratch_candidates, 0u64);
-            sort_candidates_by_place(scratch_candidates, n);
-            zero_u8s(scratch_place_counts, n, 0u64);
-            zero_bools(scratch_place_matches, n, 0u64);
-            count_place_rows(place_rows, scratch_candidates, n, scratch_place_counts, scratch_place_matches, 0u64);
+            sort_candidates_by_place(scratch_candidates, total_count);
+            zero_u8s(scratch_place_counts, total_count, 0u64);
+            zero_bools(scratch_place_matches, total_count, 0u64);
+            count_place_rows(place_rows, scratch_candidates, total_count, scratch_place_counts, scratch_place_matches, 0u64);
 
             emit_valid(
                 scratch_candidates,
-                n,
+                total_count,
                 scratch_blocks,
                 unique_blocks,
                 scratch_block_counts,
@@ -784,17 +793,17 @@ public machine collect_borrowed_block_params(
     }
 
     machine copy_candidate_blocks(
-        src: @[BorrowedBlockParamCandidate],
-        dst: @mutable [u64],
-        idx: u64
+        source: @[BorrowedBlockParamCandidate],
+        destination: @mutable [u64],
+        index: u64
     )
-        requires src.length <= dst.length && idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        requires source.length <= destination.length && index <= source.length
+        terminates by source.length - index {
+        match index >= source.length {
             true -> {},
             false -> {
-                dst[idx] = src[idx].block_id;
-                copy_candidate_blocks(src, dst, idx + 1u64)
+                destination[index] = source[index].block_id;
+                copy_candidate_blocks(source, destination, index + 1u64)
             }
         }
     }
@@ -884,23 +893,23 @@ public machine collect_borrowed_block_params(
     }
 
     machine dedup_u64s(
-        buf: @mutable [u64],
-        len: u64,
+        buffer: @mutable [u64],
+        byte_length: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires len <= buf.length && len >= 1u64 && read_idx <= len && write_idx >= 1u64 && write_idx <= read_idx
-        ensures result <= len
-        terminates by len - read_idx {
-        match read_idx >= len {
+        requires byte_length <= buffer.length && byte_length >= 1u64 && read_idx <= byte_length && write_idx >= 1u64 && write_idx <= read_idx
+        ensures result <= byte_length
+        terminates by byte_length - read_idx {
+        match read_idx >= byte_length {
             true -> write_idx,
             false -> {
-                let cur: u64 = buf[read_idx];
-                match cur == buf[write_idx - 1u64] {
-                    true -> dedup_u64s(buf, len, read_idx + 1u64, write_idx),
+                let current: u64 = buffer[read_idx];
+                match current == buffer[write_idx - 1u64] {
+                    true -> dedup_u64s(buffer, byte_length, read_idx + 1u64, write_idx),
                     false -> {
-                        buf[write_idx] = cur;
-                        dedup_u64s(buf, len, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_idx] = current;
+                        dedup_u64s(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -908,33 +917,33 @@ public machine collect_borrowed_block_params(
     }
 
     machine zero_u8s(
-        buf: @mutable [u8],
-        len: u64,
-        idx: u64
+        buffer: @mutable [u8],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> {},
             false -> {
-                buf[idx] = 0u8;
-                zero_u8s(buf, len, idx + 1u64)
+                buffer[index] = 0u8;
+                zero_u8s(buffer, byte_length, index + 1u64)
             }
         }
     }
 
     machine zero_bools(
-        buf: @mutable [bool8],
-        len: u64,
-        idx: u64
+        buffer: @mutable [bool8],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> {},
             false -> {
-                buf[idx] = false;
-                zero_bools(buf, len, idx + 1u64)
+                buffer[index] = false;
+                zero_bools(buffer, byte_length, index + 1u64)
             }
         }
     }
@@ -944,43 +953,43 @@ public machine collect_borrowed_block_params(
         unique_blocks: @[u64],
         unique_len: u64,
         counts: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires unique_len <= unique_blocks.length && unique_len <= counts.length && idx <= block_ids.length
-        terminates by block_ids.length - idx {
-        match idx >= block_ids.length {
+        requires unique_len <= unique_blocks.length && unique_len <= counts.length && index <= block_ids.length
+        terminates by block_ids.length - index {
+        match index >= block_ids.length {
             true -> {},
             false -> {
-                let pos: u64 = sorted_u64_find(unique_blocks, unique_len, block_ids[idx]);
-                match pos < unique_len {
+                let position: u64 = sorted_u64_find(unique_blocks, unique_len, block_ids[index]);
+                match position < unique_len {
                     true -> {
-                        let cur: u8 = counts[pos];
-                        match cur < 255u8 {
+                        let current: u8 = counts[position];
+                        match current < 255u8 {
                             true -> {
-                                counts[pos] = cur + 1u8;
+                                counts[position] = current + 1u8;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                count_blocks(block_ids, unique_blocks, unique_len, counts, idx + 1u64)
+                count_blocks(block_ids, unique_blocks, unique_len, counts, index + 1u64)
             }
         }
     }
 
     machine copy_candidates(
-        src: @[BorrowedBlockParamCandidate],
-        dst: @mutable [BorrowedBlockParamCandidate],
-        idx: u64
+        source: @[BorrowedBlockParamCandidate],
+        destination: @mutable [BorrowedBlockParamCandidate],
+        index: u64
     )
-        requires src.length <= dst.length && idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        requires source.length <= destination.length && index <= source.length
+        terminates by source.length - index {
+        match index >= source.length {
             true -> {},
             false -> {
-                dst[idx] = src[idx];
-                copy_candidates(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_candidates(source, destination, index + 1u64)
             }
         }
     }
@@ -1071,29 +1080,29 @@ public machine collect_borrowed_block_params(
 
     machine find_candidate_place(
         sorted: @[BorrowedBlockParamCandidate],
-        len: u64,
+        byte_length: u64,
         place: u64
     ) -> u64
-        requires len >= 1u64 && len <= sorted.length
-        ensures result <= len {
+        requires byte_length >= 1u64 && byte_length <= sorted.length
+        ensures result <= byte_length {
         let first: u64 = sorted[0u64].place;
         match place < first {
-            true -> len,
+            true -> byte_length,
             false ->
                 match place == first {
                     true -> 0u64,
                     false -> {
-                        let last_idx: u64 = len - 1u64;
+                        let last_idx: u64 = byte_length - 1u64;
                         let last: u64 = sorted[last_idx].place;
                         match place > last {
-                            true -> len,
+                            true -> byte_length,
                             false ->
                                 match place == last {
                                     true -> last_idx,
                                     false ->
                                         match last_idx <= 1u64 {
-                                            true -> len,
-                                            false -> bsearch_cand(sorted, len, place, 1u64, last_idx)
+                                            true -> byte_length,
+                                            false -> bsearch_cand(sorted, byte_length, place, 1u64, last_idx)
                                         }
                                 }
                         }
@@ -1104,28 +1113,28 @@ public machine collect_borrowed_block_params(
 
     machine bsearch_cand(
         sorted: @[BorrowedBlockParamCandidate],
-        len: u64,
+        byte_length: u64,
         place: u64,
         lo: u64,
         hi: u64
     ) -> u64
-        requires len <= sorted.length && lo <= hi
-        ensures result <= len
+        requires byte_length <= sorted.length && lo <= hi
+        ensures result <= byte_length
         terminates by hi - lo {
         match lo >= hi {
-            true -> len,
+            true -> byte_length,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < len && mid < sorted.length {
-                    false -> len,
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < byte_length && mid < sorted.length {
+                    false -> byte_length,
                     true -> {
-                        let cur: u64 = sorted[mid].place;
-                        match cur == place {
+                        let current: u64 = sorted[mid].place;
+                        match current == place {
                             true -> mid,
                             false ->
-                                match cur < place {
-                                    true -> bsearch_cand(sorted, len, place, mid + 1u64, hi),
-                                    false -> bsearch_cand(sorted, len, place, lo, mid)
+                                match current < place {
+                                    true -> bsearch_cand(sorted, byte_length, place, mid + 1u64, hi),
+                                    false -> bsearch_cand(sorted, byte_length, place, lo, mid)
                                 }
                         }
                     }
@@ -1137,73 +1146,73 @@ public machine collect_borrowed_block_params(
     machine count_place_rows(
         rows: @[StructuralPlaceKindRow],
         cands: @[BorrowedBlockParamCandidate],
-        n: u64,
+        count: u64,
         place_counts: @mutable [u8],
         place_matches: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires n >= 1u64 && n <= cands.length && n <= place_counts.length && n <= place_matches.length && idx <= rows.length
-        terminates by rows.length - idx {
-        match idx >= rows.length {
+        requires count >= 1u64 && count <= cands.length && count <= place_counts.length && count <= place_matches.length && index <= rows.length
+        terminates by rows.length - index {
+        match index >= rows.length {
             true -> {},
             false -> {
-                let row: StructuralPlaceKindRow = rows[idx];
-                let pos: u64 = find_candidate_place(cands, n, row.place);
-                match pos < n {
+                let row: StructuralPlaceKindRow = rows[index];
+                let cursor_position: u64 = find_candidate_place(cands, count, row.place);
+                match cursor_position < count {
                     true -> {
-                        let cur: u8 = place_counts[pos];
-                        match cur < 255u8 {
+                        let current: u8 = place_counts[cursor_position];
+                        match current < 255u8 {
                             true -> {
-                                place_counts[pos] = cur + 1u8;
+                                place_counts[cursor_position] = current + 1u8;
                             },
                             false -> {}
                         };
-                        let cand: BorrowedBlockParamCandidate = cands[pos];
+                        let cand: BorrowedBlockParamCandidate = cands[cursor_position];
                         match row.is_block_param && row.block_id == cand.block_id && row.position == cand.position {
                             true -> {
-                                place_matches[pos] = true;
+                                place_matches[cursor_position] = true;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                count_place_rows(rows, cands, n, place_counts, place_matches, idx + 1u64)
+                count_place_rows(rows, cands, count, place_counts, place_matches, index + 1u64)
             }
         }
     }
 
     machine emit_valid(
         cands: @[BorrowedBlockParamCandidate],
-        n: u64,
+        count: u64,
         unique_blocks: @[u64],
         unique_len: u64,
         block_counts: @[u8],
         place_counts: @[u8],
         place_matches: @[bool8],
         out_places: @mutable [u64],
-        idx: u64,
+        index: u64,
         written: u64
     ) -> u64
-        requires n <= cands.length && unique_len <= unique_blocks.length && unique_len <= block_counts.length && n <= place_counts.length
-        requires n <= place_matches.length && n <= out_places.length && idx <= n && written <= idx
+        requires count <= cands.length && unique_len <= unique_blocks.length && unique_len <= block_counts.length && count <= place_counts.length
+        requires count <= place_matches.length && count <= out_places.length && index <= count && written <= index
         ensures result <= out_places.length
-        terminates by n - idx {
-        match idx >= n {
+        terminates by count - index {
+        match index >= count {
             true -> written,
             false -> {
-                let cand: BorrowedBlockParamCandidate = cands[idx];
-                let dup_prev: bool8 = idx > 0u64 && cands[idx - 1u64].place == cand.place;
-                let dup_next: bool8 = idx + 1u64 < n && cands[idx + 1u64].place == cand.place;
+                let cand: BorrowedBlockParamCandidate = cands[index];
+                let dup_prev: bool8 = index > 0u64 && cands[index - 1u64].place == cand.place;
+                let dup_next: bool8 = index + 1u64 < count && cands[index + 1u64].place == cand.place;
                 let block_pos: u64 = sorted_u64_find(unique_blocks, unique_len, cand.block_id);
                 let block_unique: bool8 = block_pos < unique_len && block_counts[block_pos] == 1u8;
-                let ok: bool8 = !dup_prev && !dup_next && block_unique && place_counts[idx] == 1u8 && place_matches[idx];
+                let ok: bool8 = !dup_prev && !dup_next && block_unique && place_counts[index] == 1u8 && place_matches[index];
                 match ok {
                     true -> {
                         out_places[written] = cand.place;
-                        emit_valid(cands, n, unique_blocks, unique_len, block_counts, place_counts, place_matches, out_places, idx + 1u64, written + 1u64)
+                        emit_valid(cands, count, unique_blocks, unique_len, block_counts, place_counts, place_matches, out_places, index + 1u64, written + 1u64)
                     },
-                    false -> emit_valid(cands, n, unique_blocks, unique_len, block_counts, place_counts, place_matches, out_places, idx + 1u64, written)
+                    false -> emit_valid(cands, count, unique_blocks, unique_len, block_counts, place_counts, place_matches, out_places, index + 1u64, written)
                 }
             }
         }

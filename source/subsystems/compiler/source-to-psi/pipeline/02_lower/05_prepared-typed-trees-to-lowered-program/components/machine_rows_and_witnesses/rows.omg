@@ -74,43 +74,30 @@ public machine empty_row(
 public machine empty_row_table(
 ) -> RowTable
     ensures result.len == 0u64 {
-    let e: ReservedRow = empty_row();
+    let entry: ReservedRow = empty_row();
     RowTable {
         len: 0u64,
-        rows: [e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e],
+        rows: [
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry,
+            entry
+        ],
         closed_by_sym: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ]
     }
 }
@@ -133,16 +120,16 @@ public machine reserve_row(
     match table.len >= 16u64 {
         true -> ReserveResult { status: STATUS_FOREIGN, machine_id: 0u64 },
         false -> {
-            let idx: u64 = table.len;
-            table.rows[idx] = ReservedRow {
+            let index: u64 = table.len;
+            table.rows[index] = ReservedRow {
                 symbol: symbol,
                 complete: false,
                 signature_tag: 0u64,
                 value_parameters: 0u64,
                 is_applied_root: false
             };
-            table.len = idx + 1u64;
-            ReserveResult { status: STATUS_OK, machine_id: idx + 1u64 }
+            table.len = index + 1u64;
+            ReserveResult { status: STATUS_OK, machine_id: index + 1u64 }
         }
     }
 }
@@ -161,23 +148,23 @@ public machine complete_row(
     match machine_id == 0u64 || machine_id > table.len {
         true -> STATUS_FOREIGN,
         false -> {
-            let idx: u64 = machine_id - 1u64;
-            let cur: ReservedRow = table.rows[idx];
-            match cur.complete {
+            let index: u64 = machine_id - 1u64;
+            let current: ReservedRow = table.rows[index];
+            match current.complete {
                 true -> STATUS_FOREIGN,
                 false -> {
-                    table.rows[idx] = ReservedRow {
-                        symbol: cur.symbol,
+                    table.rows[index] = ReservedRow {
+                        symbol: current.symbol,
                         complete: true,
                         signature_tag: signature_tag,
                         value_parameters: value_parameters,
                         is_applied_root: is_applied_root
                     };
-                    match is_closed && cur.symbol > 0u64 && cur.symbol < 32u64 {
+                    match is_closed && current.symbol > 0u64 && current.symbol < 32u64 {
                         true -> {
-                            match table.closed_by_sym[cur.symbol] == 0u64 {
+                            match table.closed_by_sym[current.symbol] == 0u64 {
                                 true -> {
-                                    table.closed_by_sym[cur.symbol] = machine_id;
+                                    table.closed_by_sym[current.symbol] = machine_id;
                                 },
                                 false -> {}
                             };
@@ -221,22 +208,22 @@ public machine row_is_read(
 
 machine find_existing_loop(
     table: @RowTable,
-    idx: u64,
+    index: u64,
     symbol: u64,
     implementation_body: u64,
     is_open_template: bool8
 ) -> u64
-    requires table.len <= 16u64 && idx <= table.len
-    terminates by table.len - idx {
-    match idx >= table.len {
+    requires table.len <= 16u64 && index <= table.len
+    terminates by table.len - index {
+    match index >= table.len {
         true -> 0u64,
         false -> {
-            let id: u64 = idx + 1u64;
-            let row: ReservedRow = table.rows[idx];
+            let id: u64 = index + 1u64;
+            let row: ReservedRow = table.rows[index];
             let ok: bool8 = id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
             match ok {
                 true -> id,
-                false -> find_existing_loop(table, idx + 1u64, symbol, implementation_body, is_open_template)
+                false -> find_existing_loop(table, index + 1u64, symbol, implementation_body, is_open_template)
             }
         }
     }

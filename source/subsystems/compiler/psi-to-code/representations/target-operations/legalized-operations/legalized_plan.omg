@@ -97,11 +97,11 @@ public machine plan_find_function_abi(
                     false -> IndexLookup { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let v: u64 = abis[mid].machine_id;
-                        transition v == target {
+                        let value: u64 = abis[mid].machine_id;
+                        transition value == target {
                             true -> IndexLookup { found: true, index: mid },
                             _ -> {
-                                transition v < target {
+                                transition value < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
@@ -146,15 +146,15 @@ public machine plan_find_function(
     machine scan(
         functions: @[LegalizedFunctionSummary],
         target: u64,
-        i: u64
+        entry_index: u64
     ) -> IndexLookup
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true -> {
-                transition functions[i].machine_id == target {
-                    true -> IndexLookup { found: true, index: i },
-                    _ -> scan(functions, target, i + 1u64)
+                transition functions[entry_index].machine_id == target {
+                    true -> IndexLookup { found: true, index: entry_index },
+                    _ -> scan(functions, target, entry_index + 1u64)
                 }
             },
             _ -> IndexLookup { found: false, index: 0u64 }
@@ -170,21 +170,21 @@ public machine plan_target_operation_count(
 
     machine sum_loop(
         functions: @[LegalizedFunctionSummary],
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires index <= functions.length
+        terminates by functions.length - index {
+        transition index < functions.length {
             true -> {
-                let c: u64 = functions[i].instruction_count;
-                let next: u64 = match c > 18446744073709551615u64 - acc {
+                let count: u64 = functions[index].instruction_count;
+                let next: u64 = match count > 18446744073709551615u64 - accumulator {
                     true -> 18446744073709551615u64,
-                    _ -> acc + c
+                    _ -> accumulator + count
                 };
-                sum_loop(functions, i + 1u64, next)
+                sum_loop(functions, index + 1u64, next)
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
@@ -242,12 +242,12 @@ public machine plan_callable_invocations_from(
             }
         },
         _ -> {
-            let idx: u64 = |ef|::find_entry_summary(execution_entries, query_entry);
-            transition idx >= execution_entries.length {
+            let entry_index: u64 = |ef|::find_entry_summary(execution_entries, query_entry);
+            transition entry_index >= execution_entries.length {
                 true -> IndexLookup { found: false, index: 0u64 },
                 _ -> {
                     transition plan_find_function(functions, query_entry).found {
-                        true -> IndexLookup { found: true, index: idx + 1u64 },
+                        true -> IndexLookup { found: true, index: entry_index + 1u64 },
                         _ -> IndexLookup { found: false, index: 0u64 }
                     }
                 }

@@ -122,10 +122,10 @@ machine primary(
                         site: cursor
                     },
                 |literals|::IntegerResult::Taken { value, digits, rest } -> {
-                    let h: |rel|::PageHandle = |values|::insert_integer(table, generation, location, value, digits, span.end as u64);
-                    match h.arena_index == 0u32 {
+                    let header: |rel|::PageHandle = |values|::insert_integer(table, generation, location, value, digits, span.end as u64);
+                    match header.arena_index == 0u32 {
                         true -> |st|::ExpressionResult::Incomplete,
-                        false -> |st|::ExpressionResult::Parsed { handle: h, rest: rest }
+                        false -> |st|::ExpressionResult::Parsed { handle: header, rest: rest }
                     }
                 }
             }
@@ -141,10 +141,10 @@ machine primary(
                     }
                 ) {
                 |literals|::FloatResult::Taken { spelling, rest } -> {
-                    let h: |rel|::PageHandle = |values|::insert_float(table, generation, location, spelling);
-                    match h.arena_index == 0u32 {
+                    let high_part: |rel|::PageHandle = |values|::insert_float(table, generation, location, spelling);
+                    match high_part.arena_index == 0u32 {
                         true -> |st|::ExpressionResult::Incomplete,
-                        false -> |st|::ExpressionResult::Parsed { handle: h, rest: rest }
+                        false -> |st|::ExpressionResult::Parsed { handle: high_part, rest: rest }
                     }
                 },
                 |literals|::FloatResult::Invalid -> |st|::ExpressionResult::Refused { error: |st|::ExpressionError::InvalidFloat, site: cursor },
@@ -575,11 +575,11 @@ public machine ordinary_name(
     name: |identifiers|::Identifier,
     members: |rel|::PageHandleSpan
 ) -> |st|::Step {
-    let h: |rel|::PageHandle = |values|::insert_name(table, generation, name.source_span, name, members, |values|::StaticSymbolApplication { .. });
+    let header: |rel|::PageHandle = |values|::insert_name(table, generation, name.source_span, name, members, |values|::StaticSymbolApplication { .. });
     |st|::Step::Value {
-        result: match h.arena_index == 0u32 {
+        result: match header.arena_index == 0u32 {
             true -> |st|::ExpressionResult::Incomplete,
-            false -> |st|::ExpressionResult::Parsed { handle: h, rest: rest }
+            false -> |st|::ExpressionResult::Parsed { handle: header, rest: rest }
         },
         depth: depth
     }
@@ -743,11 +743,11 @@ public machine constructor_fields(
                                     end.pos = |input|::bounded_pos(end_pos);
                                     mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
                                     location.span.end = |tokens|::stream_span(stream, end_pos).end as u32;
-                                    let h: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
+                                    let header: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
                                     |st|::Step::Value {
-                                        result: match h.arena_index == 0u32 {
+                                        result: match header.arena_index == 0u32 {
                                             true -> |st|::ExpressionResult::Incomplete,
-                                            false -> |st|::ExpressionResult::Parsed { handle: h, rest: |input|::cursor_advance(stream, end) }
+                                            false -> |st|::ExpressionResult::Parsed { handle: header, rest: |input|::cursor_advance(stream, end) }
                                         },
                                         depth: depth
                                     }

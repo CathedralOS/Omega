@@ -155,11 +155,11 @@ public machine next_chunk(
     match offset >= byte_size {
         true -> 0u8,
         false -> {
-            let rem: u32 = byte_size - offset;
+            let remaining: u32 = byte_size - offset;
             match {
-                rem >= 8u32 -> 8u8,
-                rem >= 4u32 -> 4u8,
-                rem >= 2u32 -> 2u8,
+                remaining >= 8u32 -> 8u8,
+                remaining >= 4u32 -> 4u8,
+                remaining >= 2u32 -> 2u8,
                 _ -> 1u8
             }
         }
@@ -173,12 +173,12 @@ data ViewLookup [copy] {
 
 machine find_view_by_id(
     views: @[RegisterViewRow],
-    idx: u64,
+    entry_index: u64,
     view_id: u32
 ) -> ViewLookup
-    requires idx <= views.length
+    requires entry_index <= views.length
     ensures !result.found || result.index < views.length {
-    match idx == 0u64 && views.length > 0u64 {
+    match entry_index == 0u64 && views.length > 0u64 {
         true -> {
             let v64: u64 = view_id as u64;
             match v64 < views.length && views[v64].view_id == view_id {
@@ -202,23 +202,23 @@ machine find_view_by_id(
                     }
             }
         },
-        false -> scan(views, idx, view_id)
+        false -> scan(views, entry_index, view_id)
     }
 
     machine scan(
         rows: @[RegisterViewRow],
-        pos: u64,
+        position: u64,
         wanted: u32
     ) -> ViewLookup
-        requires pos <= rows.length
+        requires position <= rows.length
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - pos {
-        match pos < rows.length {
+        terminates by rows.length - position {
+        match position < rows.length {
             false -> ViewLookup { found: false, index: 0u64 },
             true ->
-                match rows[pos].view_id == wanted {
-                    true -> ViewLookup { found: true, index: pos },
-                    false -> scan(rows, pos + 1u64, wanted)
+                match rows[position].view_id == wanted {
+                    true -> ViewLookup { found: true, index: position },
+                    false -> scan(rows, position + 1u64, wanted)
                 }
         }
     }
@@ -226,22 +226,22 @@ machine find_view_by_id(
 
 machine all_class_views_fit_word(
     class_view_ids: @[u32],
-    idx: u64,
+    entry_index: u64,
     views: @[RegisterViewRow]
 ) -> bool8
-    requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx {
-    match idx < class_view_ids.length {
+    requires entry_index <= class_view_ids.length
+    terminates by class_view_ids.length - entry_index {
+    match entry_index < class_view_ids.length {
         false -> true,
         true -> {
-            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
+            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[entry_index]);
             match hit.found {
                 false -> false,
                 true -> {
-                    let v: RegisterViewRow = views[hit.index];
-                    match !v.allocatable || v.bits <= 64u16 {
+                    let value: RegisterViewRow = views[hit.index];
+                    match !value.allocatable || value.bits <= 64u16 {
                         false -> false,
-                        true -> all_class_views_fit_word(class_view_ids, idx + 1u64, views)
+                        true -> all_class_views_fit_word(class_view_ids, entry_index + 1u64, views)
                     }
                 }
             }
@@ -301,50 +301,50 @@ machine mask128_contains(
 
 machine build_mask128_step(
     units: @[u32],
-    idx: u64,
-    acc: UnitMask128
+    index: u64,
+    accumulator: UnitMask128
 ) -> UnitMask128
-    requires idx <= units.length
-    terminates by units.length - idx {
-    match idx < units.length && acc.all_fit {
-        false -> acc,
-        true -> build_mask128_step(units, idx + 1u64, mask128_or_unit(acc, units[idx]))
+    requires index <= units.length
+    terminates by units.length - index {
+    match index < units.length && accumulator.all_fit {
+        false -> accumulator,
+        true -> build_mask128_step(units, index + 1u64, mask128_or_unit(accumulator, units[index]))
     }
 }
 
 machine slice_contains_unit(
     units: @[u32],
-    idx: u64,
+    index: u64,
     target: u32
 ) -> bool8
-    requires idx <= units.length
-    terminates by units.length - idx {
-    match idx < units.length {
+    requires index <= units.length
+    terminates by units.length - index {
+    match index < units.length {
         false -> false,
         true ->
-            match units[idx] == target {
+            match units[index] == target {
                 true -> true,
-                false -> slice_contains_unit(units, idx + 1u64, target)
+                false -> slice_contains_unit(units, index + 1u64, target)
             }
     }
 }
 
 machine view_units_clear_mask(
     pool: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     mask: UnitMask128
 ) -> bool8
     requires end <= pool.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> true,
         true -> {
-            let u: u32 = pool[idx];
-            match u >= 128u32 || !mask128_contains(mask, u) {
+            let unit_value: u32 = pool[index];
+            match unit_value >= 128u32 || !mask128_contains(mask, unit_value) {
                 false -> false,
-                true -> view_units_clear_mask(pool, idx + 1u64, end, mask)
+                true -> view_units_clear_mask(pool, index + 1u64, end, mask)
             }
         }
     }
@@ -352,26 +352,26 @@ machine view_units_clear_mask(
 
 machine view_units_clear_reserved(
     pool: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     reserved: @[u32]
 ) -> bool8
     requires end <= pool.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> true,
         true ->
-            match slice_contains_unit(reserved, 0u64, pool[idx]) {
+            match slice_contains_unit(reserved, 0u64, pool[index]) {
                 true -> false,
-                false -> view_units_clear_reserved(pool, idx + 1u64, end, reserved)
+                false -> view_units_clear_reserved(pool, index + 1u64, end, reserved)
             }
     }
 }
 
 machine view_units_clear_all_sets(
     pool: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     reserved: @[u32],
     implicit_use: @[u32],
@@ -379,17 +379,20 @@ machine view_units_clear_all_sets(
     written: @[u32]
 ) -> bool8
     requires end <= pool.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> true,
         true -> {
-            let u: u32 = pool[idx];
-            let blocked: bool8 = slice_contains_unit(reserved, 0u64, u) || slice_contains_unit(implicit_use, 0u64, u) || slice_contains_unit(pinned, 0u64, u)
-                || slice_contains_unit(written, 0u64, u);
+            let unit_value: u32 = pool[index];
+            let blocked: bool8 = slice_contains_unit(reserved, 0u64, unit_value) || slice_contains_unit(implicit_use, 0u64, unit_value) || slice_contains_unit(
+                pinned,
+                0u64,
+                unit_value
+            ) || slice_contains_unit(written, 0u64, unit_value);
             match blocked {
                 true -> false,
-                false -> view_units_clear_all_sets(pool, idx + 1u64, end, reserved, implicit_use, pinned, written)
+                false -> view_units_clear_all_sets(pool, index + 1u64, end, reserved, implicit_use, pinned, written)
             }
         }
     }
@@ -397,31 +400,31 @@ machine view_units_clear_all_sets(
 
 machine any_surviving_home_fast(
     class_view_ids: @[u32],
-    idx: u64,
+    entry_index: u64,
     views: @[RegisterViewRow],
     view_units_pool: @[u32],
     view_write_units_pool: @[u32],
     reserved_mask: UnitMask128,
     blocked_mask: UnitMask128
 ) -> bool8
-    requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx {
-    match idx < class_view_ids.length {
+    requires entry_index <= class_view_ids.length
+    terminates by class_view_ids.length - entry_index {
+    match entry_index < class_view_ids.length {
         false -> false,
         true -> {
-            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
+            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[entry_index]);
             let ok: bool8 = match hit.found {
                 false -> false,
                 true -> {
-                    let v: RegisterViewRow = views[hit.index];
-                    match v.allocatable && v.units_start <= view_units_pool.length && v.units_len <= view_units_pool.length - v.units_start && v.write_units_start <= view_write_units_pool.length
-                            && v.write_units_len <= view_write_units_pool.length - v.write_units_start {
+                    let value: RegisterViewRow = views[hit.index];
+                    match value.allocatable && value.units_start <= view_units_pool.length && value.units_len <= view_units_pool.length - value.units_start
+                            && value.write_units_start <= view_write_units_pool.length && value.write_units_len <= view_write_units_pool.length - value.write_units_start {
                         false -> false,
                         true ->
-                            view_units_clear_mask(view_units_pool, v.units_start, v.units_start + v.units_len, blocked_mask) && view_units_clear_mask(
+                            view_units_clear_mask(view_units_pool, value.units_start, value.units_start + value.units_len, blocked_mask) && view_units_clear_mask(
                                 view_write_units_pool,
-                                v.write_units_start,
-                                v.write_units_start + v.write_units_len,
+                                value.write_units_start,
+                                value.write_units_start + value.write_units_len,
                                 reserved_mask
                             )
                     }
@@ -429,7 +432,7 @@ machine any_surviving_home_fast(
             };
             match ok {
                 true -> true,
-                false -> any_surviving_home_fast(class_view_ids, idx + 1u64, views, view_units_pool, view_write_units_pool, reserved_mask, blocked_mask)
+                false -> any_surviving_home_fast(class_view_ids, entry_index + 1u64, views, view_units_pool, view_write_units_pool, reserved_mask, blocked_mask)
             }
         }
     }
@@ -437,7 +440,7 @@ machine any_surviving_home_fast(
 
 machine any_surviving_home_fallback(
     class_view_ids: @[u32],
-    idx: u64,
+    entry_index: u64,
     views: @[RegisterViewRow],
     view_units_pool: @[u32],
     view_write_units_pool: @[u32],
@@ -446,22 +449,34 @@ machine any_surviving_home_fallback(
     pinned: @[u32],
     written: @[u32]
 ) -> bool8
-    requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx {
-    match idx < class_view_ids.length {
+    requires entry_index <= class_view_ids.length
+    terminates by class_view_ids.length - entry_index {
+    match entry_index < class_view_ids.length {
         false -> false,
         true -> {
-            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
+            let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[entry_index]);
             let ok: bool8 = match hit.found {
                 false -> false,
                 true -> {
-                    let v: RegisterViewRow = views[hit.index];
-                    match v.allocatable && v.units_start <= view_units_pool.length && v.units_len <= view_units_pool.length - v.units_start && v.write_units_start <= view_write_units_pool.length
-                            && v.write_units_len <= view_write_units_pool.length - v.write_units_start {
+                    let value: RegisterViewRow = views[hit.index];
+                    match value.allocatable && value.units_start <= view_units_pool.length && value.units_len <= view_units_pool.length - value.units_start
+                            && value.write_units_start <= view_write_units_pool.length && value.write_units_len <= view_write_units_pool.length - value.write_units_start {
                         false -> false,
                         true ->
-                            view_units_clear_all_sets(view_units_pool, v.units_start, v.units_start + v.units_len, reserved, implicit_use, pinned, written)
-                                && view_units_clear_reserved(view_write_units_pool, v.write_units_start, v.write_units_start + v.write_units_len, reserved)
+                            view_units_clear_all_sets(
+                                view_units_pool,
+                                value.units_start,
+                                value.units_start + value.units_len,
+                                reserved,
+                                implicit_use,
+                                pinned,
+                                written
+                            ) && view_units_clear_reserved(
+                                view_write_units_pool,
+                                value.write_units_start,
+                                value.write_units_start + value.write_units_len,
+                                reserved
+                            )
                     }
                 }
             };
@@ -470,7 +485,7 @@ machine any_surviving_home_fallback(
                 false ->
                     any_surviving_home_fallback(
                         class_view_ids,
-                        idx + 1u64,
+                        entry_index + 1u64,
                         views,
                         view_units_pool,
                         view_write_units_pool,

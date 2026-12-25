@@ -193,33 +193,33 @@ public machine classify_meaning_primitive(
 machine find_const_by_symbol_loop(
     consts: @[FormatConstRow],
     symbol: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= consts.length
-    terminates by consts.length - idx {
-    match idx < consts.length {
+    requires index <= consts.length
+    terminates by consts.length - index {
+    match index < consts.length {
         false -> consts.length,
         true ->
-            match consts[idx].symbol == symbol {
-                true -> idx,
-                false -> find_const_by_symbol_loop(consts, symbol, idx + 1u64)
+            match consts[index].symbol == symbol {
+                true -> index,
+                false -> find_const_by_symbol_loop(consts, symbol, index + 1u64)
             }
     }
 }
 
 machine scan_matching_format_loop(
     consts: @[FormatConstRow],
-    idx: u64
+    index: u64
 ) -> FormatResolveResult
-    requires idx <= consts.length
-    terminates by consts.length - idx {
-    match idx < consts.length {
+    requires index <= consts.length
+    terminates by consts.length - index {
+    match index < consts.length {
         false -> FormatResolveResult { status: FM_ERR_REJECT, format: FORMAT_NONE },
         true -> {
-            let row: FormatConstRow = consts[idx];
+            let row: FormatConstRow = consts[index];
             match row.format_kind != FORMAT_NONE && row.is_float_format_type && row.materialization_matches {
                 true -> FormatResolveResult { status: FM_OK, format: row.format_kind },
-                false -> scan_matching_format_loop(consts, idx + 1u64)
+                false -> scan_matching_format_loop(consts, index + 1u64)
             }
         }
     }
@@ -252,11 +252,11 @@ public machine resolve_meaning_format(
                         true -> arg.named_const_symbol,
                         false -> arg.authored_const_symbol
                     };
-                    let pos: u64 = find_const_by_symbol_loop(consts, sel_sym, 0u64);
-                    match pos < consts.length {
+                    let position: u64 = find_const_by_symbol_loop(consts, sel_sym, 0u64);
+                    match position < consts.length {
                         false -> reject_res,
                         true -> {
-                            let row: FormatConstRow = consts[pos];
+                            let row: FormatConstRow = consts[position];
                             match row.is_float_format_type && row.materialization_matches {
                                 false -> reject_res,
                                 true ->
@@ -273,28 +273,28 @@ public machine resolve_meaning_format(
 }
 
 machine values_equal(
-    a: FloatMeaningValue,
-    b: FloatMeaningValue
+    left: FloatMeaningValue,
+    right: FloatMeaningValue
 ) -> bool8 {
-    a.kind == b.kind && a.contract_id == b.contract_id && a.format == b.format && a.source_or_op0 == b.source_or_op0 && a.op1 == b.op1 && a.op2 == b.op2
-        && a.operand_count == b.operand_count && a.needs_formation == b.needs_formation
+    left.kind == right.kind && left.contract_id == right.contract_id && left.format == right.format && left.source_or_op0 == right.source_or_op0
+        && left.op1 == right.op1 && left.op2 == right.op2 && left.operand_count == right.operand_count && left.needs_formation == right.needs_formation
 }
 
 machine find_value_loop(
     values: @[FloatMeaningValue],
     count: u64,
     needle: FloatMeaningValue,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true ->
-            match values_equal(values[idx], needle) {
-                true -> idx,
-                false -> find_value_loop(values, count, needle, idx + 1u64)
+            match values_equal(values[index], needle) {
+                true -> index,
+                false -> find_value_loop(values, count, needle, index + 1u64)
             }
     }
 }
@@ -305,9 +305,9 @@ public machine intern_meaning_value(
     value: FloatMeaningValue
 ) -> InternResult
     requires count <= values.length {
-    let pos: u64 = find_value_loop(values, count, value, 0u64);
-    match pos < count {
-        true -> InternResult { status: FM_OK, slot: pos, count: count },
+    let position: u64 = find_value_loop(values, count, value, 0u64);
+    match position < count {
+        true -> InternResult { status: FM_OK, slot: position, count: count },
         false ->
             match count < values.length {
                 false -> InternResult { status: FM_ERR_FOREIGN, slot: 0u64, count: count },
@@ -326,16 +326,16 @@ public machine canonicalize_meaning_identity(
     right_val: FloatMeaningValue
 ) -> MeaningIdentityResult
     requires count <= values.length {
-    let l: InternResult = intern_meaning_value(values, count, left_val);
-    match l.status != FM_OK {
+    let left_bound: InternResult = intern_meaning_value(values, count, left_val);
+    match left_bound.status != FM_OK {
         true -> MeaningIdentityResult {
-                status: l.status,
+                status: left_bound.status,
                 low_slot: 0u64,
                 high_slot: 0u64,
                 value_count: count
             },
         false ->
-            match l.count <= values.length {
+            match left_bound.count <= values.length {
                 false -> MeaningIdentityResult {
                         status: FM_ERR_FOREIGN,
                         low_slot: 0u64,
@@ -343,28 +343,28 @@ public machine canonicalize_meaning_identity(
                         value_count: count
                     },
                 true -> {
-                    let r: InternResult = intern_meaning_value(values, l.count, right_val);
-                    match r.status != FM_OK {
+                    let range_value: InternResult = intern_meaning_value(values, left_bound.count, right_val);
+                    match range_value.status != FM_OK {
                         true -> MeaningIdentityResult {
-                                status: r.status,
+                                status: range_value.status,
                                 low_slot: 0u64,
                                 high_slot: 0u64,
-                                value_count: l.count
+                                value_count: left_bound.count
                             },
                         false -> {
-                            let lo: u64 = match l.slot <= r.slot {
-                                true -> l.slot,
-                                false -> r.slot
+                            let lo: u64 = match left_bound.slot <= range_value.slot {
+                                true -> left_bound.slot,
+                                false -> range_value.slot
                             };
-                            let hi: u64 = match l.slot <= r.slot {
-                                true -> r.slot,
-                                false -> l.slot
+                            let hi: u64 = match left_bound.slot <= range_value.slot {
+                                true -> range_value.slot,
+                                false -> left_bound.slot
                             };
                             MeaningIdentityResult {
                                 status: FM_OK,
                                 low_slot: lo,
                                 high_slot: hi,
-                                value_count: r.count
+                                value_count: range_value.count
                             }
                         }
                     }
@@ -376,17 +376,17 @@ public machine canonicalize_meaning_identity(
 machine any_needs_formation_loop(
     values: @[FloatMeaningValue],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match values[idx].needs_formation {
+            match values[index].needs_formation {
                 true -> true,
-                false -> any_needs_formation_loop(values, count, idx + 1u64)
+                false -> any_needs_formation_loop(values, count, index + 1u64)
             }
     }
 }

@@ -47,12 +47,12 @@ public data OpRow [copy] {
 
 machine bounded_index(
     start: u64,
-    off: u64,
+    offset: u64,
     limit: u64
 ) -> u64
     ensures result <= limit {
-    transition start <= limit && off < limit - start {
-        true -> start + off,
+    transition start <= limit && offset < limit - start {
+        true -> start + offset,
         false -> limit
     }
 }
@@ -62,22 +62,22 @@ machine any_dynamic_target_returns_loop(
     dyn_targets: @[u64],
     may_return: @[bool8],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> false,
         true -> {
-            let idx: u64 = bounded_index(start, off, dyn_targets.length);
-            match idx < dyn_targets.length {
+            let index: u64 = bounded_index(start, offset, dyn_targets.length);
+            match index < dyn_targets.length {
                 false -> false,
                 true -> {
-                    let callee: u64 = dyn_targets[idx];
+                    let callee: u64 = dyn_targets[index];
                     match callee < may_return.length && may_return[callee] {
                         true -> true,
-                        false -> any_dynamic_target_returns_loop(dyn_targets, may_return, start, len, off + 1u64)
+                        false -> any_dynamic_target_returns_loop(dyn_targets, may_return, start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -105,27 +105,28 @@ machine step_cut(
         ops: @[OpRow],
         dyn_targets: @[u64],
         may_return: @[bool8],
-        off: u64
+        offset: u64
     ) -> StepCut
-        requires off <= block.op_len
-        terminates by block.op_len - off {
-        transition off < block.op_len {
-            false -> StepCut { op_count: off, stopped: false },
+        requires offset <= block.op_len
+        terminates by block.op_len - offset {
+        transition offset < block.op_len {
+            false -> StepCut { op_count: offset, stopped: false },
             true -> {
-                let idx: u64 = bounded_index(block.op_start, off, ops.length);
-                match idx < ops.length {
-                    false -> StepCut { op_count: off, stopped: true },
+                let index: u64 = bounded_index(block.op_start, offset, ops.length);
+                match index < ops.length {
+                    false -> StepCut { op_count: offset, stopped: true },
                     true -> {
-                        let op: OpRow = ops[idx];
+                        let operation: OpRow = ops[index];
                         let stop: bool8 = match {
-                            op.kind == OP_PARK_BOUNDARY -> true,
-                            op.kind == OP_CALL_MACHINE -> op.target_or_start >= may_return.length || !may_return[op.target_or_start],
-                            op.kind == OP_CALL_DYNAMIC -> !any_dynamic_target_returns_loop(dyn_targets, may_return, op.target_or_start, op.target_len, 0u64),
+                            operation.kind == OP_PARK_BOUNDARY -> true,
+                            operation.kind == OP_CALL_MACHINE -> operation.target_or_start >= may_return.length || !may_return[operation.target_or_start],
+                            operation.kind == OP_CALL_DYNAMIC ->
+                                !any_dynamic_target_returns_loop(dyn_targets, may_return, operation.target_or_start, operation.target_len, 0u64),
                             _ -> false
                         };
                         match stop {
-                            true -> StepCut { op_count: off + 1u64, stopped: true },
-                            false -> scan(block, ops, dyn_targets, may_return, off + 1u64)
+                            true -> StepCut { op_count: offset + 1u64, stopped: true },
+                            false -> scan(block, ops, dyn_targets, may_return, offset + 1u64)
                         }
                     }
                 }
@@ -139,25 +140,25 @@ machine check_ops_boundary_term_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> STATUS_OK,
         true -> {
-            let idx: u64 = bounded_index(start, off, ops.length);
-            match idx < ops.length {
+            let index: u64 = bounded_index(start, offset, ops.length);
+            match index < ops.length {
                 false -> STATUS_ERR_CAPACITY,
                 true -> {
-                    let op: OpRow = ops[idx];
-                    match op.kind == OP_NON_TERM_BOUNDARY {
+                    let operation: OpRow = ops[index];
+                    match operation.kind == OP_NON_TERM_BOUNDARY {
                         true -> STATUS_ERR_NON_TERM_BOUNDARY,
                         false ->
-                            match op.kind == OP_CALL_DYNAMIC && (op.target_or_start > dyn_targets.length || op.target_len > dyn_targets.length - op.target_or_start) {
+                            match operation.kind == OP_CALL_DYNAMIC && (operation.target_or_start > dyn_targets.length || operation.target_len > dyn_targets.length - operation.target_or_start) {
                                 true -> STATUS_ERR_CAPACITY,
-                                false -> check_ops_boundary_term_loop(ops, dyn_targets, start, len, off + 1u64)
+                                false -> check_ops_boundary_term_loop(ops, dyn_targets, start, byte_length, offset + 1u64)
                             }
                     }
                 }
@@ -172,29 +173,29 @@ machine check_blocks_boundary_term_loop(
     dyn_targets: @[u64],
     succs: @[u64],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> STATUS_OK,
         true -> {
-            let idx: u64 = bounded_index(start, off, blocks.length);
-            match idx < blocks.length {
+            let index: u64 = bounded_index(start, offset, blocks.length);
+            match index < blocks.length {
                 false -> STATUS_ERR_CAPACITY,
                 true -> {
-                    let blk: BlockRow = blocks[idx];
-                    match blk.op_start > ops.length || blk.op_len > ops.length - blk.op_start || blk.succ_start > succs.length || blk.succ_len > succs.length - blk.succ_start {
+                    let block: BlockRow = blocks[index];
+                    match block.op_start > ops.length || block.op_len > ops.length - block.op_start || block.succ_start > succs.length || block.succ_len > succs.length - block.succ_start {
                         true -> STATUS_ERR_CAPACITY,
                         false -> {
-                            let st: u64 = check_ops_boundary_term_loop(ops, dyn_targets, blk.op_start, blk.op_len, 0u64);
+                            let st: u64 = check_ops_boundary_term_loop(ops, dyn_targets, block.op_start, block.op_len, 0u64);
                             match st == STATUS_OK {
                                 false -> st,
                                 true ->
-                                    match blk.term_kind == TERM_NON_TERM_EXTERNAL {
+                                    match block.term_kind == TERM_NON_TERM_EXTERNAL {
                                         true -> STATUS_ERR_NON_TERM_EXTERNAL,
-                                        false -> check_blocks_boundary_term_loop(blocks, ops, dyn_targets, succs, start, len, off + 1u64)
+                                        false -> check_blocks_boundary_term_loop(blocks, ops, dyn_targets, succs, start, byte_length, offset + 1u64)
                                     }
                             }
                         }
@@ -211,28 +212,28 @@ machine check_machines_boundary_term_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    idx: u64,
+    index: u64,
     all_terminate: @mutable [bool8]
 ) -> u64
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    match idx < machines.length {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    match index < machines.length {
         false -> STATUS_OK,
         true -> {
-            let m: MachineRow = machines[idx];
-            match !m.terminates && all_terminate.length > 0u64 {
+            let machine_entry: MachineRow = machines[index];
+            match !machine_entry.terminates && all_terminate.length > 0u64 {
                 true -> {
                     all_terminate[0u64] = false;
                 },
                 false -> {}
             };
-            match m.block_start > blocks.length || m.block_len > blocks.length - m.block_start {
+            match machine_entry.block_start > blocks.length || machine_entry.block_len > blocks.length - machine_entry.block_start {
                 true -> STATUS_ERR_CAPACITY,
                 false -> {
-                    let st: u64 = check_blocks_boundary_term_loop(blocks, ops, dyn_targets, succs, m.block_start, m.block_len, 0u64);
+                    let st: u64 = check_blocks_boundary_term_loop(blocks, ops, dyn_targets, succs, machine_entry.block_start, machine_entry.block_len, 0u64);
                     match st == STATUS_OK {
                         false -> st,
-                        true -> check_machines_boundary_term_loop(machines, blocks, ops, dyn_targets, succs, idx + 1u64, all_terminate)
+                        true -> check_machines_boundary_term_loop(machines, blocks, ops, dyn_targets, succs, index + 1u64, all_terminate)
                     }
                 }
             }
@@ -242,40 +243,40 @@ machine check_machines_boundary_term_loop(
 
 // Clear a boolean scratch slice [0..len).
 machine clear_bools_loop(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> {},
         true ->
-            match idx < buf.length {
+            match index < buffer.length {
                 false -> {},
                 true -> {
-                    buf[idx] = false;
-                    clear_bools_loop(buf, len, idx + 1u64)
+                    buffer[index] = false;
+                    clear_bools_loop(buffer, byte_length, index + 1u64)
                 }
             }
     }
 }
 
 machine clear_u64s_loop(
-    buf: @mutable [u64],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> {},
         true ->
-            match idx < buf.length {
+            match index < buffer.length {
                 false -> {},
                 true -> {
-                    buf[idx] = 0u64;
-                    clear_u64s_loop(buf, len, idx + 1u64)
+                    buffer[index] = 0u64;
+                    clear_u64s_loop(buffer, byte_length, index + 1u64)
                 }
             }
     }
@@ -289,7 +290,7 @@ data EntryWalk [copy] {
 }
 
 machine walk_entry(
-    m: MachineRow,
+    machine_entry: MachineRow,
     blocks: @[BlockRow],
     ops: @[OpRow],
     dyn_targets: @[u64],
@@ -298,42 +299,43 @@ machine walk_entry(
     visited: @mutable [bool8],
     queue: @mutable [u64]
 ) -> EntryWalk {
-    transition m.entry_block < m.block_len && m.block_len <= visited.length && m.block_len <= queue.length && queue.length > 0u64 && m.entry_block < visited.length {
+    transition machine_entry.entry_block < machine_entry.block_len && machine_entry.block_len <= visited.length && machine_entry.block_len <= queue.length
+            && queue.length > 0u64 && machine_entry.entry_block < visited.length {
         false -> EntryWalk { .. },
         true -> {
-            clear_bools_loop(visited, m.block_len, 0u64);
-            visited[m.entry_block] = true;
-            queue[0u64] = m.entry_block;
-            visit(m, blocks, ops, dyn_targets, succs, may_return, visited, queue, 0u64, EntryWalk { reached: 1u64, returns: false })
+            clear_bools_loop(visited, machine_entry.block_len, 0u64);
+            visited[machine_entry.entry_block] = true;
+            queue[0u64] = machine_entry.entry_block;
+            visit(machine_entry, blocks, ops, dyn_targets, succs, may_return, visited, queue, 0u64, EntryWalk { reached: 1u64, returns: false })
         }
     }
 
     machine enqueue(
         start: u64,
-        len: u64,
+        byte_length: u64,
         succs: @[u64],
         count: u64,
         visited: @mutable [bool8],
         queue: @mutable [u64],
-        off: u64,
+        offset: u64,
         tail: u64
     ) -> u64
-        requires off <= len
-        terminates by len - off {
-        transition off < len {
+        requires offset <= byte_length
+        terminates by byte_length - offset {
+        transition offset < byte_length {
             false -> tail,
             true -> {
-                let si: u64 = bounded_index(start, off, succs.length);
+                let si: u64 = bounded_index(start, offset, succs.length);
                 match si < succs.length {
                     false -> tail,
                     true -> {
-                        let dst: u64 = succs[si];
-                        match dst < count && dst < visited.length && !visited[dst] && tail < queue.length {
-                            false -> enqueue(start, len, succs, count, visited, queue, off + 1u64, tail),
+                        let destination: u64 = succs[si];
+                        match destination < count && destination < visited.length && !visited[destination] && tail < queue.length {
+                            false -> enqueue(start, byte_length, succs, count, visited, queue, offset + 1u64, tail),
                             true -> {
-                                visited[dst] = true;
-                                queue[tail] = dst;
-                                enqueue(start, len, succs, count, visited, queue, off + 1u64, tail + 1u64)
+                                visited[destination] = true;
+                                queue[tail] = destination;
+                                enqueue(start, byte_length, succs, count, visited, queue, offset + 1u64, tail + 1u64)
                             }
                         }
                     }
@@ -343,7 +345,7 @@ machine walk_entry(
     }
 
     machine visit(
-        m: MachineRow,
+        machine_entry: MachineRow,
         blocks: @[BlockRow],
         ops: @[OpRow],
         dyn_targets: @[u64],
@@ -359,7 +361,7 @@ machine walk_entry(
         transition head < walk.reached && head < queue.length {
             false -> walk,
             true -> {
-                let bi: u64 = bounded_index(m.block_start, queue[head], blocks.length);
+                let bi: u64 = bounded_index(machine_entry.block_start, queue[head], blocks.length);
                 match bi < blocks.length {
                     false -> walk,
                     true -> {
@@ -367,10 +369,10 @@ machine walk_entry(
                         let cut: StepCut = step_cut(block, ops, dyn_targets, may_return);
                         let tail: u64 = match cut.stopped {
                             true -> walk.reached,
-                            false -> enqueue(block.succ_start, block.succ_len, succs, m.block_len, visited, queue, 0u64, walk.reached)
+                            false -> enqueue(block.succ_start, block.succ_len, succs, machine_entry.block_len, visited, queue, 0u64, walk.reached)
                         };
                         visit(
-                            m,
+                            machine_entry,
                             blocks,
                             ops,
                             dyn_targets,
@@ -400,21 +402,21 @@ machine fixed_point_pass_loop(
     may_return: @mutable [bool8],
     visited: @mutable [bool8],
     stack: @mutable [u64],
-    idx: u64,
+    index: u64,
     changed: @mutable [bool8]
 )
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    match idx < machines.length {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    match index < machines.length {
         false -> {},
         true ->
-            match idx < may_return.length && may_return[idx] {
-                true -> fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, idx + 1u64, changed),
+            match index < may_return.length && may_return[index] {
+                true -> fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, index + 1u64, changed),
                 false -> {
-                    let walk: EntryWalk = walk_entry(machines[idx], blocks, ops, dyn_targets, succs, @may_return[..], visited, stack);
-                    match walk.returns && idx < may_return.length {
+                    let walk: EntryWalk = walk_entry(machines[index], blocks, ops, dyn_targets, succs, @may_return[..], visited, stack);
+                    match walk.returns && index < may_return.length {
                         true -> {
-                            may_return[idx] = true;
+                            may_return[index] = true;
                             match changed.length > 0u64 {
                                 true -> {
                                     changed[0u64] = true;
@@ -424,7 +426,7 @@ machine fixed_point_pass_loop(
                         },
                         false -> {}
                     };
-                    fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, idx + 1u64, changed)
+                    fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, index + 1u64, changed)
                 }
             }
     }
@@ -456,20 +458,20 @@ machine fixed_point_loop(
 }
 
 machine block_rows(
-    m: MachineRow,
+    machine_entry: MachineRow,
     blocks: @[BlockRow],
     ops: @[OpRow],
     dyn_targets: @[u64],
     may_return: @[bool8],
     vertices: @mutable [|graph|::StepVertex],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= vertices.length
-    terminates by vertices.length - i {
-    transition i < vertices.length {
+    requires index <= vertices.length
+    terminates by vertices.length - index {
+    transition index < vertices.length {
         false -> true,
         true -> {
-            let bi: u64 = bounded_index(m.block_start, i, blocks.length);
+            let bi: u64 = bounded_index(machine_entry.block_start, index, blocks.length);
             match bi < blocks.length {
                 false -> false,
                 true -> {
@@ -482,8 +484,8 @@ machine block_rows(
                                 true -> block.succ_start,
                                 false -> block.succ_start + block.succ_len
                             };
-                            vertices[i] = |graph|::StepVertex { first: block.succ_start, end: end, unranked: true };
-                            block_rows(m, blocks, ops, dyn_targets, may_return, vertices, i + 1u64)
+                            vertices[index] = |graph|::StepVertex { first: block.succ_start, end: end, unranked: true };
+                            block_rows(machine_entry, blocks, ops, dyn_targets, may_return, vertices, index + 1u64)
                         }
                     }
                 }
@@ -505,19 +507,21 @@ machine check_block_cycles(
     on_stack: @mutable [bool8],
     stack: @mutable [u64],
     dfs: @mutable [|graph|::DfsCursor],
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= machines.length
-    terminates by machines.length - i {
-    transition i < machines.length {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition index < machines.length {
         false -> STATUS_OK,
         true -> {
-            let m: MachineRow = machines[i];
+            let machine_entry: MachineRow = machines[index];
             match {
-                m.block_len > vertices.length -> STATUS_ERR_CAPACITY,
-                !m.terminates && !block_rows(m, blocks, ops, dyn_targets, may_return, @mutable vertices[..m.block_len], 0u64) -> STATUS_ERR_CAPACITY,
-                !m.terminates && |graph|::has_unranked_cycle(@vertices[..m.block_len], succs, disc, low, on_stack, stack, dfs) -> STATUS_ERR_CFG_CYCLE,
-                _ -> check_block_cycles(machines, blocks, ops, dyn_targets, succs, may_return, vertices, disc, low, on_stack, stack, dfs, i + 1u64)
+                machine_entry.block_len > vertices.length -> STATUS_ERR_CAPACITY,
+                !machine_entry.terminates && !block_rows(machine_entry, blocks, ops, dyn_targets, may_return, @mutable vertices[..machine_entry.block_len], 0u64) ->
+                    STATUS_ERR_CAPACITY,
+                !machine_entry.terminates && |graph|::has_unranked_cycle(@vertices[..machine_entry.block_len], succs, disc, low, on_stack, stack, dfs) ->
+                    STATUS_ERR_CFG_CYCLE,
+                _ -> check_block_cycles(machines, blocks, ops, dyn_targets, succs, may_return, vertices, disc, low, on_stack, stack, dfs, index + 1u64)
             }
         }
     }
@@ -550,25 +554,25 @@ machine append_callee(
 
 machine append_dynamic(
     start: u64,
-    len: u64,
+    byte_length: u64,
     dyn_targets: @[u64],
     stamp: u64,
     seen: @mutable [u64],
     targets: @mutable [u64],
     end: EdgeEnd,
-    off: u64
+    offset: u64
 ) -> EdgeEnd
-    requires off <= len
-    terminates by len - off {
-    transition off < len && !end.overflow {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition offset < byte_length && !end.overflow {
         false -> end,
         true -> {
-            let di: u64 = bounded_index(start, off, dyn_targets.length);
+            let di: u64 = bounded_index(start, offset, dyn_targets.length);
             match di < dyn_targets.length {
                 false -> EdgeEnd { count: end.count, overflow: true },
                 true -> {
                     let next: EdgeEnd = append_callee(dyn_targets[di], stamp, seen, targets, end);
-                    append_dynamic(start, len, dyn_targets, stamp, seen, targets, next, off + 1u64)
+                    append_dynamic(start, byte_length, dyn_targets, stamp, seen, targets, next, offset + 1u64)
                 }
             }
         }
@@ -584,24 +588,25 @@ machine block_callees(
     seen: @mutable [u64],
     targets: @mutable [u64],
     end: EdgeEnd,
-    off: u64
+    offset: u64
 ) -> EdgeEnd
-    requires off <= cut.op_count
-    terminates by cut.op_count - off {
+    requires offset <= cut.op_count
+    terminates by cut.op_count - offset {
     transition {
         end.overflow -> end,
-        off < cut.op_count -> {
-            let oi: u64 = bounded_index(block.op_start, off, ops.length);
+        offset < cut.op_count -> {
+            let oi: u64 = bounded_index(block.op_start, offset, ops.length);
             match oi < ops.length {
                 false -> EdgeEnd { count: end.count, overflow: true },
                 true -> {
-                    let op: OpRow = ops[oi];
+                    let operation: OpRow = ops[oi];
                     let next: EdgeEnd = match {
-                        op.kind == OP_CALL_MACHINE -> append_callee(op.target_or_start, stamp, seen, targets, end),
-                        op.kind == OP_CALL_DYNAMIC -> append_dynamic(op.target_or_start, op.target_len, dyn_targets, stamp, seen, targets, end, 0u64),
+                        operation.kind == OP_CALL_MACHINE -> append_callee(operation.target_or_start, stamp, seen, targets, end),
+                        operation.kind == OP_CALL_DYNAMIC ->
+                            append_dynamic(operation.target_or_start, operation.target_len, dyn_targets, stamp, seen, targets, end, 0u64),
                         _ -> end
                     };
-                    block_callees(block, cut, ops, dyn_targets, stamp, seen, targets, next, off + 1u64)
+                    block_callees(block, cut, ops, dyn_targets, stamp, seen, targets, next, offset + 1u64)
                 }
             }
         },
@@ -611,7 +616,7 @@ machine block_callees(
 }
 
 machine entry_callees(
-    m: MachineRow,
+    machine_entry: MachineRow,
     blocks: @[BlockRow],
     ops: @[OpRow],
     dyn_targets: @[u64],
@@ -621,21 +626,21 @@ machine entry_callees(
     seen: @mutable [u64],
     targets: @mutable [u64],
     end: EdgeEnd,
-    i: u64
+    index: u64
 ) -> EdgeEnd
-    requires i <= queue.length
-    terminates by queue.length - i {
-    transition i < queue.length && !end.overflow {
+    requires index <= queue.length
+    terminates by queue.length - index {
+    transition index < queue.length && !end.overflow {
         false -> end,
         true -> {
-            let bi: u64 = bounded_index(m.block_start, queue[i], blocks.length);
+            let bi: u64 = bounded_index(machine_entry.block_start, queue[index], blocks.length);
             match bi < blocks.length {
                 false -> EdgeEnd { count: end.count, overflow: true },
                 true -> {
                     let block: BlockRow = blocks[bi];
                     let cut: StepCut = step_cut(block, ops, dyn_targets, may_return);
                     let next: EdgeEnd = block_callees(block, cut, ops, dyn_targets, stamp, seen, targets, end, 0u64);
-                    entry_callees(m, blocks, ops, dyn_targets, may_return, queue, stamp, seen, targets, next, i + 1u64)
+                    entry_callees(machine_entry, blocks, ops, dyn_targets, may_return, queue, stamp, seen, targets, next, index + 1u64)
                 }
             }
         }
@@ -654,24 +659,40 @@ machine build_call_edges(
     seen: @mutable [u64],
     vertices: @mutable [|graph|::StepVertex],
     targets: @mutable [u64],
-    i: u64,
+    index: u64,
     end: EdgeEnd
 ) -> EdgeEnd
-    requires i <= machines.length
-    terminates by machines.length - i {
+    requires index <= machines.length
+    terminates by machines.length - index {
     transition {
-        end.overflow || i >= machines.length -> end,
-        i >= vertices.length -> EdgeEnd { count: end.count, overflow: true },
+        end.overflow || index >= machines.length -> end,
+        index >= vertices.length -> EdgeEnd { count: end.count, overflow: true },
         _ -> {
-            let m: MachineRow = machines[i];
+            let machine_entry: MachineRow = machines[index];
 
-            let walk: EntryWalk = walk_entry(m, blocks, ops, dyn_targets, succs, may_return, visited, queue);
+            let walk: EntryWalk = walk_entry(machine_entry, blocks, ops, dyn_targets, succs, may_return, visited, queue);
             match walk.reached <= queue.length {
                 false -> EdgeEnd { count: end.count, overflow: true },
                 true -> {
-                    let next: EdgeEnd = entry_callees(m, blocks, ops, dyn_targets, may_return, @queue[..walk.reached], i + 1u64, seen, targets, end, 0u64);
-                    vertices[i] = |graph|::StepVertex { first: end.count, end: next.count, unranked: !m.terminates };
-                    build_call_edges(machines, blocks, ops, dyn_targets, succs, may_return, visited, queue, seen, vertices, targets, i + 1u64, next)
+                    let next: EdgeEnd = entry_callees(
+                        machine_entry,
+                        blocks,
+                        ops,
+                        dyn_targets,
+                        may_return,
+                        @queue[..walk.reached],
+                        index + 1u64,
+                        seen,
+                        targets,
+                        end,
+                        0u64
+                    );
+                    vertices[index] = |graph|::StepVertex {
+                        first: end.count,
+                        end: next.count,
+                        unranked: !machine_entry.terminates
+                    };
+                    build_call_edges(machines, blocks, ops, dyn_targets, succs, may_return, visited, queue, seen, vertices, targets, index + 1u64, next)
                 }
             }
         }
@@ -688,9 +709,9 @@ machine vertex_count(
     transition index < machines.length {
         false -> largest,
         true -> {
-            let n: u64 = machines[index].block_len;
-            match n > largest {
-                true -> vertex_count(machines, index + 1u64, n),
+            let count: u64 = machines[index].block_len;
+            match count > largest {
+                true -> vertex_count(machines, index + 1u64, count),
                 false -> vertex_count(machines, index + 1u64, largest)
             }
         }
@@ -718,27 +739,27 @@ public machine verify_per_step_progress(
 ) -> u64 {
     mutable all_terminate: [bool8; 1u64] = [true];
     let status: u64 = check_machines_boundary_term_loop(machines, blocks, ops, dyn_targets, succs, 0u64, @mutable all_terminate[..]);
-    let n: u64 = machines.length;
+    let total_count: u64 = machines.length;
     let blocks_needed: u64 = vertex_count(machines, 0u64, 0u64);
-    let needed: u64 = match n >= blocks_needed {
-        true -> n,
+    let needed: u64 = match total_count >= blocks_needed {
+        true -> total_count,
         false -> blocks_needed
     };
     transition {
         status != STATUS_OK -> status,
         all_terminate[0u64] -> STATUS_OK,
-        n > may_return.length || needed > vertices.length || needed > visited.length || needed > disc.length || needed > queue.length || needed > cursor_stack.length || needed > low.length ->
+        total_count > may_return.length || needed > vertices.length || needed > visited.length || needed > disc.length || needed > queue.length || needed > cursor_stack.length || needed > low.length ->
             STATUS_ERR_CAPACITY,
         _ -> {
-            clear_bools_loop(may_return, n, 0u64);
-            fixed_point_loop(machines, blocks, ops, dyn_targets, succs, @mutable may_return[..n], visited, queue, n);
+            clear_bools_loop(may_return, total_count, 0u64);
+            fixed_point_loop(machines, blocks, ops, dyn_targets, succs, @mutable may_return[..total_count], visited, queue, total_count);
             let cfg: u64 = check_block_cycles(
                 machines,
                 blocks,
                 ops,
                 dyn_targets,
                 succs,
-                @may_return[..n],
+                @may_return[..total_count],
                 vertices,
                 disc,
                 low,
@@ -750,17 +771,17 @@ public machine verify_per_step_progress(
             match cfg == STATUS_OK {
                 false -> cfg,
                 true -> {
-                    clear_u64s_loop(disc, n, 0u64);
+                    clear_u64s_loop(disc, total_count, 0u64);
                     let edges: EdgeEnd = build_call_edges(
                         machines,
                         blocks,
                         ops,
                         dyn_targets,
                         succs,
-                        @may_return[..n],
+                        @may_return[..total_count],
                         visited,
                         queue,
-                        @mutable disc[..n],
+                        @mutable disc[..total_count],
                         vertices,
                         targets,
                         0u64,
@@ -769,7 +790,7 @@ public machine verify_per_step_progress(
                     match !edges.overflow && edges.count <= targets.length {
                         false -> STATUS_ERR_CAPACITY,
                         true ->
-                            match |graph|::has_unranked_cycle(@vertices[..n], @targets[..edges.count], disc, low, visited, queue, cursor_stack) {
+                            match |graph|::has_unranked_cycle(@vertices[..total_count], @targets[..edges.count], disc, low, visited, queue, cursor_stack) {
                                 true -> STATUS_ERR_CALL_CYCLE,
                                 false -> STATUS_OK
                             }

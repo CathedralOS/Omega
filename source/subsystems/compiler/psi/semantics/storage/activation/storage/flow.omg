@@ -43,14 +43,14 @@ public data StateOpResult [copy] {
 }
 
 public machine places_equal(
-    a: ActivationPlace,
-    b: ActivationPlace
+    left: ActivationPlace,
+    right: ActivationPlace
 ) -> bool8 {
-    transition (a.root != b.root || a.depth != b.depth) {
+    transition (left.root != right.root || left.depth != right.depth) {
         true -> false,
         false -> {
-            let eq0: bool8 = a.depth < 1u8 || a.seg0 == b.seg0;
-            let eq1: bool8 = a.depth < 2u8 || a.seg1 == b.seg1;
+            let eq0: bool8 = left.depth < 1u8 || left.seg0 == right.seg0;
+            let eq1: bool8 = left.depth < 2u8 || left.seg1 == right.seg1;
             eq0 && eq1
         }
     }
@@ -71,10 +71,10 @@ public machine place_under(
 }
 
 public machine place_overlaps(
-    a: ActivationPlace,
-    b: ActivationPlace
+    left: ActivationPlace,
+    right: ActivationPlace
 ) -> bool8 {
-    place_under(a, b) || place_under(b, a)
+    place_under(left, right) || place_under(right, left)
 }
 
 public machine relocate_place(
@@ -144,17 +144,17 @@ machine live_has_site_loop(
     live: @[LiveClaimRow],
     live_count: u64,
     place: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> bool8
     requires live_count <= live.length
-    requires idx <= live_count
-    terminates by live_count - idx {
-    transition (idx == live_count) {
+    requires index <= live_count
+    terminates by live_count - index {
+    transition (index == live_count) {
         true -> false,
         false -> {
-            transition (place_overlaps(live[idx].place, place)) {
+            transition (place_overlaps(live[index].place, place)) {
                 true -> true,
-                false -> live_has_site_loop(live, live_count, place, idx + 1u64)
+                false -> live_has_site_loop(live, live_count, place, index + 1u64)
             }
         }
     }
@@ -164,17 +164,17 @@ machine loan_has_site_loop(
     loans: @[LoanRow],
     loan_count: u64,
     place: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> bool8
     requires loan_count <= loans.length
-    requires idx <= loan_count
-    terminates by loan_count - idx {
-    transition (idx == loan_count) {
+    requires index <= loan_count
+    terminates by loan_count - index {
+    transition (index == loan_count) {
         true -> false,
         false -> {
-            transition (place_overlaps(loans[idx].place, place)) {
+            transition (place_overlaps(loans[index].place, place)) {
                 true -> true,
-                false -> loan_has_site_loop(loans, loan_count, place, idx + 1u64)
+                false -> loan_has_site_loop(loans, loan_count, place, index + 1u64)
             }
         }
     }
@@ -255,17 +255,17 @@ machine any_live_under_loop(
     live: @[LiveClaimRow],
     count: u64,
     source: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= live.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index == count) {
         true -> false,
         false -> {
-            transition (place_under(live[idx].place, source)) {
+            transition (place_under(live[index].place, source)) {
                 true -> true,
-                false -> any_live_under_loop(live, count, source, idx + 1u64)
+                false -> any_live_under_loop(live, count, source, index + 1u64)
             }
         }
     }
@@ -277,19 +277,19 @@ machine copy_loans_loop(
     cur_count: u64,
     source: ActivationPlace,
     destination: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> StateOpResult
     requires orig_count <= loans.length
     requires cur_count <= loans.length
-    requires idx <= orig_count
+    requires index <= orig_count
     ensures result.count <= loans.length
-    terminates by orig_count - idx {
-    transition (idx == orig_count) {
+    terminates by orig_count - index {
+    transition (index == orig_count) {
         true -> StateOpResult { error: FLOW_OK, count: cur_count },
         false -> {
-            let loan: LoanRow = loans[idx];
+            let loan: LoanRow = loans[index];
             transition (!place_under(loan.place, source)) {
-                true -> copy_loans_loop(loans, orig_count, cur_count, source, destination, idx + 1u64),
+                true -> copy_loans_loop(loans, orig_count, cur_count, source, destination, index + 1u64),
                 false -> {
                     transition (cur_count == loans.length) {
                         true -> StateOpResult { error: FLOW_ERR_CAPACITY, count: cur_count },
@@ -302,7 +302,7 @@ machine copy_loans_loop(
                                 parent0: loan.parent0,
                                 parent1: loan.parent1
                             };
-                            copy_loans_loop(loans, orig_count, cur_count + 1u64, source, destination, idx + 1u64)
+                            copy_loans_loop(loans, orig_count, cur_count + 1u64, source, destination, index + 1u64)
                         }
                     }
                 }
@@ -338,18 +338,18 @@ machine origin_survives_outside_loop(
     count: u64,
     origin_id: u64,
     place: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= loans.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index == count) {
         true -> false,
         false -> {
-            let loan: LoanRow = loans[idx];
+            let loan: LoanRow = loans[index];
             transition (loan.origin_id == origin_id && !place_under(loan.place, place)) {
                 true -> true,
-                false -> origin_survives_outside_loop(loans, count, origin_id, place, idx + 1u64)
+                false -> origin_survives_outside_loop(loans, count, origin_id, place, index + 1u64)
             }
         }
     }
@@ -367,18 +367,18 @@ machine surviving_child_depends_on_loop(
     count: u64,
     ended_origin: u64,
     place: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= loans.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index == count) {
         true -> false,
         false -> {
-            let loan: LoanRow = loans[idx];
+            let loan: LoanRow = loans[index];
             transition (!place_under(loan.place, place) && loan_has_parent(loan, ended_origin)) {
                 true -> true,
-                false -> surviving_child_depends_on_loop(loans, count, ended_origin, place, idx + 1u64)
+                false -> surviving_child_depends_on_loop(loans, count, ended_origin, place, index + 1u64)
             }
         }
     }
@@ -388,21 +388,21 @@ machine check_ended_parents_loop(
     loans: @[LoanRow],
     count: u64,
     place: ActivationPlace,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= loans.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index == count) {
         true -> true,
         false -> {
-            let loan: LoanRow = loans[idx];
+            let loan: LoanRow = loans[index];
             transition (!place_under(loan.place, place) || origin_survives_outside_loop(loans, count, loan.origin_id, place, 0u64)) {
-                true -> check_ended_parents_loop(loans, count, place, idx + 1u64),
+                true -> check_ended_parents_loop(loans, count, place, index + 1u64),
                 false -> {
                     transition (surviving_child_depends_on_loop(loans, count, loan.origin_id, place, 0u64)) {
                         true -> false,
-                        false -> check_ended_parents_loop(loans, count, place, idx + 1u64)
+                        false -> check_ended_parents_loop(loans, count, place, index + 1u64)
                     }
                 }
             }
@@ -838,28 +838,28 @@ machine live_entries_is_sorted(
 
 machine live_entries_partition_point_loop(
     entries: @[LiveBlockEntrySite],
-    len: u64,
+    byte_length: u64,
     low: u64,
     span: u64,
     site_id: u64
 ) -> u64
-    requires len <= entries.length
-    requires low <= len
-    requires span <= len - low
-    ensures result <= len
+    requires byte_length <= entries.length
+    requires low <= byte_length
+    requires span <= byte_length - low
+    ensures result <= byte_length
     terminates by span {
     transition span == 0u64 {
         true -> low,
         false -> {
-            let rem: u64 = span - 1u64;
+            let remaining: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= rem && half < len - low {
+            transition half <= remaining && half < byte_length - low {
                 false -> low,
                 true -> {
                     let mid: u64 = low + half;
                     transition entries[mid].site_id < site_id {
-                        true -> live_entries_partition_point_loop(entries, len, mid + 1u64, rem - half, site_id),
-                        false -> live_entries_partition_point_loop(entries, len, low, half, site_id)
+                        true -> live_entries_partition_point_loop(entries, byte_length, mid + 1u64, remaining - half, site_id),
+                        false -> live_entries_partition_point_loop(entries, byte_length, low, half, site_id)
                     }
                 }
             }

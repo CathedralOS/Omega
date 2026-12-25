@@ -111,12 +111,12 @@ machine inst_defines_reg_loop(
     terminates by olen - offset {
     transition offset < olen {
         true -> {
-            let pos: u64 = index_in_bounds(ostart, offset, operands.length);
-            match pos < operands.length {
+            let position: u64 = index_in_bounds(ostart, offset, operands.length);
+            match position < operands.length {
                 true -> {
-                    let op: SpillInstOperand = operands[pos];
-                    let writes: bool8 = op.access == SNAP_ACCESS_DEF || op.access == SNAP_ACCESS_USE_DEF;
-                    match op.virtual_register == target_reg && writes {
+                    let operation: SpillInstOperand = operands[position];
+                    let writes: bool8 = operation.access == SNAP_ACCESS_DEF || operation.access == SNAP_ACCESS_USE_DEF;
+                    match operation.virtual_register == target_reg && writes {
                         true -> true,
                         _ -> inst_defines_reg_loop(operands, ostart, olen, target_reg, offset + 1u64)
                     }
@@ -157,8 +157,8 @@ machine find_definition_budgeted_loop(
                                 def_index: 0u64
                             },
                         _ -> {
-                            let idx: u64 = remaining - 1u64;
-                            let row: SpillBlockInst = insts[idx];
+                            let index: u64 = remaining - 1u64;
+                            let row: SpillBlockInst = insts[index];
                             let ostart: u64 = row.operands_start as u64;
                             let olen: u64 = row.operands_len as u64;
                             match operand_span_in_bounds(ostart, olen, operands.length) {
@@ -169,7 +169,7 @@ machine find_definition_budgeted_loop(
                                     },
                                 true ->
                                     match inst_defines_reg_loop(operands, ostart, olen, target_reg, 0u64) {
-                                        true -> DefWalkResult { status: SNAP_STATUS_OK, found: true, def_index: idx },
+                                        true -> DefWalkResult { status: SNAP_STATUS_OK, found: true, def_index: index },
                                         _ -> find_definition_budgeted_loop(insts, operands, target_reg, remaining - 1u64, steps, ceiling)
                                     }
                             }
@@ -202,12 +202,12 @@ public machine snapshot_copy_source_use(
             match copy_inst.kind == SNAP_KIND_COPY_BYTES && copy_inst.operands_len == 5u32 && ostart <= operands.length && 5u64 <= operands.length - ostart {
                 false -> unsupported,
                 true -> {
-                    let p0: u64 = index_in_bounds(ostart, 0u64, operands.length);
+                    let first_param: u64 = index_in_bounds(ostart, 0u64, operands.length);
                     let p2: u64 = index_in_bounds(ostart, 2u64, operands.length);
-                    match p0 < operands.length && p2 < operands.length {
+                    match first_param < operands.length && p2 < operands.length {
                         false -> unsupported,
                         true -> {
-                            let src_op: SpillInstOperand = operands[p0];
+                            let src_op: SpillInstOperand = operands[first_param];
                             let cnt_op: SpillInstOperand = operands[p2];
                             match src_op.access != SNAP_ACCESS_USE || cnt_op.access != SNAP_ACCESS_USE {
                                 true -> unsupported,
@@ -327,7 +327,7 @@ machine find_load_memory_access_loop(
     accesses: @[CaseMemoryAccess],
     load_inst_id: u32,
     access_index: u64,
-    acc: AccessFindResult
+    accumulator: AccessFindResult
 ) -> AccessFindResult
     requires access_index <= accesses.length
     terminates by accesses.length - access_index {
@@ -335,20 +335,20 @@ machine find_load_memory_access_loop(
         true -> {
             let next_acc: AccessFindResult = match accesses[access_index].inst_id == load_inst_id {
                 true -> {
-                    let next_c: u64 = match acc.count < 1000u64 {
-                        true -> acc.count + 1u64,
-                        _ -> acc.count
+                    let next_c: u64 = match accumulator.count < 1000u64 {
+                        true -> accumulator.count + 1u64,
+                        _ -> accumulator.count
                     };
-                    match acc.count == 0u64 {
+                    match accumulator.count == 0u64 {
                         true -> AccessFindResult { count: next_c, matched_pos: access_index },
-                        _ -> AccessFindResult { count: next_c, matched_pos: acc.matched_pos }
+                        _ -> AccessFindResult { count: next_c, matched_pos: accumulator.matched_pos }
                     }
                 },
-                _ -> acc
+                _ -> accumulator
             };
             find_load_memory_access_loop(accesses, load_inst_id, access_index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -370,15 +370,15 @@ machine find_last_def_unbudgeted_loop(
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
-            let idx: u64 = remaining - 1u64;
-            let row: SpillBlockInst = insts[idx];
+            let index: u64 = remaining - 1u64;
+            let row: SpillBlockInst = insts[index];
             let ostart: u64 = row.operands_start as u64;
             let olen: u64 = row.operands_len as u64;
             match operand_span_in_bounds(ostart, olen, operands.length) {
                 false -> UnbudgetedDefResult { ok: false, found: false, def_index: limit },
                 true ->
                     match inst_defines_reg_loop(operands, ostart, olen, target_reg, 0u64) {
-                        true -> UnbudgetedDefResult { ok: true, found: true, def_index: idx },
+                        true -> UnbudgetedDefResult { ok: true, found: true, def_index: index },
                         _ -> find_last_def_unbudgeted_loop(insts, operands, limit, target_reg, remaining - 1u64)
                     }
             }
@@ -423,9 +423,9 @@ machine walk_case_payload_address_loop(
                                         false -> false,
                                         true -> {
                                             let base: SpillInstOperand = operands[op0];
-                                            let res: SpillInstOperand = operands[op1];
-                                            match base.operand_ordinal == 0u16 && base.access == SNAP_ACCESS_USE && res.operand_ordinal == 1u16
-                                                    && res.access == SNAP_ACCESS_DEF && res.virtual_register == pointer && base.virtual_register != pointer
+                                            let outcome: SpillInstOperand = operands[op1];
+                                            match base.operand_ordinal == 0u16 && base.access == SNAP_ACCESS_USE && outcome.operand_ordinal == 1u16
+                                                    && outcome.access == SNAP_ACCESS_DEF && outcome.virtual_register == pointer && base.virtual_register != pointer
                                                     && offset <= 4294967295u32 - producer.byte_offset {
                                                 false -> false,
                                                 true ->
@@ -453,12 +453,12 @@ machine walk_case_payload_address_loop(
                                                     && op0 < operands.length {
                                                 false -> false,
                                                 true -> {
-                                                    let res: SpillInstOperand = operands[op0];
+                                                    let computed: SpillInstOperand = operands[op0];
                                                     producer.edge_count == 1u8 && producer.edge0 == edge && producer.constraint_key == frame_constraint.constraint_key
                                                         && producer.implicit_uses_mask == frame_constraint.implicit_uses_mask && producer.implicit_defs_mask == frame_constraint.implicit_defs_mask
                                                         && producer.clobbers_mask == frame_constraint.clobbers_mask && frame_constraint.implicit_defs_mask == 0u64
-                                                        && producer.slot_id == source.local_slot_id && res.operand_ordinal == 0u16 && res.access == SNAP_ACCESS_DEF
-                                                        && res.virtual_register == pointer && offset == field_byte_offset
+                                                        && producer.slot_id == source.local_slot_id && computed.operand_ordinal == 0u16 && computed.access == SNAP_ACCESS_DEF
+                                                        && computed.virtual_register == pointer && offset == field_byte_offset
                                                 }
                                             }
                                         }
@@ -501,9 +501,9 @@ public machine case_payload_address_corresponds(
                     match found_acc.count == 1u64 && found_acc.matched_pos < accesses.length {
                         false -> false,
                         true -> {
-                            let acc: CaseMemoryAccess = accesses[found_acc.matched_pos];
-                            let access_ok: bool8 = acc.origin_edge == edge && acc.is_read_place && acc.place_id == source.place_id && acc.byte_offset == field_byte_offset
-                                && acc.byte_count == byte_count;
+                            let accumulator: CaseMemoryAccess = accesses[found_acc.matched_pos];
+                            let access_ok: bool8 = accumulator.origin_edge == edge && accumulator.is_read_place && accumulator.place_id == source.place_id
+                                && accumulator.byte_offset == field_byte_offset && accumulator.byte_count == byte_count;
                             let lstart: u64 = load.operands_start as u64;
                             let lp0: u64 = index_in_bounds(lstart, 0u64, operands.length);
                             let lp1: u64 = index_in_bounds(lstart, 1u64, operands.length);

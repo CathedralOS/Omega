@@ -103,25 +103,25 @@ public data CleanupDiscardItem [copy] {
 machine strictly_increasing_u64_loop(
     items: @[u64],
     start: u64,
-    rem: u64,
+    remaining: u64,
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match start >= items.length {
                 true -> false,
                 false -> {
-                    let v: u64 = items[start];
+                    let value: u64 = items[start];
                     match has_prev {
                         true ->
-                            match v <= prev {
+                            match value <= prev {
                                 true -> false,
-                                false -> strictly_increasing_u64_loop(items, start + 1u64, rem - 1u64, true, v)
+                                false -> strictly_increasing_u64_loop(items, start + 1u64, remaining - 1u64, true, value)
                             },
-                        false -> strictly_increasing_u64_loop(items, start + 1u64, rem - 1u64, true, v)
+                        false -> strictly_increasing_u64_loop(items, start + 1u64, remaining - 1u64, true, value)
                     }
                 }
             }
@@ -135,32 +135,32 @@ public machine strictly_increasing_u64(
 }
 
 machine pair_lt(
-    a: PairKey,
-    b: PairKey
+    left: PairKey,
+    right: PairKey
 ) -> bool8 {
-    match a.first < b.first {
+    match left.first < right.first {
         true -> true,
         false ->
-            match a.first > b.first {
+            match left.first > right.first {
                 true -> false,
-                false -> a.second < b.second
+                false -> left.second < right.second
             }
     }
 }
 
 machine strictly_increasing_pair_loop(
     items: @[PairKey],
-    idx: u64,
+    index: u64,
     prev: PairKey
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> true,
         false ->
-            match pair_lt(prev, items[idx]) {
+            match pair_lt(prev, items[index]) {
                 false -> false,
-                true -> strictly_increasing_pair_loop(items, idx + 1u64, items[idx])
+                true -> strictly_increasing_pair_loop(items, index + 1u64, items[index])
             }
     }
 }
@@ -175,21 +175,21 @@ public machine strictly_increasing_pair(
 }
 
 machine triple_lt(
-    a: TripleKey,
-    b: TripleKey
+    left: TripleKey,
+    right: TripleKey
 ) -> bool8 {
-    match a.first < b.first {
+    match left.first < right.first {
         true -> true,
         false ->
-            match a.first > b.first {
+            match left.first > right.first {
                 true -> false,
                 false ->
-                    match a.second < b.second {
+                    match left.second < right.second {
                         true -> true,
                         false ->
-                            match a.second > b.second {
+                            match left.second > right.second {
                                 true -> false,
-                                false -> a.third < b.third
+                                false -> left.third < right.third
                             }
                     }
             }
@@ -198,17 +198,17 @@ machine triple_lt(
 
 machine strictly_increasing_triple_loop(
     items: @[TripleKey],
-    idx: u64,
+    index: u64,
     prev: TripleKey
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> true,
         false ->
-            match triple_lt(prev, items[idx]) {
+            match triple_lt(prev, items[index]) {
                 false -> false,
-                true -> strictly_increasing_triple_loop(items, idx + 1u64, items[idx])
+                true -> strictly_increasing_triple_loop(items, index + 1u64, items[index])
             }
     }
 }
@@ -226,16 +226,16 @@ public machine strictly_increasing_triple(
 
 machine validate_callbacks_loop(
     apps: @[CallbackAppItem],
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_idx: u64
 ) -> u32
-    requires idx <= apps.length
-    terminates by apps.length - idx {
-    match idx >= apps.length {
+    requires index <= apps.length
+    terminates by apps.length - index {
+    match index >= apps.length {
         true -> OK,
         false -> {
-            let app: CallbackAppItem = apps[idx];
+            let app: CallbackAppItem = apps[index];
             let order_ok: bool8 = match has_prev {
                 false -> true,
                 true -> app.application_index > prev_idx
@@ -253,7 +253,7 @@ machine validate_callbacks_loop(
                             let contract_ok: bool8 = app.requirement_nonempty && app.owner_app_nonempty && app.published_contract_nonzero && app.body_contract_nonzero;
                             match contract_ok {
                                 false -> ERR_CALLBACK_CONTRACT,
-                                true -> validate_callbacks_loop(apps, idx + 1u64, true, app.application_index)
+                                true -> validate_callbacks_loop(apps, index + 1u64, true, app.application_index)
                             }
                         }
                     }
@@ -273,24 +273,24 @@ public machine validate_callback_applications(
 
 machine validate_boundary_app_args_loop(
     args: @[BoundaryAppArg],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx >= args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index >= args.length {
         true -> OK,
         false -> {
-            let arg: BoundaryAppArg = args[idx];
-            match (arg.binder_ordinal as u64) == idx {
+            let arg: BoundaryAppArg = args[index];
+            match (arg.binder_ordinal as u64) == index {
                 false -> ERR_BOUNDARY_APP_BINDERS,
                 true ->
                     match arg.is_const {
                         true ->
                             match arg.const_type_nonempty && arg.const_encoding_nonempty {
                                 false -> ERR_BOUNDARY_APP_CONST,
-                                true -> validate_boundary_app_args_loop(args, idx + 1u64)
+                                true -> validate_boundary_app_args_loop(args, index + 1u64)
                             },
-                        false -> validate_boundary_app_args_loop(args, idx + 1u64)
+                        false -> validate_boundary_app_args_loop(args, index + 1u64)
                     }
             }
         }
@@ -310,17 +310,17 @@ public machine validate_exact_boundary_application(
 
 machine validate_float_eq_loop(
     rows: @[FloatEqualityItem],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> OK,
         false -> {
-            let r: FloatEqualityItem = rows[idx];
-            match (r.id as u64) == idx && r.left <= r.right {
+            let range_value: FloatEqualityItem = rows[index];
+            match (range_value.id as u64) == index && range_value.left <= range_value.right {
                 false -> ERR_FLOAT_EQUALITY_ORDER,
-                true -> validate_float_eq_loop(rows, idx + 1u64)
+                true -> validate_float_eq_loop(rows, index + 1u64)
             }
         }
     }
@@ -334,28 +334,28 @@ public machine validate_float_meaning_equalities(
 
 machine validate_float_proj_loop(
     rows: @[FloatProjectionItem],
-    idx: u64,
+    index: u64,
     next_source_id: u64
 ) -> u32
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> OK,
         false -> {
-            let r: FloatProjectionItem = rows[idx];
-            match (r.result_id as u64) == idx {
+            let range_value: FloatProjectionItem = rows[index];
+            match (range_value.result_id as u64) == index {
                 false -> ERR_FLOAT_PROJECTION_DENSE,
                 true ->
-                    match r.is_transitional_input {
-                        false -> validate_float_proj_loop(rows, idx + 1u64, next_source_id),
+                    match range_value.is_transitional_input {
+                        false -> validate_float_proj_loop(rows, index + 1u64, next_source_id),
                         true -> {
-                            let sid: u64 = r.source_id as u64;
+                            let sid: u64 = range_value.source_id as u64;
                             match sid < next_source_id {
-                                true -> validate_float_proj_loop(rows, idx + 1u64, next_source_id),
+                                true -> validate_float_proj_loop(rows, index + 1u64, next_source_id),
                                 false ->
                                     match sid == next_source_id {
                                         false -> ERR_FLOAT_PROJECTION_DENSE,
-                                        true -> validate_float_proj_loop(rows, idx + 1u64, sid + 1u64)
+                                        true -> validate_float_proj_loop(rows, index + 1u64, sid + 1u64)
                                     }
                             }
                         }
@@ -376,25 +376,25 @@ public machine validate_float_meaning_projections(
 machine obs_strictly_increasing(
     items: @[ObsQualItem],
     start: u64,
-    rem: u64,
+    remaining: u64,
     has_prev: bool8,
     prev_key: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match start >= items.length {
                 true -> false,
                 false -> {
-                    let k: u64 = items[start].sort_key;
+                    let key: u64 = items[start].sort_key;
                     match has_prev {
                         true ->
-                            match k <= prev_key {
+                            match key <= prev_key {
                                 true -> false,
-                                false -> obs_strictly_increasing(items, start + 1u64, rem - 1u64, true, k)
+                                false -> obs_strictly_increasing(items, start + 1u64, remaining - 1u64, true, key)
                             },
-                        false -> obs_strictly_increasing(items, start + 1u64, rem - 1u64, true, k)
+                        false -> obs_strictly_increasing(items, start + 1u64, remaining - 1u64, true, key)
                     }
                 }
             }
@@ -404,11 +404,11 @@ machine obs_strictly_increasing(
 machine slice_contains_u64(
     items: @[u64],
     start: u64,
-    rem: u64,
+    remaining: u64,
     needle: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> false,
         false ->
             match start >= items.length {
@@ -416,7 +416,7 @@ machine slice_contains_u64(
                 false ->
                     match items[start] == needle {
                         true -> true,
-                        false -> slice_contains_u64(items, start + 1u64, rem - 1u64, needle)
+                        false -> slice_contains_u64(items, start + 1u64, remaining - 1u64, needle)
                     }
             }
     }
@@ -425,12 +425,12 @@ machine slice_contains_u64(
 machine slice_contains_obs(
     items: @[ObsQualItem],
     start: u64,
-    rem: u64,
+    remaining: u64,
     key: u64,
     domain: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> false,
         false ->
             match start >= items.length {
@@ -439,7 +439,7 @@ machine slice_contains_obs(
                     let it: ObsQualItem = items[start];
                     match it.sort_key == key && it.domain_id == domain {
                         true -> true,
-                        false -> slice_contains_obs(items, start + 1u64, rem - 1u64, key, domain)
+                        false -> slice_contains_obs(items, start + 1u64, remaining - 1u64, key, domain)
                     }
                 }
             }
@@ -666,37 +666,37 @@ machine validate_params_loop(
     whole: @[u64],
     proj: @[ObsQualItem],
     obs: @[ObsQualItem],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> OK,
         false -> {
-            let p: ParamOrderItem = params[idx];
-            match (p.position as u64) == idx {
+            let parameter: ParamOrderItem = params[index];
+            match (parameter.position as u64) == index {
                 false -> ERR_PARAM_DENSE_POS,
                 true ->
-                    match strictly_increasing_u64_loop(whole, p.whole_start, p.whole_count, false, 0u64) {
+                    match strictly_increasing_u64_loop(whole, parameter.whole_start, parameter.whole_count, false, 0u64) {
                         false -> ERR_PARAM_WHOLE_QUALS,
                         true ->
-                            match obs_strictly_increasing(proj, p.proj_start, p.proj_count, false, 0u64) {
+                            match obs_strictly_increasing(proj, parameter.proj_start, parameter.proj_count, false, 0u64) {
                                 false -> ERR_PARAM_PROJ_QUALS,
                                 true -> {
                                     let o_code: u32 = validate_input_observation_order_sorted(
                                         whole,
-                                        p.whole_start,
-                                        p.whole_count,
+                                        parameter.whole_start,
+                                        parameter.whole_count,
                                         proj,
-                                        p.proj_start,
-                                        p.proj_count,
+                                        parameter.proj_start,
+                                        parameter.proj_count,
                                         obs,
-                                        p.obs_start,
-                                        p.obs_count
+                                        parameter.obs_start,
+                                        parameter.obs_count
                                     );
                                     match o_code == OK {
                                         false -> o_code,
-                                        true -> validate_params_loop(params, whole, proj, obs, idx + 1u64)
+                                        true -> validate_params_loop(params, whole, proj, obs, index + 1u64)
                                     }
                                 }
                             }
@@ -718,43 +718,43 @@ public machine validate_parameter_order(
 // --- Contiguous claim-run identity reshuffles ---
 
 machine reshuffle_lt(
-    a: IdentityReshuffleItem,
-    b: IdentityReshuffleItem
+    left: IdentityReshuffleItem,
+    right: IdentityReshuffleItem
 ) -> bool8 {
-    match a.claim_id < b.claim_id {
+    match left.claim_id < right.claim_id {
         true -> true,
         false ->
-            match a.claim_id > b.claim_id {
+            match left.claim_id > right.claim_id {
                 true -> false,
-                false -> a.output_key < b.output_key
+                false -> left.output_key < right.output_key
             }
     }
 }
 
 machine is_case_alternative(
-    a: IdentityReshuffleItem,
-    b: IdentityReshuffleItem
+    left: IdentityReshuffleItem,
+    right: IdentityReshuffleItem
 ) -> bool8 {
-    a.output_has_case_prefix && b.output_has_case_prefix && a.output_case_tag != b.output_case_tag
+    left.output_has_case_prefix && right.output_has_case_prefix && left.output_case_tag != right.output_case_tag
 }
 
 machine check_claim_run_compatible(
     rows: @[IdentityReshuffleItem],
     run_idx: u64,
-    pos: u64,
+    position: u64,
     row: IdentityReshuffleItem
 ) -> bool8
-    requires run_idx <= pos
-    requires pos <= rows.length
-    terminates by pos - run_idx {
-    match run_idx >= pos {
+    requires run_idx <= position
+    requires position <= rows.length
+    terminates by position - run_idx {
+    match run_idx >= position {
         true -> true,
         false -> {
             let prev: IdentityReshuffleItem = rows[run_idx];
             let ok: bool8 = prev.input_key == row.input_key && prev.projections_key == row.projections_key && is_case_alternative(prev, row);
             match ok {
                 false -> false,
-                true -> check_claim_run_compatible(rows, run_idx + 1u64, pos, row)
+                true -> check_claim_run_compatible(rows, run_idx + 1u64, position, row)
             }
         }
     }
@@ -763,37 +763,37 @@ machine check_claim_run_compatible(
 machine validate_reshuffles_loop(
     rows: @[IdentityReshuffleItem],
     proj_keys: @[u64],
-    idx: u64,
+    index: u64,
     run_start: u64
 ) -> u32
-    requires run_start <= idx
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires run_start <= index
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> OK,
         false -> {
-            let row: IdentityReshuffleItem = rows[idx];
-            match idx == 0u64 {
+            let row: IdentityReshuffleItem = rows[index];
+            match index == 0u64 {
                 true ->
                     match strictly_increasing_u64_loop(proj_keys, row.proj_start, row.proj_count, false, 0u64) {
                         false -> ERR_RESHUFFLE_PROJ_ORDER,
                         true -> validate_reshuffles_loop(rows, proj_keys, 1u64, 0u64)
                     },
                 false -> {
-                    let prev: IdentityReshuffleItem = rows[idx - 1u64];
+                    let prev: IdentityReshuffleItem = rows[index - 1u64];
                     match reshuffle_lt(prev, row) {
                         false -> ERR_IDENTITY_RESHUFFLE,
                         true -> {
                             let next_run_start: u64 = match prev.claim_id == row.claim_id {
                                 true -> run_start,
-                                false -> idx
+                                false -> index
                             };
-                            match check_claim_run_compatible(rows, next_run_start, idx, row) {
+                            match check_claim_run_compatible(rows, next_run_start, index, row) {
                                 false -> ERR_IDENTITY_RESHUFFLE,
                                 true ->
                                     match strictly_increasing_u64_loop(proj_keys, row.proj_start, row.proj_count, false, 0u64) {
                                         false -> ERR_RESHUFFLE_PROJ_ORDER,
-                                        true -> validate_reshuffles_loop(rows, proj_keys, idx + 1u64, next_run_start)
+                                        true -> validate_reshuffles_loop(rows, proj_keys, index + 1u64, next_run_start)
                                     }
                             }
                         }
@@ -817,17 +817,17 @@ machine tail_has_duplicate_discard(
     actions: @[CleanupDiscardItem],
     home_id: u64,
     route_key: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= actions.length
-    terminates by actions.length - idx {
-    match idx >= actions.length {
+    requires index <= actions.length
+    terminates by actions.length - index {
+    match index >= actions.length {
         true -> false,
         false -> {
-            let a: CleanupDiscardItem = actions[idx];
-            match a.is_discard_residual && a.home_id == home_id && a.route_key == route_key {
+            let left: CleanupDiscardItem = actions[index];
+            match left.is_discard_residual && left.home_id == home_id && left.route_key == route_key {
                 true -> true,
-                false -> tail_has_duplicate_discard(actions, home_id, route_key, idx + 1u64)
+                false -> tail_has_duplicate_discard(actions, home_id, route_key, index + 1u64)
             }
         }
     }
@@ -835,20 +835,20 @@ machine tail_has_duplicate_discard(
 
 machine validate_discards_loop(
     actions: @[CleanupDiscardItem],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= actions.length
-    terminates by actions.length - idx {
-    match idx >= actions.length {
+    requires index <= actions.length
+    terminates by actions.length - index {
+    match index >= actions.length {
         true -> OK,
         false -> {
-            let a: CleanupDiscardItem = actions[idx];
-            match a.is_discard_residual {
-                false -> validate_discards_loop(actions, idx + 1u64),
+            let left: CleanupDiscardItem = actions[index];
+            match left.is_discard_residual {
+                false -> validate_discards_loop(actions, index + 1u64),
                 true ->
-                    match tail_has_duplicate_discard(actions, a.home_id, a.route_key, idx + 1u64) {
+                    match tail_has_duplicate_discard(actions, left.home_id, left.route_key, index + 1u64) {
                         true -> ERR_DUPLICATE_RESIDUAL_DISCARD,
-                        false -> validate_discards_loop(actions, idx + 1u64)
+                        false -> validate_discards_loop(actions, index + 1u64)
                     }
             }
         }
@@ -863,16 +863,16 @@ public machine validate_jump_residual_discards(
 
 machine validate_output_pos_loop(
     positions: @[u32],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= positions.length
-    terminates by positions.length - idx {
-    match idx >= positions.length {
+    requires index <= positions.length
+    terminates by positions.length - index {
+    match index >= positions.length {
         true -> OK,
         false ->
-            match (positions[idx] as u64) == idx {
+            match (positions[index] as u64) == index {
                 false -> ERR_EVIDENCE_OUTPUT_POS,
-                true -> validate_output_pos_loop(positions, idx + 1u64)
+                true -> validate_output_pos_loop(positions, index + 1u64)
             }
     }
 }

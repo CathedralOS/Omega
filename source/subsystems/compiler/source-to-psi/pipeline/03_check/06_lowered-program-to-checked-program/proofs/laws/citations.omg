@@ -94,21 +94,21 @@ public data CitationScheduleResult [copy] {
 machine find_distribution_step(
     dists: @[DistributionEntry],
     dist_len: u64,
-    pos: u64,
+    position: u64,
     outer_op: u64,
     inner_op: u64,
     from_left: bool8
 ) -> bool8
     requires dist_len <= dists.length
-    requires pos <= dist_len
-    terminates by dist_len - pos {
-    match pos < dist_len {
+    requires position <= dist_len
+    terminates by dist_len - position {
+    match position < dist_len {
         false -> false,
         true -> {
-            let cur: DistributionEntry = dists[pos];
-            match cur.outer_op == outer_op && cur.inner_op == inner_op && cur.from_left == from_left {
+            let current: DistributionEntry = dists[position];
+            match current.outer_op == outer_op && current.inner_op == inner_op && current.from_left == from_left {
                 true -> true,
-                false -> find_distribution_step(dists, dist_len, pos + 1u64, outer_op, inner_op, from_left)
+                false -> find_distribution_step(dists, dist_len, position + 1u64, outer_op, inner_op, from_left)
             }
         }
     }
@@ -117,34 +117,34 @@ machine find_distribution_step(
 machine find_license_linear_step(
     licenses: @[LicenseEntry],
     lic_len: u64,
-    pos: u64,
+    position: u64,
     operation: u64
 ) -> u64
     requires lic_len <= licenses.length
-    requires pos <= lic_len
+    requires position <= lic_len
     ensures result == NONE_SLOT || result < lic_len
-    terminates by lic_len - pos {
-    match pos < lic_len {
+    terminates by lic_len - position {
+    match position < lic_len {
         false -> NONE_SLOT,
         true ->
-            match licenses[pos].operation == operation {
-                true -> pos,
-                false -> find_license_linear_step(licenses, lic_len, pos + 1u64, operation)
+            match licenses[position].operation == operation {
+                true -> position,
+                false -> find_license_linear_step(licenses, lic_len, position + 1u64, operation)
             }
     }
 }
 
 machine clear_slots_step(
     slots: @mutable [u64],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= slots.length
-    terminates by slots.length - pos {
-    match pos < slots.length {
-        false -> pos,
+    requires position <= slots.length
+    terminates by slots.length - position {
+    match position < slots.length {
+        false -> position,
         true -> {
-            slots[pos] = NONE_SLOT;
-            clear_slots_step(slots, pos + 1u64)
+            slots[position] = NONE_SLOT;
+            clear_slots_step(slots, position + 1u64)
         }
     }
 }
@@ -156,26 +156,27 @@ machine collect_operand_licenses_step(
     decls: @[|judg|::DeclarationSpec],
     grants: @[OperandLicenseGrant],
     law_statement: u64,
-    pos: u64,
+    position: u64,
     op_slots: @mutable [u64],
     licenses_out: @mutable [LicenseEntry],
     lic_len: u64,
     dists_out: @mutable [DistributionEntry],
     dist_len: u64
 ) -> LicenseCollectionResult
-    requires pos <= grants.length
+    requires position <= grants.length
     requires lic_len <= licenses_out.length
     requires dist_len <= dists_out.length
-    terminates by grants.length - pos {
-    match pos < grants.length {
+    terminates by grants.length - position {
+    match position < grants.length {
         false -> LicenseCollectionResult { license_count: lic_len, distribution_count: dist_len },
         true -> {
-            let grant: OperandLicenseGrant = grants[pos];
+            let grant: OperandLicenseGrant = grants[position];
             match grant.statement < law_statement && grant.statement < decls.length {
-                false -> collect_operand_licenses_step(decls, grants, law_statement, pos + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
+                false -> collect_operand_licenses_step(decls, grants, law_statement, position + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
                 true ->
                     match decls[grant.statement].is_pi && grant.law_kind <= OPERAND_LAW_DISTRIBUTES {
-                        false -> collect_operand_licenses_step(decls, grants, law_statement, pos + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
+                        false ->
+                            collect_operand_licenses_step(decls, grants, law_statement, position + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
                         true ->
                             match grant.law_kind == OPERAND_LAW_DISTRIBUTES {
                                 true -> {
@@ -194,7 +195,7 @@ machine collect_operand_licenses_step(
                                                 decls,
                                                 grants,
                                                 law_statement,
-                                                pos + 1u64,
+                                                position + 1u64,
                                                 op_slots,
                                                 licenses_out,
                                                 lic_len,
@@ -207,7 +208,7 @@ machine collect_operand_licenses_step(
                                                 decls,
                                                 grants,
                                                 law_statement,
-                                                pos + 1u64,
+                                                position + 1u64,
                                                 op_slots,
                                                 licenses_out,
                                                 lic_len,
@@ -229,30 +230,30 @@ machine collect_operand_licenses_step(
                                     };
                                     match existing_slot < lic_len {
                                         true -> {
-                                            let cur: LicenseEntry = licenses_out[existing_slot];
+                                            let current: LicenseEntry = licenses_out[existing_slot];
                                             let next_has_commutes: bool8 = match grant.law_kind == OPERAND_LAW_COMMUTES {
                                                 true -> true,
-                                                false -> cur.has_commutes
+                                                false -> current.has_commutes
                                             };
-                                            let next_commutes_stmt: u64 = match grant.law_kind == OPERAND_LAW_COMMUTES && !cur.has_commutes {
+                                            let next_commutes_stmt: u64 = match grant.law_kind == OPERAND_LAW_COMMUTES && !current.has_commutes {
                                                 true -> grant.statement,
-                                                false -> cur.commutes_stmt
+                                                false -> current.commutes_stmt
                                             };
                                             let next_has_associates: bool8 = match grant.law_kind == OPERAND_LAW_ASSOCIATES {
                                                 true -> true,
-                                                false -> cur.has_associates
+                                                false -> current.has_associates
                                             };
-                                            let next_associates_stmt: u64 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !cur.has_associates {
+                                            let next_associates_stmt: u64 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !current.has_associates {
                                                 true -> grant.statement,
-                                                false -> cur.associates_stmt
+                                                false -> current.associates_stmt
                                             };
-                                            let next_left_nested: bool8 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !cur.has_associates {
+                                            let next_left_nested: bool8 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !current.has_associates {
                                                 true -> grant.left_nested_first,
-                                                false -> cur.left_nested_first
+                                                false -> current.left_nested_first
                                             };
                                             licenses_out[existing_slot] = LicenseEntry {
-                                                operation: cur.operation,
-                                                carrier_decl: cur.carrier_decl,
+                                                operation: current.operation,
+                                                carrier_decl: current.carrier_decl,
                                                 has_commutes: next_has_commutes,
                                                 commutes_stmt: next_commutes_stmt,
                                                 has_associates: next_has_associates,
@@ -263,7 +264,7 @@ machine collect_operand_licenses_step(
                                                 decls,
                                                 grants,
                                                 law_statement,
-                                                pos + 1u64,
+                                                position + 1u64,
                                                 op_slots,
                                                 licenses_out,
                                                 lic_len,
@@ -278,7 +279,7 @@ machine collect_operand_licenses_step(
                                                         decls,
                                                         grants,
                                                         law_statement,
-                                                        pos + 1u64,
+                                                        position + 1u64,
                                                         op_slots,
                                                         licenses_out,
                                                         lic_len,
@@ -313,7 +314,7 @@ machine collect_operand_licenses_step(
                                                                 decls,
                                                                 grants,
                                                                 law_statement,
-                                                                pos + 1u64,
+                                                                position + 1u64,
                                                                 op_slots,
                                                                 licenses_out,
                                                                 lic_len + 1u64,
@@ -326,7 +327,7 @@ machine collect_operand_licenses_step(
                                                                 decls,
                                                                 grants,
                                                                 law_statement,
-                                                                pos + 1u64,
+                                                                position + 1u64,
                                                                 op_slots,
                                                                 licenses_out,
                                                                 lic_len + 1u64,
@@ -372,20 +373,20 @@ machine check_citation_premises_step(
     premises: @[PremiseOracleRow],
     start: u64,
     end: u64,
-    pos: u64,
+    position: u64,
     evidence_mask: u64
 ) -> u8
     requires start <= end
     requires end <= premises.length
-    requires pos >= start && pos <= end
-    terminates by end - pos {
-    match pos < end {
+    requires position >= start && position <= end
+    terminates by end - position {
+    match position < end {
         false -> PROVE_OK,
         true -> {
-            let row: PremiseOracleRow = premises[pos];
+            let row: PremiseOracleRow = premises[position];
             let satisfied: bool8 = (evidence_mask & row.required_evidence_mask) == row.required_evidence_mask && row.fallback_status != PROVE_KERNEL_ERR;
             match satisfied {
-                true -> check_citation_premises_step(premises, start, end, pos + 1u64, evidence_mask),
+                true -> check_citation_premises_step(premises, start, end, position + 1u64, evidence_mask),
                 false ->
                     match row.fallback_status == PROVE_OK {
                         true -> PROVE_NO_PROOF,
@@ -405,7 +406,7 @@ data InitCitationsState [copy] {
 
 machine init_citations_step(
     citations: @[CitationSpec],
-    pos: u64,
+    position: u64,
     has_fuel_hypothesis: bool8,
     evidence_out: @mutable [u64],
     evidence_count: u64,
@@ -413,11 +414,11 @@ machine init_citations_step(
     waiting_out: @mutable [u64],
     waiting_count: u64
 ) -> InitCitationsState
-    requires pos <= citations.length
+    requires position <= citations.length
     requires evidence_count <= evidence_out.length
     requires waiting_count <= waiting_out.length
-    terminates by citations.length - pos {
-    match pos < citations.length {
+    terminates by citations.length - position {
+    match position < citations.length {
         false -> InitCitationsState {
                 evidence_count: evidence_count,
                 evidence_mask: evidence_mask,
@@ -425,9 +426,19 @@ machine init_citations_step(
                 overflow: false
             },
         true -> {
-            let cit: CitationSpec = citations[pos];
+            let cit: CitationSpec = citations[position];
             match cit.evidence_kind == EVIDENCE_FUEL && !has_fuel_hypothesis {
-                true -> init_citations_step(citations, pos + 1u64, has_fuel_hypothesis, evidence_out, evidence_count, evidence_mask, waiting_out, waiting_count),
+                true ->
+                    init_citations_step(
+                        citations,
+                        position + 1u64,
+                        has_fuel_hypothesis,
+                        evidence_out,
+                        evidence_count,
+                        evidence_mask,
+                        waiting_out,
+                        waiting_count
+                    ),
                 false ->
                     match cit.premise_len == 0u64 {
                         true ->
@@ -437,7 +448,7 @@ machine init_citations_step(
                                     let next_mask: u64 = evidence_mask | bit_for_id(cit.evidence_id);
                                     init_citations_step(
                                         citations,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         has_fuel_hypothesis,
                                         evidence_out,
                                         evidence_count + 1u64,
@@ -457,10 +468,10 @@ machine init_citations_step(
                         false ->
                             match waiting_count < waiting_out.length {
                                 true -> {
-                                    waiting_out[waiting_count] = pos;
+                                    waiting_out[waiting_count] = position;
                                     init_citations_step(
                                         citations,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         has_fuel_hypothesis,
                                         evidence_out,
                                         evidence_count,

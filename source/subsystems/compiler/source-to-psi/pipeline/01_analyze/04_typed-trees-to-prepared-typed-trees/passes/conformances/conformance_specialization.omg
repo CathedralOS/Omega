@@ -85,20 +85,20 @@ public data CollectOwnedMembersResult [copy] {
 }
 
 machine contains_u32_in_prefix(
-    buf: @[u32],
-    len: u64,
+    buffer: @[u32],
+    byte_length: u64,
     needle: u32,
     cursor: u64
 ) -> bool8
-    requires len <= buf.length
-    requires cursor <= len
-    terminates by len - cursor {
-    transition cursor == len {
+    requires byte_length <= buffer.length
+    requires cursor <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor == byte_length {
         true -> false,
         false -> {
-            transition buf[cursor] == needle {
+            transition buffer[cursor] == needle {
                 true -> true,
-                false -> contains_u32_in_prefix(buf, len, needle, cursor + 1u64)
+                false -> contains_u32_in_prefix(buffer, byte_length, needle, cursor + 1u64)
             }
         }
     }
@@ -181,14 +181,14 @@ machine scan_capture_groups(
                 group_handle: found_handle
             },
         false -> {
-            let g: CaptureGroupEntry = groups[cursor];
-            let matched: bool8 = g.declaration == declaration && g.identity_hash == identity_hash && g.lexical_owner == lexical_owner;
+            let group: CaptureGroupEntry = groups[cursor];
+            let matched: bool8 = group.declaration == declaration && group.identity_hash == identity_hash && group.lexical_owner == lexical_owner;
             transition matched {
                 false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, found_any, found_handle),
                 true -> {
                     transition found_any {
                         true -> CaptureGroupLookup { status: CAPTURE_GROUP_AMBIGUOUS, group_handle: 0u32 },
-                        false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, true, g.group_handle)
+                        false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, true, group.group_handle)
                     }
                 }
             }

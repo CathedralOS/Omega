@@ -73,10 +73,10 @@ machine find_type_loop(
     match remaining == 0u64 {
         true -> TypeLookup { found: false, idx: 0u64 },
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            match types[idx].type_id == type_id {
-                true -> TypeLookup { found: true, idx: idx },
-                _ -> find_type_loop(types, idx, type_id)
+            let index: u64 = remaining - 1u64;
+            match types[index].type_id == type_id {
+                true -> TypeLookup { found: true, idx: index },
+                _ -> find_type_loop(types, index, type_id)
             }
         }
     }
@@ -209,10 +209,10 @@ machine contains_place_loop(
     match remaining == 0u64 {
         true -> false,
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            match places[idx] == place {
+            let index: u64 = remaining - 1u64;
+            match places[index] == place {
                 true -> true,
-                _ -> contains_place_loop(places, idx, place)
+                _ -> contains_place_loop(places, index, place)
             }
         }
     }
@@ -222,20 +222,20 @@ machine collect_access_formals_into_loop(
     machine: u64,
     param_places: @[u64],
     inputs: @[AccessViewInputRow],
-    idx: u64,
+    index: u64,
     out_places: @mutable [u64],
     out_count: u64
 ) -> AccessFormalsWriteOutcome
-    requires idx <= inputs.length
+    requires index <= inputs.length
     requires out_count <= out_places.length
     ensures result.count <= out_places.length
-    terminates by inputs.length - idx {
-    match idx == inputs.length {
+    terminates by inputs.length - index {
+    match index == inputs.length {
         true -> AccessFormalsWriteOutcome { status: ERR_OK, count: out_count },
         _ -> {
-            let row: AccessViewInputRow = inputs[idx];
+            let row: AccessViewInputRow = inputs[index];
             match row.machine != machine {
-                true -> collect_access_formals_into_loop(machine, param_places, inputs, idx + 1u64, out_places, out_count),
+                true -> collect_access_formals_into_loop(machine, param_places, inputs, index + 1u64, out_places, out_count),
                 _ ->
                     match row.runtime_position >= param_places.length {
                         true -> AccessFormalsWriteOutcome { status: ERR_UNSUPPORTED_CONTROL_FLOW, count: out_count },
@@ -246,7 +246,7 @@ machine collect_access_formals_into_loop(
                                 true -> AccessFormalsWriteOutcome { status: ERR_UNSUPPORTED_CONTROL_FLOW, count: out_count },
                                 _ -> {
                                     out_places[out_count] = place;
-                                    collect_access_formals_into_loop(machine, param_places, inputs, idx + 1u64, out_places, out_count + 1u64)
+                                    collect_access_formals_into_loop(machine, param_places, inputs, index + 1u64, out_places, out_count + 1u64)
                                 }
                             }
                         }
@@ -294,10 +294,10 @@ machine find_scalar_loop(
     match remaining == 0u64 {
         true -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 },
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            match entries[idx].value_id == value_id {
-                true -> entries[idx],
-                _ -> find_scalar_loop(entries, idx, value_id)
+            let index: u64 = remaining - 1u64;
+            match entries[index].value_id == value_id {
+                true -> entries[index],
+                _ -> find_scalar_loop(entries, index, value_id)
             }
         }
     }
@@ -502,13 +502,13 @@ public machine scalar_values_remove_inserted_into(
     ensures state.overflow_count <= overflow.length {
     match state.has_inserted && state.inserted_id == value_id {
         true -> {
-            let res: ScalarEntry = ScalarEntry {
+            let outcome: ScalarEntry = ScalarEntry {
                 value_id: state.inserted_id,
                 kind: state.inserted_kind,
                 payload: state.inserted_payload
             };
             state.has_inserted = false;
-            res
+            outcome
         },
         _ -> {
             let current_count: u64 = state.overflow_count;
@@ -545,11 +545,11 @@ machine has_matching_length_op_loop(
     match remaining == 0u64 {
         true -> false,
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            let row: FieldLengthOpRow = ops[idx];
+            let index: u64 = remaining - 1u64;
+            let row: FieldLengthOpRow = ops[index];
             match row.source_place == source_place && row.field_id == field_id && row.result_value == length_value {
                 true -> true,
-                _ -> has_matching_length_op_loop(ops, idx, source_place, field_id, length_value)
+                _ -> has_matching_length_op_loop(ops, index, source_place, field_id, length_value)
             }
         }
     }
@@ -592,9 +592,9 @@ machine path_has_forbidden_segment_loop(
     match remaining == 0u64 {
         true -> false,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match path[idx] == 0u8 || path[idx] == 1u8 {
-                true -> path_has_forbidden_segment_loop(path, idx),
+            let index: u64 = remaining - 1u64;
+            match path[index] == 0u8 || path[index] == 1u8 {
+                true -> path_has_forbidden_segment_loop(path, index),
                 false -> true
             }
         }
@@ -704,42 +704,47 @@ public machine propagate_reference_bearing_types_csr_into(
     }
 
     machine mark_all_true(
-        buf: @mutable [bool8],
-        idx: u64
+        buffer: @mutable [bool8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = true;
-                mark_all_true(buf, idx + 1u64)
+                buffer[index] = true;
+                mark_all_true(buffer, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine seed_initial_worklist(
-        n: u64,
+        count: u64,
         seeds: @[bool8],
         marked: @mutable [bool8],
         worklist: @mutable [u32],
         slot_index: u64,
         tail_index: u64
     ) -> u64
-        requires n <= 4294967295u64 && n <= seeds.length && n <= marked.length && n <= worklist.length && slot_index <= n && tail_index <= slot_index
-        ensures result <= n
-        terminates by n - slot_index {
-        transition slot_index < n {
+        requires count <= 4294967295u64
+            && count <= seeds.length
+            && count <= marked.length
+            && count <= worklist.length
+            && slot_index <= count
+            && tail_index <= slot_index
+        ensures result <= count
+        terminates by count - slot_index {
+        transition slot_index < count {
             true ->
                 match seeds[slot_index] {
                     true -> {
                         marked[slot_index] = true;
                         worklist[tail_index] = slot_index as u32;
-                        seed_initial_worklist(n, seeds, marked, worklist, slot_index + 1u64, tail_index + 1u64)
+                        seed_initial_worklist(count, seeds, marked, worklist, slot_index + 1u64, tail_index + 1u64)
                     },
                     _ -> {
                         marked[slot_index] = false;
-                        seed_initial_worklist(n, seeds, marked, worklist, slot_index + 1u64, tail_index)
+                        seed_initial_worklist(count, seeds, marked, worklist, slot_index + 1u64, tail_index)
                     }
                 },
             _ -> tail_index
@@ -764,18 +769,18 @@ public machine propagate_reference_bearing_types_csr_into(
 
     machine count_reverse_degrees(
         edge_rows: @[TypeChildEdge],
-        n: u64,
+        count: u64,
         edge_cap: u64,
         offsets: @mutable [u64],
         edge_index: u64
     )
-        requires n < offsets.length && edge_index <= edge_rows.length
+        requires count < offsets.length && edge_index <= edge_rows.length
         terminates by edge_rows.length - edge_index {
         transition edge_index < edge_rows.length {
             true -> {
                 let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
                 let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
-                match child_slot < n && parent_slot < n {
+                match child_slot < count && parent_slot < count {
                     true -> {
                         let offset_slot: u64 = child_slot + 1u64;
                         match offset_slot < offsets.length {
@@ -784,15 +789,15 @@ public machine propagate_reference_bearing_types_csr_into(
                                 match current_degree < edge_cap {
                                     true -> {
                                         offsets[offset_slot] = current_degree + 1u64;
-                                        count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                                        count_reverse_degrees(edge_rows, count, edge_cap, offsets, edge_index + 1u64)
                                     },
-                                    _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                                    _ -> count_reverse_degrees(edge_rows, count, edge_cap, offsets, edge_index + 1u64)
                                 }
                             },
-                            _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                            _ -> count_reverse_degrees(edge_rows, count, edge_cap, offsets, edge_index + 1u64)
                         }
                     },
-                    _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
+                    _ -> count_reverse_degrees(edge_rows, count, edge_cap, offsets, edge_index + 1u64)
                 }
             },
             false -> {}
@@ -802,13 +807,13 @@ public machine propagate_reference_bearing_types_csr_into(
     machine prefix_sum_reverse_offsets(
         offsets: @mutable [u64],
         cursors: @mutable [u64],
-        n: u64,
+        count: u64,
         edge_cap: u64,
         slot_index: u64
     )
-        requires n < offsets.length && n <= cursors.length && slot_index <= n
-        terminates by n - slot_index {
-        transition slot_index < n {
+        requires count < offsets.length && count <= cursors.length && slot_index <= count
+        terminates by count - slot_index {
+        transition slot_index < count {
             true -> {
                 let start_offset: u64 = offsets[slot_index];
                 let degree: u64 = offsets[slot_index + 1u64];
@@ -818,7 +823,7 @@ public machine propagate_reference_bearing_types_csr_into(
                     _ -> edge_cap
                 };
                 offsets[slot_index + 1u64] = next_offset;
-                prefix_sum_reverse_offsets(offsets, cursors, n, edge_cap, slot_index + 1u64)
+                prefix_sum_reverse_offsets(offsets, cursors, count, edge_cap, slot_index + 1u64)
             },
             false -> {}
         }
@@ -826,31 +831,31 @@ public machine propagate_reference_bearing_types_csr_into(
 
     machine scatter_reverse_parents(
         edge_rows: @[TypeChildEdge],
-        n: u64,
+        count: u64,
         edge_cap: u64,
         cursors: @mutable [u64],
         parents: @mutable [u32],
         edge_index: u64
     )
-        requires n <= 4294967295u64 && n <= cursors.length && edge_cap <= parents.length && edge_index <= edge_rows.length
+        requires count <= 4294967295u64 && count <= cursors.length && edge_cap <= parents.length && edge_index <= edge_rows.length
         terminates by edge_rows.length - edge_index {
         transition edge_index < edge_rows.length {
             true -> {
                 let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
                 let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
-                match child_slot < n && child_slot < cursors.length && parent_slot < n {
+                match child_slot < count && child_slot < cursors.length && parent_slot < count {
                     true -> {
                         let dst_index: u64 = cursors[child_slot];
                         match dst_index < edge_cap && dst_index < parents.length {
                             true -> {
                                 parents[dst_index] = parent_slot as u32;
                                 cursors[child_slot] = dst_index + 1u64;
-                                scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
+                                scatter_reverse_parents(edge_rows, count, edge_cap, cursors, parents, edge_index + 1u64)
                             },
-                            _ -> scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
+                            _ -> scatter_reverse_parents(edge_rows, count, edge_cap, cursors, parents, edge_index + 1u64)
                         }
                     },
-                    _ -> scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
+                    _ -> scatter_reverse_parents(edge_rows, count, edge_cap, cursors, parents, edge_index + 1u64)
                 }
             },
             false -> {}
@@ -858,7 +863,7 @@ public machine propagate_reference_bearing_types_csr_into(
     }
 
     machine bfs_propagate(
-        n: u64,
+        count: u64,
         offsets: @[u64],
         parents: @[u32],
         marked: @mutable [bool8],
@@ -866,24 +871,29 @@ public machine propagate_reference_bearing_types_csr_into(
         head_index: u64,
         tail_index: u64
     ) -> u64
-        requires n <= 4294967295u64 && n < offsets.length && n <= marked.length && n <= worklist.length && head_index <= tail_index && tail_index <= n
-        terminates by n - head_index {
+        requires count <= 4294967295u64
+            && count < offsets.length
+            && count <= marked.length
+            && count <= worklist.length
+            && head_index <= tail_index
+            && tail_index <= count
+        terminates by count - head_index {
         transition head_index < tail_index {
             true -> {
                 let child_slot: u64 = worklist[head_index] as u64;
-                match child_slot < n && child_slot + 1u64 < offsets.length {
+                match child_slot < count && child_slot + 1u64 < offsets.length {
                     true -> {
                         let edge_start: u64 = offsets[child_slot];
                         let edge_end: u64 = offsets[child_slot + 1u64];
                         match edge_start <= edge_end && edge_end <= parents.length {
                             true -> {
-                                let next_tail: u64 = visit_parents(n, parents, marked, worklist, edge_start, edge_end, tail_index);
-                                bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, next_tail)
+                                let next_tail: u64 = visit_parents(count, parents, marked, worklist, edge_start, edge_end, tail_index);
+                                bfs_propagate(count, offsets, parents, marked, worklist, head_index + 1u64, next_tail)
                             },
-                            _ -> bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
+                            _ -> bfs_propagate(count, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
                         }
                     },
-                    _ -> bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
+                    _ -> bfs_propagate(count, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
                 }
             },
             _ -> tail_index
@@ -891,7 +901,7 @@ public machine propagate_reference_bearing_types_csr_into(
     }
 
     machine visit_parents(
-        n: u64,
+        count: u64,
         parents: @[u32],
         marked: @mutable [bool8],
         worklist: @mutable [u32],
@@ -899,19 +909,24 @@ public machine propagate_reference_bearing_types_csr_into(
         edge_end: u64,
         tail_index: u64
     ) -> u64
-        requires n <= 4294967295u64 && n <= marked.length && n <= worklist.length && edge_index <= edge_end && edge_end <= parents.length && tail_index <= n
-        ensures result >= tail_index && result <= n
+        requires count <= 4294967295u64
+            && count <= marked.length
+            && count <= worklist.length
+            && edge_index <= edge_end
+            && edge_end <= parents.length
+            && tail_index <= count
+        ensures result >= tail_index && result <= count
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             true -> {
                 let parent_slot: u64 = parents[edge_index] as u64;
-                match parent_slot < n && parent_slot < marked.length && !marked[parent_slot] && tail_index < n && tail_index < worklist.length {
+                match parent_slot < count && parent_slot < marked.length && !marked[parent_slot] && tail_index < count && tail_index < worklist.length {
                     true -> {
                         marked[parent_slot] = true;
                         worklist[tail_index] = parent_slot as u32;
-                        visit_parents(n, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index + 1u64)
+                        visit_parents(count, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index + 1u64)
                     },
-                    _ -> visit_parents(n, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index)
+                    _ -> visit_parents(count, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index)
                 }
             },
             _ -> tail_index

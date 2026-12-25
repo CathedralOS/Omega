@@ -47,9 +47,9 @@ public data BinaryOperator [copy] {
 
 // The same declaration spelling drives candidate discovery and selection.
 public machine binary_spelling(
-    op: BinaryOperator
+    operation: BinaryOperator
 ) -> u8 {
-    match op {
+    match operation {
         BinaryOperator::Add -> |semantics|::OP_ADD,
         BinaryOperator::Subtract -> |semantics|::OP_SUBTRACT,
         BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,

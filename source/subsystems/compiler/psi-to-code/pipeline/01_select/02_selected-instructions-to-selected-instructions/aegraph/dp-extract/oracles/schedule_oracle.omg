@@ -116,12 +116,12 @@ machine sat_mul_u32(
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -230,8 +230,8 @@ machine update_consumers_loop(
     transition bit < 16u64 {
         false -> {},
         true -> {
-            let b: u16 = schedule_bit_u16(bit);
-            match (inputs & b) != 0u16 {
+            let right: u16 = schedule_bit_u16(bit);
+            match (inputs & right) != 0u16 {
                 true -> {
                     consumer[bit] = dist;
                 },
@@ -315,8 +315,8 @@ machine consumers_dominate_loop(
     transition bit < 16u64 {
         false -> true,
         true -> {
-            let b: u16 = schedule_bit_u16(bit);
-            match (pending & b) != 0u16 && left[bit] > right[bit] {
+            let second: u16 = schedule_bit_u16(bit);
+            match (pending & second) != 0u16 && left[bit] > right[bit] {
                 true -> false,
                 false -> consumers_dominate_loop(left, right, pending, bit + 1u64)
             }
@@ -337,18 +337,18 @@ public machine schedule_state_dominates(
 machine class_has_external_tile_loop(
     tiles: @[ScheduleTile],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires start <= 4294967295u64 && len <= 4294967295u64 && offset <= len
-    terminates by len - offset {
-    transition offset < len {
+    requires start <= 4294967295u64 && byte_length <= 4294967295u64 && offset <= byte_length
+    terminates by byte_length - offset {
+    transition offset < byte_length {
         false -> false,
         true -> {
-            let pos: u64 = start + offset;
-            match pos < tiles.length && tiles[pos].bytes == 0u32 {
+            let position: u64 = start + offset;
+            match position < tiles.length && tiles[position].bytes == 0u32 {
                 true -> true,
-                false -> class_has_external_tile_loop(tiles, start, len, offset + 1u64)
+                false -> class_has_external_tile_loop(tiles, start, byte_length, offset + 1u64)
             }
         }
     }
@@ -359,18 +359,18 @@ machine compute_external_mask_loop(
     classes: @[ScheduleClassSpan],
     tiles: @[ScheduleTile],
     class_index: u64,
-    acc: u16
+    accumulator: u16
 ) -> u16
     requires class_count <= 16u64 && class_count <= classes.length && class_index <= class_count
     terminates by class_count - class_index {
     transition class_index < class_count {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let span: ScheduleClassSpan = classes[class_index];
             let has_ext: bool8 = class_has_external_tile_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, 0u64);
             let next_acc: u16 = match has_ext {
-                true -> acc | schedule_bit_u16(class_index),
-                false -> acc
+                true -> accumulator | schedule_bit_u16(class_index),
+                false -> accumulator
             };
             compute_external_mask_loop(class_count, classes, tiles, class_index + 1u64, next_acc)
         }
@@ -378,18 +378,18 @@ machine compute_external_mask_loop(
 }
 
 machine init_u32_buf_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     limit: u64,
-    val: u32,
-    idx: u64
+    value: u32,
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = val;
-            init_u32_buf_loop(buf, limit, val, idx + 1u64)
+            buffer[index] = value;
+            init_u32_buf_loop(buffer, limit, value, index + 1u64)
         }
     }
 }
@@ -423,11 +423,11 @@ machine frontier_is_dominated_loop(
 ) -> bool8
     requires frontier_count <= frontier_nodes.length
     terminates by steps_left {
-    let cur: u64 = cur_u32 as u64;
-    transition steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && cur < frontier_count {
+    let current: u64 = cur_u32 as u64;
+    transition steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && current < frontier_count {
         false -> false,
         true -> {
-            let node: ScheduleFrontierNode = frontier_nodes[cur];
+            let node: ScheduleFrontierNode = frontier_nodes[current];
             match schedule_state_dominates(node.state, state) {
                 true -> true,
                 false -> frontier_is_dominated_loop(node.next, state, frontier_nodes, frontier_count, steps_left - 1u64)
@@ -449,11 +449,11 @@ machine frontier_prune_dominated_loop(
 )
     requires bucket < bucket_head.length && bucket < bucket_len.length && frontier_count <= frontier_nodes.length
     terminates by steps_left {
-    let cur: u64 = cur_u32 as u64;
-    transition steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && cur < frontier_count {
+    let current: u64 = cur_u32 as u64;
+    transition steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && current < frontier_count {
         false -> {},
         true -> {
-            let node: ScheduleFrontierNode = frontier_nodes[cur];
+            let node: ScheduleFrontierNode = frontier_nodes[current];
             let next_u32: u32 = node.next;
             match schedule_state_dominates(state, node.state) {
                 true -> {
@@ -489,17 +489,17 @@ machine frontier_prune_dominated_loop(
 machine copy_reversed_suffix_loop(
     suffix: @[u32],
     suffix_len: u64,
-    dst: @mutable [u32],
-    idx: u64
+    destination: @mutable [u32],
+    index: u64
 )
-    requires suffix_len <= suffix.length && suffix_len <= dst.length && idx <= suffix_len
-    terminates by suffix_len - idx {
-    transition idx < suffix_len {
+    requires suffix_len <= suffix.length && suffix_len <= destination.length && index <= suffix_len
+    terminates by suffix_len - index {
+    transition index < suffix_len {
         false -> {},
         true -> {
-            let src_pos: u64 = suffix_len - 1u64 - idx;
-            dst[idx] = suffix[src_pos];
-            copy_reversed_suffix_loop(suffix, suffix_len, dst, idx + 1u64)
+            let src_pos: u64 = suffix_len - 1u64 - index;
+            destination[index] = suffix[src_pos];
+            copy_reversed_suffix_loop(suffix, suffix_len, destination, index + 1u64)
         }
     }
 }
@@ -1040,20 +1040,20 @@ public machine schedule_solve_exact(
 machine find_tile_by_id_loop(
     tiles: @[ScheduleTile],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target_id: u32,
     offset: u64
 ) -> u64
-    requires start <= 4294967295u64 && len <= 4294967295u64 && offset <= len
+    requires start <= 4294967295u64 && byte_length <= 4294967295u64 && offset <= byte_length
     ensures result <= tiles.length
-    terminates by len - offset {
-    transition offset < len {
+    terminates by byte_length - offset {
+    transition offset < byte_length {
         false -> tiles.length,
         true -> {
-            let pos: u64 = start + offset;
-            match pos < tiles.length && tiles[pos].id == target_id {
-                true -> pos,
-                false -> find_tile_by_id_loop(tiles, start, len, target_id, offset + 1u64)
+            let position: u64 = start + offset;
+            match position < tiles.length && tiles[position].id == target_id {
+                true -> position,
+                false -> find_tile_by_id_loop(tiles, start, byte_length, target_id, offset + 1u64)
             }
         }
     }
@@ -1077,13 +1077,13 @@ machine eval_plan_reverse_loop(
     transition remaining_steps > 0u64 {
         false -> SCHED_OK,
         true -> {
-            let pos: u64 = remaining_steps - 1u64;
-            let cls: u64 = schedule_classes[pos] as u64;
+            let position: u64 = remaining_steps - 1u64;
+            let cls: u64 = schedule_classes[position] as u64;
             match cls >= class_count || cls >= 16u64 {
                 true -> SCHED_ERR_INVALID_SCHEDULE,
                 false -> {
                     let span: ScheduleClassSpan = classes[cls];
-                    let tile_pos: u64 = find_tile_by_id_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, chosen_tile_ids[pos], 0u64);
+                    let tile_pos: u64 = find_tile_by_id_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, chosen_tile_ids[position], 0u64);
                     match tile_pos >= tiles.length {
                         true -> SCHED_ERR_INVALID_SCHEDULE,
                         false -> {
@@ -1102,7 +1102,7 @@ machine eval_plan_reverse_loop(
                                                 vectors,
                                                 schedule_classes,
                                                 chosen_tile_ids,
-                                                pos,
+                                                position,
                                                 state,
                                                 live_ins,
                                                 emitted_count
@@ -1124,7 +1124,7 @@ machine eval_plan_reverse_loop(
                                                 vectors,
                                                 schedule_classes,
                                                 chosen_tile_ids,
-                                                pos,
+                                                position,
                                                 state,
                                                 live_ins,
                                                 emitted_count

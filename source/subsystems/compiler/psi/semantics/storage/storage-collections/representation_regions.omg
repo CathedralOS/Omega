@@ -19,17 +19,17 @@ public data CountGoalResult [copy] {
 
 machine leaves_representation_ok_loop(
     leaves: @[RepScalarLeaf],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    transition (idx == leaves.length) {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    transition (index == leaves.length) {
         true -> true,
         false -> {
-            let leaf: RepScalarLeaf = leaves[idx];
+            let leaf: RepScalarLeaf = leaves[index];
             transition (leaf.has_bounds || leaf.scalar_kind == |elem|::SCALAR_BOOL) {
                 true -> false,
-                false -> leaves_representation_ok_loop(leaves, idx + 1u64)
+                false -> leaves_representation_ok_loop(leaves, index + 1u64)
             }
         }
     }
@@ -44,25 +44,25 @@ public machine is_valid_representation_layout(
 
 machine tightly_tiled_loop(
     leaves: @[RepScalarLeaf],
-    idx: u64,
+    index: u64,
     end_offset: u64,
     total_size: u64
 ) -> bool8
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    transition (idx == leaves.length) {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    transition (index == leaves.length) {
         true -> {
             end_offset == total_size
         },
         false -> {
-            let leaf: RepScalarLeaf = leaves[idx];
+            let leaf: RepScalarLeaf = leaves[index];
             transition (leaf.offset != end_offset) {
                 true -> false,
                 false -> {
                     let width: u64 = |elem|::scalar_size(leaf.scalar_kind, leaf.bits, leaf.is_address);
                     transition (width == 0u64 || width > 18446744073709551615u64 - end_offset) {
                         true -> false,
-                        false -> tightly_tiled_loop(leaves, idx + 1u64, end_offset + width, total_size)
+                        false -> tightly_tiled_loop(leaves, index + 1u64, end_offset + width, total_size)
                     }
                 }
             }

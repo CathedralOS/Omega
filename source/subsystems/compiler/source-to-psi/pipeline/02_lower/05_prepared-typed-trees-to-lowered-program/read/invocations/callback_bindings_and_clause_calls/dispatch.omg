@@ -185,8 +185,8 @@ public machine all_ordinary_when_loop(
     match start >= end || start >= stmts.length {
         true -> true,
         false -> {
-            let s: DispatchStmt = stmts[start];
-            match (s.kind == stmt_transition()) && s.is_ordinary_when {
+            let state: DispatchStmt = stmts[start];
+            match (state.kind == stmt_transition()) && state.is_ordinary_when {
                 true -> all_ordinary_when_loop(stmts, start + 1u64, end),
                 false -> false
             }
@@ -204,8 +204,8 @@ public machine all_structural_eligible_loop(
     match start >= end || start >= stmts.length {
         true -> true,
         false -> {
-            let s: DispatchStmt = stmts[start];
-            match (s.kind == stmt_transition()) && s.is_structural_eligible {
+            let state: DispatchStmt = stmts[start];
+            match (state.kind == stmt_transition()) && state.is_structural_eligible {
                 true -> all_structural_eligible_loop(stmts, start + 1u64, end),
                 false -> false
             }
@@ -705,16 +705,16 @@ public machine count_covered_cases_loop(
     covered: @[bool8],
     case_count: u64,
     index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires index <= covered.length
     terminates by covered.length - index {
     match index >= case_count || index >= covered.length {
-        true -> acc,
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match covered[index] && (acc < covered.length) {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match covered[index] && (accumulator < covered.length) {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_covered_cases_loop(covered, case_count, index + 1u64, next_acc)
         }

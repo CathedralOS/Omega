@@ -90,9 +90,9 @@ public machine is_valid_utf8(
     walk(bytes, 0u64)
 
     machine is_cont(
-        b: u8
+        byte: u8
     ) -> bool8 {
-        (b & 192u8) == 128u8
+        (byte & 192u8) == 128u8
     }
 
     machine valid_3byte_tail(

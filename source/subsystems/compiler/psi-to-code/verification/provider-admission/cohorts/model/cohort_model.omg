@@ -60,36 +60,36 @@ public data AdmittedInstalledInterruptScopeView [copy] {
 }
 
 public machine site_eq(
-    a: OperationSite,
-    b: OperationSite
+    left: OperationSite,
+    right: OperationSite
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id
 }
 
 public machine site_lt(
-    a: OperationSite,
-    b: OperationSite
+    left: OperationSite,
+    right: OperationSite
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
 }
 
 public machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    eq_loop(a, b, 0u64)
+    eq_loop(left_slice, bytes, 0u64)
 
     machine eq_loop(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> eq_loop(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> eq_loop(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -98,11 +98,11 @@ public machine digest32_eq(
 }
 
 public machine entry_view_eq(
-    a: AdmittedInstalledInterruptEntryView,
-    b: AdmittedInstalledInterruptEntryView
+    left: AdmittedInstalledInterruptEntryView,
+    right: AdmittedInstalledInterruptEntryView
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.application_index == b.application_index
-        && a.target_arch == b.target_arch && a.callback_function_hash == b.callback_function_hash && digest32_eq(a.entry_psi, b.entry_psi)
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.placement_index == right.placement_index && left.application_index == right.application_index
+        && left.target_arch == right.target_arch && left.callback_function_hash == right.callback_function_hash && digest32_eq(left.entry_psi, right.entry_psi)
 }
 
 public machine scope_is_ack_application(
@@ -149,21 +149,21 @@ public machine check_entry_execution_current(
         entry: AdmittedInstalledInterruptEntryView,
         entries: @[AdmittedInstalledInterruptEntryView],
         scopes: @[AdmittedInstalledInterruptScopeView],
-        i: u64,
+        index: u64,
         matches: u64,
         exact_match: bool8
     ) -> u8
-        requires i <= entries.length
-        terminates by entries.length - i {
-        transition i < entries.length {
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition index < entries.length {
             true ->
-                match entries[i].placement_index == entry.placement_index {
+                match entries[index].placement_index == entry.placement_index {
                     true ->
                         match matches > 0u64 {
                             true -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY,
-                            false -> check_entries(scope, entry, entries, scopes, i + 1u64, 1u64, entry_view_eq(entries[i], entry))
+                            false -> check_entries(scope, entry, entries, scopes, index + 1u64, 1u64, entry_view_eq(entries[index], entry))
                         },
-                    false -> check_entries(scope, entry, entries, scopes, i + 1u64, matches, exact_match)
+                    false -> check_entries(scope, entry, entries, scopes, index + 1u64, matches, exact_match)
                 },
             false ->
                 match matches == 1u64 && exact_match {
@@ -176,21 +176,21 @@ public machine check_entry_execution_current(
     machine check_scopes(
         scope: AdmittedInstalledInterruptScopeView,
         scopes: @[AdmittedInstalledInterruptScopeView],
-        i: u64,
+        index: u64,
         matches: u64,
         matched_valid: bool8
     ) -> u8
-        requires i <= scopes.length
-        terminates by scopes.length - i {
-        transition i < scopes.length {
+        requires index <= scopes.length
+        terminates by scopes.length - index {
+        transition index < scopes.length {
             true ->
-                match scopes[i].machine_id == scope.machine_id && scopes[i].operation_id == scope.operation_id {
+                match scopes[index].machine_id == scope.machine_id && scopes[index].operation_id == scope.operation_id {
                     true ->
                         match matches > 0u64 {
                             true -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION,
-                            false -> check_scopes(scope, scopes, i + 1u64, 1u64, scope_matches_retained(scopes[i], scope))
+                            false -> check_scopes(scope, scopes, index + 1u64, 1u64, scope_matches_retained(scopes[index], scope))
                         },
-                    false -> check_scopes(scope, scopes, i + 1u64, matches, matched_valid)
+                    false -> check_scopes(scope, scopes, index + 1u64, matches, matched_valid)
                 },
             false ->
                 match matches == 0u64 {

@@ -60,21 +60,21 @@ public machine validate_transition_header(
 
 machine count_present_tests(
     test_present: @[bool8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= test_present.length
-    requires acc <= idx
+    requires index <= test_present.length
+    requires accumulator <= index
     ensures result <= test_present.length
-    terminates by test_present.length - idx {
-    match idx < test_present.length {
-        false -> acc,
+    terminates by test_present.length - index {
+    match index < test_present.length {
+        false -> accumulator,
         true -> {
-            let next_acc: u64 = match test_present[idx] {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match test_present[index] {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_present_tests(test_present, idx + 1u64, next_acc)
+            count_present_tests(test_present, index + 1u64, next_acc)
         }
     }
 }

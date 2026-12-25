@@ -127,81 +127,51 @@ public data WasmPublicationReceipt [copy] {
 machine zero32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
 machine ram_recipes_equal_loop(
-    a: @[|prov_frag|::PrivateRamRecipeRow],
-    b: @[|prov_frag|::PrivateRamRecipeRow],
-    idx: u64
+    left_slice: @[|prov_frag|::PrivateRamRecipeRow],
+    bytes: @[|prov_frag|::PrivateRamRecipeRow],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match a[idx].input_id == b[idx].input_id && a[idx].schema_type == b[idx].schema_type {
+            match left_slice[index].input_id == bytes[index].input_id && left_slice[index].schema_type == bytes[index].schema_type {
                 false -> false,
-                true -> ram_recipes_equal_loop(a, b, idx + 1u64)
+                true -> ram_recipes_equal_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
 
 machine ram_recipes_equal(
-    a: @[|prov_frag|::PrivateRamRecipeRow],
-    b: @[|prov_frag|::PrivateRamRecipeRow]
+    left_slice: @[|prov_frag|::PrivateRamRecipeRow],
+    bytes: @[|prov_frag|::PrivateRamRecipeRow]
 ) -> bool8 {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> ram_recipes_equal_loop(a, b, 0u64)
+        false -> ram_recipes_equal_loop(left_slice, bytes, 0u64)
     }
 }
 
 machine has_path_sep_or_nul_loop(
     name: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= name.length
-    terminates by name.length - idx {
-    transition idx < name.length {
+    requires index <= name.length
+    terminates by name.length - index {
+    transition index < name.length {
         false -> false,
         true -> {
-            let b: u8 = name[idx];
-            match b == 47u8 || b == 92u8 || b == 0u8 {
+            let byte: u8 = name[index];
+            match byte == 47u8 || byte == 92u8 || byte == 0u8 {
                 true -> true,
-                false -> has_path_sep_or_nul_loop(name, idx + 1u64)
+                false -> has_path_sep_or_nul_loop(name, index + 1u64)
             }
         }
     }
@@ -368,58 +338,9 @@ public machine wasm_installation_evidence_digest(
     container_digest: [u8; 32]
 ) -> [u8; 32] {
     let domain: [u8; 52] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        105u8,
-        110u8,
-        115u8,
-        116u8,
-        97u8,
-        108u8,
-        108u8,
-        101u8,
-        100u8,
-        45u8,
-        119u8,
-        97u8,
-        115u8,
-        109u8,
-        45u8,
-        112u8,
-        117u8,
-        98u8,
-        108u8,
-        105u8,
-        99u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        101u8,
-        118u8,
-        105u8,
-        100u8,
-        101u8,
-        110u8,
-        99u8,
-        101u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 105u8, 110u8, 115u8, 116u8, 97u8, 108u8, 108u8, 101u8, 100u8, 45u8, 119u8, 97u8, 115u8, 109u8, 45u8, 112u8,
+        117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8, 111u8, 110u8, 45u8, 101u8, 118u8, 105u8, 100u8, 101u8, 110u8, 99u8, 101u8, 46u8, 98u8, 108u8, 97u8,
+        107u8, 101u8, 51u8, 46u8, 118u8, 49u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @wasm_artifact_identity[..]);

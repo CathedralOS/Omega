@@ -88,9 +88,9 @@ public machine ieee_float_form_operand_count(
     match ieee_float_form_is_valid(form) {
         false -> 0u64,
         true -> {
-            let op: u8 = form.operation_ordinal;
-            let is_ternary: bool8 = op == 30u8 || op == 44u8 || (op >= 70u8 && op <= 72u8);
-            let is_binary: bool8 = op <= 5u8 || (op >= 45u8 && op <= 56u8) || (op >= 61u8 && op <= 66u8);
+            let operation: u8 = form.operation_ordinal;
+            let is_ternary: bool8 = operation == 30u8 || operation == 44u8 || (operation >= 70u8 && operation <= 72u8);
+            let is_binary: bool8 = operation <= 5u8 || (operation >= 45u8 && operation <= 56u8) || (operation >= 61u8 && operation <= 66u8);
             match is_ternary {
                 true -> 3u64,
                 _ ->

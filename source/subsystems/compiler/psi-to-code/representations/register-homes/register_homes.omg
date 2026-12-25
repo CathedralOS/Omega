@@ -101,33 +101,33 @@ public machine register_home_plan_handles_eq(
 }
 
 public machine virtual_register_home_eq(
-    a: @|rec|::VirtualRegisterHome,
-    b: @|rec|::VirtualRegisterHome
+    left: @|rec|::VirtualRegisterHome,
+    right: @|rec|::VirtualRegisterHome
 ) -> bool8 {
-    a.virtual_register == b.virtual_register && a.class_id == b.class_id && a.view == b.view
+    left.virtual_register == right.virtual_register && left.class_id == right.class_id && left.view == right.view
 }
 
 machine virtual_register_home_slice_eq(
-    a: @[|rec|::VirtualRegisterHome],
-    b: @[|rec|::VirtualRegisterHome]
+    left_slice: @[|rec|::VirtualRegisterHome],
+    bytes: @[|rec|::VirtualRegisterHome]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[|rec|::VirtualRegisterHome],
-        b: @[|rec|::VirtualRegisterHome],
-        i: u64
+        left_slice: @[|rec|::VirtualRegisterHome],
+        bytes: @[|rec|::VirtualRegisterHome],
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        requires a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length
+        requires left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match virtual_register_home_eq(@a[i], @b[i]) {
-                    true -> walk(a, b, i + 1u64),
+                match virtual_register_home_eq(@left_slice[index], @bytes[index]) {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -136,42 +136,42 @@ machine virtual_register_home_slice_eq(
 }
 
 machine function_register_homes_eq(
-    a: @|rec|::FunctionRegisterHomes,
-    b: @|rec|::FunctionRegisterHomes,
+    left: @|rec|::FunctionRegisterHomes,
+    right: @|rec|::FunctionRegisterHomes,
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
 ) -> bool8 {
-    match a.machine == b.machine && |rv|::range_valid(a.assignments, homes_a.length) && |rv|::range_valid(b.assignments, homes_b.length) {
-        true -> virtual_register_home_slice_eq(@homes_a[a.assignments.start..a.assignments.end], @homes_b[b.assignments.start..b.assignments.end]),
+    match left.machine == right.machine && |rv|::range_valid(left.assignments, homes_a.length) && |rv|::range_valid(right.assignments, homes_b.length) {
+        true -> virtual_register_home_slice_eq(@homes_a[left.assignments.start..left.assignments.end], @homes_b[right.assignments.start..right.assignments.end]),
         false -> false
     }
 }
 
 machine function_register_homes_slice_eq(
-    a: @[|rec|::FunctionRegisterHomes],
-    b: @[|rec|::FunctionRegisterHomes],
+    left_slice: @[|rec|::FunctionRegisterHomes],
+    bytes: @[|rec|::FunctionRegisterHomes],
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, homes_a, homes_b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, homes_a, homes_b, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[|rec|::FunctionRegisterHomes],
-        b: @[|rec|::FunctionRegisterHomes],
+        left_slice: @[|rec|::FunctionRegisterHomes],
+        bytes: @[|rec|::FunctionRegisterHomes],
         homes_a: @[|rec|::VirtualRegisterHome],
         homes_b: @[|rec|::VirtualRegisterHome],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        requires a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length
+        requires left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match function_register_homes_eq(@a[i], @b[i], homes_a, homes_b) {
-                    true -> walk(a, b, homes_a, homes_b, i + 1u64),
+                match function_register_homes_eq(@left_slice[index], @bytes[index], homes_a, homes_b) {
+                    true -> walk(left_slice, bytes, homes_a, homes_b, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -182,18 +182,24 @@ machine function_register_homes_slice_eq(
 // Structural equality matching `RegisterHomePlan::eq`, checking cheap digests
 // and function lengths before comparing per-function assignments and selected handle.
 public machine register_home_plan_eq(
-    a: @RegisterHomePlan,
-    b: @RegisterHomePlan,
+    left: @RegisterHomePlan,
+    right: @RegisterHomePlan,
     funcs_a: @[|rec|::FunctionRegisterHomes],
     funcs_b: @[|rec|::FunctionRegisterHomes],
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
 ) -> bool8 {
-    match |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
-            && |rv|::range_valid(a.functions, funcs_a.length) && |rv|::range_valid(b.functions, funcs_b.length) {
+    match |man|::digest32_eq(@left.register_environment, @right.register_environment) && |man|::digest32_eq(
+            @left.allocator_availability,
+            @right.allocator_availability
+        ) && |rv|::range_valid(left.functions, funcs_a.length) && |rv|::range_valid(right.functions, funcs_b.length) {
         true ->
-            function_register_homes_slice_eq(@funcs_a[a.functions.start..a.functions.end], @funcs_b[b.functions.start..b.functions.end], homes_a, homes_b)
-                && a.selected_handle == b.selected_handle,
+            function_register_homes_slice_eq(
+                @funcs_a[left.functions.start..left.functions.end],
+                @funcs_b[right.functions.start..right.functions.end],
+                homes_a,
+                homes_b
+            ) && left.selected_handle == right.selected_handle,
         false -> false
     }
 }
@@ -218,11 +224,12 @@ public machine register_home_plan_function(
 }
 
 public machine callee_saved_witness_eq(
-    a: @|rec|::CalleeSavedModificationWitness,
-    b: @|rec|::CalleeSavedModificationWitness
+    left: @|rec|::CalleeSavedModificationWitness,
+    right: @|rec|::CalleeSavedModificationWitness
 ) -> bool8 {
-    a.kind == b.kind && a.block == b.block && a.instruction == b.instruction && match a.kind {
-        0u8 -> a.operand == b.operand && a.virtual_register == b.virtual_register && a.home_view == b.home_view && a.write_semantics == b.write_semantics,
+    left.kind == right.kind && left.block == right.block && left.instruction == right.instruction && match left.kind {
+        0u8 ->
+            left.operand == right.operand && left.virtual_register == right.virtual_register && left.home_view == right.home_view && left.write_semantics == right.write_semantics,
         1u8 -> true,
         2u8 -> true,
         _ -> false
@@ -244,25 +251,25 @@ public machine count_modified_callee_saved_units(
     machine walk(
         rows: @[FunctionAllocatedCalleeSavedRequirements],
         units_pool_len: u64,
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let r: |rv|::SliceRange = rows[i].modified_units;
-                let n: u64 = match |rv|::range_valid(r, units_pool_len) {
-                    true -> r.end - r.start,
+                let range_value: |rv|::SliceRange = rows[index].modified_units;
+                let count: u64 = match |rv|::range_valid(range_value, units_pool_len) {
+                    true -> range_value.end - range_value.start,
                     false -> 0u64
                 };
-                let next_acc: u64 = match acc <= 18446744073709551615u64 - n {
-                    true -> acc + n,
+                let next_acc: u64 = match accumulator <= 18446744073709551615u64 - count {
+                    true -> accumulator + count,
                     false -> 18446744073709551615u64
                 };
-                walk(rows, units_pool_len, i + 1u64, next_acc)
+                walk(rows, units_pool_len, index + 1u64, next_acc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }
@@ -296,15 +303,15 @@ public machine register_homes_literal_fold_policy_contains(
 }
 
 public machine register_homes_manifest_digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    |man|::digest32_eq(a, b)
+    |man|::digest32_eq(left_slice, bytes)
 }
 
 public machine register_homes_fixed_view_copy_destination_eq(
-    a: @|rec|::FixedViewCopyDestination,
-    b: @|rec|::FixedViewCopyDestination
+    left: @|rec|::FixedViewCopyDestination,
+    right: @|rec|::FixedViewCopyDestination
 ) -> bool8 {
-    |rec|::fixed_view_copy_destination_eq(a, b)
+    |rec|::fixed_view_copy_destination_eq(left, right)
 }

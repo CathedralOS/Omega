@@ -124,9 +124,9 @@ public machine collect_unique_span_keys(
 }
 
 public machine foundation_scalar_bin_is_valid(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    |fe|::fe_scalar_bin_is_valid(op)
+    |fe|::fe_scalar_bin_is_valid(operation)
 }
 
 public machine foundation_segment_tag_from_byte(

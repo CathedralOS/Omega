@@ -261,7 +261,7 @@ public machine plan_elf_sections(
 
 public machine write_elf_header(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     elf_type: u16,
     machine_id: u16,
     entry_address: u64,
@@ -275,12 +275,12 @@ public machine write_elf_header(
     let ident: [u8; 16] = [
         127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let r0: |cb|::WriteResult = |cb|::write_bytes(out, pos, @ident[..]);
-    match !r0.ok {
-        true -> r0,
+    let first_value: |cb|::WriteResult = |cb|::write_bytes(out, position, @ident[..]);
+    match !first_value.ok {
+        true -> first_value,
         false -> {
-            let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, elf_type);
-            let r2: |cb|::WriteResult = |cb|::write_u16(out, r1.next_pos, machine_id);
+            let second_value: |cb|::WriteResult = |cb|::write_u16(out, first_value.next_pos, elf_type);
+            let r2: |cb|::WriteResult = |cb|::write_u16(out, second_value.next_pos, machine_id);
             let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, EV_CURRENT);
             let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, entry_address);
             let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, phoff);
@@ -293,7 +293,7 @@ public machine write_elf_header(
             let r12: |cb|::WriteResult = |cb|::write_u16(out, r11.next_pos, shnum);
             let r13: |cb|::WriteResult = |cb|::write_u16(out, r12.next_pos, shstrndx);
             |cb|::WriteResult {
-                ok: r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok && r10.ok && r11.ok && r12.ok && r13.ok,
+                ok: second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok && r10.ok && r11.ok && r12.ok && r13.ok,
                 next_pos: r13.next_pos
             }
         }
@@ -302,7 +302,7 @@ public machine write_elf_header(
 
 public machine write_program_header(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     segment_type: u32,
     flags: u32,
     offset: u64,
@@ -312,16 +312,16 @@ public machine write_program_header(
     memory_size: u64,
     alignment: u64
 ) -> |cb|::WriteResult {
-    let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, segment_type);
-    let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, flags);
-    let r2: |cb|::WriteResult = |cb|::write_u64(out, r1.next_pos, offset);
+    let first_value: |cb|::WriteResult = |cb|::write_u32(out, position, segment_type);
+    let second_value: |cb|::WriteResult = |cb|::write_u32(out, first_value.next_pos, flags);
+    let r2: |cb|::WriteResult = |cb|::write_u64(out, second_value.next_pos, offset);
     let r3: |cb|::WriteResult = |cb|::write_u64(out, r2.next_pos, virtual_address);
     let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, physical_address);
     let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, file_size);
     let r6: |cb|::WriteResult = |cb|::write_u64(out, r5.next_pos, memory_size);
     let r7: |cb|::WriteResult = |cb|::write_u64(out, r6.next_pos, alignment);
     |cb|::WriteResult {
-        ok: r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok,
+        ok: first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok,
         next_pos: r7.next_pos
     }
 }
@@ -670,12 +670,12 @@ public machine append_elf64_local_symtab(
                                                         1u64,
                                                         0u64
                                                     );
-                                                    let p0: |cb|::WriteResult = |cb|::write_u64(out, 40u64, shoff);
-                                                    let p1: |cb|::WriteResult = |cb|::write_u16(out, 58u64, ELF64_SECTION_HEADER_SIZE as u16);
+                                                    let first_param: |cb|::WriteResult = |cb|::write_u64(out, 40u64, shoff);
+                                                    let second_param: |cb|::WriteResult = |cb|::write_u16(out, 58u64, ELF64_SECTION_HEADER_SIZE as u16);
                                                     let p2: |cb|::WriteResult = |cb|::write_u16(out, 60u64, 5u16);
                                                     let p3: |cb|::WriteResult = |cb|::write_u16(out, 62u64, 4u16);
-                                                    match w_sym.ok && w_str.ok && w_shstr.ok && s1 && s2 && s3 && s4 && p0.ok && p1.ok && p2.ok
-                                                            && p3.ok {
+                                                    match w_sym.ok && w_str.ok && w_shstr.ok && s1 && s2 && s3 && s4 && first_param.ok && second_param.ok
+                                                            && p2.ok && p3.ok {
                                                         true -> total,
                                                         false -> base_size
                                                     }
@@ -693,8 +693,8 @@ public machine append_elf64_local_symtab(
     }
 
     machine write_elf64_shdr(
-        buf: @mutable [u8],
-        pos: u64,
+        buffer: @mutable [u8],
+        position: u64,
         sh_name: u32,
         sh_type: u32,
         sh_flags: u64,
@@ -706,16 +706,16 @@ public machine append_elf64_local_symtab(
         sh_addralign: u64,
         sh_entsize: u64
     ) -> bool8 {
-        let r0: |cb|::WriteResult = |cb|::write_u32(buf, pos, sh_name);
-        let r1: |cb|::WriteResult = |cb|::write_u32(buf, r0.next_pos, sh_type);
-        let r2: |cb|::WriteResult = |cb|::write_u64(buf, r1.next_pos, sh_flags);
-        let r3: |cb|::WriteResult = |cb|::write_u64(buf, r2.next_pos, sh_addr);
-        let r4: |cb|::WriteResult = |cb|::write_u64(buf, r3.next_pos, sh_offset);
-        let r5: |cb|::WriteResult = |cb|::write_u64(buf, r4.next_pos, sh_size);
-        let r6: |cb|::WriteResult = |cb|::write_u32(buf, r5.next_pos, sh_link);
-        let r7: |cb|::WriteResult = |cb|::write_u32(buf, r6.next_pos, sh_info);
-        let r8: |cb|::WriteResult = |cb|::write_u64(buf, r7.next_pos, sh_addralign);
-        let r9: |cb|::WriteResult = |cb|::write_u64(buf, r8.next_pos, sh_entsize);
-        r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok
+        let first_value: |cb|::WriteResult = |cb|::write_u32(buffer, position, sh_name);
+        let second_value: |cb|::WriteResult = |cb|::write_u32(buffer, first_value.next_pos, sh_type);
+        let r2: |cb|::WriteResult = |cb|::write_u64(buffer, second_value.next_pos, sh_flags);
+        let r3: |cb|::WriteResult = |cb|::write_u64(buffer, r2.next_pos, sh_addr);
+        let r4: |cb|::WriteResult = |cb|::write_u64(buffer, r3.next_pos, sh_offset);
+        let r5: |cb|::WriteResult = |cb|::write_u64(buffer, r4.next_pos, sh_size);
+        let r6: |cb|::WriteResult = |cb|::write_u32(buffer, r5.next_pos, sh_link);
+        let r7: |cb|::WriteResult = |cb|::write_u32(buffer, r6.next_pos, sh_info);
+        let r8: |cb|::WriteResult = |cb|::write_u64(buffer, r7.next_pos, sh_addralign);
+        let r9: |cb|::WriteResult = |cb|::write_u64(buffer, r8.next_pos, sh_entsize);
+        first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok
     }
 }

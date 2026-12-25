@@ -214,19 +214,19 @@ public machine validate_provider_plan_rows(
 
     machine check_methods(
         ms: @[SchemaMethodSummary],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= ms.length
-        terminates by ms.length - i {
-        transition i < ms.length {
+        requires index <= ms.length
+        terminates by ms.length - index {
+        transition index < ms.length {
             false -> PLAN_OK,
             true ->
-                match ms[i].requirement_id == 0u64 || !ms[i].has_calling_commitment {
+                match ms[index].requirement_id == 0u64 || !ms[index].has_calling_commitment {
                     true -> PLAN_ERR_EMPTY_IDENTITY,
                     false ->
-                        match has_dup_method(ms, ms[i].requirement_id, i + 1u64) {
+                        match has_dup_method(ms, ms[index].requirement_id, index + 1u64) {
                             true -> PLAN_ERR_DUPLICATE_METHOD_REQ,
-                            false -> check_methods(ms, i + 1u64)
+                            false -> check_methods(ms, index + 1u64)
                         }
                 }
         }
@@ -235,32 +235,32 @@ public machine validate_provider_plan_rows(
     machine has_dup_method(
         ms: @[SchemaMethodSummary],
         req: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= ms.length
-        terminates by ms.length - j {
-        transition j < ms.length {
+        requires inner_index <= ms.length
+        terminates by ms.length - inner_index {
+        transition inner_index < ms.length {
             false -> false,
             true ->
-                match ms[j].requirement_id == req {
+                match ms[inner_index].requirement_id == req {
                     true -> true,
-                    false -> has_dup_method(ms, req, j + 1u64)
+                    false -> has_dup_method(ms, req, inner_index + 1u64)
                 }
         }
     }
 
     machine check_row_dups(
         rs: @[PlanRowSummary],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             false -> PLAN_OK,
             true ->
-                match has_dup_row(rs, rs[i].requirement_id, i + 1u64) {
+                match has_dup_row(rs, rs[index].requirement_id, index + 1u64) {
                     true -> PLAN_ERR_DUPLICATE_ROW_REQ,
-                    false -> check_row_dups(rs, i + 1u64)
+                    false -> check_row_dups(rs, index + 1u64)
                 }
         }
     }
@@ -268,16 +268,16 @@ public machine validate_provider_plan_rows(
     machine has_dup_row(
         rs: @[PlanRowSummary],
         req: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= rs.length
-        terminates by rs.length - j {
-        transition j < rs.length {
+        requires inner_index <= rs.length
+        terminates by rs.length - inner_index {
+        transition inner_index < rs.length {
             false -> false,
             true ->
-                match rs[j].requirement_id == req {
+                match rs[inner_index].requirement_id == req {
                     true -> true,
-                    false -> has_dup_row(rs, req, j + 1u64)
+                    false -> has_dup_row(rs, req, inner_index + 1u64)
                 }
         }
     }
@@ -285,16 +285,16 @@ public machine validate_provider_plan_rows(
     machine method_exists(
         ms: @[SchemaMethodSummary],
         declared_req: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= ms.length
-        terminates by ms.length - j {
-        transition j < ms.length {
+        requires inner_index <= ms.length
+        terminates by ms.length - inner_index {
+        transition inner_index < ms.length {
             false -> false,
             true ->
-                match ms[j].requirement_id == declared_req {
+                match ms[inner_index].requirement_id == declared_req {
                     true -> true,
-                    false -> method_exists(ms, declared_req, j + 1u64)
+                    false -> method_exists(ms, declared_req, inner_index + 1u64)
                 }
         }
     }
@@ -345,14 +345,14 @@ public machine validate_provider_plan_rows(
         ms: @[SchemaMethodSummary],
         methods_sorted: bool8,
         rs: @[PlanRowSummary],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             false -> PLAN_OK,
             true -> {
-                let row: PlanRowSummary = rs[i];
+                let row: PlanRowSummary = rs[index];
                 match row.requirement_id == 0u64 || row.declared_requirement_id == 0u64 {
                     true -> PLAN_ERR_EMPTY_IDENTITY,
                     false -> {
@@ -370,7 +370,7 @@ public machine validate_provider_plan_rows(
                                         };
                                         match found_method {
                                             false -> PLAN_ERR_UNKNOWN_METHOD,
-                                            true -> check_rows(origin_pkg, has_ptype, ms, methods_sorted, rs, i + 1u64)
+                                            true -> check_rows(origin_pkg, has_ptype, ms, methods_sorted, rs, index + 1u64)
                                         }
                                     }
                                 }
@@ -416,16 +416,16 @@ public machine validate_provider_plan_rows(
     machine check_coverage(
         ms: @[SchemaMethodSummary],
         rs: @[PlanRowSummary],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= ms.length
-        terminates by ms.length - i {
-        transition i < ms.length {
+        requires index <= ms.length
+        terminates by ms.length - index {
+        transition index < ms.length {
             false -> PLAN_OK,
             true ->
-                match ms[i].is_template || has_bound_row(rs, ms[i].requirement_id, 0u64) {
+                match ms[index].is_template || has_bound_row(rs, ms[index].requirement_id, 0u64) {
                     false -> PLAN_ERR_UNBOUND_METHOD,
-                    true -> check_coverage(ms, rs, i + 1u64)
+                    true -> check_coverage(ms, rs, index + 1u64)
                 }
         }
     }
@@ -433,16 +433,16 @@ public machine validate_provider_plan_rows(
     machine has_bound_row(
         rs: @[PlanRowSummary],
         req: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= rs.length
-        terminates by rs.length - j {
-        transition j < rs.length {
+        requires inner_index <= rs.length
+        terminates by rs.length - inner_index {
+        transition inner_index < rs.length {
             false -> false,
             true ->
-                match rs[j].declared_requirement_id == req {
+                match rs[inner_index].declared_requirement_id == req {
                     true -> true,
-                    false -> has_bound_row(rs, req, j + 1u64)
+                    false -> has_bound_row(rs, req, inner_index + 1u64)
                 }
         }
     }
@@ -459,20 +459,20 @@ public machine validate_selected_provider_plans(
 
     machine check_outer(
         ps: @[SelectedPlanSummary],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= ps.length
-        terminates by ps.length - i {
-        transition i < ps.length {
+        requires index <= ps.length
+        terminates by ps.length - index {
+        transition index < ps.length {
             false -> SEL_OK,
             true ->
-                match |plans|::report_key(@ps[i].plan_digest) == 0u64 {
+                match |plans|::report_key(@ps[index].plan_digest) == 0u64 {
                     true -> SEL_ERR_ZERO_IDENTITY,
                     false -> {
-                        let st: u8 = check_pairs(ps, i, i + 1u64);
+                        let st: u8 = check_pairs(ps, index, index + 1u64);
                         match st != SEL_OK {
                             true -> st,
-                            false -> check_outer(ps, i + 1u64)
+                            false -> check_outer(ps, index + 1u64)
                         }
                     }
                 }
@@ -481,25 +481,25 @@ public machine validate_selected_provider_plans(
 
     machine check_pairs(
         ps: @[SelectedPlanSummary],
-        i: u64,
-        j: u64
+        index: u64,
+        inner_index: u64
     ) -> u8
-        requires i < ps.length && j <= ps.length
-        terminates by ps.length - j {
-        transition j < ps.length {
+        requires index < ps.length && inner_index <= ps.length
+        terminates by ps.length - inner_index {
+        transition inner_index < ps.length {
             false -> SEL_OK,
             true -> {
-                let a: SelectedPlanSummary = ps[i];
-                let b: SelectedPlanSummary = ps[j];
-                match |plans|::report_key(@a.plan_digest) == |plans|::report_key(@b.plan_digest) {
+                let left: SelectedPlanSummary = ps[index];
+                let right: SelectedPlanSummary = ps[inner_index];
+                match |plans|::report_key(@left.plan_digest) == |plans|::report_key(@right.plan_digest) {
                     true -> SEL_ERR_DUPLICATE_IDENTITY,
                     false ->
-                        match a.slot_id == b.slot_id {
+                        match left.slot_id == right.slot_id {
                             true -> SEL_ERR_DUPLICATE_SLOT,
                             false ->
-                                match a.target_id == b.target_id && a.provider_id != b.provider_id && (a.receiver_mask & b.receiver_mask) != 0u64 {
+                                match left.target_id == right.target_id && left.provider_id != right.provider_id && (left.receiver_mask & right.receiver_mask) != 0u64 {
                                     true -> SEL_ERR_COMPETING_RECEIVER,
-                                    false -> check_pairs(ps, i, j + 1u64)
+                                    false -> check_pairs(ps, index, inner_index + 1u64)
                                 }
                         }
                 }
@@ -580,19 +580,19 @@ public machine validate_installation_reach_resolutions(
 
     machine check_order(
         rs: @[ReachResolutionRow],
-        i: u64
+        index: u64
     ) -> u8
-        requires i >= 1u64 && i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index >= 1u64 && index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             false -> SEL_OK,
             true -> {
-                let prev: ReachResolutionRow = rs[i - 1u64];
-                let cur: ReachResolutionRow = rs[i];
-                let strictly_less: bool8 = prev.requirement_id < cur.requirement_id || (prev.requirement_id == cur.requirement_id && prev.plan_fingerprint < cur.plan_fingerprint);
+                let prev: ReachResolutionRow = rs[index - 1u64];
+                let current: ReachResolutionRow = rs[index];
+                let strictly_less: bool8 = prev.requirement_id < current.requirement_id || (prev.requirement_id == current.requirement_id && prev.plan_fingerprint < current.plan_fingerprint);
                 match strictly_less {
                     false -> SEL_ERR_NONCANONICAL_ORDER,
-                    true -> check_order(rs, i + 1u64)
+                    true -> check_order(rs, index + 1u64)
                 }
             }
         }
@@ -601,16 +601,16 @@ public machine validate_installation_reach_resolutions(
     machine has_plan(
         ps: @[SelectedPlanSummary],
         fp: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= ps.length
-        terminates by ps.length - i {
-        transition i < ps.length {
+        requires index <= ps.length
+        terminates by ps.length - index {
+        transition index < ps.length {
             false -> false,
             true ->
-                match |plans|::report_key(@ps[i].plan_digest) == fp {
+                match |plans|::report_key(@ps[index].plan_digest) == fp {
                     true -> true,
-                    false -> has_plan(ps, fp, i + 1u64)
+                    false -> has_plan(ps, fp, index + 1u64)
                 }
         }
     }
@@ -619,14 +619,14 @@ public machine validate_installation_reach_resolutions(
         ps: @[SelectedPlanSummary],
         rs: @[ReachResolutionRow],
         pool: @[u64],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             false -> SEL_OK,
             true -> {
-                let row: ReachResolutionRow = rs[i];
+                let row: ReachResolutionRow = rs[index];
                 match row.requirement_id == 0u64 {
                     true -> SEL_ERR_ZERO_IDENTITY,
                     false ->
@@ -638,7 +638,7 @@ public machine validate_installation_reach_resolutions(
                                     true ->
                                         match has_plan(ps, row.plan_fingerprint, 0u64) {
                                             false -> SEL_ERR_UNSELECTED_PLAN,
-                                            true -> check_entries(ps, rs, pool, i + 1u64)
+                                            true -> check_entries(ps, rs, pool, index + 1u64)
                                         }
                                 }
                         }
@@ -694,35 +694,35 @@ public machine lookup_specialized_requirement(
     }
 
     machine search(
-        arr: @[SpecializedRequirementRow],
+        array: @[SpecializedRequirementRow],
         target: u64,
         lo: u64,
         span: u64
     ) -> u64
         terminates by span {
         transition span == 0u64 {
-            true -> arr.length,
+            true -> array.length,
             false -> {
                 let half: u64 = span / 2u64;
                 match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> arr.length,
+                    false -> array.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> arr.length,
+                        let remaining: u64 = span - half;
+                        match mid < array.length {
+                            false -> array.length,
                             true -> {
-                                let k: u64 = arr[mid].requirement_id;
-                                match k == target {
+                                let key: u64 = array[mid].requirement_id;
+                                match key == target {
                                     true -> mid,
                                     false ->
-                                        match k < target {
+                                        match key < target {
                                             true ->
-                                                match rem >= 1u64 {
-                                                    true -> search(arr, target, mid + 1u64, rem - 1u64),
-                                                    false -> arr.length
+                                                match remaining >= 1u64 {
+                                                    true -> search(array, target, mid + 1u64, remaining - 1u64),
+                                                    false -> array.length
                                                 },
-                                            false -> search(arr, target, lo, half)
+                                            false -> search(array, target, lo, half)
                                         }
                                 }
                             }
@@ -780,35 +780,35 @@ public machine lookup_external_requirement(
     }
 
     machine search(
-        arr: @[ExternalRequirementRow],
+        array: @[ExternalRequirementRow],
         target: u64,
         lo: u64,
         span: u64
     ) -> u64
         terminates by span {
         transition span == 0u64 {
-            true -> arr.length,
+            true -> array.length,
             false -> {
                 let half: u64 = span / 2u64;
                 match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> arr.length,
+                    false -> array.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
-                            false -> arr.length,
+                        let remaining: u64 = span - half;
+                        match mid < array.length {
+                            false -> array.length,
                             true -> {
-                                let k: u64 = arr[mid].requirement_id;
-                                match k == target {
+                                let key: u64 = array[mid].requirement_id;
+                                match key == target {
                                     true -> mid,
                                     false ->
-                                        match k < target {
+                                        match key < target {
                                             true ->
-                                                match rem >= 1u64 {
-                                                    true -> search(arr, target, mid + 1u64, rem - 1u64),
-                                                    false -> arr.length
+                                                match remaining >= 1u64 {
+                                                    true -> search(array, target, mid + 1u64, remaining - 1u64),
+                                                    false -> array.length
                                                 },
-                                            false -> search(arr, target, lo, half)
+                                            false -> search(array, target, lo, half)
                                         }
                                 }
                             }
@@ -840,16 +840,16 @@ public machine validate_external_requirement_applications(
 
     machine check_order(
         es: @[ExternalRequirementRow],
-        i: u64
+        index: u64
     ) -> u8
-        requires i >= 1u64 && i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index >= 1u64 && index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             false -> SEL_OK,
             true ->
-                match es[i - 1u64].requirement_id < es[i].requirement_id {
+                match es[index - 1u64].requirement_id < es[index].requirement_id {
                     false -> SEL_ERR_NONCANONICAL_ORDER,
-                    true -> check_order(es, i + 1u64)
+                    true -> check_order(es, index + 1u64)
                 }
         }
     }
@@ -857,16 +857,16 @@ public machine validate_external_requirement_applications(
     machine plan_exists(
         ps: @[SelectedPlanSummary],
         fp: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= ps.length
-        terminates by ps.length - i {
-        transition i < ps.length {
+        requires index <= ps.length
+        terminates by ps.length - index {
+        transition index < ps.length {
             false -> false,
             true ->
-                match |plans|::report_key(@ps[i].plan_digest) == fp {
+                match |plans|::report_key(@ps[index].plan_digest) == fp {
                     true -> true,
-                    false -> plan_exists(ps, fp, i + 1u64)
+                    false -> plan_exists(ps, fp, index + 1u64)
                 }
         }
     }
@@ -875,14 +875,14 @@ public machine validate_external_requirement_applications(
         ps: @[SelectedPlanSummary],
         specs: @[SpecializedRequirementRow],
         es: @[ExternalRequirementRow],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             false -> SEL_OK,
             true -> {
-                let row: ExternalRequirementRow = es[i];
+                let row: ExternalRequirementRow = es[index];
                 match row.requirement_id == 0u64 || row.selected_requirement_id == 0u64 || row.requirement_id == row.selected_requirement_id || !row.selected_is_import {
                     true -> SEL_ERR_INVALID_EXTERNAL,
                     false ->
@@ -891,7 +891,7 @@ public machine validate_external_requirement_applications(
                             true ->
                                 match lookup_specialized_requirement(specs, row.requirement_id) < specs.length {
                                     true -> SEL_ERR_SHADOW_CONFLICT,
-                                    false -> check_rows(ps, specs, es, i + 1u64)
+                                    false -> check_rows(ps, specs, es, index + 1u64)
                                 }
                         }
                 }
@@ -956,25 +956,25 @@ public machine resolve_installation_requirement(
     }
 
     machine lower_bound_req_fast(
-        arr: @[ReachResolutionRow],
+        array: @[ReachResolutionRow],
         req: u64
     ) -> u64 {
-        match arr.length == 0u64 {
+        match array.length == 0u64 {
             true -> 0u64,
             false -> {
-                match arr[0u64].requirement_id >= req {
+                match array[0u64].requirement_id >= req {
                     true -> 0u64,
                     false -> {
-                        let last_idx: u64 = arr.length - 1u64;
+                        let last_idx: u64 = array.length - 1u64;
                         match last_idx == 0u64 {
                             true -> 1u64,
                             false -> {
-                                match arr[last_idx].requirement_id < req {
-                                    true -> arr.length,
+                                match array[last_idx].requirement_id < req {
+                                    true -> array.length,
                                     false -> {
-                                        match last_idx == 1u64 || arr[last_idx - 1u64].requirement_id < req {
+                                        match last_idx == 1u64 || array[last_idx - 1u64].requirement_id < req {
                                             true -> last_idx,
-                                            false -> lower_bound_req(arr, req, 1u64, last_idx - 1u64)
+                                            false -> lower_bound_req(array, req, 1u64, last_idx - 1u64)
                                         }
                                     }
                                 }
@@ -1010,7 +1010,7 @@ public machine resolve_installation_requirement(
     }
 
     machine lower_bound_req(
-        arr: @[ReachResolutionRow],
+        array: @[ReachResolutionRow],
         req: u64,
         lo: u64,
         span: u64
@@ -1024,17 +1024,17 @@ public machine resolve_installation_requirement(
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < arr.length {
+                        let remaining: u64 = span - half;
+                        match mid < array.length {
                             false -> lo,
                             true ->
-                                match arr[mid].requirement_id < req {
+                                match array[mid].requirement_id < req {
                                     true ->
-                                        match rem >= 1u64 {
-                                            true -> lower_bound_req(arr, req, mid + 1u64, rem - 1u64),
+                                        match remaining >= 1u64 {
+                                            true -> lower_bound_req(array, req, mid + 1u64, remaining - 1u64),
                                             false -> lo
                                         },
-                                    false -> lower_bound_req(arr, req, lo, half)
+                                    false -> lower_bound_req(array, req, lo, half)
                                 }
                         }
                     }
@@ -1107,16 +1107,16 @@ public machine earliest_duplicate_key_index(
 
     machine scan_outer(
         ks: @[u64],
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= ks.length
-        terminates by ks.length - i {
-        transition i < ks.length {
+        requires index <= ks.length
+        terminates by ks.length - index {
+        transition index < ks.length {
             false -> ks.length,
             true ->
-                match seen_before(ks, ks[i], 0u64, i) {
-                    true -> i,
-                    false -> scan_outer(ks, i + 1u64)
+                match seen_before(ks, ks[index], 0u64, index) {
+                    true -> index,
+                    false -> scan_outer(ks, index + 1u64)
                 }
         }
     }
@@ -1124,17 +1124,17 @@ public machine earliest_duplicate_key_index(
     machine seen_before(
         ks: @[u64],
         target: u64,
-        j: u64,
+        inner_index: u64,
         limit: u64
     ) -> bool8
-        requires j <= limit && limit <= ks.length
-        terminates by limit - j {
-        transition j < limit {
+        requires inner_index <= limit && limit <= ks.length
+        terminates by limit - inner_index {
+        transition inner_index < limit {
             false -> false,
             true ->
-                match ks[j] == target {
+                match ks[inner_index] == target {
                     true -> true,
-                    false -> seen_before(ks, target, j + 1u64, limit)
+                    false -> seen_before(ks, target, inner_index + 1u64, limit)
                 }
         }
     }
@@ -1218,16 +1218,16 @@ public machine lookup_service_by_id(
                     false -> rows.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
+                        let remaining: u64 = span - half;
                         match mid < rows.length {
                             false -> rows.length,
                             true -> {
-                                let cur: u64 = rows[mid].service_id;
+                                let current: u64 = rows[mid].service_id;
                                 transition {
-                                    cur == target -> mid,
-                                    cur < target ->
-                                        match rem >= 1u64 {
-                                            true -> bsearch(rows, target, mid + 1u64, rem - 1u64),
+                                    current == target -> mid,
+                                    current < target ->
+                                        match remaining >= 1u64 {
+                                            true -> bsearch(rows, target, mid + 1u64, remaining - 1u64),
                                             false -> rows.length
                                         },
                                     _ -> bsearch(rows, target, lo, half)
@@ -1303,21 +1303,21 @@ public machine resolve_root_service_reach(
     }
 
     machine copy_concrete(
-        src: @[u64],
-        dst: @mutable [u64],
-        i: u64
+        source: @[u64],
+        destination: @mutable [u64],
+        index: u64
     ) -> RootServiceReachResult
-        requires i <= src.length
-        terminates by src.length - i {
-        transition i < src.length {
-            false -> RootServiceReachResult { status: ROOT_REACH_OK, count: i },
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> RootServiceReachResult { status: ROOT_REACH_OK, count: index },
             true -> {
-                transition i < dst.length {
+                transition index < destination.length {
                     true -> {
-                        dst[i] = src[i];
-                        copy_concrete(src, dst, i + 1u64)
+                        destination[index] = source[index];
+                        copy_concrete(source, destination, index + 1u64)
                     },
-                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: i }
+                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: index }
                 }
             }
         }
@@ -1358,16 +1358,16 @@ public machine resolve_root_service_reach(
 
     machine has_competing_identity(
         rows: @[ServiceCatalogEntry],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> false,
             true ->
-                match rows[i].identity_tag == 0u64 || identity_dup_after(rows, rows[i].identity_tag, i + 1u64) {
+                match rows[index].identity_tag == 0u64 || identity_dup_after(rows, rows[index].identity_tag, index + 1u64) {
                     true -> true,
-                    false -> has_competing_identity(rows, i + 1u64)
+                    false -> has_competing_identity(rows, index + 1u64)
                 }
         }
     }
@@ -1375,16 +1375,16 @@ public machine resolve_root_service_reach(
     machine identity_dup_after(
         rows: @[ServiceCatalogEntry],
         tag: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= rows.length
-        terminates by rows.length - j {
-        transition j < rows.length {
+        requires inner_index <= rows.length
+        terminates by rows.length - inner_index {
+        transition inner_index < rows.length {
             false -> false,
             true ->
-                match rows[j].identity_tag == tag {
+                match rows[inner_index].identity_tag == tag {
                     true -> true,
-                    false -> identity_dup_after(rows, tag, j + 1u64)
+                    false -> identity_dup_after(rows, tag, inner_index + 1u64)
                 }
         }
     }
@@ -1392,26 +1392,26 @@ public machine resolve_root_service_reach(
     machine find_unique_resolution(
         rows: @[ReachResolutionRow],
         req_id: u64,
-        i: u64,
+        index: u64,
         found_idx: u64,
         found_count: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false ->
                 match found_count == 1u64 {
                     true -> found_idx,
                     false -> rows.length
                 },
             true ->
-                match rows[i].requirement_id == req_id {
+                match rows[index].requirement_id == req_id {
                     true ->
                         match found_count < 2u64 {
-                            true -> find_unique_resolution(rows, req_id, i + 1u64, i, found_count + 1u64),
+                            true -> find_unique_resolution(rows, req_id, index + 1u64, index, found_count + 1u64),
                             false -> rows.length
                         },
-                    false -> find_unique_resolution(rows, req_id, i + 1u64, found_idx, found_count)
+                    false -> find_unique_resolution(rows, req_id, index + 1u64, found_idx, found_count)
                 }
         }
     }
@@ -1419,16 +1419,16 @@ public machine resolve_root_service_reach(
     machine lookup_service_by_identity(
         rows: @[ServiceCatalogEntry],
         tag: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> rows.length,
             true ->
-                match rows[i].identity_tag == tag {
-                    true -> i,
-                    false -> lookup_service_by_identity(rows, tag, i + 1u64)
+                match rows[index].identity_tag == tag {
+                    true -> index,
+                    false -> lookup_service_by_identity(rows, tag, index + 1u64)
                 }
         }
     }
@@ -1467,24 +1467,24 @@ public machine resolve_root_service_reach(
     machine check_dep_in_row(
         svcs: @[ServiceCatalogEntry],
         dep_ids: @[u64],
-        idx: u64,
+        index: u64,
         u_end: u64,
         res_pool: @[u64],
         r_start: u64,
         r_end: u64
     ) -> u8
-        requires idx <= u_end && u_end <= dep_ids.length && r_start <= r_end && r_end <= res_pool.length
-        terminates by u_end - idx {
-        transition idx < u_end {
+        requires index <= u_end && u_end <= dep_ids.length && r_start <= r_end && r_end <= res_pool.length
+        terminates by u_end - index {
+        transition index < u_end {
             false -> ROOT_REACH_OK,
             true -> {
-                let s_idx: u64 = lookup_service_by_id(svcs, dep_ids[idx]);
+                let s_idx: u64 = lookup_service_by_id(svcs, dep_ids[index]);
                 match s_idx < svcs.length {
                     false -> ROOT_REACH_ERR_ABSENT_SERVICE,
                     true ->
                         match pool_contains(res_pool, svcs[s_idx].identity_tag, r_start, r_end) {
                             false -> ROOT_REACH_ERR_BOUND_MISMATCH,
-                            true -> check_dep_in_row(svcs, dep_ids, idx + 1u64, u_end, res_pool, r_start, r_end)
+                            true -> check_dep_in_row(svcs, dep_ids, index + 1u64, u_end, res_pool, r_start, r_end)
                         }
                 }
             }
@@ -1516,18 +1516,18 @@ public machine resolve_root_service_reach(
         svcs: @[ServiceCatalogEntry],
         dep_ids: @[u64],
         tag: u64,
-        idx: u64,
+        index: u64,
         u_end: u64
     ) -> bool8
-        requires idx <= u_end && u_end <= dep_ids.length
-        terminates by u_end - idx {
-        transition idx < u_end {
+        requires index <= u_end && u_end <= dep_ids.length
+        terminates by u_end - index {
+        transition index < u_end {
             false -> false,
             true -> {
-                let s_idx: u64 = lookup_service_by_id(svcs, dep_ids[idx]);
+                let s_idx: u64 = lookup_service_by_id(svcs, dep_ids[index]);
                 match s_idx < svcs.length && svcs[s_idx].identity_tag == tag {
                     true -> true,
-                    false -> dep_contains_tag(svcs, dep_ids, tag, idx + 1u64, u_end)
+                    false -> dep_contains_tag(svcs, dep_ids, tag, index + 1u64, u_end)
                 }
             }
         }
@@ -1536,17 +1536,17 @@ public machine resolve_root_service_reach(
     machine pool_contains(
         pool: @[u64],
         tag: u64,
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= pool.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= pool.length
+        terminates by end - index {
+        transition index < end {
             false -> false,
             true ->
-                match pool[idx] == tag {
+                match pool[index] == tag {
                     true -> true,
-                    false -> pool_contains(pool, tag, idx + 1u64, end)
+                    false -> pool_contains(pool, tag, index + 1u64, end)
                 }
         }
     }
@@ -1554,24 +1554,24 @@ public machine resolve_root_service_reach(
     machine append_resolved_services(
         svcs: @[ServiceCatalogEntry],
         res_pool: @[u64],
-        idx: u64,
+        index: u64,
         end: u64,
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         count: u64
     ) -> RootServiceReachResult
-        requires idx <= end && end <= res_pool.length && count <= dst.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= res_pool.length && count <= destination.length
+        terminates by end - index {
+        transition index < end {
             false -> RootServiceReachResult { status: ROOT_REACH_OK, count: count },
             true -> {
-                let s_idx: u64 = lookup_service_by_identity(svcs, res_pool[idx], 0u64);
+                let s_idx: u64 = lookup_service_by_identity(svcs, res_pool[index], 0u64);
                 match s_idx < svcs.length {
                     false -> RootServiceReachResult { status: ROOT_REACH_ERR_ABSENT_SERVICE, count: count },
                     true -> {
-                        transition count < dst.length {
+                        transition count < destination.length {
                             true -> {
-                                dst[count] = svcs[s_idx].service_id;
-                                append_resolved_services(svcs, res_pool, idx + 1u64, end, dst, count + 1u64)
+                                destination[count] = svcs[s_idx].service_id;
+                                append_resolved_services(svcs, res_pool, index + 1u64, end, destination, count + 1u64)
                             },
                             false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: count }
                         }
@@ -1582,80 +1582,80 @@ public machine resolve_root_service_reach(
     }
 
     machine is_sorted_u64(
-        arr: @[u64],
+        array: @[u64],
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= count && count <= arr.length
-        terminates by count - i {
-        transition i < count {
+        requires index >= 1u64 && index <= count && count <= array.length
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match arr[i - 1u64] > arr[i] {
+                match array[index - 1u64] > array[index] {
                     true -> false,
-                    false -> is_sorted_u64(arr, count, i + 1u64)
+                    false -> is_sorted_u64(array, count, index + 1u64)
                 }
         }
     }
 
     machine sort_u64(
-        arr: @mutable [u64],
+        array: @mutable [u64],
         count: u64
     )
         reaches none
-        requires count <= arr.length {
+        requires count <= array.length {
         transition count > 1u64 {
             true -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
-                build_u64_max_heap(arr, count, last_parent);
-                drain_u64_max_heap(arr, count);
+                build_u64_max_heap(array, count, last_parent);
+                drain_u64_max_heap(array, count);
             },
             false -> {}
         }
     }
 
     machine build_u64_max_heap(
-        arr: @mutable [u64],
+        array: @mutable [u64],
         heap_size: u64,
         parent_index: u64
     )
         reaches none
-        requires heap_size <= arr.length && parent_index < heap_size
+        requires heap_size <= array.length && parent_index < heap_size
         terminates by parent_index {
-        sift_u64_heap_down(arr, heap_size, parent_index);
+        sift_u64_heap_down(array, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
-            false -> build_u64_max_heap(arr, heap_size, parent_index - 1u64)
+            false -> build_u64_max_heap(array, heap_size, parent_index - 1u64)
         }
     }
 
     machine drain_u64_max_heap(
-        arr: @mutable [u64],
+        array: @mutable [u64],
         remaining_size: u64
     )
         reaches none
-        requires remaining_size <= arr.length
+        requires remaining_size <= array.length
         terminates by remaining_size {
         transition remaining_size <= 1u64 {
             true -> {},
             false -> {
                 let swap_index: u64 = remaining_size - 1u64;
-                let largest_value: u64 = arr[0u64];
-                arr[0u64] = arr[swap_index];
-                arr[swap_index] = largest_value;
-                sift_u64_heap_down(arr, swap_index, 0u64);
-                drain_u64_max_heap(arr, swap_index)
+                let largest_value: u64 = array[0u64];
+                array[0u64] = array[swap_index];
+                array[swap_index] = largest_value;
+                sift_u64_heap_down(array, swap_index, 0u64);
+                drain_u64_max_heap(array, swap_index)
             }
         }
     }
 
     machine sift_u64_heap_down(
-        arr: @mutable [u64],
+        array: @mutable [u64],
         heap_size: u64,
         root_index: u64
     )
         reaches none
-        requires heap_size <= arr.length && root_index < heap_size
+        requires heap_size <= array.length && root_index < heap_size
         terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
@@ -1666,20 +1666,20 @@ public machine resolve_root_service_reach(
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
                         let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match arr[left_child] < arr[right_child] {
+                        match array[left_child] < array[right_child] {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
                     false -> {},
                     true -> {
-                        let root_value: u64 = arr[root_index];
-                        arr[root_index] = arr[largest_child];
-                        arr[largest_child] = root_value;
-                        sift_u64_heap_down(arr, heap_size, largest_child)
+                        let root_value: u64 = array[root_index];
+                        array[root_index] = array[largest_child];
+                        array[largest_child] = root_value;
+                        sift_u64_heap_down(array, heap_size, largest_child)
                     }
                 }
             }
@@ -1687,22 +1687,22 @@ public machine resolve_root_service_reach(
     }
 
     machine dedup_sorted_u64(
-        arr: @mutable [u64],
+        array: @mutable [u64],
         count: u64,
         read: u64,
         write: u64
     ) -> u64
-        requires write >= 1u64 && write <= read && read <= count && count <= arr.length
+        requires write >= 1u64 && write <= read && read <= count && count <= array.length
         terminates by count - read {
         transition read < count {
             false -> write,
             true -> {
-                let val: u64 = arr[read];
-                transition arr[write - 1u64] == val {
-                    true -> dedup_sorted_u64(arr, count, read + 1u64, write),
+                let value: u64 = array[read];
+                transition array[write - 1u64] == value {
+                    true -> dedup_sorted_u64(array, count, read + 1u64, write),
                     _ -> {
-                        arr[write] = val;
-                        dedup_sorted_u64(arr, count, read + 1u64, write + 1u64)
+                        array[write] = value;
+                        dedup_sorted_u64(array, count, read + 1u64, write + 1u64)
                     }
                 }
             }
@@ -1710,20 +1710,20 @@ public machine resolve_root_service_reach(
     }
 
     machine finalize_resolved(
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         count: u64
     ) -> RootServiceReachResult
-        requires count <= dst.length {
+        requires count <= destination.length {
         transition count > 1u64 {
             true -> {
-                transition is_sorted_u64(@dst[..], count, 1u64) {
+                transition is_sorted_u64(@destination[..], count, 1u64) {
                     true -> {
-                        let unique_count: u64 = dedup_sorted_u64(dst, count, 1u64, 1u64);
+                        let unique_count: u64 = dedup_sorted_u64(destination, count, 1u64, 1u64);
                         RootServiceReachResult { status: ROOT_REACH_OK, count: unique_count }
                     },
                     _ -> {
-                        sort_u64(dst, count);
-                        let unique_count: u64 = dedup_sorted_u64(dst, count, 1u64, 1u64);
+                        sort_u64(destination, count);
+                        let unique_count: u64 = dedup_sorted_u64(destination, count, 1u64, 1u64);
                         RootServiceReachResult { status: ROOT_REACH_OK, count: unique_count }
                     }
                 }
@@ -1740,16 +1740,16 @@ public machine resolve_root_service_reach(
         res_pool: @[u64],
         specs: @[SpecializedRequirementRow],
         exts: @[ExternalRequirementRow],
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         count: u64,
-        i: u64
+        index: u64
     ) -> RootServiceReachResult
-        requires i <= deps.length && count <= dst.length
-        terminates by deps.length - i {
-        transition i < deps.length {
-            false -> finalize_resolved(dst, count),
+        requires index <= deps.length && count <= destination.length
+        terminates by deps.length - index {
+        transition index < deps.length {
+            false -> finalize_resolved(destination, count),
             true -> {
-                let dep: RootInstallationDependency = deps[i];
+                let dep: RootInstallationDependency = deps[index];
                 let target: TargetRequirementResult = resolve_selected_requirement(specs, exts, dep.requirement_id);
                 let row_idx: u64 = find_unique_resolution(res_rows, target.selected_requirement_id, 0u64, res_rows.length, 0u64);
                 match row_idx < res_rows.length {
@@ -1768,14 +1768,26 @@ public machine resolve_root_service_reach(
                                             res_pool,
                                             row.resolved_start,
                                             row.resolved_end,
-                                            dst,
+                                            destination,
                                             count
                                         );
                                         match appended.status != ROOT_REACH_OK {
                                             true -> appended,
                                             false -> {
-                                                transition appended.count <= dst.length {
-                                                    true -> process_deps(svcs, deps, dep_ids, res_rows, res_pool, specs, exts, dst, appended.count, i + 1u64),
+                                                transition appended.count <= destination.length {
+                                                    true ->
+                                                        process_deps(
+                                                            svcs,
+                                                            deps,
+                                                            dep_ids,
+                                                            res_rows,
+                                                            res_pool,
+                                                            specs,
+                                                            exts,
+                                                            destination,
+                                                            appended.count,
+                                                            index + 1u64
+                                                        ),
                                                     _ -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: count }
                                                 }
                                             }

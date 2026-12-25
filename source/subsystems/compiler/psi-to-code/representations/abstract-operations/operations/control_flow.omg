@@ -57,15 +57,15 @@ public machine find_id_row_dense(
     machine scan(
         rows: @[IdRow],
         id: u64,
-        i: u64
+        entry_index: u64
     ) -> OptIndex
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires entry_index <= rows.length
+        terminates by rows.length - entry_index {
+        transition entry_index < rows.length {
             true -> {
-                transition rows[i].id == id {
-                    true -> OptIndex { found: true, index: i },
-                    _ -> scan(rows, id, i + 1u64)
+                transition rows[entry_index].id == id {
+                    true -> OptIndex { found: true, index: entry_index },
+                    _ -> scan(rows, id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
@@ -97,15 +97,15 @@ public machine find_function_dense(
     machine scan(
         functions: @[AbstractFunctionRow],
         machine_id: u64,
-        i: u64
+        entry_index: u64
     ) -> OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true -> {
-                transition functions[i].machine_id == machine_id {
-                    true -> OptIndex { found: true, index: i },
-                    _ -> scan(functions, machine_id, i + 1u64)
+                transition functions[entry_index].machine_id == machine_id {
+                    true -> OptIndex { found: true, index: entry_index },
+                    _ -> scan(functions, machine_id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
@@ -185,22 +185,22 @@ public machine plan_operation_count(
 
     machine sum_ops(
         blocks: @[AbstractBlockRow],
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <=
+        requires index <=
         blocks.length
         terminates by
-        blocks.length - i {
-        transition i < blocks.length {
+        blocks.length - index {
+        transition index < blocks.length {
             true -> {
-                let c: u64 = blocks[i].op_count as u64;
-                transition c <= 18446744073709551615u64 - acc {
-                    true -> sum_ops(blocks, i + 1u64, acc + c),
+                let count: u64 = blocks[index].op_count as u64;
+                transition count <= 18446744073709551615u64 - accumulator {
+                    true -> sum_ops(blocks, index + 1u64, accumulator + count),
                     _ -> 18446744073709551615u64
                 }
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }

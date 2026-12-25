@@ -27,28 +27,28 @@ public data FixupValidateScratch {
 
 machine read_le_u32(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none {
-    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 machine read_le_u64(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u64
-    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
     reaches none {
     |cb|::u64_from_le_bytes(
-        bytes[off],
-        bytes[off + 1u64],
-        bytes[off + 2u64],
-        bytes[off + 3u64],
-        bytes[off + 4u64],
-        bytes[off + 5u64],
-        bytes[off + 6u64],
-        bytes[off + 7u64]
+        bytes[offset],
+        bytes[offset + 1u64],
+        bytes[offset + 2u64],
+        bytes[offset + 3u64],
+        bytes[offset + 4u64],
+        bytes[offset + 5u64],
+        bytes[offset + 6u64],
+        bytes[offset + 7u64]
     )
 }
 
@@ -57,30 +57,34 @@ machine bytes_eq_at(
     start_a: u64,
     buf_b: @[u8],
     start_b: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    match start_a <= buf_a.length && len <= buf_a.length - start_a && start_b <= buf_b.length && len <= buf_b.length - start_b {
+    match start_a <= buf_a.length && byte_length <= buf_a.length - start_a && start_b <= buf_b.length && byte_length <= buf_b.length - start_b {
         false -> false,
-        true -> cmp(buf_a, start_a, buf_b, start_b, len, 0u64)
+        true -> cmp(buf_a, start_a, buf_b, start_b, byte_length, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
+        left_slice: @[u8],
         sa: u64,
-        b: @[u8],
+        bytes: @[u8],
         sb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb && i <= len
+        requires sa <= left_slice.length
+            && byte_length <= left_slice.length - sa
+            && sb <= bytes.length
+            && byte_length <= bytes.length - sb
+            && index <= byte_length
         reaches none
-        terminates by len - i {
-        transition i < len {
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match a[sa + i] == b[sb + i] {
-                    true -> cmp(a, sa, b, sb, len, i + 1u64),
+                match left_slice[sa + index] == bytes[sb + index] {
+                    true -> cmp(left_slice, sa, bytes, sb, byte_length, index + 1u64),
                     false -> false
                 }
         }
@@ -98,24 +102,24 @@ machine all_zero(
 
     machine loop(
         bytes: @[u8],
-        i: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end && end <= bytes.length
+        requires index <= end && end <= bytes.length
         reaches none
-        terminates by end - i {
-        transition end - i >= 8u64 && bytes.length >= 8u64 && i <= bytes.length - 8u64 {
+        terminates by end - index {
+        transition end - index >= 8u64 && bytes.length >= 8u64 && index <= bytes.length - 8u64 {
             true ->
-                match read_le_u64(bytes, i) == 0u64 {
-                    true -> loop (bytes, i + 8u64, end),
+                match read_le_u64(bytes, index) == 0u64 {
+                    true -> loop (bytes, index + 8u64, end),
                     false -> false
                 },
             false ->
-                match i < end {
+                match index < end {
                     false -> true,
                     true ->
-                        match bytes[i] == 0u8 {
-                            true -> loop (bytes, i + 1u64, end),
+                        match bytes[index] == 0u8 {
+                            true -> loop (bytes, index + 1u64, end),
                             false -> false
                         }
                 }
@@ -135,19 +139,19 @@ machine find_nul(
 
     machine loop(
         bytes: @[u8],
-        i: u64,
+        index: u64,
         end: u64
     ) -> u64
-        requires i <= end && end <= bytes.length
-        ensures result >= i && result <= end
+        requires index <= end && end <= bytes.length
+        ensures result >= index && result <= end
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             false -> end,
             true ->
-                match bytes[i] == 0u8 {
-                    true -> i,
-                    false -> loop (bytes, i + 1u64, end)
+                match bytes[index] == 0u8 {
+                    true -> index,
+                    false -> loop (bytes, index + 1u64, end)
                 }
         }
     }
@@ -241,18 +245,18 @@ public machine validate_macho_loader_fixups_for_segment(
     machine scan_cmds(
         bytes: @[u8],
         cmd_count: u64,
-        idx: u64,
+        index: u64,
         cursor: u64,
         cmds_end: u64,
         seg_count: u64,
         st: ParsedCommands,
         scratch: @mutable FixupValidateScratch
     ) -> ParsedCommands
-        requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && st.dylib_count <= 15u64
+        requires index <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && st.dylib_count <= 15u64
         ensures result.dylib_count <= 15u64
         reaches none
-        terminates by cmd_count - idx {
-        transition idx < cmd_count {
+        terminates by cmd_count - index {
+        transition index < cmd_count {
             false ->
                 match cursor == cmds_end {
                     true -> st,
@@ -302,7 +306,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                                             dyld_info_offset: st.dyld_info_offset,
                                                             dylib_count: st.dylib_count
                                                         };
-                                                        scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count + 1u64, next_st, scratch)
+                                                        scan_cmds(bytes, cmd_count, index + 1u64, next_cur, cmds_end, seg_count + 1u64, next_st, scratch)
                                                     }
                                                 }
                                             }
@@ -336,7 +340,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                                                     dyld_info_offset: st.dyld_info_offset,
                                                                     dylib_count: st.dylib_count + 1u64
                                                                 };
-                                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
+                                                                scan_cmds(bytes, cmd_count, index + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
                                                             }
                                                         }
                                                     }
@@ -359,7 +363,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                                     dyld_info_offset: cursor,
                                                     dylib_count: st.dylib_count
                                                 };
-                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
+                                                scan_cmds(bytes, cmd_count, index + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
                                             }
                                         },
                                     0x1du32 ->
@@ -379,10 +383,10 @@ public machine validate_macho_loader_fixups_for_segment(
                                                     dyld_info_offset: st.dyld_info_offset,
                                                     dylib_count: st.dylib_count
                                                 };
-                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
+                                                scan_cmds(bytes, cmd_count, index + 1u64, next_cur, cmds_end, seg_count, next_st, scratch)
                                             }
                                         },
-                                    _ -> scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, seg_count, st, scratch)
+                                    _ -> scan_cmds(bytes, cmd_count, index + 1u64, next_cur, cmds_end, seg_count, st, scratch)
                                 }
                             }
                         }
@@ -398,31 +402,31 @@ public machine validate_macho_loader_fixups_for_segment(
         rebases: @[MachoRebasePointer],
         imports: @[MachoImportPointer],
         expected_seg: u8,
-        p: ParsedCommands,
+        position: ParsedCommands,
         dylibs: @[|mimp|::TextSpan]
     ) -> u8
-        requires expected_seg <= 0xfu8 && p.dylib_count <= 15u64 && dylibs.length >= 15u64
+        requires expected_seg <= 0xfu8 && position.dylib_count <= 15u64 && dylibs.length >= 15u64
         reaches none {
-        match bytes.length < 48u64 || p.dyld_info_offset > bytes.length - 48u64 || !p.has_data_segment || p.data_segment != (expected_seg as u64)
-                || !p.has_linkedit || !p.has_signature {
+        match bytes.length < 48u64 || position.dyld_info_offset > bytes.length - 48u64 || !position.has_data_segment || position.data_segment != (expected_seg as u64)
+                || !position.has_linkedit || !position.has_signature {
             true -> FIXUP_ERR_INVALID,
             false ->
-                match !all_zero(bytes, p.dyld_info_offset + 24u64, p.dyld_info_offset + 48u64) {
+                match !all_zero(bytes, position.dyld_info_offset + 24u64, position.dyld_info_offset + 48u64) {
                     true -> FIXUP_ERR_INVALID,
                     false -> {
-                        let reb_off: u64 = read_le_u32(bytes, p.dyld_info_offset + 8u64) as u64;
-                        let reb_sz: u64 = read_le_u32(bytes, p.dyld_info_offset + 12u64) as u64;
-                        let bind_off: u64 = read_le_u32(bytes, p.dyld_info_offset + 16u64) as u64;
-                        let bind_sz: u64 = read_le_u32(bytes, p.dyld_info_offset + 20u64) as u64;
-                        match p.linkedit_size > 18446744073709551615u64 - p.linkedit_offset || reb_sz > bytes.length || reb_off > bytes.length - reb_sz
+                        let reb_off: u64 = read_le_u32(bytes, position.dyld_info_offset + 8u64) as u64;
+                        let reb_sz: u64 = read_le_u32(bytes, position.dyld_info_offset + 12u64) as u64;
+                        let bind_off: u64 = read_le_u32(bytes, position.dyld_info_offset + 16u64) as u64;
+                        let bind_sz: u64 = read_le_u32(bytes, position.dyld_info_offset + 20u64) as u64;
+                        match position.linkedit_size > 18446744073709551615u64 - position.linkedit_offset || reb_sz > bytes.length || reb_off > bytes.length - reb_sz
                                 || bind_sz > bytes.length || bind_off > bytes.length - bind_sz {
                             true -> FIXUP_ERR_INVALID,
                             false -> {
-                                let linkedit_end: u64 = p.linkedit_offset + p.linkedit_size;
+                                let linkedit_end: u64 = position.linkedit_offset + position.linkedit_size;
                                 let reb_end: u64 = reb_off + reb_sz;
                                 let fixup_end: u64 = bind_off + bind_sz;
-                                match reb_off != p.linkedit_offset || reb_end > bind_off || bind_off - reb_end >= 8u64 || (bind_off & 7u64) != 0u64
-                                        || !all_zero(bytes, reb_end, bind_off) || fixup_end > p.signature_offset || fixup_end > linkedit_end {
+                                match reb_off != position.linkedit_offset || reb_end > bind_off || bind_off - reb_end >= 8u64 || (bind_off & 7u64) != 0u64
+                                        || !all_zero(bytes, reb_end, bind_off) || fixup_end > position.signature_offset || fixup_end > linkedit_end {
                                     true -> FIXUP_ERR_INVALID,
                                     false -> {
                                         let reb_res: ReplayResult = replay_rebases(bytes, reb_off, reb_end, final_data, rebases, expected_seg);
@@ -438,7 +442,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                                         imports,
                                                         expected_seg,
                                                         dylibs,
-                                                        p.dylib_count,
+                                                        position.dylib_count,
                                                         reb_res.prev_end
                                                     ) {
                                                     true -> FIXUP_OK,
@@ -475,33 +479,33 @@ public machine validate_macho_loader_fixups_for_segment(
 
         machine loop(
             bytes: @[u8],
-            cur: u64,
+            current: u64,
             end: u64,
             final_data: @[u8],
             rebases: @[MachoRebasePointer],
             seg: u8,
-            idx: u64,
+            index: u64,
             prev_end: u64
         ) -> ReplayResult
-            requires cur <= end && end <= bytes.length && seg <= 0xfu8 && idx <= rebases.length
+            requires current <= end && end <= bytes.length && seg <= 0xfu8 && index <= rebases.length
             reaches none
-            terminates by rebases.length - idx {
-            transition idx < rebases.length {
+            terminates by rebases.length - index {
+            transition index < rebases.length {
                 false -> ReplayResult {
-                        ok: cur < end && bytes[cur] == 0u8 && cur + 1u64 == end,
+                        ok: current < end && bytes[current] == 0u8 && current + 1u64 == end,
                         prev_end: prev_end
                     },
                 true -> {
-                    let ptr: MachoRebasePointer = rebases[idx];
-                    match ptr.data_offset < prev_end || (ptr.data_offset & 7u64) != 0u64 || final_data.length < 8u64 || ptr.data_offset > final_data.length - 8u64
-                            || cur >= end || bytes[cur] != (0x20u8 | seg) {
+                    let pointer: MachoRebasePointer = rebases[index];
+                    match pointer.data_offset < prev_end || (pointer.data_offset & 7u64) != 0u64 || final_data.length < 8u64 || pointer.data_offset > final_data.length - 8u64
+                            || current >= end || bytes[current] != (0x20u8 | seg) {
                         true -> ReplayResult { ok: false, prev_end: 0u64 },
                         false -> {
-                            let off_r: |mexp|::UlebReadResult = |mexp|::read_canonical_uleb128(@bytes[0..end], cur + 1u64);
-                            match !off_r.ok || off_r.value != ptr.data_offset || read_le_u64(final_data, ptr.data_offset) != ptr.preferred_address
+                            let off_r: |mexp|::UlebReadResult = |mexp|::read_canonical_uleb128(@bytes[0..end], current + 1u64);
+                            match !off_r.ok || off_r.value != pointer.data_offset || read_le_u64(final_data, pointer.data_offset) != pointer.preferred_address
                                     || off_r.next_cursor >= end || bytes[off_r.next_cursor] != 0x51u8 {
                                 true -> ReplayResult { ok: false, prev_end: 0u64 },
-                                false -> loop (bytes, off_r.next_cursor + 1u64, end, final_data, rebases, seg, idx + 1u64, ptr.data_offset + 8u64)
+                                false -> loop (bytes, off_r.next_cursor + 1u64, end, final_data, rebases, seg, index + 1u64, pointer.data_offset + 8u64)
                             }
                         }
                     }
@@ -531,7 +535,7 @@ public machine validate_macho_loader_fixups_for_segment(
 
         machine loop(
             bytes: @[u8],
-            cur: u64,
+            current: u64,
             end: u64,
             final_data: @[u8],
             pool: @[u8],
@@ -539,27 +543,27 @@ public machine validate_macho_loader_fixups_for_segment(
             seg: u8,
             dylibs: @[|mimp|::TextSpan],
             dylib_count: u64,
-            idx: u64,
+            index: u64,
             prev_end: u64
         ) -> bool8
-            requires cur <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64 && idx <= imports.length
+            requires current <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64 && index <= imports.length
             reaches none
-            terminates by imports.length - idx {
-            transition idx < imports.length {
-                false -> (cur < end && bytes[cur] == 0u8 && cur + 1u64 == end),
+            terminates by imports.length - index {
+            transition index < imports.length {
+                false -> (current < end && bytes[current] == 0u8 && current + 1u64 == end),
                 true -> {
-                    let imp: MachoImportPointer = imports[idx];
+                    let imp: MachoImportPointer = imports[index];
                     match imp.data_offset < prev_end || (imp.data_offset & 7u64) != 0u64 || final_data.length < 8u64 || imp.data_offset > final_data.length - 8u64
-                            || imp.symbol.len == 0u64 || end < 2u64 || cur > end - 2u64 {
+                            || imp.symbol.len == 0u64 || end < 2u64 || current > end - 2u64 {
                         true -> false,
                         false -> {
-                            let ord_byte: u8 = bytes[cur];
+                            let ord_byte: u8 = bytes[current];
                             let ord: u64 = (ord_byte & 0xfu8) as u64;
-                            match (ord_byte & 0xf0u8) == 0x10u8 && ord >= 1u64 && ord <= dylib_count && bytes[cur + 1u64] == 0x40u8 {
+                            match (ord_byte & 0xf0u8) == 0x10u8 && ord >= 1u64 && ord <= dylib_count && bytes[current + 1u64] == 0x40u8 {
                                 false -> false,
                                 true -> {
                                     let dylib_span: |mimp|::TextSpan = dylibs[ord - 1u64];
-                                    let sym_start: u64 = cur + 2u64;
+                                    let sym_start: u64 = current + 2u64;
                                     let nul_pos: u64 = find_nul(bytes, sym_start, end);
                                     let sym_len: u64 = nul_pos - sym_start;
                                     match end < 3u64 || nul_pos > end - 3u64 || dylib_span.len != imp.install_name.len || !bytes_eq_at(
@@ -588,7 +592,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                                         seg,
                                                         dylibs,
                                                         dylib_count,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         imp.data_offset + 8u64
                                                     )
                                             }

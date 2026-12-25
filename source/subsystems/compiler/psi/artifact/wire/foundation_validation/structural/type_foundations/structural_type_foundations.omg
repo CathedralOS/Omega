@@ -202,11 +202,11 @@ machine contains_u64_sorted(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
                     false -> false,
                     true -> {
-                        let cur: u64 = sorted[mid];
-                        match cur == needle {
+                        let current: u64 = sorted[mid];
+                        match current == needle {
                             true -> true,
                             false ->
-                                match cur < needle {
+                                match current < needle {
                                     true -> bsearch(sorted, needle, mid + 1u64, hi),
                                     false -> bsearch(sorted, needle, lo, mid)
                                 }
@@ -236,16 +236,16 @@ public machine validate_field_storage_envelope(
 
     machine any_field_storage(
         fields: @[FieldDeclSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= fields.length
-        terminates by fields.length - idx {
-        match idx >= fields.length {
+        requires index <= fields.length
+        terminates by fields.length - index {
+        match index >= fields.length {
             true -> false,
             false ->
-                match fields[idx].has_storage {
+                match fields[index].has_storage {
                     true -> true,
-                    false -> any_field_storage(fields, idx + 1u64)
+                    false -> any_field_storage(fields, index + 1u64)
                 }
         }
     }
@@ -266,17 +266,17 @@ public machine has_conflicting_bit_ranges(
     machine outer(
         ranges: @[BitRangeSpec],
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
         requires count <= ranges.length
-        requires i <= count
-        terminates by count - i {
-        match i >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> false,
             false ->
-                match inner(ranges, count, i, i + 1u64) {
+                match inner(ranges, count, index, index + 1u64) {
                     true -> true,
-                    false -> outer(ranges, count, i + 1u64)
+                    false -> outer(ranges, count, index + 1u64)
                 }
         }
     }
@@ -284,24 +284,24 @@ public machine has_conflicting_bit_ranges(
     machine inner(
         ranges: @[BitRangeSpec],
         count: u64,
-        i: u64,
-        j: u64
+        index: u64,
+        inner_index: u64
     ) -> bool8
         requires count <= ranges.length
-        requires i < count
-        requires j <= count
-        terminates by count - j {
-        match j >= count {
+        requires index < count
+        requires inner_index <= count
+        terminates by count - inner_index {
+        match inner_index >= count {
             true -> false,
             false -> {
-                let a: BitRangeSpec = ranges[i];
-                let b: BitRangeSpec = ranges[j];
-                let same_field: bool8 = a.field_id == b.field_id;
-                let same_group: bool8 = a.has_group && b.has_group && a.group == b.group;
-                let intersects: bool8 = a.start < b.end && b.start < a.end;
+                let left: BitRangeSpec = ranges[index];
+                let right: BitRangeSpec = ranges[inner_index];
+                let same_field: bool8 = left.field_id == right.field_id;
+                let same_group: bool8 = left.has_group && right.has_group && left.group == right.group;
+                let intersects: bool8 = left.start < right.end && right.start < left.end;
                 match !same_field && !same_group && intersects {
                     true -> true,
-                    false -> inner(ranges, count, i, j + 1u64)
+                    false -> inner(ranges, count, index, inner_index + 1u64)
                 }
             }
         }
@@ -493,19 +493,19 @@ public machine validate_catalog_type_shape(
         fields: @[FieldDeclSpec],
         start: u64,
         end: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires start <= idx
-        requires idx <= end
+        requires start <= index
+        requires index <= end
         requires end <= fields.length
-        terminates by end - idx {
-        match idx >= end {
+        terminates by end - index {
+        match index >= end {
             true -> true,
             false -> {
-                let id: u32 = fields[idx].identity;
-                match id == 0u32 || has_prior_field_id(fields, start, idx, id) {
+                let id: u32 = fields[index].identity;
+                match id == 0u32 || has_prior_field_id(fields, start, index, id) {
                     true -> false,
-                    false -> unique_nonempty_field_ids(fields, start, end, idx + 1u64)
+                    false -> unique_nonempty_field_ids(fields, start, end, index + 1u64)
                 }
             }
         }
@@ -513,36 +513,36 @@ public machine validate_catalog_type_shape(
 
     machine has_prior_field_id(
         fields: @[FieldDeclSpec],
-        idx: u64,
+        index: u64,
         limit: u64,
         needle: u32
     ) -> bool8
-        requires idx <= limit
+        requires index <= limit
         requires limit <= fields.length
-        terminates by limit - idx {
-        match idx >= limit {
+        terminates by limit - index {
+        match index >= limit {
             true -> false,
             false ->
-                match fields[idx].identity == needle {
+                match fields[index].identity == needle {
                     true -> true,
-                    false -> has_prior_field_id(fields, idx + 1u64, limit, needle)
+                    false -> has_prior_field_id(fields, index + 1u64, limit, needle)
                 }
         }
     }
 
     machine unique_nonempty_case_ids(
         cases: @[CaseDeclSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= cases.length
-        terminates by cases.length - idx {
-        match idx >= cases.length {
+        requires index <= cases.length
+        terminates by cases.length - index {
+        match index >= cases.length {
             true -> true,
             false -> {
-                let id: u32 = cases[idx].identity;
-                match id == 0u32 || has_prior_case_id(cases, 0u64, idx, id) {
+                let id: u32 = cases[index].identity;
+                match id == 0u32 || has_prior_case_id(cases, 0u64, index, id) {
                     true -> false,
-                    false -> unique_nonempty_case_ids(cases, idx + 1u64)
+                    false -> unique_nonempty_case_ids(cases, index + 1u64)
                 }
             }
         }
@@ -550,44 +550,44 @@ public machine validate_catalog_type_shape(
 
     machine has_prior_case_id(
         cases: @[CaseDeclSpec],
-        idx: u64,
+        index: u64,
         limit: u64,
         needle: u32
     ) -> bool8
-        requires idx <= limit
+        requires index <= limit
         requires limit <= cases.length
-        terminates by limit - idx {
-        match idx >= limit {
+        terminates by limit - index {
+        match index >= limit {
             true -> false,
             false ->
-                match cases[idx].identity == needle {
+                match cases[index].identity == needle {
                     true -> true,
-                    false -> has_prior_case_id(cases, idx + 1u64, limit, needle)
+                    false -> has_prior_case_id(cases, index + 1u64, limit, needle)
                 }
         }
     }
 
     machine validate_one_field(
         sorted_type_ids: @[u64],
-        f: FieldDeclSpec,
+        field: FieldDeclSpec,
         allow_attachment_erased: bool8
     ) -> u32 {
-        match f.field_kind > FIELD_ERASED {
+        match field.field_kind > FIELD_ERASED {
             true -> ERR_INVALID_FIELD_KIND,
             false ->
-                match f.field_kind == FIELD_ATOMIC && !f.has_valid_atomic_scalar {
+                match field.field_kind == FIELD_ATOMIC && !field.has_valid_atomic_scalar {
                     true -> ERR_ATOMIC_FIELD_TYPE,
                     false ->
-                        match f.field_kind == FIELD_STRUCTURAL && !contains_u64_sorted(sorted_type_ids, f.structural_type_id) {
+                        match field.field_kind == FIELD_STRUCTURAL && !contains_u64_sorted(sorted_type_ids, field.structural_type_id) {
                             true -> ERR_UNKNOWN_FIELD_TYPE,
                             false ->
-                                match f.field_kind == FIELD_ERASED && f.erased_type_identity == 0u32 {
+                                match field.field_kind == FIELD_ERASED && field.erased_type_identity == 0u32 {
                                     true -> ERR_ERASED_EMPTY_TYPE_ID,
                                     false ->
-                                        match f.field_kind == FIELD_ERASED && !f.is_erased_relevance && !allow_attachment_erased {
+                                        match field.field_kind == FIELD_ERASED && !field.is_erased_relevance && !allow_attachment_erased {
                                             true -> ERR_INCOMPLETE_ATTACHMENT_ERASED,
                                             false ->
-                                                match f.field_kind != FIELD_ERASED && f.is_erased_relevance {
+                                                match field.field_kind != FIELD_ERASED && field.is_erased_relevance {
                                                     true -> ERR_ERASED_RELEVANCE_MISMATCH,
                                                     false -> ERR_OK
                                                 }
@@ -667,34 +667,34 @@ public machine validate_catalog_type_shape(
         fields: @[FieldDeclSpec],
         scratch_bits: @mutable [BitRangeSpec],
         dest_count: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> u32
         requires dest_count.length >= 1u64
-        requires idx <= fields.length
-        terminates by fields.length - idx {
-        match idx >= fields.length {
+        requires index <= fields.length
+        terminates by fields.length - index {
+        match index >= fields.length {
             true -> ERR_OK,
             false -> {
-                let f: FieldDeclSpec = fields[idx];
+                let field: FieldDeclSpec = fields[index];
                 let storage_status: u32 = match is_authored {
-                    true -> authored_field_status(@f, record_byte_size),
+                    true -> authored_field_status(@field, record_byte_size),
                     false -> ERR_OK
                 };
-                let auth_err: u32 = match is_authored && f.has_storage && f.has_bit_range && storage_status == ERR_OK {
+                let auth_err: u32 = match is_authored && field.has_storage && field.has_bit_range && storage_status == ERR_OK {
                     false -> storage_status,
                     true ->
-                        match f.bit_end > record_bits {
+                        match field.bit_end > record_bits {
                             true -> ERR_AUTHORED_EXTENT_OVERFLOW,
                             false -> {
                                 let destination: u64 = dest_count[0u64];
                                 match destination < scratch_bits.length {
                                     true -> {
                                         scratch_bits[destination] = BitRangeSpec {
-                                            start: f.bit_start,
-                                            end: f.bit_end,
-                                            field_id: f.field_id,
-                                            has_group: f.has_overlay_group,
-                                            group: f.overlay_group
+                                            start: field.bit_start,
+                                            end: field.bit_end,
+                                            field_id: field.field_id,
+                                            has_group: field.has_overlay_group,
+                                            group: field.overlay_group
                                         };
                                         dest_count[0u64] = destination + 1u64;
                                         ERR_OK
@@ -707,7 +707,7 @@ public machine validate_catalog_type_shape(
                 match auth_err != ERR_OK {
                     true -> auth_err,
                     false -> {
-                        let decl_err: u32 = validate_one_field(sorted_type_ids, f, allow_att);
+                        let decl_err: u32 = validate_one_field(sorted_type_ids, field, allow_att);
                         match decl_err != ERR_OK {
                             true -> decl_err,
                             false ->
@@ -720,7 +720,7 @@ public machine validate_catalog_type_shape(
                                     fields,
                                     scratch_bits,
                                     dest_count,
-                                    idx + 1u64
+                                    index + 1u64
                                 )
                         }
                     }
@@ -768,20 +768,20 @@ public machine validate_catalog_type_shape(
     machine check_cases_field_ids(
         cases: @[CaseDeclSpec],
         case_fields: @[FieldDeclSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= cases.length
-        terminates by cases.length - idx {
-        match idx >= cases.length {
+        requires index <= cases.length
+        terminates by cases.length - index {
+        match index >= cases.length {
             true -> ERR_OK,
             false -> {
-                let c: CaseDeclSpec = cases[idx];
-                match c.fields_start > case_fields.length || c.fields_len > case_fields.length - c.fields_start {
+                let count: CaseDeclSpec = cases[index];
+                match count.fields_start > case_fields.length || count.fields_len > case_fields.length - count.fields_start {
                     true -> ERR_DUPLICATE_OR_EMPTY_ID,
                     false ->
-                        match !unique_nonempty_field_ids(case_fields, c.fields_start, c.fields_start + c.fields_len, c.fields_start) {
+                        match !unique_nonempty_field_ids(case_fields, count.fields_start, count.fields_start + count.fields_len, count.fields_start) {
                             true -> ERR_DUPLICATE_OR_EMPTY_ID,
-                            false -> check_cases_field_ids(cases, case_fields, idx + 1u64)
+                            false -> check_cases_field_ids(cases, case_fields, index + 1u64)
                         }
                 }
             }
@@ -791,17 +791,17 @@ public machine validate_catalog_type_shape(
     machine check_field_slice(
         sorted_type_ids: @[u64],
         fields: @[FieldDeclSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= fields.length
-        terminates by fields.length - idx {
-        match idx >= fields.length {
+        requires index <= fields.length
+        terminates by fields.length - index {
+        match index >= fields.length {
             true -> ERR_OK,
             false -> {
-                let err: u32 = validate_one_field(sorted_type_ids, fields[idx], false);
-                match err != ERR_OK {
-                    true -> err,
-                    false -> check_field_slice(sorted_type_ids, fields, idx + 1u64)
+                let error: u32 = validate_one_field(sorted_type_ids, fields[index], false);
+                match error != ERR_OK {
+                    true -> error,
+                    false -> check_field_slice(sorted_type_ids, fields, index + 1u64)
                 }
             }
         }

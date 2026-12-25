@@ -76,16 +76,16 @@ machine find_reuse_step(
     reuse_vregs: @[u64],
     reuse_count: u64,
     target_view: u64,
-    idx: u64
+    index: u64
 ) -> ReuseLookup
-    requires idx <= reuse_count
-    terminates by reuse_count - idx {
-    match idx < reuse_count && idx < reuse_views.length && idx < reuse_vregs.length {
+    requires index <= reuse_count
+    terminates by reuse_count - index {
+    match index < reuse_count && index < reuse_views.length && index < reuse_vregs.length {
         false -> ReuseLookup { found: false, vreg: 0u64 },
         true ->
-            match reuse_views[idx] == target_view {
-                true -> ReuseLookup { found: true, vreg: reuse_vregs[idx] },
-                false -> find_reuse_step(reuse_views, reuse_vregs, reuse_count, target_view, idx + 1u64)
+            match reuse_views[index] == target_view {
+                true -> ReuseLookup { found: true, vreg: reuse_vregs[index] },
+                false -> find_reuse_step(reuse_views, reuse_vregs, reuse_count, target_view, index + 1u64)
             }
     }
 }
@@ -112,8 +112,8 @@ machine rewrite_inst_ops_step(
             match oidx < operands.length {
                 false -> st,
                 true -> {
-                    let op: |adm|::SelectedOperandInfo = operands[oidx];
-                    match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                    let operation: |adm|::SelectedOperandInfo = operands[oidx];
+                    match operation.vreg == victim_vreg && operation.access == |adm|::ACCESS_USE {
                         false ->
                             rewrite_inst_ops_step(
                                 block_index,
@@ -129,8 +129,8 @@ machine rewrite_inst_ops_step(
                                 st
                             ),
                         true -> {
-                            let reused: ReuseLookup = match op.has_fixed_view {
-                                true -> find_reuse_step(reuse_views, reuse_vregs, st.reuse_count, op.fixed_view, 0u64),
+                            let reused: ReuseLookup = match operation.has_fixed_view {
+                                true -> find_reuse_step(reuse_views, reuse_vregs, st.reuse_count, operation.fixed_view, 0u64),
                                 false -> ReuseLookup { found: false, vreg: 0u64 }
                             };
                             let next_st: SingleState = match reused.found {
@@ -164,9 +164,9 @@ machine rewrite_inst_ops_step(
                                         },
                                         false -> {}
                                     };
-                                    let next_rc: u64 = match op.has_fixed_view && st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
+                                    let next_rc: u64 = match operation.has_fixed_view && st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
                                         true -> {
-                                            reuse_views[st.reuse_count] = op.fixed_view;
+                                            reuse_views[st.reuse_count] = operation.fixed_view;
                                             reuse_vregs[st.reuse_count] = copy_reg;
                                             |adm|::sat_add_u64(st.reuse_count, 1u64)
                                         },
@@ -215,15 +215,15 @@ machine rewrite_block_insts_step(
     out_copies: @mutable [EmittedCopy],
     reuse_views: @mutable [u64],
     reuse_vregs: @mutable [u64],
-    idx: u64,
+    index: u64,
     st: SingleState
 ) -> SingleState
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match index < insts.length {
         false -> st,
         true -> {
-            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let inst: |adm|::SelectedInstInfo = insts[index];
             let next_st: SingleState = match inst.block_index == block_index {
                 true ->
                     rewrite_inst_ops_step(
@@ -251,7 +251,7 @@ machine rewrite_block_insts_step(
                     ),
                 false -> st
             };
-            rewrite_block_insts_step(block_index, victim_vreg, insts, operands, out_copies, reuse_views, reuse_vregs, idx + 1u64, next_st)
+            rewrite_block_insts_step(block_index, victim_vreg, insts, operands, out_copies, reuse_views, reuse_vregs, index + 1u64, next_st)
         }
     }
 }
@@ -277,8 +277,8 @@ machine rewrite_term_ops_step(
             match tidx < term_operands.length {
                 false -> st,
                 true -> {
-                    let op: |adm|::SelectedOperandInfo = term_operands[tidx];
-                    match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                    let operation: |adm|::SelectedOperandInfo = term_operands[tidx];
+                    match operation.vreg == victim_vreg && operation.access == |adm|::ACCESS_USE {
                         false ->
                             rewrite_term_ops_step(
                                 block_index,
@@ -293,9 +293,9 @@ machine rewrite_term_ops_step(
                                 st
                             ),
                         true -> {
-                            let next_st: SingleState = match op.has_fixed_view {
+                            let next_st: SingleState = match operation.has_fixed_view {
                                 true -> {
-                                    let reused: ReuseLookup = find_reuse_step(reuse_views, reuse_vregs, st.reuse_count, op.fixed_view, 0u64);
+                                    let reused: ReuseLookup = find_reuse_step(reuse_views, reuse_vregs, st.reuse_count, operation.fixed_view, 0u64);
                                     match reused.found {
                                         true -> {
                                             term_operands[tidx].vreg = reused.vreg;
@@ -329,7 +329,7 @@ machine rewrite_term_ops_step(
                                             };
                                             let next_rc: u64 = match st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
                                                 true -> {
-                                                    reuse_views[st.reuse_count] = op.fixed_view;
+                                                    reuse_views[st.reuse_count] = operation.fixed_view;
                                                     reuse_vregs[st.reuse_count] = copy_reg;
                                                     |adm|::sat_add_u64(st.reuse_count, 1u64)
                                                 },
@@ -422,15 +422,15 @@ machine rewrite_succ_bindings_step(
     victim_vreg: u64,
     succ_bindings: @mutable [|adm|::SuccessorBindingInfo],
     out_copies: @mutable [EmittedCopy],
-    idx: u64,
+    index: u64,
     st: SingleState
 ) -> SingleState
-    requires idx <= succ_bindings.length
-    terminates by succ_bindings.length - idx {
-    match idx < succ_bindings.length {
+    requires index <= succ_bindings.length
+    terminates by succ_bindings.length - index {
+    match index < succ_bindings.length {
         false -> st,
         true -> {
-            let bind: |adm|::SuccessorBindingInfo = succ_bindings[idx];
+            let bind: |adm|::SuccessorBindingInfo = succ_bindings[index];
             let matches: bool8 = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
                 && bind.argument_vreg == victim_vreg;
             let next_st: SingleState = match matches {
@@ -438,7 +438,7 @@ machine rewrite_succ_bindings_step(
                 true ->
                     match st.has_eob {
                         true -> {
-                            succ_bindings[idx].argument_vreg = st.eob_vreg;
+                            succ_bindings[index].argument_vreg = st.eob_vreg;
                             SingleState {
                                 emitted: st.emitted,
                                 rewritten_ops: st.rewritten_ops,
@@ -467,7 +467,7 @@ machine rewrite_succ_bindings_step(
                                 },
                                 false -> {}
                             };
-                            succ_bindings[idx].argument_vreg = copy_reg;
+                            succ_bindings[index].argument_vreg = copy_reg;
                             SingleState {
                                 emitted: |adm|::sat_add_u64(st.emitted, 1u64),
                                 rewritten_ops: st.rewritten_ops,
@@ -482,7 +482,7 @@ machine rewrite_succ_bindings_step(
                         }
                     }
             };
-            rewrite_succ_bindings_step(block_index, victim_vreg, succ_bindings, out_copies, idx + 1u64, next_st)
+            rewrite_succ_bindings_step(block_index, victim_vreg, succ_bindings, out_copies, index + 1u64, next_st)
         }
     }
 }
@@ -517,13 +517,13 @@ machine preflight_inst_ops_step(
                         has_eob: st.has_eob
                     },
                 false -> {
-                    let op: |adm|::SelectedOperandInfo = operands[op_start + offset];
-                    let next_st: PreflightState = match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                    let operation: |adm|::SelectedOperandInfo = operands[op_start + offset];
+                    let next_st: PreflightState = match operation.vreg == victim_vreg && operation.access == |adm|::ACCESS_USE {
                         false -> st,
                         true ->
-                            match op.has_fixed_view {
+                            match operation.has_fixed_view {
                                 true -> {
-                                    let seen: ReuseLookup = find_reuse_step(reuse_views, reuse_views, st.reuse_count, op.fixed_view, 0u64);
+                                    let seen: ReuseLookup = find_reuse_step(reuse_views, reuse_views, st.reuse_count, operation.fixed_view, 0u64);
                                     match seen.found {
                                         true -> st,
                                         false ->
@@ -536,7 +536,7 @@ machine preflight_inst_ops_step(
                                                         has_eob: st.has_eob
                                                     },
                                                 true -> {
-                                                    reuse_views[st.reuse_count] = op.fixed_view;
+                                                    reuse_views[st.reuse_count] = operation.fixed_view;
                                                     PreflightState {
                                                         status: |adm|::REMAT_OK,
                                                         needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
@@ -569,15 +569,15 @@ machine preflight_block_insts_step(
     operands: @[|adm|::SelectedOperandInfo],
     reuse_views: @mutable [u64],
     reuse_vregs_len: u64,
-    idx: u64,
+    index: u64,
     st: PreflightState
 ) -> PreflightState
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match st.status != |adm|::REMAT_OK || idx >= insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match st.status != |adm|::REMAT_OK || index >= insts.length {
         true -> st,
         false -> {
-            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let inst: |adm|::SelectedInstInfo = insts[index];
             let next_st: PreflightState = match inst.block_index == block_index {
                 false -> st,
                 true ->
@@ -597,7 +597,7 @@ machine preflight_block_insts_step(
                         }
                     )
             };
-            preflight_block_insts_step(block_index, victim_vreg, insts, operands, reuse_views, reuse_vregs_len, idx + 1u64, next_st)
+            preflight_block_insts_step(block_index, victim_vreg, insts, operands, reuse_views, reuse_vregs_len, index + 1u64, next_st)
         }
     }
 }
@@ -625,13 +625,13 @@ machine preflight_term_ops_step(
                         has_eob: st.has_eob
                     },
                 false -> {
-                    let op: |adm|::SelectedOperandInfo = term_operands[term_start + offset];
-                    let next_st: PreflightState = match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                    let operation: |adm|::SelectedOperandInfo = term_operands[term_start + offset];
+                    let next_st: PreflightState = match operation.vreg == victim_vreg && operation.access == |adm|::ACCESS_USE {
                         false -> st,
                         true ->
-                            match op.has_fixed_view {
+                            match operation.has_fixed_view {
                                 true -> {
-                                    let seen: ReuseLookup = find_reuse_step(reuse_views, reuse_views, st.reuse_count, op.fixed_view, 0u64);
+                                    let seen: ReuseLookup = find_reuse_step(reuse_views, reuse_views, st.reuse_count, operation.fixed_view, 0u64);
                                     match seen.found {
                                         true -> st,
                                         false ->
@@ -644,7 +644,7 @@ machine preflight_term_ops_step(
                                                         has_eob: st.has_eob
                                                     },
                                                 true -> {
-                                                    reuse_views[st.reuse_count] = op.fixed_view;
+                                                    reuse_views[st.reuse_count] = operation.fixed_view;
                                                     PreflightState {
                                                         status: |adm|::REMAT_OK,
                                                         needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
@@ -678,15 +678,15 @@ machine preflight_succ_bindings_step(
     block_index: u64,
     victim_vreg: u64,
     succ_bindings: @[|adm|::SuccessorBindingInfo],
-    idx: u64,
+    index: u64,
     st: PreflightState
 ) -> PreflightState
-    requires idx <= succ_bindings.length
-    terminates by succ_bindings.length - idx {
-    match st.status != |adm|::REMAT_OK || idx >= succ_bindings.length {
+    requires index <= succ_bindings.length
+    terminates by succ_bindings.length - index {
+    match st.status != |adm|::REMAT_OK || index >= succ_bindings.length {
         true -> st,
         false -> {
-            let bind: |adm|::SuccessorBindingInfo = succ_bindings[idx];
+            let bind: |adm|::SuccessorBindingInfo = succ_bindings[index];
             let matches: bool8 = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
                 && bind.argument_vreg == victim_vreg;
             let next_st: PreflightState = match matches && !st.has_eob {
@@ -699,7 +699,7 @@ machine preflight_succ_bindings_step(
                     },
                 false -> st
             };
-            preflight_succ_bindings_step(block_index, victim_vreg, succ_bindings, idx + 1u64, next_st)
+            preflight_succ_bindings_step(block_index, victim_vreg, succ_bindings, index + 1u64, next_st)
         }
     }
 }
@@ -819,16 +819,16 @@ public machine rewrite_block_single(
 }
 
 machine clear_bools_step(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bools_step(buf, idx + 1u64)
+            buffer[index] = false;
+            clear_bools_step(buffer, index + 1u64)
         }
     }
 }
@@ -837,21 +837,21 @@ machine mark_affected_blocks_step(
     use_blocks: @[u64],
     count: u64,
     affected: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count && idx < use_blocks.length {
+    requires index <= count
+    terminates by count - index {
+    match index < count && index < use_blocks.length {
         false -> {},
         true -> {
-            let blk: u64 = use_blocks[idx];
-            match blk < affected.length {
+            let block: u64 = use_blocks[index];
+            match block < affected.length {
                 true -> {
-                    affected[blk] = true;
+                    affected[block] = true;
                 },
                 false -> {}
             };
-            mark_affected_blocks_step(use_blocks, count, affected, idx + 1u64)
+            mark_affected_blocks_step(use_blocks, count, affected, index + 1u64)
         }
     }
 }
@@ -881,16 +881,16 @@ machine admit_batch_list_step(
     admitted_initializers: @mutable [u64],
     affected_blocks: @mutable [bool8],
     scratch_use_blocks: @mutable [u64],
-    idx: u64,
+    index: u64,
     st: BatchAdmitState
 ) -> BatchAdmitState
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    let keep_going: bool8 = idx < candidates.length && (!is_headroom || st.headroom < max_headroom);
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    let keep_going: bool8 = index < candidates.length && (!is_headroom || st.headroom < max_headroom);
     match keep_going {
         false -> st,
         true -> {
-            let vid: u64 = candidates[idx];
+            let vid: u64 = candidates[index];
             let can_try: bool8 = vid < vregs.length && vid < by_reg_admitted.length && vid < by_reg_slot.length && st.total < admitted_initializers.length;
             let next_st: BatchAdmitState = match can_try {
                 false -> st,
@@ -898,7 +898,7 @@ machine admit_batch_list_step(
                     match by_reg_admitted[vid] || vregs[vid].id != vid {
                         true -> st,
                         false -> {
-                            let res: |adm|::AdmissionResult = |adm|::admit_candidate(
+                            let outcome: |adm|::AdmissionResult = |adm|::admit_candidate(
                                 vregs[vid],
                                 insts,
                                 operands,
@@ -918,13 +918,13 @@ machine admit_batch_list_step(
                                 true,
                                 scratch_use_blocks
                             );
-                            match res.status == |adm|::REMAT_OK {
+                            match outcome.status == |adm|::REMAT_OK {
                                 false -> st,
                                 true -> {
                                     by_reg_admitted[vid] = true;
                                     by_reg_slot[vid] = st.total;
-                                    admitted_initializers[st.total] = res.initializer_inst;
-                                    mark_affected_blocks_step(scratch_use_blocks, res.use_block_count, affected_blocks, 0u64);
+                                    admitted_initializers[st.total] = outcome.initializer_inst;
+                                    mark_affected_blocks_step(scratch_use_blocks, outcome.use_block_count, affected_blocks, 0u64);
                                     BatchAdmitState {
                                         primary: match is_headroom {
                                             true -> st.primary,
@@ -935,8 +935,8 @@ machine admit_batch_list_step(
                                             false -> st.headroom
                                         },
                                         total: |adm|::sat_add_u64(st.total, 1u64),
-                                        uses: |adm|::sat_add_u64(st.uses, res.use_count),
-                                        any_clobbers: st.any_clobbers || res.clobbers_live_units
+                                        uses: |adm|::sat_add_u64(st.uses, outcome.use_count),
+                                        any_clobbers: st.any_clobbers || outcome.clobbers_live_units
                                     }
                                 }
                             }
@@ -968,7 +968,7 @@ machine admit_batch_list_step(
                 admitted_initializers,
                 affected_blocks,
                 scratch_use_blocks,
-                idx + 1u64,
+                index + 1u64,
                 next_st
             )
         }
@@ -979,19 +979,19 @@ machine check_batch_inst_spans_step(
     insts: @[|adm|::SelectedInstInfo],
     operands: @[|adm|::SelectedOperandInfo],
     affected_blocks: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match index < insts.length {
         false -> true,
         true -> {
-            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let inst: |adm|::SelectedInstInfo = insts[index];
             let active: bool8 = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
             let span_ok: bool8 = !active || (inst.operand_start <= operands.length && inst.operand_len <= operands.length - inst.operand_start);
             match span_ok {
                 false -> false,
-                true -> check_batch_inst_spans_step(insts, operands, affected_blocks, idx + 1u64)
+                true -> check_batch_inst_spans_step(insts, operands, affected_blocks, index + 1u64)
             }
         }
     }
@@ -1016,13 +1016,13 @@ machine rewrite_batch_ops_step(
             match oidx < operands.length {
                 false -> st,
                 true -> {
-                    let op: |adm|::SelectedOperandInfo = operands[oidx];
-                    let next_st: BatchRewriteState = match op.access == |adm|::ACCESS_USE && op.vreg < by_reg_admitted.length && op.vreg < by_reg_slot.length
-                            && by_reg_admitted[op.vreg] {
+                    let operation: |adm|::SelectedOperandInfo = operands[oidx];
+                    let next_st: BatchRewriteState = match operation.access == |adm|::ACCESS_USE && operation.vreg < by_reg_admitted.length && operation.vreg < by_reg_slot.length
+                            && by_reg_admitted[operation.vreg] {
                         false -> st,
                         true -> {
-                            let slot: u64 = by_reg_slot[op.vreg];
-                            let is_init: bool8 = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id && op.operand == 0u64;
+                            let slot: u64 = by_reg_slot[operation.vreg];
+                            let is_init: bool8 = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id && operation.operand == 0u64;
                             match is_init {
                                 true ->
                                     BatchRewriteState {
@@ -1042,7 +1042,7 @@ machine rewrite_batch_ops_step(
                                                 is_end_of_block: false,
                                                 new_inst_id: copy_inst,
                                                 new_vreg_id: copy_reg,
-                                                source_vreg_id: op.vreg
+                                                source_vreg_id: operation.vreg
                                             };
                                         },
                                         false -> {}
@@ -1073,21 +1073,21 @@ machine rewrite_batch_insts_step(
     admitted_initializers: @[u64],
     affected_blocks: @[bool8],
     out_copies: @mutable [EmittedCopy],
-    idx: u64,
+    index: u64,
     st: BatchRewriteState
 ) -> BatchRewriteState
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    match idx < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    match index < insts.length {
         false -> st,
         true -> {
-            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let inst: |adm|::SelectedInstInfo = insts[index];
             let active: bool8 = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
             let next_st: BatchRewriteState = match active {
                 true -> rewrite_batch_ops_step(inst, operands, by_reg_slot, by_reg_admitted, admitted_initializers, out_copies, 0u64, st),
                 false -> st
             };
-            rewrite_batch_insts_step(insts, operands, by_reg_slot, by_reg_admitted, admitted_initializers, affected_blocks, out_copies, idx + 1u64, next_st)
+            rewrite_batch_insts_step(insts, operands, by_reg_slot, by_reg_admitted, admitted_initializers, affected_blocks, out_copies, index + 1u64, next_st)
         }
     }
 }

@@ -184,17 +184,17 @@ machine append_arm_slot(
     count: @mutable u64,
     loc: ArmArgumentLocation
 ) -> u8 {
-    let idx: u64 = $count;
-    match idx < entries.length {
+    let index: u64 = $count;
+    match index < entries.length {
         false -> VISIT_STATUS_CAPACITY,
         true -> {
-            entries[idx] = ArmSlotEntry {
+            entries[index] = ArmSlotEntry {
                 register_number: loc.register_number,
                 has_scalar_source: loc.has_scalar_source,
                 source_value: loc.source_value,
                 source_scalar_tag: loc.source_scalar_tag
             };
-            $count = idx + 1u64;
+            $count = index + 1u64;
             VISIT_STATUS_OK
         }
     }
@@ -208,13 +208,13 @@ machine classify_arm_location(
     vector_count: @mutable u64
 ) -> u8 {
     let valid_kind: bool8 = loc.location_kind == ARM_LOC_REGISTER || loc.location_kind == ARM_LOC_INDIRECT_REG;
-    let num: u32 = loc.register_number;
-    let valid_x: bool8 = num <= 7u32 || (num >= 9u32 && num <= 15u32);
+    let number: u32 = loc.register_number;
+    let valid_x: bool8 = number <= 7u32 || (number >= 9u32 && number <= 15u32);
     match true {
         _ if loc.location_kind == ARM_LOC_STACK -> VISIT_STATUS_OK,
         _ if !valid_kind -> VISIT_STATUS_UNKNOWN_ARM_REG,
         _ if loc.bank_kind == ARM_BANK_X && valid_x -> append_arm_slot(integers, integer_count, loc),
-        _ if loc.bank_kind == ARM_BANK_V && num <= 7u32 -> append_arm_slot(vectors, vector_count, loc),
+        _ if loc.bank_kind == ARM_BANK_V && number <= 7u32 -> append_arm_slot(vectors, vector_count, loc),
         _ -> VISIT_STATUS_UNKNOWN_ARM_REG
     }
 }
@@ -269,28 +269,29 @@ machine check_scalar_source_reg(
     entry: ArmSlotEntry,
     input: VisitInputView,
     final_snapshot: bool8,
-    reg: VisitRegisterMeta,
+    register: VisitRegisterMeta,
     call_position: u32,
     scalars: @mutable [VisitScalarInput],
     scalar_count: @mutable u64,
     scalar_registers_count: @mutable u64
 ) -> u8 {
-    let is_known_origin: bool8 = reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT || reg.origin_kind == VISIT_ORIGIN_ABI_TRANSPORT || reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_SCRATCH;
+    let is_known_origin: bool8 = register.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT || register.origin_kind == VISIT_ORIGIN_ABI_TRANSPORT
+        || register.origin_kind == VISIT_ORIGIN_INSTRUCTION_SCRATCH;
     let classified: u8 = match true {
-        _ if reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT && reg.origin_source_value == entry.source_value -> SCALAR_ORIGIN_MATCHING,
-        _ if reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT -> SCALAR_ORIGIN_DIFFERENT,
-        _ if reg.origin_kind == VISIT_ORIGIN_ABI_TRANSPORT -> SCALAR_ORIGIN_TRANSPORT,
+        _ if register.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT && register.origin_source_value == entry.source_value -> SCALAR_ORIGIN_MATCHING,
+        _ if register.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT -> SCALAR_ORIGIN_DIFFERENT,
+        _ if register.origin_kind == VISIT_ORIGIN_ABI_TRANSPORT -> SCALAR_ORIGIN_TRANSPORT,
         _ -> SCALAR_ORIGIN_SCRATCH
     };
     let count: u64 = $scalar_count;
     match true {
-        _ if reg.scalar_tag != entry.source_scalar_tag -> VISIT_STATUS_WRONG_ARM_SCALAR_TYPE,
+        _ if register.scalar_tag != entry.source_scalar_tag -> VISIT_STATUS_WRONG_ARM_SCALAR_TYPE,
         _ if !is_known_origin -> VISIT_STATUS_UNKNOWN_SCALAR_ORIGIN,
         _ if !final_snapshot && classified != SCALAR_ORIGIN_MATCHING -> VISIT_STATUS_WRONG_ARM_SCALAR_IDENTITY,
         _ if count < scalars.length && $scalar_registers_count < 18446744073709551615u64 -> {
             scalars[count] = VisitScalarInput {
                 register_id: input.register_id,
-                producer_id: reg.origin_instruction,
+                producer_id: register.origin_instruction,
                 origin_kind: classified,
                 call_position: call_position
             };
@@ -333,12 +334,12 @@ machine verify_one_arm_integer_input(
     checked_integers: @mutable u64,
     scalar_registers_count: @mutable u64
 ) -> u8 {
-    let cur: u64 = $input_cursor;
-    match cur < inputs.length && cur < 18446744073709551615u64 {
+    let current: u64 = $input_cursor;
+    match current < inputs.length && current < 18446744073709551615u64 {
         false -> VISIT_STATUS_MISSING_INTEGER_INPUT,
         true -> {
-            $input_cursor = cur + 1u64;
-            let input: VisitInputView = inputs[cur];
+            $input_cursor = current + 1u64;
+            let input: VisitInputView = inputs[current];
             match entry.register_number <= 15u32 {
                 false -> VISIT_STATUS_UNKNOWN_ARM_REG,
                 true -> {
@@ -439,12 +440,12 @@ machine verify_one_arm_vector_input(
     checked_vectors: @mutable u64,
     scalar_registers_count: @mutable u64
 ) -> u8 {
-    let cur: u64 = $input_cursor;
-    match cur < inputs.length && cur < 18446744073709551615u64 {
+    let current: u64 = $input_cursor;
+    match current < inputs.length && current < 18446744073709551615u64 {
         false -> VISIT_STATUS_MISSING_VECTOR_INPUT,
         true -> {
-            $input_cursor = cur + 1u64;
-            let input: VisitInputView = inputs[cur];
+            $input_cursor = current + 1u64;
+            let input: VisitInputView = inputs[current];
             match entry.register_number <= 7u32 {
                 false -> VISIT_STATUS_UNKNOWN_ARM_REG,
                 true -> {

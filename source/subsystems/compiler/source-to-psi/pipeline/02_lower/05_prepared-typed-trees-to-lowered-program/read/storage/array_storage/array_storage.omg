@@ -12,10 +12,10 @@ use extents.omg as ex;
 // argument_types.omg
 
 public machine extent_equal(
-    a: |at|::ArrayExtentDesc,
-    b: |at|::ArrayExtentDesc
+    left: |at|::ArrayExtentDesc,
+    right: |at|::ArrayExtentDesc
 ) -> bool8 {
-    |at|::extent_equal(a, b)
+    |at|::extent_equal(left, right)
 }
 
 public machine forwarded_extent_matches(

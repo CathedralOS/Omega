@@ -49,20 +49,20 @@ machine check_substitutions_loop(
     src_start: u64,
     dst_subs: @[SubArgRow],
     dst_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     cloned_regions: bool8,
     out_obligations: @mutable [IndexObligationOut],
     ob_len: u64
 ) -> RecordTransportOutcome
     requires src_start <= src_subs.length
-    requires len <= src_subs.length - src_start
+    requires byte_length <= src_subs.length - src_start
     requires dst_start <= dst_subs.length
-    requires len <= dst_subs.length - dst_start
-    requires offset <= len
+    requires byte_length <= dst_subs.length - dst_start
+    requires offset <= byte_length
     requires ob_len <= out_obligations.length
-    terminates by len - offset {
-    match offset == len {
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true ->
             match ob_len == 0u64 {
                 true -> RecordTransportOutcome {
@@ -88,7 +88,18 @@ machine check_substitutions_loop(
                 true -> {
                     let identical_idx: bool8 = left.has_index_identity && right.has_index_identity && left.index_identity == right.index_identity;
                     match identical_idx {
-                        true -> check_substitutions_loop(src_subs, src_start, dst_subs, dst_start, len, offset + 1u64, cloned_regions, out_obligations, ob_len),
+                        true ->
+                            check_substitutions_loop(
+                                src_subs,
+                                src_start,
+                                dst_subs,
+                                dst_start,
+                                byte_length,
+                                offset + 1u64,
+                                cloned_regions,
+                                out_obligations,
+                                ob_len
+                            ),
                         false ->
                             match left.is_const_or_value && right.is_const_or_value && left.can_lower_term && right.can_lower_term {
                                 false -> RecordTransportOutcome {
@@ -104,7 +115,7 @@ machine check_substitutions_loop(
                                                 src_start,
                                                 dst_subs,
                                                 dst_start,
-                                                len,
+                                                byte_length,
                                                 offset + 1u64,
                                                 cloned_regions,
                                                 out_obligations,
@@ -128,7 +139,7 @@ machine check_substitutions_loop(
                                                         src_start,
                                                         dst_subs,
                                                         dst_start,
-                                                        len,
+                                                        byte_length,
                                                         offset + 1u64,
                                                         cloned_regions,
                                                         out_obligations,
@@ -148,16 +159,17 @@ machine check_substitutions_loop(
 // Admits same-family record transport while performing cheap structural
 // prechecks before any region snapshot/unification.
 public machine admit_same_family_record_transport(
-    src: RecordTransportMeta,
-    dst: RecordTransportMeta,
+    source: RecordTransportMeta,
+    destination: RecordTransportMeta,
     regions_unifiable: bool8,
     src_subs: @[SubArgRow],
     dst_subs: @[SubArgRow],
     out_obligations: @mutable [IndexObligationOut]
 ) -> RecordTransportOutcome {
-    let basic_compatible: bool8 = src.record_id != dst.record_id && src.policy_id == dst.policy_id && src.domain_mask == dst.domain_mask && src.declaration_id == dst.declaration_id
-        && src.has_application && dst.has_application && src.sub_len > 0u64 && src.sub_len == dst.sub_len && src.shape_fingerprint == dst.shape_fingerprint
-        && src.sub_start <= src_subs.length && src.sub_len <= src_subs.length - src.sub_start && dst.sub_start <= dst_subs.length && dst.sub_len <= dst_subs.length - dst.sub_start;
+    let basic_compatible: bool8 = source.record_id != destination.record_id && source.policy_id == destination.policy_id && source.domain_mask == destination.domain_mask
+        && source.declaration_id == destination.declaration_id && source.has_application && destination.has_application && source.sub_len > 0u64
+        && source.sub_len == destination.sub_len && source.shape_fingerprint == destination.shape_fingerprint && source.sub_start <= src_subs.length
+        && source.sub_len <= src_subs.length - source.sub_start && destination.sub_start <= dst_subs.length && destination.sub_len <= dst_subs.length - destination.sub_start;
     match basic_compatible {
         false -> RecordTransportOutcome {
                 status: TRANSPORT_REJECTED,
@@ -165,7 +177,7 @@ public machine admit_same_family_record_transport(
                 cloned_regions: false
             },
         true -> {
-            let need_region_snapshot: bool8 = src.region_id != dst.region_id;
+            let need_region_snapshot: bool8 = source.region_id != destination.region_id;
             match need_region_snapshot && !regions_unifiable {
                 true -> RecordTransportOutcome {
                         status: TRANSPORT_REJECTED,
@@ -173,7 +185,17 @@ public machine admit_same_family_record_transport(
                         cloned_regions: true
                     },
                 false ->
-                    check_substitutions_loop(src_subs, src.sub_start, dst_subs, dst.sub_start, src.sub_len, 0u64, need_region_snapshot, out_obligations, 0u64)
+                    check_substitutions_loop(
+                        src_subs,
+                        source.sub_start,
+                        dst_subs,
+                        destination.sub_start,
+                        source.sub_len,
+                        0u64,
+                        need_region_snapshot,
+                        out_obligations,
+                        0u64
+                    )
             }
         }
     }

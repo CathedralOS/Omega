@@ -93,11 +93,11 @@ public machine inline_queue_next_wave(
         true -> WaveResult { status: WAVE_STATUS_DONE, count: 0u64 },
         false -> {
             let uncompleted: u64 = queue.completed_mask ^ 18446744073709551615u64;
-            let res: WaveResult = scan_ready(queue, 0u64, total, uncompleted, out_wave, 0u64);
+            let outcome: WaveResult = scan_ready(queue, 0u64, total, uncompleted, out_wave, 0u64);
             match {
-                res.status != WAVE_STATUS_OK -> res,
-                res.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
-                _ -> res
+                outcome.status != WAVE_STATUS_OK -> outcome,
+                outcome.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
+                _ -> outcome
             }
         }
     }
@@ -145,14 +145,14 @@ public machine inline_queue_complete_wave(
     machine mark_step(
         queue: @mutable InlinePackageJobQueue,
         wave: @[u64],
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= wave.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= wave.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let pkg_id: u64 = wave[idx];
+                let pkg_id: u64 = wave[index];
                 match pkg_id < queue.package_count && pkg_id < INLINE_PACKAGE_LIMIT {
                     true -> {
                         let bit: u64 = 1u64 << pkg_id;
@@ -166,7 +166,7 @@ public machine inline_queue_complete_wave(
                     },
                     false -> {}
                 };
-                mark_step(queue, wave, idx + 1u64, limit)
+                mark_step(queue, wave, index + 1u64, limit)
             },
             false -> {}
         }
@@ -266,11 +266,11 @@ public machine spill_queue_next_wave(
     match queue.completed_count >= queue.package_count {
         true -> WaveResult { status: WAVE_STATUS_DONE, count: 0u64 },
         false -> {
-            let res: WaveResult = scan_spill_ready(queue, dep_words, completed_words, 0u64, out_wave, 0u64);
+            let outcome: WaveResult = scan_spill_ready(queue, dep_words, completed_words, 0u64, out_wave, 0u64);
             match {
-                res.status != WAVE_STATUS_OK -> res,
-                res.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
-                _ -> res
+                outcome.status != WAVE_STATUS_OK -> outcome,
+                outcome.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
+                _ -> outcome
             }
         }
     }
@@ -354,14 +354,14 @@ public machine spill_queue_complete_wave(
         queue: @mutable SpillPackageJobQueue,
         completed_words: @mutable [u64],
         wave: @[u64],
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= wave.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= wave.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let pkg_id: u64 = wave[idx];
+                let pkg_id: u64 = wave[index];
                 let word_offset: u64 = pkg_id >> 6u64;
                 let bit_index: u64 = pkg_id & 63u64;
                 match pkg_id < queue.package_count && word_offset < completed_words.length {
@@ -377,7 +377,7 @@ public machine spill_queue_complete_wave(
                     },
                     false -> {}
                 };
-                mark_spill_step(queue, completed_words, wave, idx + 1u64, limit)
+                mark_spill_step(queue, completed_words, wave, index + 1u64, limit)
             },
             false -> {}
         }
@@ -532,11 +532,11 @@ public machine intrusive_spill_queue_next_wave(
             transition queue.package_count <= remaining_indegree.length {
                 false -> WaveResult { status: WAVE_STATUS_CAPACITY, count: 0u64 },
                 true -> {
-                    let res: WaveResult = scan_indegree_ready(queue, completed_words, remaining_indegree, 0u64, out_wave, 0u64);
+                    let outcome: WaveResult = scan_indegree_ready(queue, completed_words, remaining_indegree, 0u64, out_wave, 0u64);
                     match {
-                        res.status != WAVE_STATUS_OK -> res,
-                        res.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
-                        _ -> res
+                        outcome.status != WAVE_STATUS_OK -> outcome,
+                        outcome.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
+                        _ -> outcome
                     }
                 }
             }
@@ -613,10 +613,10 @@ public machine intrusive_spill_queue_complete_wave(
                                 transition dep_slot < pkg_count && dep_slot < remaining_indegree.length {
                                     false -> false,
                                     true -> {
-                                        let cur: u32 = remaining_indegree[dep_slot];
-                                        match cur > 0u32 {
+                                        let current: u32 = remaining_indegree[dep_slot];
+                                        match current > 0u32 {
                                             true -> {
-                                                remaining_indegree[dep_slot] = cur - 1u32;
+                                                remaining_indegree[dep_slot] = current - 1u32;
                                             },
                                             false -> {}
                                         };
@@ -638,15 +638,15 @@ public machine intrusive_spill_queue_complete_wave(
         dependent_head: @[u32],
         dependent_nodes: @[DependentEdgeNode],
         wave: @[u64],
-        idx: u64,
+        index: u64,
         limit: u64
     ) -> bool8
-        requires idx <= limit && limit <= wave.length
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires index <= limit && limit <= wave.length
+        terminates by limit - index {
+        transition index >= limit {
             true -> true,
             false -> {
-                let pkg_id: u64 = wave[idx];
+                let pkg_id: u64 = wave[index];
                 let word_offset: u64 = pkg_id >> 6u64;
                 let bit_index: u64 = pkg_id & 63u64;
                 transition pkg_id < queue.package_count && pkg_id < dependent_head.length && word_offset < completed_words.length && queue.node_count <= dependent_nodes.length {
@@ -654,7 +654,7 @@ public machine intrusive_spill_queue_complete_wave(
                     true -> {
                         let bit: u64 = 1u64 << bit_index;
                         transition (completed_words[word_offset] & bit) == 0u64 {
-                            false -> mark_intrusive_step(queue, completed_words, remaining_indegree, dependent_head, dependent_nodes, wave, idx + 1u64, limit),
+                            false -> mark_intrusive_step(queue, completed_words, remaining_indegree, dependent_head, dependent_nodes, wave, index + 1u64, limit),
                             true -> {
                                 completed_words[word_offset] = completed_words[word_offset] | bit;
                                 queue.completed_count = queue.completed_count +| 1u64;
@@ -675,7 +675,7 @@ public machine intrusive_spill_queue_complete_wave(
                                             dependent_head,
                                             dependent_nodes,
                                             wave,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             limit
                                         )
                                 }
@@ -711,18 +711,18 @@ public machine intrusive_spill_queue_has_dep(
 machine popcount_u64_bits(
     word: u64,
     bit: u64,
-    acc: u32
+    accumulator: u32
 ) -> u32
-    requires bit <= 64u64 && acc <= 64u32
+    requires bit <= 64u64 && accumulator <= 64u32
     ensures result <= 64u32
     terminates by 64u64 - bit {
     transition bit < 64u64 {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let set: bool8 = (word & (1u64 << bit)) != 0u64;
-            match set && acc < 64u32 {
-                true -> popcount_u64_bits(word, bit + 1u64, acc + 1u32),
-                false -> popcount_u64_bits(word, bit + 1u64, acc)
+            match set && accumulator < 64u32 {
+                true -> popcount_u64_bits(word, bit + 1u64, accumulator + 1u32),
+                false -> popcount_u64_bits(word, bit + 1u64, accumulator)
             }
         }
     }
@@ -765,20 +765,20 @@ public machine intrusive_spill_queue_reset_progress(
         dep_words: @[u64],
         row_base: u64,
         word_count: u64,
-        w: u64,
-        acc: u32
+        width: u64,
+        accumulator: u32
     ) -> u32
-        requires w <= word_count
-        terminates by word_count - w {
-        transition w < word_count {
-            false -> acc,
+        requires width <= word_count
+        terminates by word_count - width {
+        transition width < word_count {
+            false -> accumulator,
             true -> {
-                let cell: u64 = row_base +| w;
+                let cell: u64 = row_base +| width;
                 let bits: u32 = match cell < dep_words.length {
                     true -> popcount_u64_bits(dep_words[cell], 0u64, 0u32),
                     false -> 0u32
                 };
-                sum_row_bits_loop(dep_words, row_base, word_count, w + 1u64, acc +| bits)
+                sum_row_bits_loop(dep_words, row_base, word_count, width + 1u64, accumulator +| bits)
             }
         }
     }

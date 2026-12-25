@@ -230,37 +230,37 @@ machine find(
 
 machine reset(
     slots: @mutable [Slot],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= slots.length
-    terminates by slots.length - i {
+    requires index <= slots.length
+    terminates by slots.length - index {
     transition {
-        i == slots.length -> true,
-        i > 0 && slots[i - 1].id >= slots[i].id -> false,
+        index == slots.length -> true,
+        index > 0 && slots[index - 1].id >= slots[index].id -> false,
         _ -> {
-            let slot: Slot = slots[i];
-            slots[i] = Slot { id: slot.id, wide: slot.wide, .. };
-            reset(slots, i + 1)
+            let slot: Slot = slots[index];
+            slots[index] = Slot { id: slot.id, wide: slot.wide, .. };
+            reset(slots, index + 1)
         }
     }
 }
 
 machine prefix(
     slots: @mutable [Slot],
-    i: u64,
+    index: u64,
     used: u64,
     capacity: u64
 ) -> bool8
-    requires i <= slots.length && used <= capacity
-    terminates by slots.length - i {
+    requires index <= slots.length && used <= capacity
+    terminates by slots.length - index {
     transition {
-        i == slots.length -> true,
-        slots[i].end > capacity - used -> false,
+        index == slots.length -> true,
+        slots[index].end > capacity - used -> false,
         _ -> {
-            let next: u64 = used + slots[i].end;
-            slots[i].first = used;
-            slots[i].end = used;
-            prefix(slots, i + 1, next, capacity)
+            let next: u64 = used + slots[index].end;
+            slots[index].first = used;
+            slots[index].end = used;
+            prefix(slots, index + 1, next, capacity)
         }
     }
 }
@@ -291,36 +291,36 @@ machine index_copies(
     slots: @mutable [Slot],
     edges: @mutable [Edge],
     copies: @[|copy_plan|::CopyQuad],
-    i: u64,
+    index: u64,
     fill: bool8
 ) -> bool8
-    requires i <= copies.length
-    terminates by copies.length - i {
-    transition i < copies.length {
+    requires index <= copies.length
+    terminates by copies.length - index {
+    transition index < copies.length {
         false -> true,
         true -> {
-            let copy: |copy_plan|::CopyQuad = copies[i];
-            let src: u64 = find(@slots[..], copy.lo.src.slot_or_base, 0, slots.length);
-            let dst: u64 = find(@slots[..], copy.lo.dst.slot_or_base, 0, slots.length);
+            let copy: |copy_plan|::CopyQuad = copies[index];
+            let source: u64 = find(@slots[..], copy.lo.src.slot_or_base, 0, slots.length);
+            let destination: u64 = find(@slots[..], copy.lo.dst.slot_or_base, 0, slots.length);
             transition {
-                copy.lo.src.is_frame && src >= slots.length -> false,
-                copy.lo.dst.is_frame && dst >= slots.length -> false,
-                !copy.lo.src.is_frame || !copy.lo.dst.is_frame -> index_copies(slots, edges, copies, i + 1, fill),
+                copy.lo.src.is_frame && source >= slots.length -> false,
+                copy.lo.dst.is_frame && destination >= slots.length -> false,
+                !copy.lo.src.is_frame || !copy.lo.dst.is_frame -> index_copies(slots, edges, copies, index + 1, fill),
                 _ -> {
                     let forward: Edge = Edge {
-                        other: dst,
+                        other: destination,
                         offset: copy.lo.src.offset,
                         other_offset: copy.lo.dst.offset
                     };
                     let reverse: Edge = Edge {
-                        other: src,
+                        other: source,
                         offset: copy.lo.dst.offset,
                         other_offset: copy.lo.src.offset
                     };
                     transition {
-                        !add_edge(@mutable slots[src], edges, fill, forward) -> false,
-                        !add_edge(@mutable slots[dst], edges, fill, reverse) -> false,
-                        _ -> index_copies(slots, edges, copies, i + 1, fill)
+                        !add_edge(@mutable slots[source], edges, fill, forward) -> false,
+                        !add_edge(@mutable slots[destination], edges, fill, reverse) -> false,
+                        _ -> index_copies(slots, edges, copies, index + 1, fill)
                     }
                 }
             }
@@ -331,24 +331,24 @@ machine index_copies(
 machine enqueue(
     slots: @mutable [Slot],
     queue: @mutable Queue,
-    i: u64
+    index: u64
 )
-    requires i < slots.length {
+    requires index < slots.length {
     let tail: u64 = queue.tail;
-    match slots[i].queued || slots[i].first == slots[i].end {
+    match slots[index].queued || slots[index].first == slots[index].end {
         true -> {},
         false -> {
             match tail < slots.length {
                 true -> {
-                    slots[tail].next = i;
+                    slots[tail].next = index;
                 },
                 false -> {
-                    queue.head = i;
+                    queue.head = index;
                 }
             };
-            slots[i].queued = true;
-            slots[i].next = slots.length;
-            queue.tail = i;
+            slots[index].queued = true;
+            slots[index].next = slots.length;
+            queue.tail = index;
         }
     }
 }
@@ -356,17 +356,17 @@ machine enqueue(
 machine seed_wide(
     slots: @mutable [Slot],
     queue: @mutable Queue,
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            match slots[i].wide {
-                true -> enqueue(slots, queue, i),
+            match slots[index].wide {
+                true -> enqueue(slots, queue, index),
                 false -> {}
             };
-            seed_wide(slots, queue, i + 1)
+            seed_wide(slots, queue, index + 1)
         },
         false -> {}
     }
@@ -376,21 +376,21 @@ machine seed_ranges(
     slots: @mutable [Slot],
     queue: @mutable Queue,
     ranges: @[Range],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= ranges.length
-    terminates by ranges.length - i {
-    transition i < ranges.length {
+    requires index <= ranges.length
+    terminates by ranges.length - index {
+    transition index < ranges.length {
         false -> true,
         true -> {
-            let row: Range = ranges[i];
+            let row: Range = ranges[index];
             let slot: u64 = find(@slots[..], row.slot_id, 0, slots.length);
             transition {
                 slot >= slots.length || row.range_start > row.range_end -> false,
-                i > 0 && !precedes(ranges[i - 1], row.slot_id, row.range_start, row.range_end) -> false,
+                index > 0 && !precedes(ranges[index - 1], row.slot_id, row.range_start, row.range_end) -> false,
                 _ -> {
                     enqueue(slots, queue, slot);
-                    seed_ranges(slots, queue, ranges, i + 1)
+                    seed_ranges(slots, queue, ranges, index + 1)
                 }
             }
         }
@@ -443,15 +443,15 @@ machine neighbors(
     edges: @[Edge],
     current: u64,
     wide: bool8,
-    i: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires current < slots.length && i <= end && end <= edges.length
-    terminates by end - i {
+    requires current < slots.length && index <= end && end <= edges.length
+    terminates by end - index {
     transition {
-        i == end -> true,
-        !relax(slots, queue, ranges, current, edges[i], wide) -> false,
-        _ -> neighbors(slots, queue, ranges, edges, current, wide, i + 1, end)
+        index == end -> true,
+        !relax(slots, queue, ranges, current, edges[index], wide) -> false,
+        _ -> neighbors(slots, queue, ranges, edges, current, wide, index + 1, end)
     }
 }
 
@@ -464,12 +464,12 @@ machine drain(
     budget: u128
 ) -> bool8
     terminates by budget {
-    let i: u64 = queue.head;
+    let index: u64 = queue.head;
     transition {
-        i == slots.length -> true,
-        budget == 0u128 || i > slots.length -> false,
+        index == slots.length -> true,
+        budget == 0u128 || index > slots.length -> false,
         _ -> {
-            let row: Slot = slots[i];
+            let row: Slot = slots[index];
             queue.head = row.next;
             match row.next == slots.length {
                 true -> {
@@ -477,16 +477,16 @@ machine drain(
                 },
                 false -> {}
             };
-            slots[i].queued = false;
+            slots[index].queued = false;
             match !wide && row.range_visits < RANGE_VISITS {
                 true -> {
-                    slots[i].range_visits = row.range_visits + 1;
+                    slots[index].range_visits = row.range_visits + 1;
                 },
                 false -> {}
             };
             transition {
                 row.first > row.end || row.end > edges.length -> false,
-                !neighbors(slots, queue, ranges, edges, i, wide, row.first, row.end) -> false,
+                !neighbors(slots, queue, ranges, edges, index, wide, row.first, row.end) -> false,
                 _ -> drain(slots, edges, ranges, queue, wide, budget - 1u128)
             }
         }
@@ -496,18 +496,19 @@ machine drain(
 machine classify(
     slots: @[Slot],
     copies: @mutable [|copy_plan|::CopyQuad],
-    i: u64
+    index: u64
 )
-    requires i <= copies.length
-    terminates by copies.length - i {
-    transition i < copies.length {
+    requires index <= copies.length
+    terminates by copies.length - index {
+    transition index < copies.length {
         false -> {},
         true -> {
-            let lo: |ec|::CopyHalf = copies[i].lo;
-            let src: u64 = find(slots, lo.src.slot_or_base, 0, slots.length);
-            let dst: u64 = find(slots, lo.dst.slot_or_base, 0, slots.length);
-            copies[i].is_vec256 = (lo.src.is_frame && src < slots.length && slots[src].wide) || (lo.dst.is_frame && dst < slots.length && slots[dst].wide);
-            classify(slots, copies, i + 1)
+            let lo: |ec|::CopyHalf = copies[index].lo;
+            let source: u64 = find(slots, lo.src.slot_or_base, 0, slots.length);
+            let destination: u64 = find(slots, lo.dst.slot_or_base, 0, slots.length);
+            copies[index].is_vec256 = (lo.src.is_frame && source < slots.length && slots[source].wide) || (lo.dst.is_frame && destination < slots.length
+                && slots[destination].wide);
+            classify(slots, copies, index + 1)
         }
     }
 }

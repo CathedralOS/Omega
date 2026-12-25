@@ -91,17 +91,17 @@ public data ComparisonSettlementOutcome [copy] {
 
 machine check_strictly_increasing_loop(
     ids: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= ids.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= ids.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (ids[idx - 1u64] >= ids[idx]) {
+            transition (ids[index - 1u64] >= ids[index]) {
                 true -> false,
-                false -> check_strictly_increasing_loop(ids, len, idx + 1u64)
+                false -> check_strictly_increasing_loop(ids, byte_length, index + 1u64)
             }
         }
     }
@@ -109,20 +109,20 @@ machine check_strictly_increasing_loop(
 
 machine is_nondecreasing_u64_loop(
     ids: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= ids.length && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= ids.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (idx == 0u64) {
-                true -> is_nondecreasing_u64_loop(ids, len, 1u64),
+            transition (index == 0u64) {
+                true -> is_nondecreasing_u64_loop(ids, byte_length, 1u64),
                 false -> {
-                    transition (ids[idx - 1u64] > ids[idx]) {
+                    transition (ids[index - 1u64] > ids[index]) {
                         true -> false,
-                        false -> is_nondecreasing_u64_loop(ids, len, idx + 1u64)
+                        false -> is_nondecreasing_u64_loop(ids, byte_length, index + 1u64)
                     }
                 }
             }
@@ -132,28 +132,28 @@ machine is_nondecreasing_u64_loop(
 
 machine bsearch_contains_u64_loop(
     ids: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
     low: u64,
     span: u64
 ) -> bool8
-    requires len <= ids.length && low <= len && span <= len - low
+    requires byte_length <= ids.length && low <= byte_length && span <= byte_length - low
     terminates by span {
     transition (span == 0u64) {
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
-            transition (half < span && half <= len - low) {
+            transition (half < span && half <= byte_length - low) {
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: u64 = ids[mid];
-                    transition (cur == target) {
+                    let current: u64 = ids[mid];
+                    transition (current == target) {
                         true -> true,
                         false -> {
-                            transition (cur < target) {
-                                true -> bsearch_contains_u64_loop(ids, len, target, mid + 1u64, (span - half) - 1u64),
-                                false -> bsearch_contains_u64_loop(ids, len, target, low, half)
+                            transition (current < target) {
+                                true -> bsearch_contains_u64_loop(ids, byte_length, target, mid + 1u64, (span - half) - 1u64),
+                                false -> bsearch_contains_u64_loop(ids, byte_length, target, low, half)
                             }
                         }
                     }
@@ -165,11 +165,11 @@ machine bsearch_contains_u64_loop(
 
 machine bsearch_contains_u64(
     ids: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8
-    requires len <= ids.length {
-    transition (len == 0u64) {
+    requires byte_length <= ids.length {
+    transition (byte_length == 0u64) {
         true -> false,
         false -> {
             let first: u64 = ids[0u64];
@@ -177,9 +177,9 @@ machine bsearch_contains_u64(
                 true -> false,
                 false -> {
                     let delta: u64 = target -first;
-                    transition (delta < len && ids[delta] == target) {
+                    transition (delta < byte_length && ids[delta] == target) {
                         true -> true,
-                        false -> bsearch_contains_u64_loop(ids, len, target, 0u64, len)
+                        false -> bsearch_contains_u64_loop(ids, byte_length, target, 0u64, byte_length)
                     }
                 }
             }
@@ -189,18 +189,18 @@ machine bsearch_contains_u64(
 
 machine contains_u64_loop(
     ids: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= ids.length && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= ids.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (ids[idx] == target) {
+            transition (ids[index] == target) {
                 true -> true,
-                false -> contains_u64_loop(ids, len, target, idx + 1u64)
+                false -> contains_u64_loop(ids, byte_length, target, index + 1u64)
             }
         }
     }
@@ -212,20 +212,20 @@ machine check_all_in_module_loop(
     mod_sorted: bool8,
     scope_machines: @[u64],
     scope_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires mod_len <= module_machines.length && scope_len <= scope_machines.length && idx <= scope_len
-    terminates by scope_len - idx {
-    transition (idx >= scope_len) {
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length && index <= scope_len
+    terminates by scope_len - index {
+    transition (index >= scope_len) {
         true -> true,
         false -> {
             let present: bool8 = match mod_sorted {
-                true -> bsearch_contains_u64(module_machines, mod_len, scope_machines[idx]),
-                false -> contains_u64_loop(module_machines, mod_len, scope_machines[idx], 0u64)
+                true -> bsearch_contains_u64(module_machines, mod_len, scope_machines[index]),
+                false -> contains_u64_loop(module_machines, mod_len, scope_machines[index], 0u64)
             };
             transition (!present) {
                 true -> false,
-                false -> check_all_in_module_loop(module_machines, mod_len, mod_sorted, scope_machines, scope_len, idx + 1u64)
+                false -> check_all_in_module_loop(module_machines, mod_len, mod_sorted, scope_machines, scope_len, index + 1u64)
             }
         }
     }
@@ -259,19 +259,19 @@ data RealizationLookup [copy] {
 machine reals_strictly_sorted_loop(
     rows: @[RealizationRow],
     row_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires row_count <= rows.length && idx <= row_count
-    terminates by row_count - idx {
-    transition (idx >= row_count) {
+    requires row_count <= rows.length && index <= row_count
+    terminates by row_count - index {
+    transition (index >= row_count) {
         true -> true,
         false -> {
-            transition (idx == 0u64) {
+            transition (index == 0u64) {
                 true -> reals_strictly_sorted_loop(rows, row_count, 1u64),
                 false -> {
-                    transition (rows[idx - 1u64].terminal_operation >= rows[idx].terminal_operation) {
+                    transition (rows[index - 1u64].terminal_operation >= rows[index].terminal_operation) {
                         true -> false,
-                        false -> reals_strictly_sorted_loop(rows, row_count, idx + 1u64)
+                        false -> reals_strictly_sorted_loop(rows, row_count, index + 1u64)
                     }
                 }
             }
@@ -296,11 +296,11 @@ machine bsearch_realization_loop(
                 false -> RealizationLookup { count: 0u64, index: row_count },
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: u64 = rows[mid].terminal_operation;
-                    transition (cur == op_id) {
+                    let current: u64 = rows[mid].terminal_operation;
+                    transition (current == op_id) {
                         true -> RealizationLookup { count: 1u64, index: mid },
                         false -> {
-                            transition (cur < op_id) {
+                            transition (current < op_id) {
                                 true -> bsearch_realization_loop(rows, row_count, op_id, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_realization_loop(rows, row_count, op_id, low, half)
                             }
@@ -316,18 +316,18 @@ machine find_unique_realization_for_op(
     rows: @[RealizationRow],
     row_count: u64,
     op_id: u64,
-    idx: u64,
+    entry_index: u64,
     found_count: u64,
     found_idx: u64
 ) -> RealizationLookup
-    requires row_count <= rows.length && idx <= row_count && found_count <= idx && found_idx <= row_count
-    terminates by row_count - idx {
-    transition (idx >= row_count) {
+    requires row_count <= rows.length && entry_index <= row_count && found_count <= entry_index && found_idx <= row_count
+    terminates by row_count - entry_index {
+    transition (entry_index >= row_count) {
         true -> RealizationLookup { count: found_count, index: found_idx },
         false -> {
-            transition (rows[idx].terminal_operation == op_id) {
-                true -> find_unique_realization_for_op(rows, row_count, op_id, idx + 1u64, found_count + 1u64, idx),
-                false -> find_unique_realization_for_op(rows, row_count, op_id, idx + 1u64, found_count, found_idx)
+            transition (rows[entry_index].terminal_operation == op_id) {
+                true -> find_unique_realization_for_op(rows, row_count, op_id, entry_index + 1u64, found_count + 1u64, entry_index),
+                false -> find_unique_realization_for_op(rows, row_count, op_id, entry_index + 1u64, found_count, found_idx)
             }
         }
     }
@@ -363,11 +363,11 @@ machine bsearch_plan_digest_loop(
                 false -> plan_count,
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: u64 = digests[mid];
-                    transition (cur == target) {
+                    let current: u64 = digests[mid];
+                    transition (current == target) {
                         true -> mid,
                         false -> {
-                            transition (cur < target) {
+                            transition (current < target) {
                                 true -> bsearch_plan_digest_loop(digests, plan_count, target, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_plan_digest_loop(digests, plan_count, target, low, half)
                             }
@@ -383,13 +383,13 @@ machine find_unique_plan_digest(
     digests: @[u64],
     plan_count: u64,
     target: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_idx: u64
 ) -> u64
-    requires plan_count <= digests.length && idx <= plan_count && found_count <= idx && found_idx <= plan_count
-    terminates by plan_count - idx {
-    transition (idx >= plan_count) {
+    requires plan_count <= digests.length && index <= plan_count && found_count <= index && found_idx <= plan_count
+    terminates by plan_count - index {
+    transition (index >= plan_count) {
         true -> {
             transition (found_count == 1u64) {
                 true -> found_idx,
@@ -397,9 +397,9 @@ machine find_unique_plan_digest(
             }
         },
         false -> {
-            transition (digests[idx] == target) {
-                true -> find_unique_plan_digest(digests, plan_count, target, idx + 1u64, found_count + 1u64, idx),
-                false -> find_unique_plan_digest(digests, plan_count, target, idx + 1u64, found_count, found_idx)
+            transition (digests[index] == target) {
+                true -> find_unique_plan_digest(digests, plan_count, target, index + 1u64, found_count + 1u64, index),
+                false -> find_unique_plan_digest(digests, plan_count, target, index + 1u64, found_count, found_idx)
             }
         }
     }
@@ -423,52 +423,52 @@ machine count_scoped_float_ops_loop(
     op_count: u64,
     scope_machines: @[u64],
     scope_len: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires op_count <= ops.length && scope_len <= scope_machines.length && idx <= op_count && acc <= idx
-    terminates by op_count - idx {
-    transition (idx >= op_count) {
-        true -> acc,
+    requires op_count <= ops.length && scope_len <= scope_machines.length && index <= op_count && accumulator <= index
+    terminates by op_count - index {
+    transition (index >= op_count) {
+        true -> accumulator,
         false -> {
-            let op: ComparisonOpRecord = ops[idx];
-            let matched: bool8 = op.op_kind == CMP_OP_IEEE_FLOAT && bsearch_contains_u64(scope_machines, scope_len, op.machine_id);
+            let operation: ComparisonOpRecord = ops[index];
+            let matched: bool8 = operation.op_kind == CMP_OP_IEEE_FLOAT && bsearch_contains_u64(scope_machines, scope_len, operation.machine_id);
             let next_acc: u64 = match matched {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_scoped_float_ops_loop(ops, op_count, scope_machines, scope_len, idx + 1u64, next_acc)
+            count_scoped_float_ops_loop(ops, op_count, scope_machines, scope_len, index + 1u64, next_acc)
         }
     }
 }
 
 machine pair_less_u64(
-    a0: u64,
-    a1: u64,
+    first_arg: u64,
+    second_arg: u64,
     b0: u64,
     b1: u64
 ) -> bool8 {
-    a0 < b0 || (a0 == b0 && a1 < b1)
+    first_arg < b0 || (first_arg == b0 && second_arg < b1)
 }
 
 machine ops_strictly_sorted_loop(
     ops: @[ComparisonOpRecord],
     op_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires op_count <= ops.length && idx <= op_count
-    terminates by op_count - idx {
-    transition (idx >= op_count) {
+    requires op_count <= ops.length && index <= op_count
+    terminates by op_count - index {
+    transition (index >= op_count) {
         true -> true,
         false -> {
-            transition (idx == 0u64) {
+            transition (index == 0u64) {
                 true -> ops_strictly_sorted_loop(ops, op_count, 1u64),
                 false -> {
-                    let prev: ComparisonOpRecord = ops[idx - 1u64];
-                    let cur: ComparisonOpRecord = ops[idx];
-                    transition (!pair_less_u64(prev.machine_id, prev.operation_id, cur.machine_id, cur.operation_id)) {
+                    let prev: ComparisonOpRecord = ops[index - 1u64];
+                    let current: ComparisonOpRecord = ops[index];
+                    transition (!pair_less_u64(prev.machine_id, prev.operation_id, current.machine_id, current.operation_id)) {
                         true -> false,
-                        false -> ops_strictly_sorted_loop(ops, op_count, idx + 1u64)
+                        false -> ops_strictly_sorted_loop(ops, op_count, index + 1u64)
                     }
                 }
             }
@@ -479,21 +479,21 @@ machine ops_strictly_sorted_loop(
 machine float_occs_strictly_sorted_loop(
     occs: @[FloatComparisonOccurrence],
     occ_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires occ_len <= occs.length && idx <= occ_len
-    terminates by occ_len - idx {
-    transition (idx >= occ_len) {
+    requires occ_len <= occs.length && index <= occ_len
+    terminates by occ_len - index {
+    transition (index >= occ_len) {
         true -> true,
         false -> {
-            transition (idx == 0u64) {
+            transition (index == 0u64) {
                 true -> float_occs_strictly_sorted_loop(occs, occ_len, 1u64),
                 false -> {
-                    let prev: FloatComparisonOccurrence = occs[idx - 1u64];
-                    let cur: FloatComparisonOccurrence = occs[idx];
-                    transition (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, cur.terminal_machine, cur.terminal_operation)) {
+                    let prev: FloatComparisonOccurrence = occs[index - 1u64];
+                    let current: FloatComparisonOccurrence = occs[index];
+                    transition (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, current.terminal_machine, current.terminal_operation)) {
                         true -> false,
-                        false -> float_occs_strictly_sorted_loop(occs, occ_len, idx + 1u64)
+                        false -> float_occs_strictly_sorted_loop(occs, occ_len, index + 1u64)
                     }
                 }
             }
@@ -504,21 +504,21 @@ machine float_occs_strictly_sorted_loop(
 machine int_occs_strictly_sorted_loop(
     occs: @[IntegerComparisonOccurrence],
     occ_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires occ_len <= occs.length && idx <= occ_len
-    terminates by occ_len - idx {
-    transition (idx >= occ_len) {
+    requires occ_len <= occs.length && index <= occ_len
+    terminates by occ_len - index {
+    transition (index >= occ_len) {
         true -> true,
         false -> {
-            transition (idx == 0u64) {
+            transition (index == 0u64) {
                 true -> int_occs_strictly_sorted_loop(occs, occ_len, 1u64),
                 false -> {
-                    let prev: IntegerComparisonOccurrence = occs[idx - 1u64];
-                    let cur: IntegerComparisonOccurrence = occs[idx];
-                    transition (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, cur.terminal_machine, cur.terminal_operation)) {
+                    let prev: IntegerComparisonOccurrence = occs[index - 1u64];
+                    let current: IntegerComparisonOccurrence = occs[index];
+                    transition (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, current.terminal_machine, current.terminal_operation)) {
                         true -> false,
-                        false -> int_occs_strictly_sorted_loop(occs, occ_len, idx + 1u64)
+                        false -> int_occs_strictly_sorted_loop(occs, occ_len, index + 1u64)
                     }
                 }
             }
@@ -528,19 +528,19 @@ machine int_occs_strictly_sorted_loop(
 
 machine has_earlier_float_dup_loop(
     occs: @[FloatComparisonOccurrence],
-    idx: u64,
+    index: u64,
     machine_id: u64,
     op_id: u64,
     scan: u64
 ) -> bool8
-    requires idx < occs.length && scan <= idx
-    terminates by idx - scan {
-    transition (scan >= idx) {
+    requires index < occs.length && scan <= index
+    terminates by index - scan {
+    transition (scan >= index) {
         true -> false,
         false -> {
             transition (occs[scan].terminal_machine == machine_id && occs[scan].terminal_operation == op_id) {
                 true -> true,
-                false -> has_earlier_float_dup_loop(occs, idx, machine_id, op_id, scan + 1u64)
+                false -> has_earlier_float_dup_loop(occs, index, machine_id, op_id, scan + 1u64)
             }
         }
     }
@@ -548,19 +548,19 @@ machine has_earlier_float_dup_loop(
 
 machine has_earlier_int_dup_loop(
     occs: @[IntegerComparisonOccurrence],
-    idx: u64,
+    index: u64,
     machine_id: u64,
     op_id: u64,
     scan: u64
 ) -> bool8
-    requires idx < occs.length && scan <= idx
-    terminates by idx - scan {
-    transition (scan >= idx) {
+    requires index < occs.length && scan <= index
+    terminates by index - scan {
+    transition (scan >= index) {
         true -> false,
         false -> {
             transition (occs[scan].terminal_machine == machine_id && occs[scan].terminal_operation == op_id) {
                 true -> true,
-                false -> has_earlier_int_dup_loop(occs, idx, machine_id, op_id, scan + 1u64)
+                false -> has_earlier_int_dup_loop(occs, index, machine_id, op_id, scan + 1u64)
             }
         }
     }
@@ -584,11 +584,11 @@ machine bsearch_unique_op_loop(
                 false -> op_count,
                 true -> {
                     let mid: u64 = low + half;
-                    let cur: ComparisonOpRecord = ops[mid];
-                    transition (cur.machine_id == machine_id && cur.operation_id == op_id) {
+                    let current: ComparisonOpRecord = ops[mid];
+                    transition (current.machine_id == machine_id && current.operation_id == op_id) {
                         true -> mid,
                         false -> {
-                            transition (pair_less_u64(cur.machine_id, cur.operation_id, machine_id, op_id)) {
+                            transition (pair_less_u64(current.machine_id, current.operation_id, machine_id, op_id)) {
                                 true -> bsearch_unique_op_loop(ops, op_count, machine_id, op_id, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_unique_op_loop(ops, op_count, machine_id, op_id, low, half)
                             }
@@ -605,13 +605,13 @@ machine find_unique_op_loop(
     op_count: u64,
     machine_id: u64,
     op_id: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_idx: u64
 ) -> u64
-    requires op_count <= ops.length && idx <= op_count && found_count <= idx && found_idx <= op_count
-    terminates by op_count - idx {
-    transition (idx >= op_count) {
+    requires op_count <= ops.length && index <= op_count && found_count <= index && found_idx <= op_count
+    terminates by op_count - index {
+    transition (index >= op_count) {
         true -> {
             transition (found_count == 1u64) {
                 true -> found_idx,
@@ -619,9 +619,9 @@ machine find_unique_op_loop(
             }
         },
         false -> {
-            transition (ops[idx].machine_id == machine_id && ops[idx].operation_id == op_id) {
-                true -> find_unique_op_loop(ops, op_count, machine_id, op_id, idx + 1u64, found_count + 1u64, idx),
-                false -> find_unique_op_loop(ops, op_count, machine_id, op_id, idx + 1u64, found_count, found_idx)
+            transition (ops[index].machine_id == machine_id && ops[index].operation_id == op_id) {
+                true -> find_unique_op_loop(ops, op_count, machine_id, op_id, index + 1u64, found_count + 1u64, index),
+                false -> find_unique_op_loop(ops, op_count, machine_id, op_id, index + 1u64, found_count, found_idx)
             }
         }
     }
@@ -658,18 +658,18 @@ machine validate_float_roster_loop(
     occs_sorted: bool8,
     scope_machines: @[u64],
     scope_len: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && idx <= occ_len
-    terminates by occ_len - idx {
-    transition (idx >= occ_len) {
+    requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && index <= occ_len
+    terminates by occ_len - index {
+    transition (index >= occ_len) {
         true -> CMP_OK,
         false -> {
-            let occ: FloatComparisonOccurrence = occs[idx];
+            let occ: FloatComparisonOccurrence = occs[index];
             transition (!bsearch_contains_u64(scope_machines, scope_len, occ.terminal_machine)) {
                 true -> CMP_ERR_OCC_OUT_OF_SCOPE,
                 false -> {
-                    let is_dup: bool8 = !occs_sorted && has_earlier_float_dup_loop(occs, idx, occ.terminal_machine, occ.terminal_operation, 0u64);
+                    let is_dup: bool8 = !occs_sorted && has_earlier_float_dup_loop(occs, index, occ.terminal_machine, occ.terminal_operation, 0u64);
                     transition (is_dup) {
                         true -> CMP_ERR_DUPLICATE_OCC,
                         false -> {
@@ -680,15 +680,15 @@ machine validate_float_roster_loop(
                                     transition (op_idx >= op_count) {
                                         true -> CMP_ERR_OP_NOT_UNIQUE,
                                         false -> {
-                                            let op: ComparisonOpRecord = ops[op_idx];
-                                            transition (op.op_kind != CMP_OP_IEEE_FLOAT || occ.comparison > CMP_REL_GE || op.comparison_rel != occ.comparison) {
+                                            let operation: ComparisonOpRecord = ops[op_idx];
+                                            transition (operation.op_kind != CMP_OP_IEEE_FLOAT || occ.comparison > CMP_REL_GE || operation.comparison_rel != occ.comparison) {
                                                 true -> CMP_ERR_OP_KIND_CHANGED,
                                                 false -> {
-                                                    transition (op.result_scalar != CMP_SCALAR_BOOL) {
+                                                    transition (operation.result_scalar != CMP_SCALAR_BOOL) {
                                                         true -> CMP_ERR_RESULT_NOT_BOOL,
                                                         false -> {
-                                                            transition (!is_float_scalar(occ.format_scalar) || op.left_scalar != occ.format_scalar
-                                                                    || op.right_scalar != occ.format_scalar) {
+                                                            transition (!is_float_scalar(occ.format_scalar) || operation.left_scalar != occ.format_scalar
+                                                                    || operation.right_scalar != occ.format_scalar) {
                                                                 true -> CMP_ERR_OPERAND_TYPE_MISMATCH,
                                                                 false ->
                                                                     validate_float_roster_loop(
@@ -702,7 +702,7 @@ machine validate_float_roster_loop(
                                                                         occs_sorted,
                                                                         scope_machines,
                                                                         scope_len,
-                                                                        idx + 1u64
+                                                                        index + 1u64
                                                                     )
                                                             }
                                                         }
@@ -814,18 +814,18 @@ machine validate_int_roster_loop(
     occs_sorted: bool8,
     scope_machines: @[u64],
     scope_len: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && idx <= occ_len
-    terminates by occ_len - idx {
-    transition (idx >= occ_len) {
+    requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && index <= occ_len
+    terminates by occ_len - index {
+    transition (index >= occ_len) {
         true -> CMP_OK,
         false -> {
-            let occ: IntegerComparisonOccurrence = occs[idx];
+            let occ: IntegerComparisonOccurrence = occs[index];
             transition (!bsearch_contains_u64(scope_machines, scope_len, occ.terminal_machine)) {
                 true -> CMP_ERR_OCC_OUT_OF_SCOPE,
                 false -> {
-                    let is_dup: bool8 = !occs_sorted && has_earlier_int_dup_loop(occs, idx, occ.terminal_machine, occ.terminal_operation, 0u64);
+                    let is_dup: bool8 = !occs_sorted && has_earlier_int_dup_loop(occs, index, occ.terminal_machine, occ.terminal_operation, 0u64);
                     transition (is_dup) {
                         true -> CMP_ERR_DUPLICATE_OCC,
                         false -> {
@@ -836,18 +836,18 @@ machine validate_int_roster_loop(
                                     transition (op_idx >= op_count) {
                                         true -> CMP_ERR_OP_NOT_UNIQUE,
                                         false -> {
-                                            let op: ComparisonOpRecord = ops[op_idx];
-                                            transition (!integer_rel_matches_op_kind(occ.comparison, op.op_kind)) {
+                                            let operation: ComparisonOpRecord = ops[op_idx];
+                                            transition (!integer_rel_matches_op_kind(occ.comparison, operation.op_kind)) {
                                                 true -> CMP_ERR_OP_KIND_CHANGED,
                                                 false -> {
-                                                    transition (op.result_scalar != CMP_SCALAR_BOOL) {
+                                                    transition (operation.result_scalar != CMP_SCALAR_BOOL) {
                                                         true -> CMP_ERR_RESULT_NOT_BOOL,
                                                         false -> {
-                                                            transition (occ.comparison == CMP_REL_NE && op.boolean_not_count != 1u32) {
+                                                            transition (occ.comparison == CMP_REL_NE && operation.boolean_not_count != 1u32) {
                                                                 true -> CMP_ERR_NOT_EQUAL_NEGATION_COUNT,
                                                                 false -> {
-                                                                    transition (!is_integer_scalar(occ.integer_scalar) || op.left_scalar != occ.integer_scalar
-                                                                            || op.right_scalar != occ.integer_scalar) {
+                                                                    transition (!is_integer_scalar(occ.integer_scalar) || operation.left_scalar != occ.integer_scalar
+                                                                            || operation.right_scalar != occ.integer_scalar) {
                                                                         true -> CMP_ERR_OPERAND_TYPE_MISMATCH,
                                                                         false ->
                                                                             validate_int_roster_loop(
@@ -861,7 +861,7 @@ machine validate_int_roster_loop(
                                                                                 occs_sorted,
                                                                                 scope_machines,
                                                                                 scope_len,
-                                                                                idx + 1u64
+                                                                                index + 1u64
                                                                             )
                                                                     }
                                                                 }
@@ -917,7 +917,7 @@ public machine validate_integer_comparison_roster(
 machine settle_one_comparison(
     plan_digests: @[u64],
     plan_count: u64,
-    op: ComparisonOpRecord,
+    operation: ComparisonOpRecord,
     row: RealizationRow,
     p_idx: u64,
     float_len: u64,
@@ -926,9 +926,9 @@ machine settle_one_comparison(
     int_occs: @mutable [IntegerComparisonOccurrence]
 ) -> ComparisonSettlementOutcome
     requires plan_count <= plan_digests.length && p_idx < plan_count && float_len <= float_occs.length && int_len <= int_occs.length {
-    transition (op.op_kind == CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_FLOAT_CMP) {
+    transition (operation.op_kind == CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_FLOAT_CMP) {
         true -> {
-            transition (row.exec_rel != op.comparison_rel) {
+            transition (row.exec_rel != operation.comparison_rel) {
                 true -> ComparisonSettlementOutcome {
                         status: CMP_ERR_FLOAT_MEANING_CHANGED,
                         float_len: float_len,
@@ -943,11 +943,11 @@ machine settle_one_comparison(
                             },
                         false -> {
                             float_occs[float_len] = FloatComparisonOccurrence {
-                                terminal_machine: op.machine_id,
-                                terminal_operation: op.operation_id,
+                                terminal_machine: operation.machine_id,
+                                terminal_operation: operation.operation_id,
                                 provider_plan_index: p_idx,
                                 provider_plan_commitment: plan_digests[p_idx],
-                                comparison: op.comparison_rel,
+                                comparison: operation.comparison_rel,
                                 format_scalar: row.exec_scalar_type
                             };
                             ComparisonSettlementOutcome {
@@ -961,7 +961,7 @@ machine settle_one_comparison(
             }
         },
         false -> {
-            transition (op.op_kind != CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_INT_CMP) {
+            transition (operation.op_kind != CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_INT_CMP) {
                 true -> {
                     transition (int_len >= int_occs.length) {
                         true -> ComparisonSettlementOutcome {
@@ -971,8 +971,8 @@ machine settle_one_comparison(
                             },
                         false -> {
                             int_occs[int_len] = IntegerComparisonOccurrence {
-                                terminal_machine: op.machine_id,
-                                terminal_operation: op.operation_id,
+                                terminal_machine: operation.machine_id,
+                                terminal_operation: operation.operation_id,
                                 provider_plan_index: p_idx,
                                 provider_plan_commitment: plan_digests[p_idx],
                                 comparison: row.exec_rel,
@@ -1013,7 +1013,7 @@ machine settle_comparisons_loop(
     scope_machines: @[u64],
     scope_len: u64,
     flags: SettleSortFlags,
-    idx: u64,
+    entry_index: u64,
     float_len: u64,
     int_len: u64,
     float_occs: @mutable [FloatComparisonOccurrence],
@@ -1024,11 +1024,11 @@ machine settle_comparisons_loop(
         && plan_count <= plan_digests.length
         && real_count <= realizations.length
         && scope_len <= scope_machines.length
-        && idx <= op_count
+        && entry_index <= op_count
         && float_len <= float_occs.length
         && int_len <= int_occs.length
-    terminates by op_count - idx {
-    transition (idx >= op_count) {
+    terminates by op_count - entry_index {
+    transition (entry_index >= op_count) {
         true -> {
             let f_status: u32 = validate_ieee_float_comparison_roster(
                 module_machines,
@@ -1062,9 +1062,10 @@ machine settle_comparisons_loop(
             }
         },
         false -> {
-            let op: ComparisonOpRecord = ops[idx];
-            let in_scope: bool8 = bsearch_contains_u64(scope_machines, scope_len, op.machine_id);
-            let is_cmp: bool8 = op.op_kind == CMP_OP_IEEE_FLOAT || op.op_kind == CMP_OP_INT_EQ || op.op_kind == CMP_OP_INT_LT || op.op_kind == CMP_OP_INT_LE;
+            let operation: ComparisonOpRecord = ops[entry_index];
+            let in_scope: bool8 = bsearch_contains_u64(scope_machines, scope_len, operation.machine_id);
+            let is_cmp: bool8 = operation.op_kind == CMP_OP_IEEE_FLOAT || operation.op_kind == CMP_OP_INT_EQ || operation.op_kind == CMP_OP_INT_LT
+                || operation.op_kind == CMP_OP_INT_LE;
             transition (!in_scope || !is_cmp) {
                 true ->
                     settle_comparisons_loop(
@@ -1079,14 +1080,14 @@ machine settle_comparisons_loop(
                         scope_machines,
                         scope_len,
                         flags,
-                        idx + 1u64,
+                        entry_index + 1u64,
                         float_len,
                         int_len,
                         float_occs,
                         int_occs
                     ),
                 false -> {
-                    let real_hit: RealizationLookup = lookup_unique_realization(realizations, real_count, flags.reals_sorted, op.operation_id);
+                    let real_hit: RealizationLookup = lookup_unique_realization(realizations, real_count, flags.reals_sorted, operation.operation_id);
                     transition (real_hit.count > 1u64) {
                         true -> ComparisonSettlementOutcome {
                                 status: CMP_ERR_OP_NOT_UNIQUE,
@@ -1096,7 +1097,7 @@ machine settle_comparisons_loop(
                         false -> {
                             transition (real_hit.count == 0u64 || real_hit.index >= real_count) {
                                 true -> {
-                                    transition (op.op_kind == CMP_OP_IEEE_FLOAT) {
+                                    transition (operation.op_kind == CMP_OP_IEEE_FLOAT) {
                                         true -> ComparisonSettlementOutcome {
                                                 status: CMP_ERR_MISSING_FLOAT_EXECUTION,
                                                 float_len: float_len,
@@ -1115,7 +1116,7 @@ machine settle_comparisons_loop(
                                                 scope_machines,
                                                 scope_len,
                                                 flags,
-                                                idx + 1u64,
+                                                entry_index + 1u64,
                                                 float_len,
                                                 int_len,
                                                 float_occs,
@@ -1152,7 +1153,7 @@ machine settle_comparisons_loop(
                                                             let step: ComparisonSettlementOutcome = settle_one_comparison(
                                                                 plan_digests,
                                                                 plan_count,
-                                                                op,
+                                                                operation,
                                                                 row,
                                                                 p_idx,
                                                                 float_len,
@@ -1175,7 +1176,7 @@ machine settle_comparisons_loop(
                                                                         scope_machines,
                                                                         scope_len,
                                                                         flags,
-                                                                        idx + 1u64,
+                                                                        entry_index + 1u64,
                                                                         step.float_len,
                                                                         step.int_len,
                                                                         float_occs,

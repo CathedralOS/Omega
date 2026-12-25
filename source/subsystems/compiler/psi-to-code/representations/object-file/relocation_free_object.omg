@@ -186,15 +186,15 @@ machine check_requirements_and_images(
     machine check_images(
         addrs: @[RelocationFreeImageAddressView],
         text_len: u64,
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= addrs.length
-        terminates by addrs.length - i {
-        transition i < addrs.length {
+        requires index <= addrs.length
+        terminates by addrs.length - index {
+        transition index < addrs.length {
             true -> {
-                let off: u64 = addrs[i].max_patch_offset;
-                match off <= U64_MAX - 4u64 && (off + 4u64) <= text_len {
-                    true -> check_images(addrs, text_len, i + 1u64),
+                let offset: u64 = addrs[index].max_patch_offset;
+                match offset <= U64_MAX - 4u64 && (offset + 4u64) <= text_len {
+                    true -> check_images(addrs, text_len, index + 1u64),
                     false -> ERR_IMAGE_FIELD_OUTSIDE_TEXT_SECTION
                 }
             },
@@ -213,17 +213,17 @@ machine check_symbols(
     machine has_dup_machine(
         syms: @[RelocationFreeFunctionSymbolView],
         target_m: u64,
-        j: u64,
+        inner_index: u64,
         limit: u64
     ) -> bool8
         requires limit <= syms.length
-        requires j <= limit
-        terminates by limit - j {
-        transition j < limit {
+        requires inner_index <= limit
+        terminates by limit - inner_index {
+        transition inner_index < limit {
             true ->
-                match syms[j].machine_id == target_m {
+                match syms[inner_index].machine_id == target_m {
                     true -> true,
-                    false -> has_dup_machine(syms, target_m, j + 1u64, limit)
+                    false -> has_dup_machine(syms, target_m, inner_index + 1u64, limit)
                 },
             false -> false
         }
@@ -233,22 +233,22 @@ machine check_symbols(
         syms: @[RelocationFreeFunctionSymbolView],
         pool: @[u8],
         cur_name: @[u8],
-        j: u64,
+        inner_index: u64,
         limit: u64
     ) -> bool8
         requires limit <= syms.length
-        requires j <= limit
-        terminates by limit - j {
-        transition j < limit {
+        requires inner_index <= limit
+        terminates by limit - inner_index {
+        transition inner_index < limit {
             true -> {
-                let s: RelocationFreeFunctionSymbolView = syms[j];
-                match s.name_start <= pool.length && s.name_len <= pool.length - s.name_start && s.name_start <= U64_MAX - s.name_len {
+                let state: RelocationFreeFunctionSymbolView = syms[inner_index];
+                match state.name_start <= pool.length && state.name_len <= pool.length - state.name_start && state.name_start <= U64_MAX - state.name_len {
                     true ->
-                        match |tm|::bytes_eq(@pool[s.name_start..s.name_start + s.name_len], cur_name) {
+                        match |tm|::bytes_eq(@pool[state.name_start..state.name_start + state.name_len], cur_name) {
                             true -> true,
-                            false -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
+                            false -> has_dup_name(syms, pool, cur_name, inner_index + 1u64, limit)
                         },
-                    false -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
+                    false -> has_dup_name(syms, pool, cur_name, inner_index + 1u64, limit)
                 }
             },
             false -> false
@@ -501,17 +501,17 @@ machine check_imports_and_calls(
     }
 
     machine clear_used(
-        buf: @mutable [bool8],
-        len: u64,
+        buffer: @mutable [bool8],
+        byte_length: u64,
         item_index: u64
     )
-        requires len <= buf.length
-        requires item_index <= len
-        terminates by len - item_index {
-        transition item_index < len {
+        requires byte_length <= buffer.length
+        requires item_index <= byte_length
+        terminates by byte_length - item_index {
+        transition item_index < byte_length {
             true -> {
-                buf[item_index] = false;
-                clear_used(buf, len, item_index + 1u64)
+                buffer[item_index] = false;
+                clear_used(buffer, byte_length, item_index + 1u64)
             },
             false -> done()
         }

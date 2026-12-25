@@ -103,24 +103,24 @@ public machine macho_dylib_cmd_size(
 
 public machine macho_write_load_dylib_command(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     path: @[u8],
     meta: |im_lc|::MachoDylibMeta
 ) -> u64
-    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && pos <= out.length
+    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= out.length
     ensures result <= out.length {
-    |im_lc|::write_macho_load_dylib_command(out, pos, path, meta)
+    |im_lc|::write_macho_load_dylib_command(out, position, path, meta)
 }
 
 public machine macho_write_id_dylib_command(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     path: @[u8],
     meta: |im_lc|::MachoDylibMeta
 ) -> u64
-    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && pos <= out.length
+    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= out.length
     ensures result <= out.length {
-    |im_lc|::write_macho_id_dylib_command(out, pos, path, meta)
+    |im_lc|::write_macho_id_dylib_command(out, position, path, meta)
 }
 
 public machine macho_code_signature_size(
@@ -135,12 +135,12 @@ public machine macho_code_signature_size(
 
 public machine macho_write_uleb128(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     value: u64
 ) -> u64
-    requires pos <= out.length
+    requires position <= out.length
     ensures result <= out.length {
-    |im_reb|::write_uleb128(out, pos, value)
+    |im_reb|::write_uleb128(out, position, value)
 }
 
 public machine macho_validate_component_exports(

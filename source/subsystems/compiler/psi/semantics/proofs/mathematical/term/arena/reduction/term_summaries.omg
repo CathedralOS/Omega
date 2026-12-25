@@ -27,9 +27,9 @@ machine child_summary_at(
     built_len: u64
 ) -> |tw|::TermSummary
     requires built_len <= summaries.length {
-    let idx: u64 = handle as u64;
-    match idx < built_len {
-        true -> summaries[idx],
+    let index: u64 = handle as u64;
+    match index < built_len {
+        true -> summaries[index],
         // A forward or malformed edge is unknown. Only traversal can
         // decide whether it is valid against the complete input arena.
         false -> unknown()
@@ -57,18 +57,18 @@ public machine universe_parameter_arity(
     machine collect(
         summaries: @[|tw|::TermSummary],
         roots: @[u32],
-        i: u64,
+        entry_index: u64,
         answer: |lv|::LevelGraph
     ) -> |lv|::LevelGraph
-        requires i <= roots.length
-        terminates by roots.length - i {
+        requires entry_index <= roots.length
+        terminates by roots.length - entry_index {
         transition {
-            i == roots.length || answer.status != |lv|::LEVEL_OK -> answer,
+            entry_index == roots.length || answer.status != |lv|::LEVEL_OK -> answer,
             _ -> {
-                let index: u64 = roots[i] as u64;
+                let index: u64 = roots[entry_index] as u64;
                 transition index < summaries.length {
                     false -> |lv|::LevelGraph { status: |lv|::LEVEL_ERR_INVALID_HANDLE, .. },
-                    true -> collect(summaries, roots, i + 1, combine(answer, summaries[index].levels))
+                    true -> collect(summaries, roots, entry_index + 1, combine(answer, summaries[index].levels))
                 }
             }
         }

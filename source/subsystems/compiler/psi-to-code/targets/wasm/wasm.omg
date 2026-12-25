@@ -274,11 +274,11 @@ public machine wasm_cfg_branch_depth_slices(
     plan_header: |cfgs|::PlanHeader,
     plan_position: @[u64],
     plan_rows: @[|cfgs|::Block],
-    pos: u64,
+    position: u64,
     dest: u64,
     conditional: bool8
 ) -> u64 {
-    |cfgs|::branch_depth_slices(plan_header, plan_position, plan_rows, pos, dest, conditional)
+    |cfgs|::branch_depth_slices(plan_header, plan_position, plan_rows, position, dest, conditional)
 }
 
 public machine wasm_emit_parallel_edge_copies(

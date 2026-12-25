@@ -838,7 +838,7 @@ public machine compile_module(
                         |wasm|::CoreEntry::Component { surface as _ } -> "main",
                         |wasm|::CoreEntry::Process { memory64 as _ } -> "_start"
                     };
-                    let res: |wasm|::CompiledWasmModule = match status == |wasm|::WASM_COMPILE_OK {
+                    let outcome: |wasm|::CompiledWasmModule = match status == |wasm|::WASM_COMPILE_OK {
                         false -> |wasm|::CompiledWasmModule { status: status, .. },
                         true ->
                             |wasm|::emit_program(
@@ -858,7 +858,7 @@ public machine compile_module(
                     };
                     ab_release(move ab_bufs);
                     ad_release(move ad_bufs);
-                    res
+                    outcome
                 }
             }
     }
@@ -927,7 +927,7 @@ public machine compile_component(
                         ab_facts,
                         ab_types
                     );
-                    let res: |wasm|::CompiledWasmComponent = match status == |wasm|::WASM_COMPILE_OK {
+                    let outcome: |wasm|::CompiledWasmComponent = match status == |wasm|::WASM_COMPILE_OK {
                         false -> |wasm|::CompiledWasmComponent { status: status, .. },
                         true ->
                             |wasm|::emit_component(
@@ -949,7 +949,7 @@ public machine compile_component(
                     };
                     ab_release(move ab_bufs);
                     ad_release(move ad_bufs);
-                    res
+                    outcome
                 }
             }
     }

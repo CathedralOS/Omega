@@ -22,10 +22,10 @@ public machine domain_digest(
 
 public machine encode_string(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     value: @[u8]
 ) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, value.length);
+    let w1: |cb|::WriteResult = |cb|::write_u64(out, position, value.length);
     transition !w1.ok {
         true -> w1,
         _ -> |cb|::write_bytes(out, w1.next_pos, value)
@@ -34,22 +34,22 @@ public machine encode_string(
 
 public machine encode_string_range(
     out: @mutable [u8],
-    pos: u64,
-    r: |rv|::SliceRange,
+    position: u64,
+    range_value: |rv|::SliceRange,
     pool: @[u8]
 ) -> |cb|::WriteResult {
-    transition r.start <= r.end && r.end <= pool.length {
-        true -> encode_string(out, pos, pool[r.start..r.end]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    transition range_value.start <= range_value.end && range_value.end <= pool.length {
+        true -> encode_string(out, position, pool[range_value.start..range_value.end]),
+        _ -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 public machine encode_u16_list(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     values: @[u16]
 ) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, values.length);
+    let w1: |cb|::WriteResult = |cb|::write_u64(out, position, values.length);
     transition !w1.ok {
         true -> w1,
         _ -> walk(out, w1.next_pos, values, 0u64)
@@ -57,7 +57,7 @@ public machine encode_u16_list(
 
     machine walk(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         values: @[u16],
         element_index: u64
     ) -> |cb|::WriteResult
@@ -65,53 +65,53 @@ public machine encode_u16_list(
         terminates by values.length - element_index {
         transition element_index < values.length {
             true -> {
-                let w: |cb|::WriteResult = |cb|::write_u16(out, pos, values[element_index]);
-                transition !w.ok {
-                    true -> w,
-                    _ -> walk(out, w.next_pos, values, element_index + 1u64)
+                let writer: |cb|::WriteResult = |cb|::write_u16(out, position, values[element_index]);
+                transition !writer.ok {
+                    true -> writer,
+                    _ -> walk(out, writer.next_pos, values, element_index + 1u64)
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            _ -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
 
 public machine encode_u16_range(
     out: @mutable [u8],
-    pos: u64,
-    r: |rv|::SliceRange,
+    position: u64,
+    range_value: |rv|::SliceRange,
     pool: @[u16]
 ) -> |cb|::WriteResult {
-    transition r.start <= r.end && r.end <= pool.length {
-        true -> encode_u16_list(out, pos, pool[r.start..r.end]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+    transition range_value.start <= range_value.end && range_value.end <= pool.length {
+        true -> encode_u16_list(out, position, pool[range_value.start..range_value.end]),
+        _ -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 public machine encode_optional_u16(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     is_some: bool8,
     value: u16
 ) -> |cb|::WriteResult {
     transition is_some {
         true -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
             transition !w1.ok {
                 true -> w1,
                 _ -> |cb|::write_u16(out, w1.next_pos, value)
             }
         },
-        _ -> |cb|::write_byte(out, pos, 0u8)
+        _ -> |cb|::write_byte(out, position, 0u8)
     }
 }
 
 public machine encode_native_target(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     target: |tp|::NativeTarget
 ) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, target.architecture);
+    let w1: |cb|::WriteResult = |cb|::write_byte(out, position, target.architecture);
     transition !w1.ok {
         true -> w1,
         _ -> {

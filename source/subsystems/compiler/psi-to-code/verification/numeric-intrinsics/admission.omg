@@ -23,12 +23,12 @@ public data AdmittedOperation [copy] {
 }
 
 public machine terminal_identity_eq(
-    a: TerminalExecutionIdentity,
-    b: TerminalExecutionIdentity
+    left: TerminalExecutionIdentity,
+    right: TerminalExecutionIdentity
 ) -> bool8 {
-    transition a.vocabulary_marker != b.vocabulary_marker {
+    transition left.vocabulary_marker != right.vocabulary_marker {
         true -> false,
-        false -> cmp(a.program_fingerprint, b.program_fingerprint, 0u64)
+        false -> cmp(left.program_fingerprint, right.program_fingerprint, 0u64)
     }
 
     machine cmp(

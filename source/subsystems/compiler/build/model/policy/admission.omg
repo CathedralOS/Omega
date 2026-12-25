@@ -112,35 +112,35 @@ public machine check_pending_evaluation_conditions(
     machine scan_pending(
         pending: @[u64],
         deps: @[u64],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= pending.length
-        terminates by pending.length - i {
-        transition i < pending.length {
+        requires index <= pending.length
+        terminates by pending.length - index {
+        transition index < pending.length {
             false -> ADMIT_OK,
             true -> {
-                let owner: u64 = pending[i];
+                let owner: u64 = pending[index];
                 match owner == 0u64 || contains_u64(deps, owner, 0u64) {
                     true -> ADMIT_ERR_PENDING_CONDITION,
-                    false -> scan_pending(pending, deps, i + 1u64)
+                    false -> scan_pending(pending, deps, index + 1u64)
                 }
             }
         }
     }
 
     machine contains_u64(
-        arr: @[u64],
+        array: @[u64],
         target: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= arr.length
-        terminates by arr.length - j {
-        transition j < arr.length {
+        requires inner_index <= array.length
+        terminates by array.length - inner_index {
+        transition inner_index < array.length {
             false -> false,
             true ->
-                match arr[j] == target {
+                match array[inner_index] == target {
                     true -> true,
-                    false -> contains_u64(arr, target, j + 1u64)
+                    false -> contains_u64(array, target, inner_index + 1u64)
                 }
         }
     }
@@ -165,18 +165,18 @@ public machine has_authority_request(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     match mid < requests.length {
                         false -> false,
                         true -> {
-                            let r: DeclarationAuthorityReq = requests[mid];
-                            match r.requester_pkg == requester_pkg && r.owner_pkg == owner_pkg {
+                            let range_value: DeclarationAuthorityReq = requests[mid];
+                            match range_value.requester_pkg == requester_pkg && range_value.owner_pkg == owner_pkg {
                                 true -> true,
                                 false ->
-                                    match r.requester_pkg < requester_pkg || (r.requester_pkg == requester_pkg && r.owner_pkg < owner_pkg) {
+                                    match range_value.requester_pkg < requester_pkg || (range_value.requester_pkg == requester_pkg && range_value.owner_pkg < owner_pkg) {
                                         true ->
-                                            match rem >= 1u64 {
-                                                true -> has_authority_request(requests, mid + 1u64, rem - 1u64, requester_pkg, owner_pkg),
+                                            match remaining >= 1u64 {
+                                                true -> has_authority_request(requests, mid + 1u64, remaining - 1u64, requester_pkg, owner_pkg),
                                                 false -> false
                                             },
                                         false -> has_authority_request(requests, lo, half, requester_pkg, owner_pkg)
@@ -356,16 +356,16 @@ public machine validate_invocation_selections(
     machine find_decl(
         ds: @[DeclarationSummary],
         id: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= ds.length
-        terminates by ds.length - i {
-        transition i < ds.length {
+        requires index <= ds.length
+        terminates by ds.length - index {
+        transition index < ds.length {
             false -> ds.length,
             true ->
-                match ds[i].declaration_id == id {
-                    true -> i,
-                    false -> find_decl(ds, id, i + 1u64)
+                match ds[index].declaration_id == id {
+                    true -> index,
+                    false -> find_decl(ds, id, index + 1u64)
                 }
         }
     }
@@ -374,22 +374,22 @@ public machine validate_invocation_selections(
         ds: @[DeclarationSummary],
         reqs: @[DeclarationAuthorityReq],
         allowed: @[DeclarationAuthorityReq],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= ds.length
-        terminates by ds.length - i {
-        transition i < ds.length {
+        requires index <= ds.length
+        terminates by ds.length - index {
+        transition index < ds.length {
             false -> ADMIT_OK,
             true -> {
-                let rs: u64 = ds[i].req_start;
-                let re: u64 = ds[i].req_end;
+                let rs: u64 = ds[index].req_start;
+                let re: u64 = ds[index].req_end;
                 match rs <= re && re <= reqs.length {
                     false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
                     true -> {
                         let st: u8 = check_req_slice(reqs, allowed, rs, re);
                         match st != ADMIT_OK {
                             true -> st,
-                            false -> check_all_decl_requests(ds, reqs, allowed, i + 1u64)
+                            false -> check_all_decl_requests(ds, reqs, allowed, index + 1u64)
                         }
                     }
                 }
@@ -400,25 +400,25 @@ public machine validate_invocation_selections(
     machine check_req_slice(
         reqs: @[DeclarationAuthorityReq],
         allowed: @[DeclarationAuthorityReq],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> u8
-        requires idx <= end && end <= reqs.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= reqs.length
+        terminates by end - index {
+        transition index < end {
             false -> ADMIT_OK,
             true -> {
-                let r: DeclarationAuthorityReq = reqs[idx];
+                let range_value: DeclarationAuthorityReq = reqs[index];
                 let st: u8 = check_declaration_selection(
-                    DeclarationCustodySummary { kind: CUSTODY_PACKAGE, package_id: r.requester_pkg },
-                    DeclarationCustodySummary { kind: CUSTODY_PACKAGE, package_id: r.owner_pkg },
+                    DeclarationCustodySummary { kind: CUSTODY_PACKAGE, package_id: range_value.requester_pkg },
+                    DeclarationCustodySummary { kind: CUSTODY_PACKAGE, package_id: range_value.owner_pkg },
                     allowed,
                     false,
                     false
                 );
                 match st != ADMIT_OK {
                     true -> st,
-                    false -> check_req_slice(reqs, allowed, idx + 1u64, end)
+                    false -> check_req_slice(reqs, allowed, index + 1u64, end)
                 }
             }
         }
@@ -440,18 +440,18 @@ public machine validate_invocation_selections(
                     false -> rows.length,
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
+                        let remaining: u64 = span - half;
                         match mid < rows.length {
                             false -> rows.length,
                             true -> {
-                                let r: SupplierDispatchRow = rows[mid];
-                                match r.caller_decl == caller && r.call_ordinal == ord {
+                                let row: SupplierDispatchRow = rows[mid];
+                                match row.caller_decl == caller && row.call_ordinal == ord {
                                     true -> mid,
                                     false ->
-                                        match r.caller_decl < caller || (r.caller_decl == caller && r.call_ordinal < ord) {
+                                        match row.caller_decl < caller || (row.caller_decl == caller && row.call_ordinal < ord) {
                                             true ->
-                                                match rem >= 1u64 {
-                                                    true -> find_supplier(rows, caller, ord, mid + 1u64, rem - 1u64),
+                                                match remaining >= 1u64 {
+                                                    true -> find_supplier(rows, caller, ord, mid + 1u64, remaining - 1u64),
                                                     false -> rows.length
                                                 },
                                             false -> find_supplier(rows, caller, ord, lo, half)
@@ -514,57 +514,57 @@ public machine validate_invocation_selections(
         allowed: @[DeclarationAuthorityReq],
         c_user: bool8,
         c_pkg: bool8,
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             false -> ADMIT_OK,
             true -> {
-                let e: InvocationEdgeSummary = es[i];
-                match e.is_provider || e.is_static_delegation {
-                    true -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, i + 1u64),
+                let edge: InvocationEdgeSummary = es[index];
+                match edge.is_provider || edge.is_static_delegation {
+                    true -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, index + 1u64),
                     false -> {
-                        let src_idx: u64 = find_decl(ds, e.caller_decl, 0u64);
-                        let tgt_idx: u64 = find_decl(ds, e.callee_decl, 0u64);
+                        let src_idx: u64 = find_decl(ds, edge.caller_decl, 0u64);
+                        let tgt_idx: u64 = find_decl(ds, edge.callee_decl, 0u64);
                         match src_idx >= ds.length || tgt_idx >= ds.length {
                             true -> ADMIT_ERR_DECLARATION_MISMATCH,
                             false -> {
-                                let src: DeclarationSummary = ds[src_idx];
+                                let source: DeclarationSummary = ds[src_idx];
                                 let tgt: DeclarationSummary = ds[tgt_idx];
-                                let sup_idx: u64 = match e.has_ordinal {
-                                    true -> find_supplier_fast(srows, e.caller_decl, e.call_ordinal),
+                                let sup_idx: u64 = match edge.has_ordinal {
+                                    true -> find_supplier_fast(srows, edge.caller_decl, edge.call_ordinal),
                                     false -> srows.length
                                 };
                                 match sup_idx < srows.length {
                                     true -> {
                                         let sup: SupplierDispatchRow = srows[sup_idx];
-                                        match sup.callee_decl != e.callee_decl {
+                                        match sup.callee_decl != edge.callee_decl {
                                             true -> ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH,
                                             false ->
-                                                match src.custody.kind != CUSTODY_PACKAGE || tgt.custody.kind != CUSTODY_PACKAGE {
+                                                match source.custody.kind != CUSTODY_PACKAGE || tgt.custody.kind != CUSTODY_PACKAGE {
                                                     true -> ADMIT_ERR_SUPPLIER_CUSTODY_LOST,
                                                     false ->
-                                                        match src.req_start <= src.req_end && src.req_end <= reqs.length {
+                                                        match source.req_start <= source.req_end && source.req_end <= reqs.length {
                                                             false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
                                                             true -> {
                                                                 let has1: bool8 = has_authority_request_fast(
                                                                     reqs,
-                                                                    src.req_start,
-                                                                    src.req_end,
-                                                                    src.custody.package_id,
+                                                                    source.req_start,
+                                                                    source.req_end,
+                                                                    source.custody.package_id,
                                                                     sup.supplier_pkg
                                                                 );
                                                                 let has2: bool8 = has_authority_request_fast(
                                                                     reqs,
-                                                                    src.req_start,
-                                                                    src.req_end,
+                                                                    source.req_start,
+                                                                    source.req_end,
                                                                     sup.supplier_pkg,
                                                                     tgt.custody.package_id
                                                                 );
                                                                 match has1 && has2 {
                                                                     false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
-                                                                    true -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, i + 1u64)
+                                                                    true -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, index + 1u64)
                                                                 }
                                                             }
                                                         }
@@ -572,10 +572,10 @@ public machine validate_invocation_selections(
                                         }
                                     },
                                     false -> {
-                                        let edge_st: u8 = check_declaration_selection(src.custody, tgt.custody, allowed, c_user, c_pkg);
+                                        let edge_st: u8 = check_declaration_selection(source.custody, tgt.custody, allowed, c_user, c_pkg);
                                         match edge_st != ADMIT_OK {
                                             true -> edge_st,
-                                            false -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, i + 1u64)
+                                            false -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, index + 1u64)
                                         }
                                     }
                                 }

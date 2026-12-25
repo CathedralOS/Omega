@@ -58,26 +58,26 @@ public machine symt_symbol_handles_equal(
 
 // 3. owner_rows.omg
 public machine symt_owner_key_eq(
-    a: |osr|::OwnerKey,
-    b: |osr|::OwnerKey
+    left: |osr|::OwnerKey,
+    right: |osr|::OwnerKey
 ) -> bool8 {
-    |osr|::owner_key_eq(a, b)
+    |osr|::owner_key_eq(left, right)
 }
 
 public machine symt_osr_push_slice(
     rows: @mutable [|osr|::OwnedEntry],
-    len: u64,
+    length: u64,
     entry: |osr|::OwnedEntry
 ) -> |osr|::OsrPushSliceResult {
-    |osr|::osr_push_slice(rows, len, entry)
+    |osr|::osr_push_slice(rows, length, entry)
 }
 
 public machine symt_osr_positions_owned_by_slice(
     rows: @[|osr|::OwnedEntry],
-    len: u64,
+    length: u64,
     owner: |osr|::OwnerKey
 ) -> |osr|::OwnerRange {
-    |osr|::osr_positions_owned_by_slice(rows, len, owner)
+    |osr|::osr_positions_owned_by_slice(rows, length, owner)
 }
 
 // 4. source_selection.omg
@@ -200,9 +200,9 @@ public machine symt_sym_handle_invalid(
 }
 
 public machine symt_sym_handle_is_valid_shape(
-    h: |stor|::SymbolHandle
+    handle: |stor|::SymbolHandle
 ) -> bool8 {
-    |stor|::sym_handle_is_valid_shape(h)
+    |stor|::sym_handle_is_valid_shape(handle)
 }
 
 public machine symt_sym_rows_meta_init(
@@ -212,11 +212,11 @@ public machine symt_sym_rows_meta_init(
 
 public machine symt_sym_rows_is_valid_slice(
     rows: @[|stor|::SymbolNode],
-    len: u64,
+    length: u64,
     generation: u32,
-    h: |stor|::SymbolHandle
+    handle: |stor|::SymbolHandle
 ) -> bool8 {
-    |stor|::sym_rows_is_valid_slice(rows, len, generation, h)
+    |stor|::sym_rows_is_valid_slice(rows, length, generation, handle)
 }
 
 public machine symt_sym_rows_insert_slice(
@@ -230,21 +230,21 @@ public machine symt_sym_rows_insert_slice(
 
 public machine symt_sym_rows_contains_span_slice(
     rows: @[|stor|::SymbolNode],
-    len: u64,
+    length: u64,
     generation: u32,
     span: |stor|::HandleSpan
 ) -> bool8 {
-    |stor|::sym_rows_contains_span_slice(rows, len, generation, span)
+    |stor|::sym_rows_contains_span_slice(rows, length, generation, span)
 }
 
 public machine symt_sym_rows_get_slice(
     rows: @[|stor|::SymbolNode],
-    len: u64,
+    length: u64,
     generation: u32,
-    h: |stor|::SymbolHandle,
+    handle: |stor|::SymbolHandle,
     out: @mutable |stor|::SymbolNode
 ) -> bool8 {
-    |stor|::sym_rows_get_slice(rows, len, generation, h, out)
+    |stor|::sym_rows_get_slice(rows, length, generation, handle, out)
 }
 
 public machine symt_has_lexical_inheritance_path(

@@ -159,32 +159,32 @@ public machine ml_neg(
 }
 
 public machine ml_negate(
-    v: MathLiteral
+    value: MathLiteral
 ) -> MathLiteral
     reaches none {
-    ml_new(!v.negative, v.magnitude)
+    ml_new(!value.negative, value.magnitude)
 }
 
 public machine ml_abs(
-    v: MathLiteral
+    value: MathLiteral
 ) -> MathLiteral
     reaches none {
-    MathLiteral { negative: false, magnitude: v.magnitude }
+    MathLiteral { negative: false, magnitude: value.magnitude }
 }
 
 public machine ml_is_zero(
-    v: MathLiteral
+    value: MathLiteral
 ) -> bool8
     reaches none {
-    v.magnitude == 0u64
+    value.magnitude == 0u64
 }
 
 public machine ml_eq(
-    a: MathLiteral,
-    b: MathLiteral
+    left: MathLiteral,
+    right: MathLiteral
 ) -> bool8
     reaches none {
-    a.negative == b.negative && a.magnitude == b.magnitude
+    left.negative == right.negative && left.magnitude == right.magnitude
 }
 
 public machine ep_exact(
@@ -213,22 +213,22 @@ public machine ep_carrier(
 }
 
 public machine ml_cmp(
-    a: MathLiteral,
-    b: MathLiteral
+    left: MathLiteral,
+    right: MathLiteral
 ) -> i8
     reaches none {
-    match a.negative != b.negative {
+    match left.negative != right.negative {
         true ->
-            match a.negative {
+            match left.negative {
                 true -> -1i8,
                 _ -> 1i8
             },
         _ ->
-            match a.magnitude == b.magnitude {
+            match left.magnitude == right.magnitude {
                 true -> 0i8,
                 _ -> {
-                    let mag_lt: bool8 = a.magnitude < b.magnitude;
-                    match a.negative {
+                    let mag_lt: bool8 = left.magnitude < right.magnitude;
+                    match left.negative {
                         true ->
                             match mag_lt {
                                 true -> 1i8,
@@ -246,38 +246,38 @@ public machine ml_cmp(
 }
 
 public machine ml_min(
-    a: MathLiteral,
-    b: MathLiteral
+    left: MathLiteral,
+    right: MathLiteral
 ) -> MathLiteral
     reaches none {
-    match ml_cmp(a, b) <= 0i8 {
-        true -> a,
-        _ -> b
+    match ml_cmp(left, right) <= 0i8 {
+        true -> left,
+        _ -> right
     }
 }
 
 public machine ml_max(
-    a: MathLiteral,
-    b: MathLiteral
+    left: MathLiteral,
+    right: MathLiteral
 ) -> MathLiteral
     reaches none {
-    match ml_cmp(a, b) >= 0i8 {
-        true -> a,
-        _ -> b
+    match ml_cmp(left, right) >= 0i8 {
+        true -> left,
+        _ -> right
     }
 }
 
 public machine carrier_min(
-    c: IntegerCarrier
+    count: IntegerCarrier
 ) -> MathLitResult
     reaches none {
-    match c.bits >= 1u32 && c.bits <= 64u32 {
+    match count.bits >= 1u32 && count.bits <= 64u32 {
         false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
         _ ->
-            match c.is_signed {
+            match count.is_signed {
                 false -> MathLitResult { ok: true, value: ml_zero(), err_code: ERR_NONE },
                 _ -> {
-                    let shift: u64 = (c.bits - 1u32) as u64;
+                    let shift: u64 = (count.bits - 1u32) as u64;
                     let mag: u64 = 1u64 << shift;
                     MathLitResult { ok: true, value: ml_neg(mag), err_code: ERR_NONE }
                 }
@@ -286,24 +286,24 @@ public machine carrier_min(
 }
 
 public machine carrier_max(
-    c: IntegerCarrier
+    count: IntegerCarrier
 ) -> MathLitResult
     reaches none {
-    match c.bits >= 1u32 && c.bits <= 64u32 {
+    match count.bits >= 1u32 && count.bits <= 64u32 {
         false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
         _ ->
-            match c.is_signed {
+            match count.is_signed {
                 false ->
-                    match c.bits == 64u32 {
+                    match count.bits == 64u32 {
                         true -> MathLitResult { ok: true, value: ml_pos(U64_MAX_VAL), err_code: ERR_NONE },
                         _ -> {
-                            let shift: u64 = c.bits as u64;
+                            let shift: u64 = count.bits as u64;
                             let mag: u64 = (1u64 << shift) - 1u64;
                             MathLitResult { ok: true, value: ml_pos(mag), err_code: ERR_NONE }
                         }
                     },
                 _ -> {
-                    let shift: u64 = (c.bits - 1u32) as u64;
+                    let shift: u64 = (count.bits - 1u32) as u64;
                     let mag: u64 = (1u64 << shift) - 1u64;
                     MathLitResult { ok: true, value: ml_pos(mag), err_code: ERR_NONE }
                 }
@@ -312,34 +312,34 @@ public machine carrier_max(
 }
 
 public machine carrier_admits(
-    c: IntegerCarrier,
-    v: MathLiteral
+    count: IntegerCarrier,
+    entry_value: MathLiteral
 ) -> bool8
     reaches none {
-    let min_r: MathLitResult = carrier_min(c);
-    let max_r: MathLitResult = carrier_max(c);
+    let min_r: MathLitResult = carrier_min(count);
+    let max_r: MathLitResult = carrier_max(count);
     match min_r.ok && max_r.ok {
         false -> false,
-        _ -> ml_cmp(v, min_r.value) >= 0i8 && ml_cmp(v, max_r.value) <= 0i8
+        _ -> ml_cmp(entry_value, min_r.value) >= 0i8 && ml_cmp(entry_value, max_r.value) <= 0i8
     }
 }
 
 public machine carrier_saturate(
-    c: IntegerCarrier,
-    v: MathLiteral
+    count: IntegerCarrier,
+    entry_value: MathLiteral
 ) -> MathLitResult
     reaches none {
-    let min_r: MathLitResult = carrier_min(c);
-    let max_r: MathLitResult = carrier_max(c);
+    let min_r: MathLitResult = carrier_min(count);
+    let max_r: MathLitResult = carrier_max(count);
     match min_r.ok && max_r.ok {
         false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
         _ ->
-            match ml_cmp(v, min_r.value) < 0i8 {
+            match ml_cmp(entry_value, min_r.value) < 0i8 {
                 true -> MathLitResult { ok: true, value: min_r.value, err_code: ERR_NONE },
                 _ ->
-                    match ml_cmp(v, max_r.value) > 0i8 {
+                    match ml_cmp(entry_value, max_r.value) > 0i8 {
                         true -> MathLitResult { ok: true, value: max_r.value, err_code: ERR_NONE },
-                        _ -> MathLitResult { ok: true, value: v, err_code: ERR_NONE }
+                        _ -> MathLitResult { ok: true, value: entry_value, err_code: ERR_NONE }
                     }
             }
     }
@@ -481,14 +481,14 @@ public machine exact_div_carrier(
         _ -> {
             let q_mag: u64 = dividend.magnitude / divisor.magnitude;
             let q_neg: bool8 = dividend.negative != divisor.negative;
-            let q: MathLiteral = ml_new(q_neg, q_mag);
-            match carrier_admits(carrier, q) {
+            let quotient: MathLiteral = ml_new(q_neg, q_mag);
+            match carrier_admits(carrier, quotient) {
                 false -> MathLitResult {
                         ok: false,
                         value: ml_zero(),
                         err_code: ERR_DIRECT_MUL_OVERFLOW
                     },
-                _ -> MathLitResult { ok: true, value: q, err_code: ERR_NONE }
+                _ -> MathLitResult { ok: true, value: quotient, err_code: ERR_NONE }
             }
         }
     }
@@ -988,23 +988,21 @@ public machine map_direct_multiply_bound(
     match corners.ok {
         false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
         _ -> {
-            let p0: MathLitResult = mul_math_literals(corners.left_lower, corners.right_lower);
-            let p1: MathLitResult = mul_math_literals(corners.left_lower, corners.right_upper);
+            let first_param: MathLitResult = mul_math_literals(corners.left_lower, corners.right_lower);
+            let second_param: MathLitResult = mul_math_literals(corners.left_lower, corners.right_upper);
             let p2: MathLitResult = mul_math_literals(corners.left_upper, corners.right_lower);
             let p3: MathLitResult = mul_math_literals(corners.left_upper, corners.right_upper);
-            match p0.ok && p1.ok && p2.ok && p3.ok {
+            match first_param.ok && second_param.ok && p2.ok && p3.ok {
                 false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
                 _ -> {
-                    let wrap_ok: bool8 = !wrapping || (carrier_admits(carrier, p0.value) && carrier_admits(carrier, p1.value) && carrier_admits(
-                        carrier,
-                        p2.value
-                    ) && carrier_admits(carrier, p3.value));
+                    let wrap_ok: bool8 = !wrapping || (carrier_admits(carrier, first_param.value) && carrier_admits(carrier, second_param.value)
+                        && carrier_admits(carrier, p2.value) && carrier_admits(carrier, p3.value));
                     match wrap_ok {
                         false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
                         _ -> {
                             let endpoint: MathLiteral = match corners.lower {
-                                true -> ml_min(ml_min(p0.value, p1.value), ml_min(p2.value, p3.value)),
-                                _ -> ml_max(ml_max(p0.value, p1.value), ml_max(p2.value, p3.value))
+                                true -> ml_min(ml_min(first_param.value, second_param.value), ml_min(p2.value, p3.value)),
+                                _ -> ml_max(ml_max(first_param.value, second_param.value), ml_max(p2.value, p3.value))
                             };
                             match wrapping || saturating {
                                 true -> {
@@ -1159,12 +1157,12 @@ public machine map_direct_shift_bound(
                                     match !root_bound.negative {
                                         true -> ml_pos(root_bound.magnitude >> count),
                                         _ -> {
-                                            let q: u64 = root_bound.magnitude >> count;
+                                            let quotient: u64 = root_bound.magnitude >> count;
                                             let mask: u64 = (1u64 << count) - 1u64;
                                             let discarded: bool8 = (root_bound.magnitude & mask) != 0u64;
-                                            match discarded && q < U64_MAX_VAL {
-                                                true -> ml_neg(q + 1u64),
-                                                _ -> ml_neg(q)
+                                            match discarded && quotient < U64_MAX_VAL {
+                                                true -> ml_neg(quotient + 1u64),
+                                                _ -> ml_neg(quotient)
                                             }
                                         }
                                     }

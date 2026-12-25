@@ -91,48 +91,48 @@ data PushFieldsResult [copy] {
 }
 
 machine zero_u32_prefix(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0u32;
-            zero_u32_prefix(buf, count, idx + 1u64)
+            buffer[index] = 0u32;
+            zero_u32_prefix(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = false;
-            zero_bool_prefix(buf, count, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_prefix(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine zero_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0u64;
-            zero_u64_prefix(buf, count, idx + 1u64)
+            buffer[index] = 0u64;
+            zero_u64_prefix(buffer, count, index + 1u64)
         },
         false -> {}
     }
@@ -145,14 +145,14 @@ public machine types_are_dense(
 
     machine scan(
         types: @[ZeroedTypeDesc],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        requires index <= types.length
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == idx + 1u64 {
-                    true -> scan(types, idx + 1u64),
+                match types[index].id == index + 1u64 {
+                    true -> scan(types, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -173,9 +173,9 @@ public machine find_type_position(
             match id >= 1u64 {
                 false -> types.length,
                 true -> {
-                    let idx: u64 = id - 1u64;
-                    match idx < types.length {
-                        true -> idx,
+                    let index: u64 = id - 1u64;
+                    match index < types.length {
+                        true -> index,
                         false -> types.length
                     }
                 }
@@ -186,16 +186,16 @@ public machine find_type_position(
     machine scan(
         types: @[ZeroedTypeDesc],
         id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= types.length
+        requires index <= types.length
         ensures result <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == id {
-                    true -> idx,
-                    false -> scan(types, id, idx + 1u64)
+                match types[index].id == id {
+                    true -> index,
+                    false -> scan(types, id, index + 1u64)
                 },
             false -> types.length
         }
@@ -209,9 +209,9 @@ machine is_reference_type(
 ) -> bool8 {
     match dense {
         true -> {
-            let pos: u64 = find_type_position(types, true, id);
-            match pos < types.length {
-                true -> types[pos].shape == SHAPE_REFERENCE,
+            let position: u64 = find_type_position(types, true, id);
+            match position < types.length {
+                true -> types[position].shape == SHAPE_REFERENCE,
                 false -> false
             }
         },
@@ -221,15 +221,15 @@ machine is_reference_type(
     machine scan(
         types: @[ZeroedTypeDesc],
         id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        requires index <= types.length
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == id && types[idx].shape == SHAPE_REFERENCE {
+                match types[index].id == id && types[index].shape == SHAPE_REFERENCE {
                     true -> true,
-                    false -> scan(types, id, idx + 1u64)
+                    false -> scan(types, id, index + 1u64)
                 },
             false -> false
         }
@@ -243,9 +243,9 @@ machine is_byte_element_type(
 ) -> bool8 {
     match dense {
         true -> {
-            let pos: u64 = find_type_position(types, true, id);
-            match pos < types.length {
-                true -> types[pos].shape == SHAPE_PRIMITIVE_SCALAR && types[pos].is_byte_scalar,
+            let position: u64 = find_type_position(types, true, id);
+            match position < types.length {
+                true -> types[position].shape == SHAPE_PRIMITIVE_SCALAR && types[position].is_byte_scalar,
                 false -> false
             }
         },
@@ -255,15 +255,15 @@ machine is_byte_element_type(
     machine scan(
         types: @[ZeroedTypeDesc],
         id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        requires index <= types.length
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == id && types[idx].shape == SHAPE_PRIMITIVE_SCALAR && types[idx].is_byte_scalar {
+                match types[index].id == id && types[index].shape == SHAPE_PRIMITIVE_SCALAR && types[index].is_byte_scalar {
                     true -> true,
-                    false -> scan(types, id, idx + 1u64)
+                    false -> scan(types, id, index + 1u64)
                 },
             false -> false
         }
@@ -295,7 +295,7 @@ machine push_zeroed_fields(
     dense: bool8,
     fields: @[ZeroedFieldDesc],
     start: u64,
-    len: u64,
+    byte_length: u64,
     skip_established: bool8,
     modulo_references: bool8,
     declared_zeroes_only: bool8,
@@ -305,27 +305,27 @@ machine push_zeroed_fields(
     sp: u64,
     offset: u64
 ) -> PushFieldsResult
-    requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length && sp <= stack_cap && offset <= len
+    requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length && sp <= stack_cap && offset <= byte_length
     ensures result.sp <= stack_cap
-    terminates by len - offset {
-    transition offset < len {
+    terminates by byte_length - offset {
+    transition offset < byte_length {
         false -> PushFieldsResult { ok: true, valid: true, sp: sp },
         true ->
             match start <= fields.length && offset < fields.length - start {
                 false -> PushFieldsResult { ok: true, valid: false, sp: sp },
                 true -> {
-                    let f: ZeroedFieldDesc = fields[start + offset];
-                    let skip_ref: bool8 = f.kind == FIELD_STRUCTURAL && modulo_references && is_reference_type(types, dense, f.structural_target);
-                    let ok_scalar: bool8 = f.kind == FIELD_SCALAR && f.scalar_accepts_zero;
-                    let ok_bytes: bool8 = f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid && !declared_zeroes_only;
+                    let field: ZeroedFieldDesc = fields[start + offset];
+                    let skip_ref: bool8 = field.kind == FIELD_STRUCTURAL && modulo_references && is_reference_type(types, dense, field.structural_target);
+                    let ok_scalar: bool8 = field.kind == FIELD_SCALAR && field.scalar_accepts_zero;
+                    let ok_bytes: bool8 = field.kind == FIELD_BYTE_SEQ && field.byte_zero_valid && !declared_zeroes_only;
                     match {
-                        skip_established && f.kind == FIELD_ESTABLISHED_ERASED ->
+                        skip_established && field.kind == FIELD_ESTABLISHED_ERASED ->
                             push_zeroed_fields(
                                 types,
                                 dense,
                                 fields,
                                 start,
-                                len,
+                                byte_length,
                                 skip_established,
                                 modulo_references,
                                 declared_zeroes_only,
@@ -335,14 +335,14 @@ machine push_zeroed_fields(
                                 sp,
                                 offset + 1u64
                             ),
-                        f.erased -> PushFieldsResult { ok: true, valid: false, sp: sp },
+                        field.erased -> PushFieldsResult { ok: true, valid: false, sp: sp },
                         skip_ref || ok_scalar || ok_bytes ->
                             push_zeroed_fields(
                                 types,
                                 dense,
                                 fields,
                                 start,
-                                len,
+                                byte_length,
                                 skip_established,
                                 modulo_references,
                                 declared_zeroes_only,
@@ -352,17 +352,17 @@ machine push_zeroed_fields(
                                 sp,
                                 offset + 1u64
                             ),
-                        f.kind != FIELD_STRUCTURAL -> PushFieldsResult { ok: true, valid: false, sp: sp },
+                        field.kind != FIELD_STRUCTURAL -> PushFieldsResult { ok: true, valid: false, sp: sp },
                         sp >= stack_cap -> PushFieldsResult { ok: false, valid: false, sp: sp },
                         _ -> {
                             stack_kind[sp] = FRAME_ENTER;
-                            stack_val[sp] = f.structural_target;
+                            stack_val[sp] = field.structural_target;
                             push_zeroed_fields(
                                 types,
                                 dense,
                                 fields,
                                 start,
-                                len,
+                                byte_length,
                                 skip_established,
                                 modulo_references,
                                 declared_zeroes_only,
@@ -384,7 +384,7 @@ machine step_zeroed_composite(
     dense: bool8,
     fields: @[ZeroedFieldDesc],
     decl: ZeroedTypeDesc,
-    pos: u64,
+    position: u64,
     allow_established_fields: bool8,
     modulo_references: bool8,
     declared_zeroes_only: bool8,
@@ -395,7 +395,7 @@ machine step_zeroed_composite(
     top: u64,
     next_rem: u64
 ) -> ZeroedDfsStep
-    requires pos < types.length
+    requires position < types.length
     requires types.length <= state.length
     requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length
     requires top < stack_cap
@@ -407,10 +407,10 @@ machine step_zeroed_composite(
     match (!is_record && !is_sum && !is_mixed) || ((is_sum || is_mixed) && !decl.has_zero_case) {
         true -> zeroed_dfs_done(true, false),
         false -> {
-            state [pos] = STATE_ACTIVE;
+            state [position] = STATE_ACTIVE;
             stack_kind[top] = FRAME_FINISH;
-            stack_val[top] = pos;
-            let p1: PushFieldsResult = match is_record || is_mixed {
+            stack_val[top] = position;
+            let second_param: PushFieldsResult = match is_record || is_mixed {
                 true ->
                     push_zeroed_fields(
                         types,
@@ -429,7 +429,7 @@ machine step_zeroed_composite(
                     ),
                 false -> PushFieldsResult { ok: true, valid: true, sp: top + 1u64 }
             };
-            let p2: PushFieldsResult = match p1.ok && p1.valid && (is_sum || is_mixed) {
+            let p2: PushFieldsResult = match second_param.ok && second_param.valid && (is_sum || is_mixed) {
                 true ->
                     push_zeroed_fields(
                         types,
@@ -443,10 +443,10 @@ machine step_zeroed_composite(
                         stack_kind,
                         stack_val,
                         stack_cap,
-                        p1.sp,
+                        second_param.sp,
                         0u64
                     ),
-                false -> p1
+                false -> second_param
             };
             match {
                 !p2.ok -> zeroed_dfs_done(false, false),
@@ -466,7 +466,7 @@ machine step_zeroed_enter(
     types: @[ZeroedTypeDesc],
     dense: bool8,
     fields: @[ZeroedFieldDesc],
-    val: u64,
+    value: u64,
     allow_established_fields: bool8,
     modulo_references: bool8,
     declared_zeroes_only: bool8,
@@ -482,11 +482,11 @@ machine step_zeroed_enter(
     requires top < stack_cap
     requires rem_unvisited <= types.length
     ensures result.next_sp <= stack_cap && result.next_rem <= types.length {
-    let pos: u64 = find_type_position(types, dense, val);
-    match pos < types.length {
+    let position: u64 = find_type_position(types, dense, value);
+    match position < types.length {
         false -> zeroed_dfs_done(true, false),
         true -> {
-            let st: u32 = state [pos];
+            let st: u32 = state [position];
             match {
                 st == STATE_COMPLETE -> ZeroedDfsStep {
                         done: false,
@@ -497,7 +497,7 @@ machine step_zeroed_enter(
                 st == STATE_ACTIVE || rem_unvisited == 0u64 -> zeroed_dfs_done(true, false),
                 _ -> {
                     let next_rem: u64 = rem_unvisited - 1u64;
-                    let decl: ZeroedTypeDesc = types[pos];
+                    let decl: ZeroedTypeDesc = types[position];
                     let view_bad: bool8 = declared_zeroes_only || (decl.view_access != ACCESS_NONE && decl.view_access != ACCESS_SHARED);
                     let dz_ok: bool8 = !declared_zeroes_only || (decl.has_literal_length && decl.array_length > 0u64 && !is_byte_element_type(
                         types,
@@ -507,7 +507,7 @@ machine step_zeroed_enter(
                     match {
                         decl.scalar_restriction_rejects_zero -> zeroed_dfs_done(true, false),
                         decl.shape == SHAPE_PRIMITIVE_SCALAR -> {
-                            state [pos] = STATE_COMPLETE;
+                            state [position] = STATE_COMPLETE;
                             ZeroedDfsStep {
                                 done: false,
                                 res: ZeroedGraphResult { ok: true, valid: true },
@@ -517,7 +517,7 @@ machine step_zeroed_enter(
                         },
                         decl.shape == SHAPE_ATOMIC_CELL && !decl.atomic_supported_zero -> zeroed_dfs_done(true, false),
                         decl.shape == SHAPE_ATOMIC_CELL -> {
-                            state [pos] = STATE_COMPLETE;
+                            state [position] = STATE_COMPLETE;
                             ZeroedDfsStep {
                                 done: false,
                                 res: ZeroedGraphResult { ok: true, valid: true },
@@ -528,7 +528,7 @@ machine step_zeroed_enter(
                         decl.shape == SHAPE_ELEMENT_VIEW && (view_bad || find_type_position(types, dense, decl.element_type) >= types.length) ->
                             zeroed_dfs_done(true, false),
                         decl.shape == SHAPE_ELEMENT_VIEW -> {
-                            state [pos] = STATE_COMPLETE;
+                            state [position] = STATE_COMPLETE;
                             ZeroedDfsStep {
                                 done: false,
                                 res: ZeroedGraphResult { ok: true, valid: true },
@@ -541,7 +541,7 @@ machine step_zeroed_enter(
                             match find_type_position(types, dense, decl.element_type) < types.length {
                                 false -> zeroed_dfs_done(true, false),
                                 true -> {
-                                    state [pos] = STATE_COMPLETE;
+                                    state [position] = STATE_COMPLETE;
                                     ZeroedDfsStep {
                                         done: false,
                                         res: ZeroedGraphResult { ok: true, valid: true },
@@ -552,9 +552,9 @@ machine step_zeroed_enter(
                             },
                         decl.shape == SHAPE_FIXED_ARRAY && top + 2u64 > stack_cap -> zeroed_dfs_done(false, false),
                         decl.shape == SHAPE_FIXED_ARRAY -> {
-                            state [pos] = STATE_ACTIVE;
+                            state [position] = STATE_ACTIVE;
                             stack_kind[top] = FRAME_FINISH;
-                            stack_val[top] = pos;
+                            stack_val[top] = position;
                             stack_kind[top + 1u64] = FRAME_ENTER;
                             stack_val[top + 1u64] = decl.element_type;
                             ZeroedDfsStep {
@@ -570,7 +570,7 @@ machine step_zeroed_enter(
                                 dense,
                                 fields,
                                 decl,
-                                pos,
+                                position,
                                 allow_established_fields,
                                 modulo_references,
                                 declared_zeroes_only,
@@ -667,11 +667,11 @@ public machine zeroed_declaration_graph_into(
                 let cur_measure: u64 = stride * rem_unvisited + sp;
                 let top: u64 = sp - 1u64;
                 let kind: u32 = stack_kind[top];
-                let val: u64 = stack_val[top];
+                let value: u64 = stack_val[top];
                 match {
-                    kind == FRAME_FINISH && val >= types.length -> ZeroedGraphResult { ok: true, valid: false },
+                    kind == FRAME_FINISH && value >= types.length -> ZeroedGraphResult { ok: true, valid: false },
                     kind == FRAME_FINISH -> {
-                        state [val] = STATE_COMPLETE;
+                        state [value] = STATE_COMPLETE;
                         dfs_loop(
                             types,
                             dense,
@@ -693,7 +693,7 @@ public machine zeroed_declaration_graph_into(
                             types,
                             dense,
                             fields,
-                            val,
+                            value,
                             allow_established_fields,
                             modulo_references,
                             declared_zeroes_only,
@@ -758,7 +758,7 @@ machine accum_zeroed_fields(
     dense: bool8,
     fields: @[ZeroedFieldDesc],
     start: u64,
-    len: u64,
+    byte_length: u64,
     done: @[bool8],
     ok_buf: @[bool8],
     cells_arr: @[u64],
@@ -774,11 +774,11 @@ machine accum_zeroed_fields(
         && types.length <= cells_arr.length
         && types.length <= leaves_arr.length
         && types.length <= sel_arr.length
-        && offset <= len
+        && offset <= byte_length
         && acc_cells <= MAX_ZEROED_LEAVES
         && acc_leaves <= MAX_ZEROED_LEAVES
-    terminates by len - offset {
-    transition offset < len {
+    terminates by byte_length - offset {
+    transition offset < byte_length {
         false -> ZeroedSumSummary {
                 valid: true,
                 cells: acc_cells,
@@ -789,12 +789,12 @@ machine accum_zeroed_fields(
             match start <= fields.length && offset < fields.length - start {
                 false -> zeroed_sum_invalid(),
                 true -> {
-                    let f: ZeroedFieldDesc = fields[start + offset];
-                    let ok_leaf: bool8 = (f.kind == FIELD_SCALAR && f.scalar_accepts_zero) || (f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid);
+                    let field: ZeroedFieldDesc = fields[start + offset];
+                    let ok_leaf: bool8 = (field.kind == FIELD_SCALAR && field.scalar_accepts_zero) || (field.kind == FIELD_BYTE_SEQ && field.byte_zero_valid);
                     match {
-                        f.kind == FIELD_ESTABLISHED_ERASED || f.erased -> zeroed_sum_invalid(),
-                        f.kind == FIELD_STRUCTURAL -> {
-                            let mpos: u64 = find_type_position(types, dense, f.structural_target);
+                        field.kind == FIELD_ESTABLISHED_ERASED || field.erased -> zeroed_sum_invalid(),
+                        field.kind == FIELD_STRUCTURAL -> {
+                            let mpos: u64 = find_type_position(types, dense, field.structural_target);
                             match mpos < types.length && done[mpos] && ok_buf[mpos] {
                                 false -> zeroed_sum_invalid(),
                                 true -> {
@@ -808,7 +808,7 @@ machine accum_zeroed_fields(
                                                 dense,
                                                 fields,
                                                 start,
-                                                len,
+                                                byte_length,
                                                 done,
                                                 ok_buf,
                                                 cells_arr,
@@ -830,7 +830,7 @@ machine accum_zeroed_fields(
                                 dense,
                                 fields,
                                 start,
-                                len,
+                                byte_length,
                                 done,
                                 ok_buf,
                                 cells_arr,
@@ -851,7 +851,7 @@ machine try_eval_fixed_array_node(
     types: @[ZeroedTypeDesc],
     dense: bool8,
     decl: ZeroedTypeDesc,
-    pos: u64,
+    position: u64,
     base_cells: u64,
     done: @mutable [bool8],
     ok_buf: @mutable [bool8],
@@ -859,7 +859,7 @@ machine try_eval_fixed_array_node(
     leaves_arr: @mutable [u64],
     sel_arr: @mutable [bool8]
 ) -> bool8
-    requires pos < types.length
+    requires position < types.length
         && types.length <= done.length
         && types.length <= ok_buf.length
         && types.length <= cells_arr.length
@@ -869,16 +869,16 @@ machine try_eval_fixed_array_node(
     match {
         !decl.has_literal_length -> false,
         decl.array_length == 0u64 || is_byte_element_type(types, dense, decl.element_type) -> {
-            done[pos] = true;
-            ok_buf[pos] = true;
-            cells_arr[pos] = base_cells;
-            leaves_arr[pos] = 1u64;
-            sel_arr[pos] = false;
+            done[position] = true;
+            ok_buf[position] = true;
+            cells_arr[position] = base_cells;
+            leaves_arr[position] = 1u64;
+            sel_arr[position] = false;
             true
         },
         decl.array_length > MAX_ZEROED_LEAVES -> {
-            done[pos] = true;
-            ok_buf[pos] = false;
+            done[position] = true;
+            ok_buf[position] = false;
             true
         },
         _ -> {
@@ -886,34 +886,34 @@ machine try_eval_fixed_array_node(
             match {
                 epos >= types.length || !done[epos] -> false,
                 !ok_buf[epos] -> {
-                    done[pos] = true;
-                    ok_buf[pos] = false;
+                    done[position] = true;
+                    ok_buf[position] = false;
                     true
                 },
                 _ -> {
                     let ec: u64 = cells_arr[epos];
-                    let el: u64 = leaves_arr[epos];
-                    match ec <= MAX_ZEROED_LEAVES && el <= MAX_ZEROED_LEAVES {
+                    let element: u64 = leaves_arr[epos];
+                    match ec <= MAX_ZEROED_LEAVES && element <= MAX_ZEROED_LEAVES {
                         false -> {
-                            done[pos] = true;
-                            ok_buf[pos] = false;
+                            done[position] = true;
+                            ok_buf[position] = false;
                             true
                         },
                         true -> {
                             let prod_c: u64 = decl.array_length * ec;
-                            let prod_l: u64 = decl.array_length * el;
+                            let prod_l: u64 = decl.array_length * element;
                             match prod_c <= MAX_ZEROED_LEAVES - base_cells && prod_l <= MAX_ZEROED_LEAVES {
                                 false -> {
-                                    done[pos] = true;
-                                    ok_buf[pos] = false;
+                                    done[position] = true;
+                                    ok_buf[position] = false;
                                     true
                                 },
                                 true -> {
-                                    done[pos] = true;
-                                    ok_buf[pos] = true;
-                                    cells_arr[pos] = base_cells + prod_c;
-                                    leaves_arr[pos] = prod_l;
-                                    sel_arr[pos] = sel_arr[epos];
+                                    done[position] = true;
+                                    ok_buf[position] = true;
+                                    cells_arr[position] = base_cells + prod_c;
+                                    leaves_arr[position] = prod_l;
+                                    sel_arr[position] = sel_arr[epos];
                                     true
                                 }
                             }
@@ -930,7 +930,7 @@ machine try_eval_sum_or_mixed_node(
     dense: bool8,
     fields: @[ZeroedFieldDesc],
     decl: ZeroedTypeDesc,
-    pos: u64,
+    position: u64,
     base_cells: u64,
     done: @mutable [bool8],
     ok_buf: @mutable [bool8],
@@ -938,14 +938,14 @@ machine try_eval_sum_or_mixed_node(
     leaves_arr: @mutable [u64],
     sel_arr: @mutable [bool8]
 ) -> bool8
-    requires pos < types.length
+    requires position < types.length
         && types.length <= done.length
         && types.length <= ok_buf.length
         && types.length <= cells_arr.length
         && types.length <= leaves_arr.length
         && types.length <= sel_arr.length
         && base_cells <= MAX_ZEROED_LEAVES {
-    let r1: ZeroedSumSummary = match decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
+    let second_value: ZeroedSumSummary = match decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
         true ->
             accum_zeroed_fields(
                 types,
@@ -970,7 +970,7 @@ machine try_eval_sum_or_mixed_node(
                 has_selection: true
             }
     };
-    match r1.valid && r1.cells <= MAX_ZEROED_LEAVES && r1.leaves <= MAX_ZEROED_LEAVES {
+    match second_value.valid && second_value.cells <= MAX_ZEROED_LEAVES && second_value.leaves <= MAX_ZEROED_LEAVES {
         false -> false,
         true -> {
             let r2: ZeroedSumSummary = accum_zeroed_fields(
@@ -985,18 +985,18 @@ machine try_eval_sum_or_mixed_node(
                 @leaves_arr[..],
                 @sel_arr[..],
                 0u64,
-                r1.cells,
-                r1.leaves,
-                r1.has_selection
+                second_value.cells,
+                second_value.leaves,
+                second_value.has_selection
             );
             match r2.valid {
                 false -> false,
                 true -> {
-                    done[pos] = true;
-                    ok_buf[pos] = true;
-                    cells_arr[pos] = r2.cells;
-                    leaves_arr[pos] = r2.leaves;
-                    sel_arr[pos] = r2.has_selection;
+                    done[position] = true;
+                    ok_buf[position] = true;
+                    cells_arr[position] = r2.cells;
+                    leaves_arr[position] = r2.leaves;
+                    sel_arr[position] = r2.has_selection;
                     true
                 }
             }
@@ -1025,12 +1025,12 @@ public machine zeroed_sum_summary_into(
             || leaves_arr.length < types.length || sel_arr.length < types.length {
         true -> ZeroedSumSummaryResult { ok: false, summary: invalid },
         false -> {
-            let g: ZeroedGraphResult = zeroed_declaration_graph_into(types, fields, root, false, false, false, state, stack_kind, stack_val);
+            let group: ZeroedGraphResult = zeroed_declaration_graph_into(types, fields, root, false, false, false, state, stack_kind, stack_val);
             let dense: bool8 = types_are_dense(types);
             let root_pos: u64 = find_type_position(types, dense, root);
             match {
-                !g.ok -> ZeroedSumSummaryResult { ok: false, summary: invalid },
-                !g.valid || root_pos >= types.length -> ZeroedSumSummaryResult { ok: true, summary: invalid },
+                !group.ok -> ZeroedSumSummaryResult { ok: false, summary: invalid },
+                !group.valid || root_pos >= types.length -> ZeroedSumSummaryResult { ok: true, summary: invalid },
                 _ -> {
                     zero_bool_prefix(done, types.length, 0u64);
                     zero_bool_prefix(ok_buf, types.length, 0u64);
@@ -1060,40 +1060,40 @@ public machine zeroed_sum_summary_into(
         types: @[ZeroedTypeDesc],
         dense: bool8,
         fields: @[ZeroedFieldDesc],
-        pos: u64,
+        position: u64,
         done: @mutable [bool8],
         ok_buf: @mutable [bool8],
         cells_arr: @mutable [u64],
         leaves_arr: @mutable [u64],
         sel_arr: @mutable [bool8]
     ) -> bool8
-        requires pos < types.length
+        requires position < types.length
             && types.length <= done.length
             && types.length <= ok_buf.length
             && types.length <= cells_arr.length
             && types.length <= leaves_arr.length
             && types.length <= sel_arr.length {
-        match done[pos] {
+        match done[position] {
             true -> false,
             false -> {
-                let decl: ZeroedTypeDesc = types[pos];
+                let decl: ZeroedTypeDesc = types[position];
                 let base_cells: u64 = match decl.shape == SHAPE_PRIMITIVE_SCALAR {
                     true -> 0u64,
                     false -> 1u64
                 };
                 match {
                     decl.shape == SHAPE_PRIMITIVE_SCALAR || decl.shape == SHAPE_ATOMIC_CELL || decl.shape == SHAPE_ELEMENT_VIEW -> {
-                        done[pos] = true;
-                        ok_buf[pos] = true;
-                        cells_arr[pos] = base_cells;
-                        leaves_arr[pos] = 1u64;
-                        sel_arr[pos] = false;
+                        done[position] = true;
+                        ok_buf[position] = true;
+                        cells_arr[position] = base_cells;
+                        leaves_arr[position] = 1u64;
+                        sel_arr[position] = false;
                         true
                     },
                     decl.shape == SHAPE_FIXED_ARRAY ->
-                        try_eval_fixed_array_node(types, dense, decl, pos, base_cells, done, ok_buf, cells_arr, leaves_arr, sel_arr),
+                        try_eval_fixed_array_node(types, dense, decl, position, base_cells, done, ok_buf, cells_arr, leaves_arr, sel_arr),
                     decl.shape == SHAPE_RECORD -> {
-                        let r: ZeroedSumSummary = accum_zeroed_fields(
+                        let range_value: ZeroedSumSummary = accum_zeroed_fields(
                             types,
                             dense,
                             fields,
@@ -1109,20 +1109,20 @@ public machine zeroed_sum_summary_into(
                             0u64,
                             false
                         );
-                        match r.valid {
+                        match range_value.valid {
                             false -> false,
                             true -> {
-                                done[pos] = true;
-                                ok_buf[pos] = true;
-                                cells_arr[pos] = r.cells;
-                                leaves_arr[pos] = r.leaves;
-                                sel_arr[pos] = r.has_selection;
+                                done[position] = true;
+                                ok_buf[position] = true;
+                                cells_arr[position] = range_value.cells;
+                                leaves_arr[position] = range_value.leaves;
+                                sel_arr[position] = range_value.has_selection;
                                 true
                             }
                         }
                     },
                     (decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM) && decl.has_zero_case ->
-                        try_eval_sum_or_mixed_node(types, dense, fields, decl, pos, base_cells, done, ok_buf, cells_arr, leaves_arr, sel_arr),
+                        try_eval_sum_or_mixed_node(types, dense, fields, decl, position, base_cells, done, ok_buf, cells_arr, leaves_arr, sel_arr),
                     _ -> false
                 }
             }
@@ -1138,20 +1138,20 @@ public machine zeroed_sum_summary_into(
         cells_arr: @mutable [u64],
         leaves_arr: @mutable [u64],
         sel_arr: @mutable [bool8],
-        idx: u64,
+        index: u64,
         changed: bool8
     ) -> bool8
-        requires idx <= types.length
+        requires index <= types.length
             && types.length <= done.length
             && types.length <= ok_buf.length
             && types.length <= cells_arr.length
             && types.length <= leaves_arr.length
             && types.length <= sel_arr.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        terminates by types.length - index {
+        transition index < types.length {
             true -> {
-                let c: bool8 = try_eval_node(types, dense, fields, idx, done, ok_buf, cells_arr, leaves_arr, sel_arr);
-                sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, idx + 1u64, changed || c)
+                let count: bool8 = try_eval_node(types, dense, fields, index, done, ok_buf, cells_arr, leaves_arr, sel_arr);
+                sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, index + 1u64, changed || count)
             },
             false -> changed
         }
@@ -1198,28 +1198,28 @@ public machine zeroed_byte_array_predicates_hold(
     machine scan(
         predicates: @[u32],
         array_length: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= predicates.length
-        terminates by predicates.length - idx {
-        transition idx < predicates.length {
+        requires index <= predicates.length
+        terminates by predicates.length - index {
+        transition index < predicates.length {
             false -> true,
             true -> {
-                let p: u32 = predicates[idx];
-                let holds: bool8 = match p == BPRED_VALID_UTF8 || p == BPRED_ASCII_ONLY {
+                let position: u32 = predicates[index];
+                let holds: bool8 = match position == BPRED_VALID_UTF8 || position == BPRED_ASCII_ONLY {
                     true -> true,
                     false ->
-                        match p == BPRED_NO_NUL {
+                        match position == BPRED_NO_NUL {
                             true -> array_length == 0u64,
                             false ->
-                                match p == BPRED_NON_EMPTY {
+                                match position == BPRED_NON_EMPTY {
                                     true -> array_length != 0u64,
                                     false -> false
                                 }
                         }
                 };
                 match holds {
-                    true -> scan(predicates, array_length, idx + 1u64),
+                    true -> scan(predicates, array_length, index + 1u64),
                     false -> false
                 }
             }

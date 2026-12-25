@@ -43,11 +43,11 @@ public data ReceivedResult [copy] {
 machine read_edge_arg(
     edge_args: @[u32],
     start: u64,
-    len: u64,
+    byte_length: u64,
     position: u64
 ) -> ReceivedResult {
     match true {
-        _ if position >= len -> ReceivedResult { found: false, value_id: 0u32 },
+        _ if position >= byte_length -> ReceivedResult { found: false, value_id: 0u32 },
         _ if start > edge_args.length -> ReceivedResult { found: false, value_id: 0u32 },
         _ if position >= edge_args.length - start -> ReceivedResult { found: false, value_id: 0u32 },
         _ -> ReceivedResult { found: true, value_id: edge_args[start + position] }
@@ -57,16 +57,16 @@ machine read_edge_arg(
 machine formal_contains_step(
     formals: @[u32],
     formal_index: u64,
-    len: u64,
+    byte_length: u64,
     value_id: u32
 ) -> bool8
-    requires formal_index <= len
-    requires len <= formals.length
-    terminates by len - formal_index {
+    requires formal_index <= byte_length
+    requires byte_length <= formals.length
+    terminates by byte_length - formal_index {
     match true {
-        _ if formal_index == len -> false,
+        _ if formal_index == byte_length -> false,
         _ if formals[formal_index] == value_id -> true,
-        _ -> formal_contains_step(formals, formal_index + 1u64, len, value_id)
+        _ -> formal_contains_step(formals, formal_index + 1u64, byte_length, value_id)
     }
 }
 
@@ -201,15 +201,15 @@ machine trace_step_continue(
 machine find_trace_done_step(
     done: @[TraceDoneEntry],
     done_index: u64,
-    len: u64,
+    byte_length: u64,
     val_id: u32
 ) -> u64
-    requires done_index <= len && len <= done.length
-    terminates by len - done_index {
+    requires done_index <= byte_length && byte_length <= done.length
+    terminates by byte_length - done_index {
     match true {
-        _ if done_index == len -> len,
+        _ if done_index == byte_length -> byte_length,
         _ if done[done_index].val_id == val_id -> done_index,
-        _ -> find_trace_done_step(done, done_index + 1u64, len, val_id)
+        _ -> find_trace_done_step(done, done_index + 1u64, byte_length, val_id)
     }
 }
 

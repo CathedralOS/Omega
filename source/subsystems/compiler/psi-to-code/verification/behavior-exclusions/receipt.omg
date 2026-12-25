@@ -82,22 +82,22 @@ public machine zero_digest32(
 }
 
 public machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    step(a, b, 0u64)
+    step(left_slice, bytes, 0u64)
 
     machine step(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                transition a[i] == b[i] {
-                    true -> step(a, b, i + 1u64),
+                transition left_slice[index] == bytes[index] {
+                    true -> step(left_slice, bytes, index + 1u64),
                     false -> false
                 }
             },
@@ -108,14 +108,14 @@ public machine digest32_eq(
 
 machine span_bytes_eq(
     pool_a: @[u8],
-    a: ByteSpan,
+    left: ByteSpan,
     pool_b: @[u8],
-    b: ByteSpan
+    buffer: ByteSpan
 ) -> bool8 {
-    let as_: u64 = a.start;
-    let al: u64 = a.len;
-    let bs_: u64 = b.start;
-    let bl: u64 = b.len;
+    let as_: u64 = left.start;
+    let al: u64 = left.len;
+    let bs_: u64 = buffer.start;
+    let bl: u64 = buffer.len;
     transition al != bl || as_ > pool_a.length || al > pool_a.length - as_ || bs_ > pool_b.length || bl > pool_b.length - bs_ {
         true -> false,
         false -> step(pool_a, as_, pool_b, bs_, al, 0u64)
@@ -126,19 +126,19 @@ machine span_bytes_eq(
         as_: u64,
         pool_b: @[u8],
         bs_: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
         requires as_ <= pool_a.length
-        requires len <= pool_a.length - as_
+        requires byte_length <= pool_a.length - as_
         requires bs_ <= pool_b.length
-        requires len <= pool_b.length - bs_
-        requires i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= pool_b.length - bs_
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition pool_a[as_ + i] == pool_b[bs_ + i] {
-                    true -> step(pool_a, as_, pool_b, bs_, len, i + 1u64),
+                transition pool_a[as_ + index] == pool_b[bs_ + index] {
+                    true -> step(pool_a, as_, pool_b, bs_, byte_length, index + 1u64),
                     false -> false
                 }
             },
@@ -149,12 +149,29 @@ machine span_bytes_eq(
 
 public machine canonical_set_empty(
 ) -> CanonicalBehaviorExclusionSet {
-    let z: ByteSpan = ByteSpan { start: 0u64, len: 0u64 };
+    let third_value: ByteSpan = ByteSpan { start: 0u64, len: 0u64 };
     CanonicalBehaviorExclusionSet {
         crash_mask: 0u8,
         physical_mask: 0u16,
         service_count: 0u64,
-        service_spans: [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
+        service_spans: [
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value
+        ]
     }
 }
 
@@ -183,16 +200,16 @@ public machine canonical_set_covers_slice(
         super_pool: @[u8],
         target: ByteSpan,
         req_pool: @[u8],
-        j: u64
+        inner_index: u64
     ) -> bool8
         requires sn <= spans.length
-        requires j <= sn
-        terminates by sn - j {
-        transition j < sn {
+        requires inner_index <= sn
+        terminates by sn - inner_index {
+        transition inner_index < sn {
             true -> {
-                transition span_bytes_eq(super_pool, spans[j], req_pool, target) {
+                transition span_bytes_eq(super_pool, spans[inner_index], req_pool, target) {
                     true -> true,
-                    false -> contains_service(spans, sn, super_pool, target, req_pool, j + 1u64)
+                    false -> contains_service(spans, sn, super_pool, target, req_pool, inner_index + 1u64)
                 }
             },
             false -> false
@@ -206,16 +223,16 @@ public machine canonical_set_covers_slice(
         req_spans: @[ByteSpan],
         rn: u64,
         req_pool: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
         requires sn <= super_spans.length
         requires rn <= req_spans.length
-        requires i <= rn
-        terminates by rn - i {
-        transition i < rn {
+        requires index <= rn
+        terminates by rn - index {
+        transition index < rn {
             true -> {
-                transition contains_service(super_spans, sn, super_pool, req_spans[i], req_pool, 0u64) {
-                    true -> all_services_covered(super_spans, sn, super_pool, req_spans, rn, req_pool, i + 1u64),
+                transition contains_service(super_spans, sn, super_pool, req_spans[index], req_pool, 0u64) {
+                    true -> all_services_covered(super_spans, sn, super_pool, req_spans, rn, req_pool, index + 1u64),
                     false -> false
                 }
             },
@@ -238,17 +255,17 @@ machine span_in_bounds(
 
 machine all_spans_in_bounds(
     spans: @[ByteSpan],
-    n: u64,
+    count: u64,
     pool: @[u8],
-    i: u64
+    index: u64
 ) -> bool8
-    requires n <= spans.length
-    requires i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= spans.length
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition span_in_bounds(pool, spans[i]) {
-                true -> all_spans_in_bounds(spans, n, pool, i + 1u64),
+            transition span_in_bounds(pool, spans[index]) {
+                true -> all_spans_in_bounds(spans, count, pool, index + 1u64),
                 false -> false
             }
         },
@@ -308,13 +325,13 @@ machine services_in_canonical_order(
 }
 
 machine count_bits_u8(
-    m: u8
+    mask: u8
 ) -> u64 {
-    let b0: u64 = match (m & 1u8) != 0u8 {
+    let b0: u64 = match (mask & 1u8) != 0u8 {
         true -> 1u64,
         false -> 0u64
     };
-    let b1: u64 = match (m & 2u8) != 0u8 {
+    let b1: u64 = match (mask & 2u8) != 0u8 {
         true -> 1u64,
         false -> 0u64
     };
@@ -322,22 +339,22 @@ machine count_bits_u8(
 }
 
 machine count_bits_u16(
-    m: u16,
+    mask: u16,
     bit: u8,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires bit <= 16u8
-    requires acc <= bit as u64
+    requires accumulator <= bit as u64
     terminates by 16u8 - bit {
     transition bit < 16u8 {
         true -> {
-            let hit: u64 = match (m & |auth|::authority_class_bit(bit)) != 0u16 {
+            let hit: u64 = match (mask & |auth|::authority_class_bit(bit)) != 0u16 {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_bits_u16(m, bit + 1u8, acc + hit)
+            count_bits_u16(mask, bit + 1u8, accumulator + hit)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -391,10 +408,10 @@ public machine compute_receipt_digest_checked_slice(
         pool: @[u8],
         sp: ByteSpan
     ) {
-        let s: u64 = sp.start;
-        let l: u64 = sp.len;
-        transition s <= pool.length && l <= pool.length - s {
-            true -> |dde|::dde_bytes(enc, @pool[s..s + l]),
+        let state: u64 = sp.start;
+        let left_bound: u64 = sp.len;
+        transition state <= pool.length && left_bound <= pool.length - state {
+            true -> |dde|::dde_bytes(enc, @pool[state..state + left_bound]),
             false -> {}
         }
     }
@@ -428,16 +445,16 @@ public machine compute_receipt_digest_checked_slice(
     machine feed_machines(
         enc: @mutable |dde|::DomainDigestEncoder,
         machines: @[u64],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     )
-        requires n <= machines.length
-        requires i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= machines.length
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                |dde|::dde_u64(enc, machines[i]);
-                feed_machines(enc, machines, n, i + 1u64)
+                |dde|::dde_u64(enc, machines[index]);
+                feed_machines(enc, machines, count, index + 1u64)
             },
             false -> {}
         }
@@ -446,17 +463,17 @@ public machine compute_receipt_digest_checked_slice(
     machine feed_services(
         enc: @mutable |dde|::DomainDigestEncoder,
         spans: @[ByteSpan],
-        n: u64,
+        count: u64,
         pool: @[u8],
-        i: u64
+        index: u64
     )
-        requires n <= spans.length
-        requires i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= spans.length
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                feed_span(enc, pool, spans[i]);
-                feed_services(enc, spans, n, pool, i + 1u64)
+                feed_span(enc, pool, spans[index]);
+                feed_services(enc, spans, count, pool, index + 1u64)
             },
             false -> {}
         }
@@ -555,32 +572,32 @@ public machine receipt_verify_integrity_slice(
 }
 
 machine u64_slices_eq(
-    a: @[u64],
+    left_slice: @[u64],
     na: u64,
-    b: @[u64],
+    bytes: @[u64],
     nb: u64
 ) -> bool8
-    requires na <= a.length
-    requires nb <= b.length {
+    requires na <= left_slice.length
+    requires nb <= bytes.length {
     transition na != nb {
         true -> false,
-        false -> step(a, b, na, 0u64)
+        false -> step(left_slice, bytes, na, 0u64)
     }
 
     machine step(
-        a: @[u64],
-        b: @[u64],
-        n: u64,
-        i: u64
+        left_slice: @[u64],
+        bytes: @[u64],
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= a.length
-        requires n <= b.length
-        requires i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= left_slice.length
+        requires count <= bytes.length
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                transition a[i] == b[i] {
-                    true -> step(a, b, n, i + 1u64),
+                transition left_slice[index] == bytes[index] {
+                    true -> step(left_slice, bytes, count, index + 1u64),
                     false -> false
                 }
             },

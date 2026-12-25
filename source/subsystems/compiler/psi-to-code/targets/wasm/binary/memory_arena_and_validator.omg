@@ -66,10 +66,10 @@ public machine align_up_u64(
     requires align >= 1u64 && align <= 65536u64
     requires value <= 1073741824u64
     ensures result >= value && result <= value + align {
-    let rem: u64 = value % align;
-    match rem == 0u64 {
+    let remaining: u64 = value % align;
+    match remaining == 0u64 {
         true -> value,
-        false -> value + (align - rem)
+        false -> value + (align - remaining)
     }
 }
 
@@ -127,17 +127,17 @@ machine find_blob_loop(
     count: u64,
     content_hash: u64,
     byte_len: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires count <= blobs.length && i <= count
+    requires count <= blobs.length && index <= count
     ensures result <= count
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         false -> count,
         _ ->
-            match blobs[i].content_hash == content_hash && blobs[i].byte_len == byte_len {
-                true -> i,
-                false -> find_blob_loop(blobs, count, content_hash, byte_len, i + 1u64)
+            match blobs[index].content_hash == content_hash && blobs[index].byte_len == byte_len {
+                true -> index,
+                false -> find_blob_loop(blobs, count, content_hash, byte_len, index + 1u64)
             }
     }
 }
@@ -169,9 +169,9 @@ public machine intern_static_blob(
                 next_blob_count: blob_count
             },
         false -> {
-            let cur: u64 = NULL_GUARD_END + static_len;
-            let aligned: u64 = align_up_u64(cur, align);
-            let pad: u64 = aligned - cur;
+            let current: u64 = NULL_GUARD_END + static_len;
+            let aligned: u64 = align_up_u64(current, align);
+            let pad: u64 = aligned - current;
             let next_len: u64 = static_len + pad + byte_len;
             match align <= 16u64 && found == blob_count {
                 true ->
@@ -211,16 +211,16 @@ machine seen_hash_before(
     exports: @[WasmExportRow],
     target: u64,
     limit: u64,
-    j: u64
+    inner_index: u64
 ) -> bool8
-    requires limit <= exports.length && j <= limit
-    terminates by limit - j {
-    transition j < limit {
+    requires limit <= exports.length && inner_index <= limit
+    terminates by limit - inner_index {
+    transition inner_index < limit {
         false -> false,
         _ ->
-            match exports[j].name_hash == target {
+            match exports[inner_index].name_hash == target {
                 true -> true,
-                false -> seen_hash_before(exports, target, limit, j + 1u64)
+                false -> seen_hash_before(exports, target, limit, inner_index + 1u64)
             }
     }
 }
@@ -231,35 +231,36 @@ machine validate_exports_loop(
     total_tables: u32,
     total_memories: u32,
     total_globals: u32,
-    i: u64
+    entry_index: u64
 ) -> u8
-    requires i <= exports.length
-    terminates by exports.length - i {
-    transition i < exports.length {
+    requires entry_index <= exports.length
+    terminates by exports.length - entry_index {
+    transition entry_index < exports.length {
         false -> EXP_OK,
         _ -> {
-            let row: WasmExportRow = exports[i];
-            match seen_hash_before(exports, row.name_hash, i, 0u64) {
+            let row: WasmExportRow = exports[entry_index];
+            match seen_hash_before(exports, row.name_hash, entry_index, 0u64) {
                 true -> EXP_DUPLICATE_NAME,
                 false ->
                     match row.kind == EXPORT_FUNC {
                         true ->
                             match row.index < total_funcs {
-                                true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
+                                true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
                                 false -> EXP_OUT_OF_BOUNDS
                             },
                         false ->
                             match row.kind == EXPORT_TABLE {
                                 true ->
                                     match row.index < total_tables {
-                                        true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
+                                        true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
                                         false -> EXP_OUT_OF_BOUNDS
                                     },
                                 false ->
                                     match row.kind == EXPORT_MEMORY {
                                         true ->
                                             match row.index < total_memories {
-                                                true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
+                                                true ->
+                                                    validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
                                                 false -> EXP_OUT_OF_BOUNDS
                                             },
                                         false ->
@@ -267,7 +268,14 @@ machine validate_exports_loop(
                                                 true ->
                                                     match row.index < total_globals {
                                                         true ->
-                                                            validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
+                                                            validate_exports_loop(
+                                                                exports,
+                                                                total_funcs,
+                                                                total_tables,
+                                                                total_memories,
+                                                                total_globals,
+                                                                entry_index + 1u64
+                                                            ),
                                                         false -> EXP_OUT_OF_BOUNDS
                                                     },
                                                 false -> EXP_INVALID_KIND
@@ -293,16 +301,16 @@ public machine validate_export_table(
 machine contains_u64(
     vals: @[u64],
     target: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= vals.length
-    terminates by vals.length - i {
-    transition i < vals.length {
+    requires index <= vals.length
+    terminates by vals.length - index {
+    transition index < vals.length {
         false -> false,
         _ ->
-            match vals[i] == target {
+            match vals[index] == target {
                 true -> true,
-                false -> contains_u64(vals, target, i + 1u64)
+                false -> contains_u64(vals, target, index + 1u64)
             }
     }
 }
@@ -310,16 +318,16 @@ machine contains_u64(
 machine check_ambient_imports(
     seen: @[u64],
     allowed: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= seen.length
-    terminates by seen.length - i {
-    transition i < seen.length {
+    requires index <= seen.length
+    terminates by seen.length - index {
+    transition index < seen.length {
         false -> false,
         _ ->
-            match !contains_u64(allowed, seen[i], 0u64) {
+            match !contains_u64(allowed, seen[index], 0u64) {
                 true -> true,
-                false -> check_ambient_imports(seen, allowed, i + 1u64)
+                false -> check_ambient_imports(seen, allowed, index + 1u64)
             }
     }
 }
@@ -327,16 +335,16 @@ machine check_ambient_imports(
 machine check_missing_imports(
     seen: @[u64],
     allowed: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= allowed.length
-    terminates by allowed.length - i {
-    transition i < allowed.length {
+    requires index <= allowed.length
+    terminates by allowed.length - index {
+    transition index < allowed.length {
         false -> false,
         _ ->
-            match !contains_u64(seen, allowed[i], 0u64) {
+            match !contains_u64(seen, allowed[index], 0u64) {
                 true -> true,
-                false -> check_missing_imports(seen, allowed, i + 1u64)
+                false -> check_missing_imports(seen, allowed, index + 1u64)
             }
     }
 }

@@ -68,24 +68,24 @@ data FoundPos [copy] {
 machine scan_family_params_loop(
     tparams: @[DataParamRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     saw_value: bool8
 ) -> bool8
     requires start <= tparams.length
-    requires len <= tparams.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= tparams.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> saw_value,
         false -> {
-            let k: u64 = tparams[start + offset].kind;
-            match k == TPARAM_VALUE {
-                true -> scan_family_params_loop(tparams, start, len, offset + 1u64, true),
+            let key: u64 = tparams[start + offset].kind;
+            match key == TPARAM_VALUE {
+                true -> scan_family_params_loop(tparams, start, byte_length, offset + 1u64, true),
                 false ->
-                    match k == TPARAM_TYPE {
+                    match key == TPARAM_TYPE {
                         false -> false,
-                        true -> scan_family_params_loop(tparams, start, len, offset + 1u64, saw_value)
+                        true -> scan_family_params_loop(tparams, start, byte_length, offset + 1u64, saw_value)
                     }
             }
         }
@@ -118,17 +118,17 @@ public machine is_family_theorem(
 machine find_u64_pos_loop(
     items: @[u64],
     target: u64,
-    pos: u64
+    position: u64
 ) -> FoundPos
-    requires pos <= items.length
+    requires position <= items.length
     ensures result.found == false || result.index < items.length
-    terminates by items.length - pos {
-    match pos == items.length {
+    terminates by items.length - position {
+    match position == items.length {
         true -> FoundPos { found: false, index: 0u64 },
         false ->
-            match items[pos] == target {
-                true -> FoundPos { found: true, index: pos },
-                false -> find_u64_pos_loop(items, target, pos + 1u64)
+            match items[position] == target {
+                true -> FoundPos { found: true, index: position },
+                false -> find_u64_pos_loop(items, target, position + 1u64)
             }
     }
 }
@@ -236,27 +236,27 @@ public machine written_index_every_name(
 machine lower_index_pool_loop(
     nodes: @[IndexNodeRow],
     count: u64,
-    pos: u64,
+    position: u64,
     own_symbols: @[u64],
     out_terms: @mutable [EvidenceTermNode]
 ) -> LowerIndexOutcome
     requires count <= nodes.length
     requires count <= out_terms.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos == count {
+    requires position <= count
+    terminates by count - position {
+    match position == count {
         true -> LowerIndexOutcome { status: FAM_OK, root_term_idx: 0u64, term_count: count },
         false -> {
-            let node: IndexNodeRow = nodes[pos];
+            let node: IndexNodeRow = nodes[position];
             match node.kind == INDEX_NODE_LITERAL {
                 true -> {
-                    out_terms[pos] = EvidenceTermNode {
+                    out_terms[position] = EvidenceTermNode {
                         kind: EV_TERM_LITERAL,
                         param_or_val: node.symbol_or_val,
                         left_idx: 0u64,
                         right_idx: 0u64
                     };
-                    lower_index_pool_loop(nodes, count, pos + 1u64, own_symbols, out_terms)
+                    lower_index_pool_loop(nodes, count, position + 1u64, own_symbols, out_terms)
                 },
                 false ->
                     match node.kind == INDEX_NODE_NAME {
@@ -266,25 +266,25 @@ machine lower_index_pool_loop(
                                 false -> LowerIndexOutcome {
                                         status: FAM_ERR_UNBOUND_INDEX,
                                         root_term_idx: 0u64,
-                                        term_count: pos
+                                        term_count: position
                                     },
                                 true -> {
-                                    out_terms[pos] = EvidenceTermNode {
+                                    out_terms[position] = EvidenceTermNode {
                                         kind: EV_TERM_PARAM,
                                         param_or_val: found.index,
                                         left_idx: 0u64,
                                         right_idx: 0u64
                                     };
-                                    lower_index_pool_loop(nodes, count, pos + 1u64, own_symbols, out_terms)
+                                    lower_index_pool_loop(nodes, count, position + 1u64, own_symbols, out_terms)
                                 }
                             }
                         },
                         false ->
-                            match node.left_idx < pos && node.right_idx < pos {
+                            match node.left_idx < position && node.right_idx < position {
                                 false -> LowerIndexOutcome {
                                         status: FAM_ERR_OUT_OF_RANGE,
                                         root_term_idx: 0u64,
-                                        term_count: pos
+                                        term_count: position
                                     },
                                 true -> {
                                     let ev_kind: u64 = match node.kind == INDEX_NODE_ADD {
@@ -295,13 +295,13 @@ machine lower_index_pool_loop(
                                                 false -> EV_TERM_MUL
                                             }
                                     };
-                                    out_terms[pos] = EvidenceTermNode {
+                                    out_terms[position] = EvidenceTermNode {
                                         kind: ev_kind,
                                         param_or_val: 0u64,
                                         left_idx: node.left_idx,
                                         right_idx: node.right_idx
                                     };
-                                    lower_index_pool_loop(nodes, count, pos + 1u64, own_symbols, out_terms)
+                                    lower_index_pool_loop(nodes, count, position + 1u64, own_symbols, out_terms)
                                 }
                             }
                     }
@@ -334,9 +334,9 @@ public machine lower_written_index_to_evidence(
                         term_count: 0u64
                     },
                 true -> {
-                    let res: LowerIndexOutcome = lower_index_pool_loop(nodes, count, 0u64, own_symbols, out_terms);
-                    match res.status == FAM_OK {
-                        false -> res,
+                    let outcome: LowerIndexOutcome = lower_index_pool_loop(nodes, count, 0u64, own_symbols, out_terms);
+                    match outcome.status == FAM_OK {
+                        false -> outcome,
                         true -> LowerIndexOutcome { status: FAM_OK, root_term_idx: root_idx, term_count: count }
                     }
                 }

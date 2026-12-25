@@ -403,16 +403,16 @@ public machine classify_scalar_leaves(
     machine feed_leaves(
         items: @[ScalarLeaf],
         leaf_index: u64,
-        acc: LeafClassifierState
+        accumulator: LeafClassifierState
     ) -> LeafClassifierState
         requires leaf_index <= items.length
         reaches none
         terminates by items.length - leaf_index {
         transition leaf_index < items.length {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let leaf: ScalarLeaf = items[leaf_index];
-                let next: LeafClassifierState = leaf_classifier_push(acc, leaf.byte_offset, leaf.byte_size, leaf.is_float);
+                let next: LeafClassifierState = leaf_classifier_push(accumulator, leaf.byte_offset, leaf.byte_size, leaf.is_float);
                 feed_leaves(items, leaf_index + 1u64, next)
             }
         }

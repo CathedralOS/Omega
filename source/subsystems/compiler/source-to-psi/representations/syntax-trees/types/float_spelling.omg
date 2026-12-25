@@ -37,13 +37,13 @@ public data ResolvedFloatBytes [copy] {
 
 public machine float_spelling_owned(
     bytes: @[u8; 32],
-    len: u64,
+    length: u64,
     source_id: u32,
     span_start: u32,
     span_end: u32
 ) -> FloatSpelling {
-    let clamped: u64 = match len <= FLOAT_SPELLING_MAX_BYTES {
-        true -> len,
+    let clamped: u64 = match length <= FLOAT_SPELLING_MAX_BYTES {
+        true -> length,
         _ -> FLOAT_SPELLING_MAX_BYTES
     };
     FloatSpelling {
@@ -83,13 +83,13 @@ public machine float_spelling_materialized(
     format: u8,
     presented_bits: u64,
     bytes: @[u8; 32],
-    len: u64,
+    length: u64,
     source_id: u32,
     span_start: u32,
     span_end: u32
 ) -> FloatSpelling {
-    let clamped: u64 = match len <= FLOAT_SPELLING_MAX_BYTES {
-        true -> len,
+    let clamped: u64 = match length <= FLOAT_SPELLING_MAX_BYTES {
+        true -> length,
         _ -> FLOAT_SPELLING_MAX_BYTES
     };
     FloatSpelling {
@@ -177,11 +177,11 @@ public machine float_spelling_resolve_bytes(
     mutable out: [u8; 32];
     transition sp.kind == FLOAT_KIND_SOURCE_BACKED {
         false -> {
-            let n: u64 = match sp.owned_len <= FLOAT_SPELLING_MAX_BYTES {
+            let count: u64 = match sp.owned_len <= FLOAT_SPELLING_MAX_BYTES {
                 true -> sp.owned_len,
                 _ -> FLOAT_SPELLING_MAX_BYTES
             };
-            ResolvedFloatBytes { valid: true, len: n, bytes: sp.owned_bytes }
+            ResolvedFloatBytes { valid: true, len: count, bytes: sp.owned_bytes }
         },
         _ -> {
             let span: |spans|::SyntaxSpan = source_range(sp, owner, slab.length);
@@ -198,15 +198,15 @@ public machine float_spelling_resolve_bytes(
 
     machine copy_slice(
         text: @[u8],
-        dst: @mutable [u8; 32],
+        destination: @mutable [u8; 32],
         byte_index: u64
     )
         requires byte_index <= text.length && text.length <= FLOAT_SPELLING_MAX_BYTES
         terminates by text.length - byte_index {
         transition byte_index < text.length {
             true -> {
-                dst[byte_index] = text[byte_index];
-                copy_slice(text, dst, byte_index + 1u64)
+                destination[byte_index] = text[byte_index];
+                copy_slice(text, destination, byte_index + 1u64)
             },
             false -> {}
         }
@@ -214,28 +214,28 @@ public machine float_spelling_resolve_bytes(
 }
 
 machine bytes_eq_32(
-    a: @[u8; 32],
+    left_slice: @[u8; 32],
     a_len: u64,
-    b: @[u8; 32],
+    bytes: @[u8; 32],
     b_len: u64
 ) -> bool8 {
     transition a_len == b_len && a_len <= FLOAT_SPELLING_MAX_BYTES {
-        true -> step(a, b, a_len, 0u64),
+        true -> step(left_slice, bytes, a_len, 0u64),
         _ -> false
     }
 
     machine step(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        len: u64,
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        length: u64,
         byte_index: u64
     ) -> bool8
-        requires byte_index <= len && len <= FLOAT_SPELLING_MAX_BYTES
-        terminates by len - byte_index {
-        transition byte_index < len {
+        requires byte_index <= length && length <= FLOAT_SPELLING_MAX_BYTES
+        terminates by length - byte_index {
+        transition byte_index < length {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> step(a, b, len, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> step(left_slice, bytes, length, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -273,9 +273,9 @@ public machine float_spelling_negated(
             }
         },
         _ -> {
-            let res: ResolvedFloatBytes = float_spelling_resolve_bytes(sp, owner, slab);
-            transition res.valid && res.len <= res.bytes.length {
-                true -> negate_text(@res.bytes[..res.len], source_id, span_start, span_end),
+            let outcome: ResolvedFloatBytes = float_spelling_resolve_bytes(sp, owner, slab);
+            transition outcome.valid && outcome.len <= outcome.bytes.length {
+                true -> negate_text(@outcome.bytes[..outcome.len], source_id, span_start, span_end),
                 false -> FloatSpelling { .. }
             }
         }

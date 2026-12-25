@@ -123,8 +123,8 @@ public machine value_retained_counts_slice(
     root: u32,
     stack: @mutable [u32]
 ) -> RetainedCountsResult {
-    let r: u64 = root as u64;
-    match r < nodes.length && stack.length >= 1u64 {
+    let range_value: u64 = root as u64;
+    match range_value < nodes.length && stack.length >= 1u64 {
         false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
         true -> {
             stack[0u64] = root;
@@ -133,16 +133,16 @@ public machine value_retained_counts_slice(
     }
 
     machine copy_children(
-        src: @[u32],
-        dst: @mutable [u32],
-        i: u64
+        source: @[u32],
+        destination: @mutable [u32],
+        index: u64
     )
-        requires src.length == dst.length && i <= src.length
-        terminates by src.length - i {
-        transition i < src.length {
+        requires source.length == destination.length && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[i] = src[i];
-                copy_children(src, dst, i + 1u64)
+                destination[index] = source[index];
+                copy_children(source, destination, index + 1u64)
             },
             false -> {}
         }
@@ -164,12 +164,12 @@ public machine value_retained_counts_slice(
                 match steps >= nodes.length {
                     true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                     false -> {
-                        let cur: u64 = stack[top - 1u64] as u64;
+                        let current: u64 = stack[top - 1u64] as u64;
                         let next_top: u64 = top - 1u64;
-                        match cur < nodes.length {
+                        match current < nodes.length {
                             false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                             true -> {
-                                let node: BuildTimeValueNode = nodes[cur];
+                                let node: BuildTimeValueNode = nodes[current];
                                 let own: RetainedCountsResult = node_own_text_bytes(node);
                                 match !own.ok || own.cells > U64_MAX - cells || own.text_bytes > U64_MAX - text_bytes {
                                     true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },

@@ -21,15 +21,15 @@ public machine mo_store_disposition_required_access(
 
 // 2. operation_result.omg
 public machine mo_structural_result_is_unrestricted_plain(
-    res: |ores|::StructuralOperationResult
+    outcome: |ores|::StructuralOperationResult
 ) -> bool8 {
-    |ores|::structural_result_is_unrestricted_plain(res)
+    |ores|::structural_result_is_unrestricted_plain(outcome)
 }
 
 public machine mo_structural_result_is_affine_plain(
-    res: |ores|::StructuralOperationResult
+    outcome: |ores|::StructuralOperationResult
 ) -> bool8 {
-    |ores|::structural_result_is_affine_plain(res)
+    |ores|::structural_result_is_affine_plain(outcome)
 }
 
 // 3. instructions.omg

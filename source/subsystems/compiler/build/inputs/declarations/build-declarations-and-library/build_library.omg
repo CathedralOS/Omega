@@ -103,14 +103,14 @@ public machine prepare_build_prelude(
         roots: @[SourceRootSummary],
         has_build_source_id: bool8,
         build_source_id: u64,
-        idx: u64,
+        index: u64,
         has_build_machine: bool8,
         build_declares_data: bool8,
         program_declares_data: bool8
     ) -> BuildPreludeDecision
-        requires idx <= roots.length
-        terminates by roots.length - idx {
-        transition idx == roots.length {
+        requires index <= roots.length
+        terminates by roots.length - index {
+        transition index == roots.length {
             true -> {
                 let inject: bool8 = has_build_machine && !build_declares_data;
                 transition !inject {
@@ -127,12 +127,12 @@ public machine prepare_build_prelude(
                 }
             },
             false -> {
-                let row: SourceRootSummary = roots[idx];
+                let row: SourceRootSummary = roots[index];
                 let is_build_file: bool8 = has_build_source_id && row.source_id == build_source_id;
                 let next_has_build: bool8 = has_build_machine || (is_build_file && row.has_build_machine);
                 let next_build_data: bool8 = build_declares_data || (row.declares_build_data && is_build_file);
                 let next_prog_data: bool8 = program_declares_data || (row.declares_build_data && !is_build_file);
-                walk(roots, has_build_source_id, build_source_id, idx + 1u64, next_has_build, next_build_data, next_prog_data)
+                walk(roots, has_build_source_id, build_source_id, index + 1u64, next_has_build, next_build_data, next_prog_data)
             }
         }
     }
@@ -205,17 +205,17 @@ public machine supplied_library_validate_handoff(
     machine walk(
         expected_handoff_id: u64,
         joined_handoffs: @[ProviderHandoffRow],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= joined_handoffs.length
-        terminates by joined_handoffs.length - idx {
-        transition idx == joined_handoffs.length {
+        requires index <= joined_handoffs.length
+        terminates by joined_handoffs.length - index {
+        transition index == joined_handoffs.length {
             true -> SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN,
             false -> {
-                let row: ProviderHandoffRow = joined_handoffs[idx];
+                let row: ProviderHandoffRow = joined_handoffs[index];
                 transition row.purpose == |bd|::PURPOSE_BUILD && row.handoff_id == expected_handoff_id {
                     true -> SUPPLIED_OK,
-                    false -> walk(expected_handoff_id, joined_handoffs, idx + 1u64)
+                    false -> walk(expected_handoff_id, joined_handoffs, index + 1u64)
                 }
             }
         }
@@ -237,17 +237,17 @@ public machine supplied_library_provider_handoff(
     machine walk(
         dep_handoffs: @[ProviderHandoffRow],
         owner: u64,
-        idx: u64
+        index: u64
     ) -> ProviderHandoffLookup
-        requires idx <= dep_handoffs.length
-        terminates by dep_handoffs.length - idx {
-        transition idx == dep_handoffs.length {
+        requires index <= dep_handoffs.length
+        terminates by dep_handoffs.length - index {
+        transition index == dep_handoffs.length {
             true -> ProviderHandoffLookup { found: false, handoff_id: 0u64 },
             false -> {
-                let row: ProviderHandoffRow = dep_handoffs[idx];
+                let row: ProviderHandoffRow = dep_handoffs[index];
                 transition row.purpose == |bd|::PURPOSE_PRODUCT && row.package_id == owner {
                     true -> ProviderHandoffLookup { found: true, handoff_id: row.handoff_id },
-                    false -> walk(dep_handoffs, owner, idx + 1u64)
+                    false -> walk(dep_handoffs, owner, index + 1u64)
                 }
             }
         }
@@ -460,17 +460,17 @@ public machine supplied_library_allows_selection(
     machine walk(
         file: SuppliedLibraryFileInfo,
         libraries: @[SuppliedLibraryBinding],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= libraries.length
-        terminates by libraries.length - idx {
-        transition idx == libraries.length {
+        requires index <= libraries.length
+        terminates by libraries.length - index {
+        transition index == libraries.length {
             true -> false,
             false -> {
-                let lib: SuppliedLibraryBinding = libraries[idx];
+                let lib: SuppliedLibraryBinding = libraries[index];
                 transition lib.root_package == file.package_identity && lib.has_package_root && lib.package_root_id == file.package_root_id {
                     true -> true,
-                    false -> walk(file, libraries, idx + 1u64)
+                    false -> walk(file, libraries, index + 1u64)
                 }
             }
         }

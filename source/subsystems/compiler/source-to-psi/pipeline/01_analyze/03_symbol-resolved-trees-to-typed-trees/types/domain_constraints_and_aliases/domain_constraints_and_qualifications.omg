@@ -38,8 +38,8 @@ public machine span_has_domain_constraint(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = entries.length - remaining;
-                match entries[idx].is_domain {
+                let index: u64 = entries.length - remaining;
+                match entries[index].is_domain {
                     true -> true,
                     false -> walk(entries, remaining - 1u64)
                 }
@@ -62,9 +62,9 @@ public machine span_has_parameterized_domain(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = entries.length - remaining;
-                let e: ConstraintEntry = entries[idx];
-                match e.is_domain && e.is_declared && e.has_arguments {
+                let index: u64 = entries.length - remaining;
+                let entry: ConstraintEntry = entries[index];
+                match entry.is_domain && entry.is_declared && entry.has_arguments {
                     true -> true,
                     false -> walk(entries, remaining - 1u64)
                 }
@@ -89,8 +89,8 @@ machine contains_policy(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = policies.length - remaining;
-                match policies[idx] == target {
+                let index: u64 = policies.length - remaining;
+                match policies[index] == target {
                     true -> true,
                     false -> walk(policies, target, remaining - 1u64)
                 }
@@ -115,8 +115,8 @@ machine contains_domain_sym(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = domains.length - remaining;
-                match domains[idx] == target {
+                let index: u64 = domains.length - remaining;
+                match domains[index] == target {
                     true -> true,
                     false -> walk(domains, target, remaining - 1u64)
                 }
@@ -164,17 +164,17 @@ public machine select_written_domain_candidate(
     machine count_compatible(
         visible: @[DomainCandidate],
         remaining: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires remaining <= visible.length
         terminates by remaining {
         transition remaining > 0u64 {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let idx: u64 = visible.length - remaining;
-                let next_acc: u64 = match visible[idx].accepts_carrier && acc < visible.length {
-                    true -> acc + 1u64,
-                    false -> acc
+                let index: u64 = visible.length - remaining;
+                let next_acc: u64 = match visible[index].accepts_carrier && accumulator < visible.length {
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
                 count_compatible(visible, remaining - 1u64, next_acc)
             }
@@ -191,14 +191,22 @@ public machine select_written_domain_candidate(
         transition remaining > 0u64 {
             false -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
             true -> {
-                let idx: u64 = visible.length - remaining;
-                let c: DomainCandidate = visible[idx];
-                match c.accepts_carrier {
+                let index: u64 = visible.length - remaining;
+                let count: DomainCandidate = visible[index];
+                match count.accepts_carrier {
                     false -> finish_unique(visible, actual_arity, remaining - 1u64),
                     true ->
-                        match c.expected_arity != actual_arity {
-                            true -> CandidateSelection { status: 1u8, selected_symbol: c.symbol, match_count: 1u64 },
-                            false -> CandidateSelection { status: 0u8, selected_symbol: c.symbol, match_count: 1u64 }
+                        match count.expected_arity != actual_arity {
+                            true -> CandidateSelection {
+                                    status: 1u8,
+                                    selected_symbol: count.symbol,
+                                    match_count: 1u64
+                                },
+                            false -> CandidateSelection {
+                                    status: 0u8,
+                                    selected_symbol: count.symbol,
+                                    match_count: 1u64
+                                }
                         }
                 }
             }
@@ -232,11 +240,11 @@ public machine select_written_domain_candidate(
                         }
                 },
             true -> {
-                let idx: u64 = visible.length - remaining;
-                let c: DomainCandidate = visible[idx];
-                let pol_ok: bool8 = c.requires_policy == 0u8 || contains_policy(available_policies, c.requires_policy);
-                let dom_ok: bool8 = c.requires_domain == 0u32 || contains_domain_sym(available_domains, c.requires_domain);
-                match c.accepts_carrier && pol_ok && dom_ok {
+                let index: u64 = visible.length - remaining;
+                let count: DomainCandidate = visible[index];
+                let pol_ok: bool8 = count.requires_policy == 0u8 || contains_policy(available_policies, count.requires_policy);
+                let dom_ok: bool8 = count.requires_domain == 0u32 || contains_domain_sym(available_domains, count.requires_domain);
+                match count.accepts_carrier && pol_ok && dom_ok {
                     true -> {
                         let next_kept: u64 = match kept < visible.length {
                             true -> kept + 1u64,
@@ -249,8 +257,8 @@ public machine select_written_domain_candidate(
                             available_domains,
                             remaining - 1u64,
                             next_kept,
-                            c.symbol,
-                            c.expected_arity
+                            count.symbol,
+                            count.expected_arity
                         )
                     },
                     false ->
@@ -332,17 +340,17 @@ public machine domain_candidate_is_closed(
 machine all_candidates_closed(
     carrier_owner_resolved: bool8,
     visible: @[ClosedCarrierCandidate],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= visible.length
-    terminates by visible.length - idx
+    requires index <= visible.length
+    terminates by visible.length - index
     reaches none {
-    match idx >= visible.length {
+    match index >= visible.length {
         true -> true,
         false ->
-            match !domain_candidate_is_closed(carrier_owner_resolved, visible[idx]) {
+            match !domain_candidate_is_closed(carrier_owner_resolved, visible[index]) {
                 true -> false,
-                false -> all_candidates_closed(carrier_owner_resolved, visible, idx + 1u64)
+                false -> all_candidates_closed(carrier_owner_resolved, visible, index + 1u64)
             }
     }
 }
@@ -408,15 +416,15 @@ public machine enclosing_declaration_symbol(
 
     machine walk(
         syms: @[SymbolRow],
-        cur: u64,
+        current: u64,
         fuel: u64
     ) -> u32
         terminates by fuel
         reaches none {
-        match fuel == 0u64 || cur >= syms.length {
+        match fuel == 0u64 || current >= syms.length {
             true -> 0u32,
             false -> {
-                let row: SymbolRow = syms[cur];
+                let row: SymbolRow = syms[current];
                 match is_declaration_owner_kind(row.kind) {
                     true -> row.symbol,
                     false ->
@@ -444,29 +452,29 @@ public machine collect_deferred_undeclared_type_refusals(
     machine walk(
         syms: @[SymbolRow],
         items: @[UndeclaredTypeRefEntry],
-        idx: u64,
-        buf: @mutable [DeferredUndeclaredRefusal],
+        index: u64,
+        buffer: @mutable [DeferredUndeclaredRefusal],
         written: u64
     ) -> CollectUndeclaredResult
-        requires idx <= items.length && written <= buf.length
-        terminates by items.length - idx
+        requires index <= items.length && written <= buffer.length
+        terminates by items.length - index
         reaches none {
-        match idx >= items.length {
+        match index >= items.length {
             true -> CollectUndeclaredResult { ok: true, count: written },
             false -> {
-                let entry: UndeclaredTypeRefEntry = items[idx];
+                let entry: UndeclaredTypeRefEntry = items[index];
                 match !is_undeclared_plain_type_name(entry.is_plain_unresolved, entry.names_any_visible_decl) {
-                    true -> walk(syms, items, idx + 1u64, buf, written),
+                    true -> walk(syms, items, index + 1u64, buffer, written),
                     false -> {
                         let owner: u32 = enclosing_declaration_symbol(syms, entry.symbol_index);
                         match owner == 0u32 {
-                            true -> walk(syms, items, idx + 1u64, buf, written),
+                            true -> walk(syms, items, index + 1u64, buffer, written),
                             false ->
-                                match written >= buf.length {
+                                match written >= buffer.length {
                                     true -> CollectUndeclaredResult { ok: false, count: 0u64 },
                                     false -> {
-                                        buf[written] = DeferredUndeclaredRefusal { owner_symbol: owner, name_id: entry.name_id };
-                                        walk(syms, items, idx + 1u64, buf, written + 1u64)
+                                        buffer[written] = DeferredUndeclaredRefusal { owner_symbol: owner, name_id: entry.name_id };
+                                        walk(syms, items, index + 1u64, buffer, written + 1u64)
                                     }
                                 }
                         }

@@ -12,23 +12,23 @@ public data Atom [copy] {
 }
 
 public machine atom_eq(
-    a: Atom,
-    b: Atom
+    left: Atom,
+    right: Atom
 ) -> bool8 {
-    a.is_literal == b.is_literal && a.val == b.val
+    left.is_literal == right.is_literal && left.val == right.val
 }
 
 public machine atom_preferred_rep(
-    a: Atom,
-    b: Atom
+    left: Atom,
+    right: Atom
 ) -> bool8 {
-    transition (a.is_literal && (!b.is_literal)) {
+    transition (left.is_literal && (!right.is_literal)) {
         true -> true,
         false -> {
-            transition ((!a.is_literal) && b.is_literal) {
+            transition ((!left.is_literal) && right.is_literal) {
                 true -> false,
                 false -> {
-                    a.val < b.val
+                    left.val < right.val
                 }
             }
         }
@@ -53,32 +53,32 @@ public machine empty_bounds_counts(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    match a < b {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right {
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
 machine pair_slice_contains_loop(
-    arr: @[AtomPair],
-    len: u64,
-    a: Atom,
-    b: Atom,
+    array: @[AtomPair],
+    byte_length: u64,
+    first: Atom,
+    second: Atom,
     pair_index: u64
 ) -> bool8
-    requires len <= arr.length
-    requires pair_index <= len
-    terminates by len - pair_index {
-    transition (pair_index >= len) {
+    requires byte_length <= array.length
+    requires pair_index <= byte_length
+    terminates by byte_length - pair_index {
+    transition (pair_index >= byte_length) {
         true -> false,
         false -> {
-            transition (atom_eq(arr[pair_index].left, a) && atom_eq(arr[pair_index].right, b)) {
+            transition (atom_eq(array[pair_index].left, first) && atom_eq(array[pair_index].right, second)) {
                 true -> true,
-                false -> pair_slice_contains_loop(arr, len, a, b, pair_index + 1u64)
+                false -> pair_slice_contains_loop(array, byte_length, first, second, pair_index + 1u64)
             }
         }
     }
@@ -86,32 +86,32 @@ machine pair_slice_contains_loop(
 
 public machine bounds_has_pair_slice(
     pairs: @[AtomPair],
-    len: u64,
-    x: Atom,
-    y: Atom
+    byte_length: u64,
+    first_value: Atom,
+    second_value: Atom
 ) -> bool8 {
-    match len <= pairs.length {
-        true -> pair_slice_contains_loop(pairs, len, x, y, 0u64),
+    match byte_length <= pairs.length {
+        true -> pair_slice_contains_loop(pairs, byte_length, first_value, second_value, 0u64),
         false -> false
     }
 }
 
 machine find_eq_next_loop(
     eqs: @[AtomPair],
-    len: u64,
-    cur: Atom,
+    byte_length: u64,
+    current: Atom,
     edge_index: u64
 ) -> u64
-    requires len <= eqs.length
-    requires edge_index <= len
-    ensures result <= len
-    terminates by len - edge_index {
-    transition (edge_index >= len) {
-        true -> len,
+    requires byte_length <= eqs.length
+    requires edge_index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - edge_index {
+    transition (edge_index >= byte_length) {
+        true -> byte_length,
         false -> {
-            transition (atom_eq(eqs[edge_index].left, cur)) {
+            transition (atom_eq(eqs[edge_index].left, current)) {
                 true -> edge_index,
-                false -> find_eq_next_loop(eqs, len, cur, edge_index + 1u64)
+                false -> find_eq_next_loop(eqs, byte_length, current, edge_index + 1u64)
             }
         }
     }
@@ -119,19 +119,19 @@ machine find_eq_next_loop(
 
 machine representative_slice_loop(
     eqs: @[AtomPair],
-    len: u64,
-    cur: Atom,
+    byte_length: u64,
+    current: Atom,
     rem_edges: u64
 ) -> Atom
-    requires len <= eqs.length
+    requires byte_length <= eqs.length
     terminates by rem_edges {
     transition (rem_edges == 0u64) {
-        true -> cur,
+        true -> current,
         false -> {
-            let hit: u64 = find_eq_next_loop(eqs, len, cur, 0u64);
-            transition (hit < len) {
-                true -> representative_slice_loop(eqs, len, eqs[hit].right, rem_edges - 1u64),
-                false -> cur
+            let hit: u64 = find_eq_next_loop(eqs, byte_length, current, 0u64);
+            transition (hit < byte_length) {
+                true -> representative_slice_loop(eqs, byte_length, eqs[hit].right, rem_edges - 1u64),
+                false -> current
             }
         }
     }
@@ -140,25 +140,25 @@ machine representative_slice_loop(
 public machine representative_slice(
     eqs: @[AtomPair],
     eq_len: u64,
-    a: Atom
+    left: Atom
 ) -> Atom {
     match eq_len <= eqs.length {
-        true -> representative_slice_loop(eqs, eq_len, a, eq_len),
-        false -> a
+        true -> representative_slice_loop(eqs, eq_len, left, eq_len),
+        false -> left
     }
 }
 
 public machine add_equal_into(
     eqs: @mutable [AtomPair],
     counts: @mutable BoundsCounts,
-    x: Atom,
-    y: Atom
+    first_value: Atom,
+    second_value: Atom
 ) -> bool8 {
     match counts.eq_len <= eqs.length {
         false -> false,
         true -> {
-            let rx: Atom = representative_slice_loop(@eqs[..], counts.eq_len, x, counts.eq_len);
-            let ry: Atom = representative_slice_loop(@eqs[..], counts.eq_len, y, counts.eq_len);
+            let rx: Atom = representative_slice_loop(@eqs[..], counts.eq_len, first_value, counts.eq_len);
+            let ry: Atom = representative_slice_loop(@eqs[..], counts.eq_len, second_value, counts.eq_len);
             match atom_eq(rx, ry) {
                 true -> true,
                 false ->
@@ -183,26 +183,26 @@ public machine add_weak_into(
     eqs: @mutable [AtomPair],
     weak: @mutable [AtomPair],
     counts: @mutable BoundsCounts,
-    x: Atom,
-    y: Atom
+    first_value: Atom,
+    second_value: Atom
 ) -> bool8 {
     match counts.eq_len <= eqs.length && counts.weak_len <= weak.length {
         false -> false,
         true ->
-            match atom_eq(x, y) {
+            match atom_eq(first_value, second_value) {
                 true -> true,
                 false ->
-                    match counts.weak_len > 0u64 && pair_slice_contains_loop(@weak[..], counts.weak_len, y, x, 0u64) {
-                        true -> add_equal_into(eqs, counts, x, y),
+                    match counts.weak_len > 0u64 && pair_slice_contains_loop(@weak[..], counts.weak_len, second_value, first_value, 0u64) {
+                        true -> add_equal_into(eqs, counts, first_value, second_value),
                         false ->
-                            match pair_slice_contains_loop(@weak[..], counts.weak_len, x, y, 0u64) {
+                            match pair_slice_contains_loop(@weak[..], counts.weak_len, first_value, second_value, 0u64) {
                                 true -> true,
                                 false ->
                                     match counts.weak_len < weak.length {
                                         false -> false,
                                         true -> {
                                             let slot: u64 = counts.weak_len;
-                                            weak[slot] = AtomPair { left: x, right: y };
+                                            weak[slot] = AtomPair { left: first_value, right: second_value };
                                             counts.weak_len = slot + 1u64;
                                             true
                                         }
@@ -220,21 +220,21 @@ data PairPushResult [copy] {
 
 machine push_pair_into(
     pairs: @mutable [AtomPair],
-    len: u64,
-    x: Atom,
-    y: Atom
+    byte_length: u64,
+    first_value: Atom,
+    second_value: Atom
 ) -> PairPushResult {
-    match len <= pairs.length {
-        false -> PairPushResult { ok: false, new_len: len },
+    match byte_length <= pairs.length {
+        false -> PairPushResult { ok: false, new_len: byte_length },
         true ->
-            match pair_slice_contains_loop(@pairs[..], len, x, y, 0u64) {
-                true -> PairPushResult { ok: true, new_len: len },
+            match pair_slice_contains_loop(@pairs[..], byte_length, first_value, second_value, 0u64) {
+                true -> PairPushResult { ok: true, new_len: byte_length },
                 false ->
-                    match len < pairs.length {
-                        false -> PairPushResult { ok: false, new_len: len },
+                    match byte_length < pairs.length {
+                        false -> PairPushResult { ok: false, new_len: byte_length },
                         true -> {
-                            pairs[len] = AtomPair { left: x, right: y };
-                            PairPushResult { ok: true, new_len: len + 1u64 }
+                            pairs[byte_length] = AtomPair { left: first_value, right: second_value };
+                            PairPushResult { ok: true, new_len: byte_length + 1u64 }
                         }
                     }
             }
@@ -247,13 +247,13 @@ public machine add_strict_into(
     strict: @mutable [AtomPair],
     ne: @mutable [AtomPair],
     counts: @mutable BoundsCounts,
-    x: Atom,
-    y: Atom
+    first_value: Atom,
+    second_value: Atom
 ) -> bool8 {
-    let ok_w: bool8 = add_weak_into(eqs, weak, counts, x, y);
-    let ps: PairPushResult = push_pair_into(strict, counts.strict_len, x, y);
+    let ok_w: bool8 = add_weak_into(eqs, weak, counts, first_value, second_value);
+    let ps: PairPushResult = push_pair_into(strict, counts.strict_len, first_value, second_value);
     counts.strict_len = ps.new_len;
-    let pn: PairPushResult = push_pair_into(ne, counts.ne_len, x, y);
+    let pn: PairPushResult = push_pair_into(ne, counts.ne_len, first_value, second_value);
     counts.ne_len = pn.new_len;
     ok_w && ps.ok && pn.ok
 }
@@ -362,9 +362,9 @@ machine atom_heap_sift_down(
             };
             match best_child > root_index && heap_len - best_child < heap_len - root_index && atom_cmp(items[root_index], items[best_child]) < 0i64 {
                 true -> {
-                    let tmp: Atom = items[root_index];
+                    let temporary: Atom = items[root_index];
                     items[root_index] = items[best_child];
-                    items[best_child] = tmp;
+                    items[best_child] = temporary;
                     atom_heap_sift_down(items, best_child, heap_len)
                 },
                 false -> {}
@@ -455,17 +455,17 @@ machine sort_dedup_atoms(
 
 machine append_atoms_from_pairs(
     pairs: @[AtomPair],
-    len: u64,
+    byte_length: u64,
     pair_index: u64,
     atoms: @mutable [Atom],
     atom_count: u64
 ) -> u64
-    requires len <= pairs.length
-    requires pair_index <= len
+    requires byte_length <= pairs.length
+    requires pair_index <= byte_length
     requires atom_count <= atoms.length
     ensures result <= atoms.length
-    terminates by len - pair_index {
-    transition (pair_index == len) {
+    terminates by byte_length - pair_index {
+    transition (pair_index == byte_length) {
         true -> atom_count,
         false -> {
             let count1: u64 = match atom_count < atoms.length {
@@ -482,7 +482,7 @@ machine append_atoms_from_pairs(
                 },
                 false -> count1
             };
-            append_atoms_from_pairs(pairs, len, pair_index + 1u64, atoms, count2)
+            append_atoms_from_pairs(pairs, byte_length, pair_index + 1u64, atoms, count2)
         }
     }
 }
@@ -572,9 +572,9 @@ machine term_pair_heap_sift_down(
             };
             match best_child > root_index && heap_len - best_child < heap_len - root_index && term_pair_cmp(items[root_index], items[best_child]) < 0i64 {
                 true -> {
-                    let tmp: TermPair = items[root_index];
+                    let temporary: TermPair = items[root_index];
                     items[root_index] = items[best_child];
-                    items[best_child] = tmp;
+                    items[best_child] = temporary;
                     term_pair_heap_sift_down(items, best_child, heap_len)
                 },
                 false -> {}
@@ -665,21 +665,21 @@ machine sort_dedup_term_pairs(
 
 machine append_term_pair_compacting(
     pairs: @mutable [TermPair],
-    len: u64,
-    cap: u64,
+    byte_length: u64,
+    capacity: u64,
     entry: TermPair
 ) -> u64
-    requires cap <= pairs.length && cap <= 4294967295u64
-    requires len <= cap
-    ensures result <= cap {
-    match len < cap {
+    requires capacity <= pairs.length && capacity <= 4294967295u64
+    requires byte_length <= capacity
+    ensures result <= capacity {
+    match byte_length < capacity {
         true -> {
-            pairs[len] = entry;
-            len + 1u64
+            pairs[byte_length] = entry;
+            byte_length + 1u64
         },
         false -> {
-            let compacted: u64 = sort_dedup_term_pairs(pairs, len);
-            match compacted < cap {
+            let compacted: u64 = sort_dedup_term_pairs(pairs, byte_length);
+            match compacted < capacity {
                 true -> {
                     pairs[compacted] = entry;
                     compacted + 1u64
@@ -706,22 +706,26 @@ machine encode_atom_pairs_sorted(
     sort_dedup_term_pairs(encoded_out, source_len)
 
     machine encode_loop(
-        src: @[AtomPair],
-        len: u64,
+        source: @[AtomPair],
+        byte_length: u64,
         pair_index: u64,
         atom_table: @[Atom],
         atom_count: u64,
         out_pairs: @mutable [TermPair]
     )
-        requires len <= src.length && len <= out_pairs.length && pair_index <= len && atom_count <= atom_table.length && atom_count <= 4294967295u64
-        terminates by len - pair_index {
-        transition (pair_index == len) {
+        requires byte_length <= source.length
+            && byte_length <= out_pairs.length
+            && pair_index <= byte_length
+            && atom_count <= atom_table.length
+            && atom_count <= 4294967295u64
+        terminates by byte_length - pair_index {
+        transition (pair_index == byte_length) {
             true -> {},
             false -> {
-                let left_id: u32 = lookup_atom_id(atom_table, 0u64, atom_count, atom_count, src[pair_index].left);
-                let right_id: u32 = lookup_atom_id(atom_table, 0u64, atom_count, atom_count, src[pair_index].right);
+                let left_id: u32 = lookup_atom_id(atom_table, 0u64, atom_count, atom_count, source[pair_index].left);
+                let right_id: u32 = lookup_atom_id(atom_table, 0u64, atom_count, atom_count, source[pair_index].right);
                 out_pairs[pair_index] = TermPair { left_id: left_id, right_id: right_id };
-                encode_loop(src, len, pair_index + 1u64, atom_table, atom_count, out_pairs)
+                encode_loop(source, byte_length, pair_index + 1u64, atom_table, atom_count, out_pairs)
             }
         }
     }
@@ -772,10 +776,10 @@ machine build_out_offsets(
         transition (edge_index == edge_len) {
             true -> {},
             false -> {
-                let src: u64 = edges[edge_index].left_id as u64;
-                transition (src < nodes && src + 1u64 < out_offsets.length) {
+                let source: u64 = edges[edge_index].left_id as u64;
+                transition (source < nodes && source + 1u64 < out_offsets.length) {
                     true -> {
-                        let next_slot: u64 = src + 1u64;
+                        let next_slot: u64 = source + 1u64;
                         let existing: u64 = out_offsets[next_slot];
                         transition (existing < edge_len) {
                             true -> {
@@ -804,10 +808,10 @@ machine build_out_offsets(
             true -> {},
             false -> {
                 let prev: u64 = out_offsets[node_index];
-                let cur: u64 = out_offsets[node_index + 1u64];
-                transition (prev <= max_total && cur <= max_total - prev) {
+                let current: u64 = out_offsets[node_index + 1u64];
+                transition (prev <= max_total && current <= max_total - prev) {
                     true -> {
-                        out_offsets[node_index + 1u64] = prev + cur;
+                        out_offsets[node_index + 1u64] = prev + current;
                         prefix_sum_offsets(out_offsets, nodes, max_total, node_index + 1u64)
                     },
                     false -> prefix_sum_offsets(out_offsets, nodes, max_total, node_index + 1u64)
@@ -850,10 +854,10 @@ machine build_in_csr(
         transition (edge_index == edge_len) {
             true -> {},
             false -> {
-                let dst: u64 = edges[edge_index].right_id as u64;
-                transition (dst < nodes && dst + 1u64 < offsets.length) {
+                let destination: u64 = edges[edge_index].right_id as u64;
+                transition (destination < nodes && destination + 1u64 < offsets.length) {
                     true -> {
-                        let next_slot: u64 = dst + 1u64;
+                        let next_slot: u64 = destination + 1u64;
                         let existing: u64 = offsets[next_slot];
                         transition (existing < edge_len) {
                             true -> {
@@ -882,10 +886,10 @@ machine build_in_csr(
             true -> {},
             false -> {
                 let prev: u64 = offsets[node_index];
-                let cur: u64 = offsets[node_index + 1u64];
-                transition (prev <= max_total && cur <= max_total - prev) {
+                let current: u64 = offsets[node_index + 1u64];
+                transition (prev <= max_total && current <= max_total - prev) {
                     true -> {
-                        offsets[node_index + 1u64] = prev + cur;
+                        offsets[node_index + 1u64] = prev + current;
                         prefix_sum_in(offsets, nodes, max_total, node_index + 1u64)
                     },
                     false -> prefix_sum_in(offsets, nodes, max_total, node_index + 1u64)
@@ -926,14 +930,14 @@ machine build_in_csr(
         transition (edge_index == edge_len) {
             true -> {},
             false -> {
-                let dst: u64 = edges[edge_index].right_id as u64;
-                transition (dst < cursors.length) {
+                let destination: u64 = edges[edge_index].right_id as u64;
+                transition (destination < cursors.length) {
                     true -> {
-                        let slot: u64 = cursors[dst];
+                        let slot: u64 = cursors[destination];
                         transition (slot < sources.length) {
                             true -> {
                                 sources[slot] = edges[edge_index].left_id;
-                                cursors[dst] = slot + 1u64;
+                                cursors[destination] = slot + 1u64;
                                 scatter_in_sources(edges, edge_len, cursors, sources, edge_index + 1u64)
                             },
                             false -> scatter_in_sources(edges, edge_len, cursors, sources, edge_index + 1u64)
@@ -956,12 +960,12 @@ machine csr_contains(
 ) -> bool8
     requires pair_len <= pairs.length
     requires term_count < out_offsets.length {
-    let src: u64 = source_id as u64;
-    transition (src < term_count) {
+    let source: u64 = source_id as u64;
+    transition (source < term_count) {
         false -> false,
         true -> {
-            let start: u64 = out_offsets[src];
-            let end: u64 = out_offsets[src + 1u64];
+            let start: u64 = out_offsets[source];
+            let end: u64 = out_offsets[source + 1u64];
             transition (start <= end && end <= pairs.length && start <= pairs.length && end - start <= pairs.length - start) {
                 false -> false,
                 true -> binary_search_target(pairs, start, end - start, target_id)
@@ -1522,18 +1526,18 @@ machine record_strict_ne_pairs_into(
 
 machine decode_term_pairs(
     encoded: @[TermPair],
-    len: u64,
+    byte_length: u64,
     atoms: @[Atom],
     term_count: u64,
     out_arr: @mutable [AtomPair],
     pair_index: u64
 )
-    requires len <= encoded.length
-    requires len <= out_arr.length
+    requires byte_length <= encoded.length
+    requires byte_length <= out_arr.length
     requires term_count <= atoms.length
-    requires pair_index <= len
-    terminates by len - pair_index {
-    transition (pair_index == len) {
+    requires pair_index <= byte_length
+    terminates by byte_length - pair_index {
+    transition (pair_index == byte_length) {
         true -> {},
         false -> {
             let edge: TermPair = encoded[pair_index];
@@ -1542,9 +1546,9 @@ machine decode_term_pairs(
             transition (left_slot < term_count && right_slot < term_count) {
                 true -> {
                     out_arr[pair_index] = AtomPair { left: atoms[left_slot], right: atoms[right_slot] };
-                    decode_term_pairs(encoded, len, atoms, term_count, out_arr, pair_index + 1u64)
+                    decode_term_pairs(encoded, byte_length, atoms, term_count, out_arr, pair_index + 1u64)
                 },
-                false -> decode_term_pairs(encoded, len, atoms, term_count, out_arr, pair_index + 1u64)
+                false -> decode_term_pairs(encoded, byte_length, atoms, term_count, out_arr, pair_index + 1u64)
             }
         }
     }
@@ -1782,14 +1786,14 @@ public machine compare_atoms_slice(
     eqs: @[AtomPair],
     ne: @[AtomPair],
     counts: BoundsCounts,
-    x: Atom,
-    y: Atom
+    first_value: Atom,
+    second_value: Atom
 ) -> u64 {
     match counts.eq_len <= eqs.length && counts.ne_len <= ne.length {
         false -> 2u64,
         true -> {
-            let na: Atom = representative_slice_loop(eqs, counts.eq_len, x, counts.eq_len);
-            let nb: Atom = representative_slice_loop(eqs, counts.eq_len, y, counts.eq_len);
+            let na: Atom = representative_slice_loop(eqs, counts.eq_len, first_value, counts.eq_len);
+            let nb: Atom = representative_slice_loop(eqs, counts.eq_len, second_value, counts.eq_len);
             match atom_eq(na, nb) {
                 true -> 0u64,
                 false ->
@@ -1827,8 +1831,8 @@ public data DomEdge [copy] {
 
 machine dominates_loop(
     doms: @[DomEdge],
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     dom_index: u64
 ) -> bool8
     requires dom_index <= doms.length
@@ -1836,9 +1840,9 @@ machine dominates_loop(
     transition (dom_index >= doms.length) {
         true -> false,
         false -> {
-            transition (doms[dom_index].dominator == a && doms[dom_index].dominated == b) {
+            transition (doms[dom_index].dominator == left && doms[dom_index].dominated == right) {
                 true -> true,
-                false -> dominates_loop(doms, a, b, dom_index + 1u64)
+                false -> dominates_loop(doms, left, right, dom_index + 1u64)
             }
         }
     }

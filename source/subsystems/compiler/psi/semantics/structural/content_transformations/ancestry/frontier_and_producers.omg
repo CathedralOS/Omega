@@ -13,16 +13,16 @@ public data LineageStepSpec [copy] {
 //   3 = DuplicateLiveDescendant, 4 = FinalFrontierMismatch
 machine replay_lineage_steps_loop(
     steps: @[LineageStepSpec],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     frontier: u64,
     seen_producers: u64,
     expected_final: u64
 ) -> u64
-    requires len <= steps.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= steps.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {
             transition (frontier == expected_final) {
                 true -> 0u64,
@@ -30,20 +30,27 @@ machine replay_lineage_steps_loop(
             }
         },
         false -> {
-            let s: LineageStepSpec = steps[idx];
-            let bad_producer_bit: bool8 = s.producer_op_bit == 0u64 || (s.producer_op_bit & (s.producer_op_bit - 1u64)) != 0u64;
-            let dup_producer: bool8 = (seen_producers & s.producer_op_bit) != 0u64;
-            let all_inputs_live: bool8 = (frontier & s.inputs_mask) == s.inputs_mask;
-            let invalid_step: bool8 = bad_producer_bit || s.inputs_mask == 0u64 || s.outputs_mask == 0u64 || !s.inputs_canonical || !s.outputs_canonical
+            let state: LineageStepSpec = steps[index];
+            let bad_producer_bit: bool8 = state.producer_op_bit == 0u64 || (state.producer_op_bit & (state.producer_op_bit - 1u64)) != 0u64;
+            let dup_producer: bool8 = (seen_producers & state.producer_op_bit) != 0u64;
+            let all_inputs_live: bool8 = (frontier & state.inputs_mask) == state.inputs_mask;
+            let invalid_step: bool8 = bad_producer_bit || state.inputs_mask == 0u64 || state.outputs_mask == 0u64 || !state.inputs_canonical || !state.outputs_canonical
                 || dup_producer || !all_inputs_live;
             transition (invalid_step) {
                 true -> 2u64,
                 false -> {
-                    let remaining: u64 = frontier & (18446744073709551615u64 ^ s.inputs_mask);
-                    transition ((remaining & s.outputs_mask) != 0u64) {
+                    let remaining: u64 = frontier & (18446744073709551615u64 ^ state.inputs_mask);
+                    transition ((remaining & state.outputs_mask) != 0u64) {
                         true -> 3u64,
                         false ->
-                            replay_lineage_steps_loop(steps, len, idx + 1u64, remaining | s.outputs_mask, seen_producers | s.producer_op_bit, expected_final)
+                            replay_lineage_steps_loop(
+                                steps,
+                                byte_length,
+                                index + 1u64,
+                                remaining | state.outputs_mask,
+                                seen_producers | state.producer_op_bit,
+                                expected_final
+                            )
                     }
                 }
             }
@@ -89,15 +96,15 @@ public data TwoClaimPair [copy] {
 }
 
 public machine canonicalize_two_claims(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> TwoClaimPair {
-    transition (a == b) {
-        true -> TwoClaimPair { len: 1u64, c0: a, c1: 0u64 },
+    transition (left == right) {
+        true -> TwoClaimPair { len: 1u64, c0: left, c1: 0u64 },
         false -> {
-            transition (a < b) {
-                true -> TwoClaimPair { len: 2u64, c0: a, c1: b },
-                false -> TwoClaimPair { len: 2u64, c0: b, c1: a }
+            transition (left < right) {
+                true -> TwoClaimPair { len: 2u64, c0: left, c1: right },
+                false -> TwoClaimPair { len: 2u64, c0: right, c1: left }
             }
         }
     }
@@ -176,14 +183,14 @@ machine find_producer_binary_search(
 machine producer_entries_strictly_sorted_step(
     entries: @[ProducerOperationEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 1u64 <= idx && idx <= entry_count && entry_count <= entries.length
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires 1u64 <= index && index <= entry_count && entry_count <= entries.length
+    terminates by entry_count - index {
+    transition index < entry_count {
         true ->
-            match entries[idx - 1u64].operation_id < entries[idx].operation_id {
-                true -> producer_entries_strictly_sorted_step(entries, entry_count, idx + 1u64),
+            match entries[index - 1u64].operation_id < entries[index].operation_id {
+                true -> producer_entries_strictly_sorted_step(entries, entry_count, index + 1u64),
                 false -> false
             },
         false -> true
@@ -242,14 +249,14 @@ data ClaimSearchResult [copy] {
 machine frontier_strictly_sorted_step(
     frontier: @[FrontierClaimEntry],
     frontier_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 1u64 <= idx && idx <= frontier_count && frontier_count <= frontier.length
-    terminates by frontier_count - idx {
-    transition idx < frontier_count {
+    requires 1u64 <= index && index <= frontier_count && frontier_count <= frontier.length
+    terminates by frontier_count - index {
+    transition index < frontier_count {
         true ->
-            match frontier[idx - 1u64].claim_id < frontier[idx].claim_id {
-                true -> frontier_strictly_sorted_step(frontier, frontier_count, idx + 1u64),
+            match frontier[index - 1u64].claim_id < frontier[index].claim_id {
+                true -> frontier_strictly_sorted_step(frontier, frontier_count, index + 1u64),
                 false -> false
             },
         false -> true

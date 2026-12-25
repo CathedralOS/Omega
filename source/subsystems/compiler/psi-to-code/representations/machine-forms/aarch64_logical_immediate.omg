@@ -16,90 +16,90 @@ public data OptionalU64 [copy] {
 }
 
 machine popcount_u64(
-    x: u64
+    first_value: u64
 ) -> u32
     ensures result <= 64u32 {
-    count_rec(x, 0u32)
+    count_rec(first_value, 0u32)
 
     machine count_rec(
-        rem: u64,
-        acc: u32
+        remaining: u64,
+        accumulator: u32
     ) -> u32
-        requires acc <= 64u32
+        requires accumulator <= 64u32
         ensures result <= 64u32
-        terminates by 64u32 - acc {
-        transition rem != 0u64 && acc < 64u32 {
-            true -> count_rec(rem & (rem - 1u64), acc + 1u32),
-            _ -> acc
+        terminates by 64u32 - accumulator {
+        transition remaining != 0u64 && accumulator < 64u32 {
+            true -> count_rec(remaining & (remaining - 1u64), accumulator + 1u32),
+            _ -> accumulator
         }
     }
 }
 
 machine trailing_zeros_u64(
-    x: u64
+    first_value: u64
 ) -> u32
     ensures result <= 64u32 {
-    match x == 0u64 {
+    match first_value == 0u64 {
         true -> 64u32,
-        _ -> tz_rec(x, 0u32)
+        _ -> tz_rec(first_value, 0u32)
     }
 
     machine tz_rec(
-        rem: u64,
-        acc: u32
+        remaining: u64,
+        accumulator: u32
     ) -> u32
-        requires acc <= 64u32
+        requires accumulator <= 64u32
         ensures result <= 64u32
-        terminates by 64u32 - acc {
-        transition (rem & 1u64) == 0u64 && acc < 64u32 {
-            true -> tz_rec(rem >> 1u64, acc + 1u32),
-            _ -> acc
+        terminates by 64u32 - accumulator {
+        transition (remaining & 1u64) == 0u64 && accumulator < 64u32 {
+            true -> tz_rec(remaining >> 1u64, accumulator + 1u32),
+            _ -> accumulator
         }
     }
 }
 
 machine leading_zeros_u64(
-    x: u64
+    first_value: u64
 ) -> u32
     ensures result <= 64u32 {
-    match x == 0u64 {
+    match first_value == 0u64 {
         true -> 64u32,
-        _ -> lz_rec(x, 0u32)
+        _ -> lz_rec(first_value, 0u32)
     }
 
     machine lz_rec(
-        rem: u64,
-        acc: u32
+        remaining: u64,
+        accumulator: u32
     ) -> u32
-        requires acc <= 64u32
+        requires accumulator <= 64u32
         ensures result <= 64u32
-        terminates by 64u32 - acc {
-        transition ((rem >> 63u64) & 1u64) == 0u64 && acc < 64u32 {
-            true -> lz_rec(rem <<% 1u64, acc + 1u32),
-            _ -> acc
+        terminates by 64u32 - accumulator {
+        transition ((remaining >> 63u64) & 1u64) == 0u64 && accumulator < 64u32 {
+            true -> lz_rec(remaining <<% 1u64, accumulator + 1u32),
+            _ -> accumulator
         }
     }
 }
 
 machine leading_zeros_u32(
-    x: u32
+    first_value: u32
 ) -> u32
     ensures result <= 32u32 {
-    match x == 0u32 {
+    match first_value == 0u32 {
         true -> 32u32,
-        _ -> lz_rec(x, 0u32)
+        _ -> lz_rec(first_value, 0u32)
     }
 
     machine lz_rec(
-        rem: u32,
-        acc: u32
+        remaining: u32,
+        accumulator: u32
     ) -> u32
-        requires acc <= 32u32
+        requires accumulator <= 32u32
         ensures result <= 32u32
-        terminates by 32u32 - acc {
-        transition ((rem >> 31u32) & 1u32) == 0u32 && acc < 32u32 {
-            true -> lz_rec(rem <<% 1u32, acc + 1u32),
-            _ -> acc
+        terminates by 32u32 - accumulator {
+        transition ((remaining >> 31u32) & 1u32) == 0u32 && accumulator < 32u32 {
+            true -> lz_rec(remaining <<% 1u32, accumulator + 1u32),
+            _ -> accumulator
         }
     }
 }
@@ -111,7 +111,7 @@ data ReducedElement [copy] {
 
 machine reduce_element(
     size: u32,
-    val: u64
+    value: u64
 ) -> ReducedElement
     requires size == 2u32 || size == 4u32 || size == 8u32 || size == 16u32 || size == 32u32 || size == 64u32
     ensures result.size >= 2u32 && result.size <= 64u32
@@ -126,22 +126,22 @@ machine reduce_element(
                 _ -> 2u32
             };
             let half_mask: u64 = (1u64 <<% (half as u64)) -% 1u64;
-            match (val & half_mask) == ((val >>(half as u64)) & half_mask) {
-                true -> reduce_element(half, val & half_mask),
-                _ -> ReducedElement { size: size, val: val }
+            match (value & half_mask) == ((value >>(half as u64)) & half_mask) {
+                true -> reduce_element(half, value & half_mask),
+                _ -> ReducedElement { size: size, val: value }
             }
         },
-        _ -> ReducedElement { size: size, val: val }
+        _ -> ReducedElement { size: size, val: value }
     }
 }
 
 public machine aarch64_logical_immediate_encoding(
-    val: u64
+    item_value: u64
 ) -> OptionalU32 {
-    match val == 0u64 || val == U64_ALL_ONES {
+    match item_value == 0u64 || item_value == U64_ALL_ONES {
         true -> OptionalU32 { present: false, value: 0u32 },
         _ -> {
-            let red: ReducedElement = reduce_element(64u32, val);
+            let red: ReducedElement = reduce_element(64u32, item_value);
             let size: u32 = red.size;
             let elem_mask: u64 = match size == 64u32 {
                 true -> U64_ALL_ONES,
@@ -415,7 +415,7 @@ machine replicate_element(
     rotated: u64,
     esize: u32,
     shift: u32,
-    acc: u64,
+    accumulator: u64,
     remaining: u32
 ) -> u64
     requires esize >= 2u32 && esize <= 64u32 && shift <= 64u32
@@ -423,13 +423,13 @@ machine replicate_element(
     transition shift < 64u32 && remaining > 0u32 {
         true -> {
             transition shift + esize <= 64u32 {
-                true -> replicate_element(rotated, esize, shift + esize, acc | (rotated <<% (shift as u64)), remaining - 1u32),
+                true -> replicate_element(rotated, esize, shift + esize, accumulator | (rotated <<% (shift as u64)), remaining - 1u32),
                 _ -> {
-                    acc | (rotated <<% (shift as u64))
+                    accumulator | (rotated <<% (shift as u64))
                 }
             }
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -447,33 +447,33 @@ public machine aarch64_decode_logical_immediate(
             let lz: u32 = leading_zeros_u32(combined);
             match lz <= 30u32 {
                 true -> {
-                    let len: u32 = 31u32 - lz;
-                    match len >= 1u32 && len <= 6u32 {
+                    let length: u32 = 31u32 - lz;
+                    match length >= 1u32 && length <= 6u32 {
                         true -> {
-                            let esize: u32 = 1u32 <<% len;
+                            let esize: u32 = 1u32 <<% length;
                             let levels: u32 = esize -% 1u32;
                             match (imms & levels) == levels {
                                 true -> OptionalU64 { present: false, value: 0u64 },
                                 _ -> {
-                                    let s: u32 = imms & levels;
-                                    let r: u32 = immr & levels;
-                                    let welem: u64 = match s + 1u32 == 64u32 {
-                                        true -> U64_ALL_ONES,
-                                        _ ->
-                                            match s + 1u32 < 64u32 {
-                                                true -> (1u64 <<% ((s + 1u32) as u64)) -% 1u64,
-                                                _ -> 0u64
-                                            }
-                                    };
+                                    let state: u32 = imms & levels;
+                                    let range_value: u32 = immr & levels;
+                                    let welem: u64 = match
+                                    state + 1u32 == 64u32 {
+                                        true -> U64_ALL_ONES, _ -> match
+                                        state + 1u32 < 64u32 {
+                                            true -> (1u64 <<% ((state + 1u32) as u64)) -% 1u64, _ -> 0u64
+                                        }
+                                    }
+                                    ;
                                     let elem_mask: u64 = match esize == 64u32 {
                                         true -> U64_ALL_ONES,
                                         _ -> (1u64 <<% (esize as u64)) -% 1u64
                                     };
-                                    let rotated: u64 = match r == 0u32 {
+                                    let rotated: u64 = match range_value == 0u32 {
                                         true -> welem,
                                         _ ->
-                                            match r < esize && esize - r < 64u32 {
-                                                true -> ((welem >>(r as u64)) | (welem <<% ((esize - r) as u64))) & elem_mask,
+                                            match range_value < esize && esize - range_value < 64u32 {
+                                                true -> ((welem >>(range_value as u64)) | (welem <<% ((esize - range_value) as u64))) & elem_mask,
                                                 _ -> 0u64
                                             }
                                     };

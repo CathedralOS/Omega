@@ -76,24 +76,26 @@ public data BoundaryEntryResult [copy] {
 }
 
 public machine machine_state_for_registers(
-    regs: @[|na|::MachineRegister]
+    registers: @[|na|::MachineRegister]
 ) -> |voc|::MachineStateSet {
-    walk(regs, 0u64, |voc|::mstate_set_empty())
+    walk(registers, 0u64, |voc|::mstate_set_empty())
 
     machine walk(
-        regs: @[|na|::MachineRegister],
+        registers: @[|na|::MachineRegister],
         register_index: u64,
-        acc: |voc|::MachineStateSet
+        accumulator: |voc|::MachineStateSet
     ) -> |voc|::MachineStateSet
-        requires register_index <= regs.length
-        terminates by regs.length - register_index {
-        transition register_index < regs.length {
+        requires register_index <=
+        registers.length
+        terminates by
+        registers.length - register_index {
+        transition register_index < registers.length {
             true -> {
-                let st: u8 = |voc|::machine_state_for_register(regs[register_index]);
+                let st: u8 = |voc|::machine_state_for_register(registers[register_index]);
                 let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(st) };
-                walk(regs, register_index + 1u64, |voc|::mstate_set_union(acc, bit))
+                walk(registers, register_index + 1u64, |voc|::mstate_set_union(accumulator, bit))
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }
@@ -188,10 +190,10 @@ public machine validate_generated_entry_evidence(
     }
 
     machine fail_gen(
-        err: u8
+        failure: u8
     ) -> GeneratedEntryResult {
         GeneratedEntryResult {
-            error: err,
+            error: failure,
             reads_count: 0u64,
             writes_count: 0u64,
             machine_state: |voc|::mstate_set_empty(),
@@ -225,20 +227,20 @@ public machine validate_generated_entry_evidence(
     }
 
     machine copy_regs(
-        src: @[|na|::MachineRegister],
-        dst: @mutable [|na|::MachineRegister],
+        source: @[|na|::MachineRegister],
+        destination: @mutable [|na|::MachineRegister],
         dst_len: u64,
         source_index: u64
     ) -> CopyRegsRes
-        requires dst_len <= dst.length && source_index <= src.length
-        terminates by src.length - source_index {
-        transition source_index < src.length {
+        requires dst_len <= destination.length && source_index <= source.length
+        terminates by source.length - source_index {
+        transition source_index < source.length {
             true -> {
-                transition dst_len >= dst.length {
+                transition dst_len >= destination.length {
                     true -> CopyRegsRes { ok: false, next_len: dst_len },
                     false -> {
-                        dst[dst_len] = src[source_index];
-                        copy_regs(src, dst, dst_len + 1u64, source_index + 1u64)
+                        destination[dst_len] = source[source_index];
+                        copy_regs(source, destination, dst_len + 1u64, source_index + 1u64)
                     }
                 }
             },
@@ -248,15 +250,15 @@ public machine validate_generated_entry_evidence(
 
     machine copy_range(
         pool: @[|na|::MachineRegister],
-        r: |pi|::SliceRange,
-        dst: @mutable [|na|::MachineRegister],
+        range_value: |pi|::SliceRange,
+        destination: @mutable [|na|::MachineRegister],
         dst_len: u64
     ) -> CopyRegsRes
-        requires dst_len <= dst.length {
-        let start_index: u64 = r.start;
-        let end_index: u64 = r.end;
+        requires dst_len <= destination.length {
+        let start_index: u64 = range_value.start;
+        let end_index: u64 = range_value.end;
         transition start_index <= end_index && end_index <= pool.length {
-            true -> copy_regs(pool[start_index..end_index], dst, dst_len, 0u64),
+            true -> copy_regs(pool[start_index..end_index], destination, dst_len, 0u64),
             false -> CopyRegsRes { ok: false, next_len: dst_len }
         }
     }
@@ -402,11 +404,11 @@ public machine validate_generated_entry_evidence(
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let cur: i64 = instructions[mid_index].byte_offset as i64;
-                transition cur == target {
+                let current: i64 = instructions[mid_index].byte_offset as i64;
+                transition current == target {
                     true -> true,
                     false -> {
-                        transition cur < target {
+                        transition current < target {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
@@ -466,11 +468,11 @@ machine loc_sort_key(
 public machine canonicalize_locations_slice(
     locs: @mutable [|voc|::ValueLocation]
 ) {
-    let n: u64 = locs.length;
-    transition n > 1u64 && !is_locs_sorted(@locs[..], 1u64) {
+    let count: u64 = locs.length;
+    transition count > 1u64 && !is_locs_sorted(@locs[..], 1u64) {
         true -> {
-            heapify_locs(locs, n, n / 2u64);
-            drain_heap_locs(locs, n)
+            heapify_locs(locs, count, count / 2u64);
+            drain_heap_locs(locs, count)
         },
         false -> {}
     }
@@ -515,9 +517,9 @@ public machine canonicalize_locations_slice(
                 };
                 match largest > root && heap_len - largest < heap_len - root && loc_sort_key(locs[largest]) > loc_sort_key(locs[root]) {
                     true -> {
-                        let tmp: |voc|::ValueLocation = locs[root];
+                        let temporary: |voc|::ValueLocation = locs[root];
                         locs[root] = locs[largest];
-                        locs[largest] = tmp;
+                        locs[largest] = temporary;
                         sift_down_locs(locs, largest, heap_len)
                     },
                     false -> {}
@@ -529,17 +531,17 @@ public machine canonicalize_locations_slice(
 
     machine heapify_locs(
         locs: @mutable [|voc|::ValueLocation],
-        len: u64,
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= locs.length && remaining <= len
+        requires byte_length <= locs.length && remaining <= byte_length
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_locs(locs, root, len);
-                heapify_locs(locs, len, root)
+                sift_down_locs(locs, root, byte_length);
+                heapify_locs(locs, byte_length, root)
             }
         }
     }
@@ -567,11 +569,11 @@ public machine canonicalize_locations_slice(
 public machine canonicalize_callback_rows(
     rows: @mutable [|pi|::CallbackMatRef]
 ) {
-    let n: u64 = rows.length;
-    transition n > 1u64 && !is_rows_sorted(@rows[..], 1u64) {
+    let count: u64 = rows.length;
+    transition count > 1u64 && !is_rows_sorted(@rows[..], 1u64) {
         true -> {
-            heapify_rows(rows, n, n / 2u64);
-            drain_heap_rows(rows, n)
+            heapify_rows(rows, count, count / 2u64);
+            drain_heap_rows(rows, count)
         },
         false -> {}
     }
@@ -616,9 +618,9 @@ public machine canonicalize_callback_rows(
                 };
                 match largest > root && heap_len - largest < heap_len - root && rows[largest].binder > rows[root].binder {
                     true -> {
-                        let tmp: |pi|::CallbackMatRef = rows[root];
+                        let temporary: |pi|::CallbackMatRef = rows[root];
                         rows[root] = rows[largest];
-                        rows[largest] = tmp;
+                        rows[largest] = temporary;
                         sift_down_rows(rows, largest, heap_len)
                     },
                     false -> {}
@@ -630,17 +632,17 @@ public machine canonicalize_callback_rows(
 
     machine heapify_rows(
         rows: @mutable [|pi|::CallbackMatRef],
-        len: u64,
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= rows.length && remaining <= len
+        requires byte_length <= rows.length && remaining <= byte_length
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_rows(rows, root, len);
-                heapify_rows(rows, len, root)
+                sift_down_rows(rows, root, byte_length);
+                heapify_rows(rows, byte_length, root)
             }
         }
     }
@@ -766,12 +768,12 @@ public machine evaluate_ordinary_boundary_entry_plan(
                     let clobs: @[|na|::MachineRegister] = clobbers_out[0u64..call.clobber_count];
                     let state: |voc|::StatePlan = ordinary_boundary_state_plan(call.policy, clobs);
                     let serr: u8 = validate_boundary_state_plan(call.policy, clobs, state);
-                    let err: u8 = match serr == BSTATE_OK {
+                    let failure: u8 = match serr == BSTATE_OK {
                         true -> 0u8,
                         false -> 3u8
                     };
                     BoundaryEntryResult {
-                        error: err,
+                        error: failure,
                         call_error: |cpe|::PLAN_OK,
                         callback_error: |cm|::CB_OK,
                         state_error: serr,

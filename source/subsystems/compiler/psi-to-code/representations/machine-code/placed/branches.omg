@@ -72,15 +72,15 @@ public machine sort_branch_spans_by_instruction(
     }
 
     machine is_sorted(
-        buf: @[CheckedBranchSpan],
-        i: u64
+        buffer: @[CheckedBranchSpan],
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index >= 1u64 && index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                transition buf[i - 1u64].instruction <= buf[i].instruction {
-                    true -> is_sorted(buf, i + 1u64),
+                transition buffer[index - 1u64].instruction <= buffer[index].instruction {
+                    true -> is_sorted(buffer, index + 1u64),
                     false -> false
                 }
             },
@@ -89,11 +89,11 @@ public machine sort_branch_spans_by_instruction(
     }
 
     machine sift_down(
-        buf: @mutable [CheckedBranchSpan],
+        buffer: @mutable [CheckedBranchSpan],
         heap_len: u64,
         root_index: u64
     )
-        requires heap_len <= buf.length && root_index < heap_len
+        requires heap_len <= buffer.length && root_index < heap_len
         terminates by heap_len - root_index {
         let tail_count: u64 = heap_len - root_index;
         transition tail_count > root_index + 1u64 {
@@ -103,19 +103,19 @@ public machine sort_branch_spans_by_instruction(
                 let largest_child: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                        match buf[right_child].instruction > buf[left_child].instruction {
+                        match buffer[right_child].instruction > buffer[left_child].instruction {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && buf[largest_child].instruction > buf[root_index].instruction {
+                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && buffer[largest_child].instruction > buffer[root_index].instruction {
                     true -> {
-                        let tmp: CheckedBranchSpan = buf[root_index];
-                        buf[root_index] = buf[largest_child];
-                        buf[largest_child] = tmp;
-                        sift_down(buf, heap_len, largest_child)
+                        let temporary: CheckedBranchSpan = buffer[root_index];
+                        buffer[root_index] = buffer[largest_child];
+                        buffer[largest_child] = temporary;
+                        sift_down(buffer, heap_len, largest_child)
                     },
                     false -> {}
                 }
@@ -125,36 +125,36 @@ public machine sort_branch_spans_by_instruction(
     }
 
     machine build_heap(
-        buf: @mutable [CheckedBranchSpan],
+        buffer: @mutable [CheckedBranchSpan],
         count: u64,
         remaining: u64
     )
-        requires count <= buf.length && remaining <= count
+        requires count <= buffer.length && remaining <= count
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down(buf, count, node_index);
-                build_heap(buf, count, node_index)
+                sift_down(buffer, count, node_index);
+                build_heap(buffer, count, node_index)
             },
             false -> {}
         }
     }
 
     machine extract_heap(
-        buf: @mutable [CheckedBranchSpan],
+        buffer: @mutable [CheckedBranchSpan],
         heap_len: u64
     )
-        requires heap_len <= buf.length
+        requires heap_len <= buffer.length
         terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
-                let top_row: CheckedBranchSpan = buf[0u64];
-                buf[0u64] = buf[last_index];
-                buf[last_index] = top_row;
-                sift_down(buf, last_index, 0u64);
-                extract_heap(buf, last_index)
+                let top_row: CheckedBranchSpan = buffer[0u64];
+                buffer[0u64] = buffer[last_index];
+                buffer[last_index] = top_row;
+                sift_down(buffer, last_index, 0u64);
+                extract_heap(buffer, last_index)
             },
             false -> {}
         }
@@ -171,15 +171,15 @@ machine branch_spans_strictly_sorted(
 
     machine scan(
         xs: @[CheckedBranchSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx {
-        transition idx < xs.length {
+        requires index >= 1u64 && index <= xs.length
+        terminates by xs.length - index {
+        transition index < xs.length {
             false -> true,
             true ->
-                match xs[idx - 1u64].instruction < xs[idx].instruction {
-                    true -> scan(xs, idx + 1u64),
+                match xs[index - 1u64].instruction < xs[index].instruction {
+                    true -> scan(xs, index + 1u64),
                     false -> false
                 }
         }
@@ -207,28 +207,28 @@ public machine checked_branches_contains(
     }
 
     machine bsearch(
-        buf: @[CheckedBranchSpan],
+        buffer: @[CheckedBranchSpan],
         target: u64,
         lo: u64,
         span: u64
     ) -> bool8
-        requires lo <= buf.length
-        requires span <= buf.length - lo
+        requires lo <= buffer.length
+        requires span <= buffer.length - lo
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < buf.length - lo {
+                transition half <= span_m1 && half < buffer.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let cur: u64 = buf[mid].instruction;
-                        transition cur == target {
+                        let current: u64 = buffer[mid].instruction;
+                        transition current == target {
                             true -> true,
                             false -> {
-                                transition cur < target {
-                                    true -> bsearch(buf, target, mid + 1u64, span_m1 - half),
-                                    false -> bsearch(buf, target, lo, half)
+                                transition current < target {
+                                    true -> bsearch(buffer, target, mid + 1u64, span_m1 - half),
+                                    false -> bsearch(buffer, target, lo, half)
                                 }
                             }
                         }
@@ -281,19 +281,19 @@ public machine checked_branches_verify_bytes(
         exp_start: u64,
         actual_buf: @[u8],
         act_start: u64,
-        len: u64,
+        byte_length: u64,
         byte_index: u64
     ) -> bool8
         requires exp_start <= expected.length
-        requires len <= expected.length - exp_start
+        requires byte_length <= expected.length - exp_start
         requires act_start <= actual_buf.length
-        requires len <= actual_buf.length - act_start
-        requires byte_index <= len
-        terminates by len - byte_index {
-        transition byte_index < len {
+        requires byte_length <= actual_buf.length - act_start
+        requires byte_index <= byte_length
+        terminates by byte_length - byte_index {
+        transition byte_index < byte_length {
             true -> {
                 transition expected[exp_start + byte_index] == actual_buf[act_start + byte_index] {
-                    true -> bytes_match(expected, exp_start, actual_buf, act_start, len, byte_index + 1u64),
+                    true -> bytes_match(expected, exp_start, actual_buf, act_start, byte_length, byte_index + 1u64),
                     false -> false
                 }
             },

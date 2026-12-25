@@ -31,62 +31,62 @@ public data MagicSigned [copy] {
 }
 
 public machine wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let rem: u64 = MAX_U64 - a;
-    transition b <= rem {
+    let remaining: u64 = MAX_U64 - left;
+    transition right <= remaining {
         true -> {
-            a + b
+            left + right
         },
         false -> {
-            let diff: u64 = b - rem;
+            let diff: u64 = right - remaining;
             diff - 1u64
         }
     }
 }
 
 public machine wrap_neg_u64(
-    a: u64
+    left: u64
 ) -> u64 {
-    transition a == 0u64 {
+    transition left == 0u64 {
         true -> 0u64,
         false -> {
-            let inv: u64 = MAX_U64 - a;
+            let inv: u64 = MAX_U64 - left;
             wrap_add_u64(inv, 1u64)
         }
     }
 }
 
 public machine wrap_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    wrap_add_u64(a, wrap_neg_u64(b))
+    wrap_add_u64(left, wrap_neg_u64(right))
 }
 
 public machine is_power_of_two_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    transition x == 0u64 {
+    transition first_value == 0u64 {
         true -> false,
         false -> {
-            (x & (x - 1u64)) == 0u64
+            (first_value & (first_value - 1u64)) == 0u64
         }
     }
 }
 
 public machine trailing_zeros_u64(
-    x: u64
+    first_value: u64
 ) -> u8
     ensures result <= 64u8 {
-    transition x == 0u64 {
+    transition first_value == 0u64 {
         true -> 64u8,
         false -> {
-            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> x >> 32u64,
-                false -> x
+                true -> first_value >> 32u64,
+                false -> first_value
             };
             let b1: u8 = match z32 {
                 true -> 32u8,
@@ -137,50 +137,50 @@ public machine trailing_zeros_u64(
 }
 
 public machine shr_u64(
-    v: u64,
+    value: u64,
     shift: u8
 ) -> u64 {
     transition shift >= 64u8 {
         true -> 0u64,
-        false -> v >>(shift as u64)
+        false -> value >>(shift as u64)
     }
 }
 
 public machine decompose_mul_constant(
-    c: u64,
+    count: u64,
     max_add_shift: u8,
     max_final_shift: u8
 ) -> MulDecomp {
     let none: MulDecomp = MulDecomp { kind: MUL_NONE, a: 0u8, b: 0u8 };
-    transition c == 0u64 {
+    transition count == 0u64 {
         true -> MulDecomp { kind: MUL_ZERO, a: 0u8, b: 0u8 },
         false -> {
-            transition c == 1u64 {
+            transition count == 1u64 {
                 true -> MulDecomp { kind: MUL_ONE, a: 0u8, b: 0u8 },
                 false -> {
-                    transition is_power_of_two_u64(c) {
+                    transition is_power_of_two_u64(count) {
                         true -> {
-                            let b: u8 = trailing_zeros_u64(c);
-                            transition b <= max_final_shift {
-                                true -> MulDecomp { kind: MUL_SHIFT, a: 0u8, b: b },
+                            let byte: u8 = trailing_zeros_u64(count);
+                            transition byte <= max_final_shift {
+                                true -> MulDecomp { kind: MUL_SHIFT, a: 0u8, b: byte },
                                 false -> none
                             }
                         },
                         false -> {
-                            let b: u8 = trailing_zeros_u64(c);
-                            transition b > max_final_shift {
+                            let right_byte: u8 = trailing_zeros_u64(count);
+                            transition right_byte > max_final_shift {
                                 true -> none,
                                 false -> {
-                                    let odd: u64 = shr_u64(c, b);
+                                    let odd: u64 = shr_u64(count, right_byte);
                                     transition odd == 0u64 {
                                         true -> none,
                                         false -> {
                                             let delta: u64 = odd - 1u64;
                                             transition is_power_of_two_u64(delta) {
                                                 true -> {
-                                                    let a: u8 = trailing_zeros_u64(delta);
-                                                    transition a >= 1u8 && a <= max_add_shift {
-                                                        true -> MulDecomp { kind: MUL_ADD_SHIFTED, a: a, b: b },
+                                                    let first_byte: u8 = trailing_zeros_u64(delta);
+                                                    transition first_byte >= 1u8 && first_byte <= max_add_shift {
+                                                        true -> MulDecomp { kind: MUL_ADD_SHIFTED, a: first_byte, b: right_byte },
                                                         false -> none
                                                     }
                                                 },
@@ -206,13 +206,13 @@ data StepPair [copy] {
 
 machine step_u_q1(
     q1: u64,
-    r1: u64,
+    second_value: u64,
     nc: u64
 ) -> StepPair {
-    let nc_minus_r1: u64 = wrap_sub_u64(nc, r1);
+    let nc_minus_r1: u64 = wrap_sub_u64(nc, second_value);
     let q2x: u64 = wrap_add_u64(q1, q1);
-    let r2x: u64 = wrap_add_u64(r1, r1);
-    transition r1 >= nc_minus_r1 {
+    let r2x: u64 = wrap_add_u64(second_value, second_value);
+    transition second_value >= nc_minus_r1 {
         true -> StepPair {
                 q: wrap_add_u64(q2x, 1u64),
                 r: wrap_sub_u64(r2x, nc),
@@ -225,17 +225,17 @@ machine step_u_q1(
 machine step_u_q2(
     q2: u64,
     r2: u64,
-    d: u64,
+    depth: u64,
     cur_add: bool8
 ) -> StepPair {
     let r2_plus1: u64 = wrap_add_u64(r2, 1u64);
-    let d_minus_r2: u64 = wrap_sub_u64(d, r2);
+    let d_minus_r2: u64 = wrap_sub_u64(depth, r2);
     let q2x: u64 = wrap_add_u64(q2, q2);
     let r2x_plus1: u64 = wrap_add_u64(wrap_add_u64(r2, r2), 1u64);
     transition r2_plus1 >= d_minus_r2 {
         true -> StepPair {
                 q: wrap_add_u64(q2x, 1u64),
-                r: wrap_sub_u64(r2x_plus1, d),
+                r: wrap_sub_u64(r2x_plus1, depth),
                 add: cur_add || q2 >= (TWO63 - 1u64)
             },
         false -> StepPair { q: q2x, r: r2x_plus1, add: cur_add || q2 >= TWO63 }
@@ -243,31 +243,31 @@ machine step_u_q2(
 }
 
 machine magic_unsigned_loop(
-    d: u64,
+    depth: u64,
     nc: u64,
-    p: u8,
+    position: u8,
     q1: u64,
-    r1: u64,
+    second_value: u64,
     q2: u64,
     r2: u64,
     add: bool8
 ) -> MagicUnsigned
-    requires p >= 63u8
-    requires p <= 128u8
-    terminates by 128u8 - p {
-    transition p >= 128u8 {
+    requires position >= 63u8
+    requires position <= 128u8
+    terminates by 128u8 - position {
+    transition position >= 128u8 {
         true -> MagicUnsigned { magic: wrap_add_u64(q2, 1u64), shift: 64u8, add: add },
         false -> {
-            let np: u8 = p + 1u8;
-            let s1: StepPair = step_u_q1(q1, r1, nc);
-            let s2: StepPair = step_u_q2(q2, r2, d, add);
-            let delta: u64 = wrap_sub_u64(wrap_sub_u64(d, 1u64), s2.r);
-            let keep_going: bool8 = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            let param_count: u8 = position + 1u8;
+            let s1: StepPair = step_u_q1(q1, second_value, nc);
+            let s2: StepPair = step_u_q2(q2, r2, depth, add);
+            let delta: u64 = wrap_sub_u64(wrap_sub_u64(depth, 1u64), s2.r);
+            let keep_going: bool8 = param_count < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
             transition keep_going {
-                true -> magic_unsigned_loop(d, nc, np, s1.q, s1.r, s2.q, s2.r, s2.add),
+                true -> magic_unsigned_loop(depth, nc, param_count, s1.q, s1.r, s2.q, s2.r, s2.add),
                 false -> MagicUnsigned {
                         magic: wrap_add_u64(s2.q, 1u64),
-                        shift: np - 64u8,
+                        shift: param_count - 64u8,
                         add: s2.add
                     }
             }
@@ -276,25 +276,25 @@ machine magic_unsigned_loop(
 }
 
 public machine magic_unsigned_u64(
-    d: u64
+    depth: u64
 ) -> MagicUnsigned
-    requires d >= 3u64 {
-    let rem_neg_d: u64 = wrap_neg_u64(d) % d;
+    requires depth >= 3u64 {
+    let rem_neg_d: u64 = wrap_neg_u64(depth) % depth;
     let nc: u64 = MAX_U64 - rem_neg_d;
     let q1: u64 = TWO63 / nc;
-    let r1: u64 = TWO63 % nc;
-    let q2: u64 = (TWO63 - 1u64) / d;
-    let r2: u64 = (TWO63 - 1u64) % d;
-    magic_unsigned_loop(d, nc, 63u8, q1, r1, q2, r2, false)
+    let second_value: u64 = TWO63 % nc;
+    let q2: u64 = (TWO63 - 1u64) / depth;
+    let r2: u64 = (TWO63 - 1u64) % depth;
+    magic_unsigned_loop(depth, nc, 63u8, q1, second_value, q2, r2, false)
 }
 
 machine step_s_qr(
-    q: u64,
-    r: u64,
+    quotient: u64,
+    range_value: u64,
     modulus: u64
 ) -> StepPair {
-    let q2x: u64 = wrap_add_u64(q, q);
-    let r2x: u64 = wrap_add_u64(r, r);
+    let q2x: u64 = wrap_add_u64(quotient, quotient);
+    let r2x: u64 = wrap_add_u64(range_value, range_value);
     transition r2x >= modulus {
         true -> StepPair {
                 q: wrap_add_u64(q2x, 1u64),
@@ -306,33 +306,37 @@ machine step_s_qr(
 }
 
 machine magic_signed_loop(
-    d: u64,
+    depth: u64,
     nc: u64,
-    p: u8,
+    position: u8,
     q1: u64,
-    r1: u64,
+    second_value: u64,
     q2: u64,
     r2: u64
 ) -> MagicSigned
-    requires p >= 63u8
-    requires p <= 128u8
-    terminates by 128u8 - p {
-    transition p >= 128u8 {
+    requires position >= 63u8
+    requires position <= 128u8
+    terminates by 128u8 - position {
+    transition position >= 128u8 {
         true -> {
-            let m: u64 = wrap_add_u64(q2, 1u64);
-            MagicSigned { magic_bits: m, shift: 64u8, add: m >= TWO63 }
+            let mask: u64 = wrap_add_u64(q2, 1u64);
+            MagicSigned { magic_bits: mask, shift: 64u8, add: mask >= TWO63 }
         },
         false -> {
-            let np: u8 = p + 1u8;
-            let s1: StepPair = step_s_qr(q1, r1, nc);
-            let s2: StepPair = step_s_qr(q2, r2, d);
-            let delta: u64 = wrap_sub_u64(d, s2.r);
-            let keep_going: bool8 = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            let param_count: u8 = position + 1u8;
+            let s1: StepPair = step_s_qr(q1, second_value, nc);
+            let s2: StepPair = step_s_qr(q2, r2, depth);
+            let delta: u64 = wrap_sub_u64(depth, s2.r);
+            let keep_going: bool8 = param_count < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
             transition keep_going {
-                true -> magic_signed_loop(d, nc, np, s1.q, s1.r, s2.q, s2.r),
+                true -> magic_signed_loop(depth, nc, param_count, s1.q, s1.r, s2.q, s2.r),
                 false -> {
-                    let m: u64 = wrap_add_u64(s2.q, 1u64);
-                    MagicSigned { magic_bits: m, shift: np - 64u8, add: m >= TWO63 }
+                    let member: u64 = wrap_add_u64(s2.q, 1u64);
+                    MagicSigned {
+                        magic_bits: member,
+                        shift: param_count - 64u8,
+                        add: member >= TWO63
+                    }
                 }
             }
         }
@@ -340,20 +344,20 @@ machine magic_signed_loop(
 }
 
 public machine magic_signed_i64(
-    d: u64
+    depth: u64
 ) -> MagicSigned
-    requires d >= 3u64
-    requires d <= MAX_I64_AS_U64 {
-    let rem: u64 = TWO63 % d;
-    let nc: u64 = (TWO63 - 1u64) - rem;
+    requires depth >= 3u64
+    requires depth <= MAX_I64_AS_U64 {
+    let remaining: u64 = TWO63 % depth;
+    let nc: u64 = (TWO63 - 1u64) - remaining;
     transition nc == 0u64 {
         true -> MagicSigned { magic_bits: 0u64, shift: 0u8, add: false },
         false -> {
             let q1: u64 = TWO63 / nc;
-            let r1: u64 = TWO63 % nc;
-            let q2: u64 = TWO63 / d;
-            let r2: u64 = TWO63 % d;
-            magic_signed_loop(d, nc, 63u8, q1, r1, q2, r2)
+            let second_value: u64 = TWO63 % nc;
+            let q2: u64 = TWO63 / depth;
+            let r2: u64 = TWO63 % depth;
+            magic_signed_loop(depth, nc, 63u8, q1, second_value, q2, r2)
         }
     }
 }

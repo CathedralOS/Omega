@@ -38,17 +38,17 @@ machine find_row_loop(
     count: u64,
     place: u32,
     path_hash: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires count <= rows.length && i <= count
+    requires count <= rows.length && index <= count
     ensures result <= count
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         false -> count,
         _ ->
-            match key_eq(rows[i].place, rows[i].path_hash, place, path_hash) {
-                true -> i,
-                _ -> find_row_loop(rows, count, place, path_hash, i + 1u64)
+            match key_eq(rows[index].place, rows[index].path_hash, place, path_hash) {
+                true -> index,
+                _ -> find_row_loop(rows, count, place, path_hash, index + 1u64)
             }
     }
 }
@@ -69,18 +69,18 @@ const MAX_MERGE_SIDE: u64 = 9223372036854775807u64;
 machine rows_strictly_sorted_loop(
     rows: @[RefStorageRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             match next < count {
                 false -> true,
                 true ->
-                    match key_lt(rows[idx].place, rows[idx].path_hash, rows[next].place, rows[next].path_hash) {
+                    match key_lt(rows[index].place, rows[index].path_hash, rows[next].place, rows[next].path_hash) {
                         false -> false,
                         true -> rows_strictly_sorted_loop(rows, count, next)
                     }
@@ -98,12 +98,12 @@ machine merge_arrivals_loop(
     li: u64,
     ri: u64,
     oi: u64,
-    rem: u64
+    remaining: u64
 ) -> TableOpResult
     requires left_count <= left.length && right_count <= right.length
     requires li <= left_count && ri <= right_count && oi <= out.length
-    terminates by rem {
-    transition rem > 0u64 && (li < left_count || ri < right_count) {
+    terminates by remaining {
+    transition remaining > 0u64 && (li < left_count || ri < right_count) {
         false ->
             match li == left_count && ri == right_count {
                 true -> TableOpResult { ok: true, count: oi },
@@ -115,32 +115,32 @@ machine merge_arrivals_loop(
                 _ ->
                     match li < left_count && ri < right_count {
                         true -> {
-                            let l: RefStorageRow = left[li];
-                            let r: RefStorageRow = right[ri];
-                            match key_eq(l.place, l.path_hash, r.place, r.path_hash) {
+                            let left_bound: RefStorageRow = left[li];
+                            let row: RefStorageRow = right[ri];
+                            match key_eq(left_bound.place, left_bound.path_hash, row.place, row.path_hash) {
                                 true ->
-                                    match l.carrier_type == r.carrier_type && l.referent == r.referent {
+                                    match left_bound.carrier_type == row.carrier_type && left_bound.referent == row.referent {
                                         false -> TableOpResult { ok: false, count: 0u64 },
                                         _ -> {
                                             out[oi] = RefStorageRow {
-                                                place: l.place,
-                                                path_hash: l.path_hash,
-                                                carrier_type: l.carrier_type,
-                                                referent: l.referent,
-                                                root_mask: l.root_mask | r.root_mask
+                                                place: left_bound.place,
+                                                path_hash: left_bound.path_hash,
+                                                carrier_type: left_bound.carrier_type,
+                                                referent: left_bound.referent,
+                                                root_mask: left_bound.root_mask | row.root_mask
                                             };
-                                            merge_arrivals_loop(left, left_count, right, right_count, out, li + 1u64, ri + 1u64, oi + 1u64, rem - 1u64)
+                                            merge_arrivals_loop(left, left_count, right, right_count, out, li + 1u64, ri + 1u64, oi + 1u64, remaining - 1u64)
                                         }
                                     },
                                 _ ->
-                                    match key_lt(l.place, l.path_hash, r.place, r.path_hash) {
+                                    match key_lt(left_bound.place, left_bound.path_hash, row.place, row.path_hash) {
                                         true -> {
-                                            out[oi] = l;
-                                            merge_arrivals_loop(left, left_count, right, right_count, out, li + 1u64, ri, oi + 1u64, rem - 1u64)
+                                            out[oi] = left_bound;
+                                            merge_arrivals_loop(left, left_count, right, right_count, out, li + 1u64, ri, oi + 1u64, remaining - 1u64)
                                         },
                                         _ -> {
-                                            out[oi] = r;
-                                            merge_arrivals_loop(left, left_count, right, right_count, out, li, ri + 1u64, oi + 1u64, rem - 1u64)
+                                            out[oi] = row;
+                                            merge_arrivals_loop(left, left_count, right, right_count, out, li, ri + 1u64, oi + 1u64, remaining - 1u64)
                                         }
                                     }
                             }
@@ -149,11 +149,11 @@ machine merge_arrivals_loop(
                             match li < left_count {
                                 true -> {
                                     out[oi] = left[li];
-                                    merge_arrivals_loop(left, left_count, right, right_count, out, li + 1u64, ri, oi + 1u64, rem - 1u64)
+                                    merge_arrivals_loop(left, left_count, right, right_count, out, li + 1u64, ri, oi + 1u64, remaining - 1u64)
                                 },
                                 _ -> {
                                     out[oi] = right[ri];
-                                    merge_arrivals_loop(left, left_count, right, right_count, out, li, ri + 1u64, oi + 1u64, rem - 1u64)
+                                    merge_arrivals_loop(left, left_count, right, right_count, out, li, ri + 1u64, oi + 1u64, remaining - 1u64)
                                 }
                             }
                     }
@@ -184,16 +184,16 @@ machine is_moved_loop(
     moved_paths: @[u64],
     place: u32,
     path_hash: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires moved_places.length == moved_paths.length && i <= moved_places.length
-    terminates by moved_places.length - i {
-    transition i < moved_places.length {
+    requires moved_places.length == moved_paths.length && index <= moved_places.length
+    terminates by moved_places.length - index {
+    transition index < moved_places.length {
         false -> false,
         _ ->
-            match key_eq(moved_places[i], moved_paths[i], place, path_hash) {
+            match key_eq(moved_places[index], moved_paths[index], place, path_hash) {
                 true -> true,
-                _ -> is_moved_loop(moved_places, moved_paths, place, path_hash, i + 1u64)
+                _ -> is_moved_loop(moved_places, moved_paths, place, path_hash, index + 1u64)
             }
     }
 }
@@ -204,24 +204,24 @@ machine filter_unmoved_loop(
     moved_places: @[u32],
     moved_paths: @[u64],
     out: @mutable [RefStorageRow],
-    i: u64,
+    index: u64,
     oi: u64
 ) -> TableOpResult
     requires count <= rows.length && moved_places.length == moved_paths.length
-    requires i <= count && oi <= out.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && oi <= out.length
+    terminates by count - index {
+    transition index < count {
         false -> TableOpResult { ok: true, count: oi },
         _ -> {
-            let row: RefStorageRow = rows[i];
+            let row: RefStorageRow = rows[index];
             match is_moved_loop(moved_places, moved_paths, row.place, row.path_hash, 0u64) {
-                true -> filter_unmoved_loop(rows, count, moved_places, moved_paths, out, i + 1u64, oi),
+                true -> filter_unmoved_loop(rows, count, moved_places, moved_paths, out, index + 1u64, oi),
                 _ ->
                     match oi < out.length {
                         false -> TableOpResult { ok: false, count: 0u64 },
                         _ -> {
                             out[oi] = row;
-                            filter_unmoved_loop(rows, count, moved_places, moved_paths, out, i + 1u64, oi + 1u64)
+                            filter_unmoved_loop(rows, count, moved_places, moved_paths, out, index + 1u64, oi + 1u64)
                         }
                     }
             }
@@ -243,17 +243,17 @@ public machine remove_moved_leaves(
 machine has_dup_dest_inner(
     places: @[u32],
     paths: @[u64],
-    i: u64,
-    j: u64
+    index: u64,
+    inner_index: u64
 ) -> bool8
-    requires places.length == paths.length && i < places.length && j <= places.length
-    terminates by places.length - j {
-    transition j < places.length {
+    requires places.length == paths.length && index < places.length && inner_index <= places.length
+    terminates by places.length - inner_index {
+    transition inner_index < places.length {
         false -> false,
         _ ->
-            match key_eq(places[i], paths[i], places[j], paths[j]) {
+            match key_eq(places[index], paths[index], places[inner_index], paths[inner_index]) {
                 true -> true,
-                _ -> has_dup_dest_inner(places, paths, i, j + 1u64)
+                _ -> has_dup_dest_inner(places, paths, index, inner_index + 1u64)
             }
     }
 }
@@ -261,16 +261,16 @@ machine has_dup_dest_inner(
 machine has_dup_dest_outer(
     places: @[u32],
     paths: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires places.length == paths.length && i <= places.length
-    terminates by places.length - i {
-    transition i < places.length {
+    requires places.length == paths.length && index <= places.length
+    terminates by places.length - index {
+    transition index < places.length {
         false -> false,
         _ ->
-            match has_dup_dest_inner(places, paths, i, i + 1u64) {
+            match has_dup_dest_inner(places, paths, index, index + 1u64) {
                 true -> true,
-                _ -> has_dup_dest_outer(places, paths, i + 1u64)
+                _ -> has_dup_dest_outer(places, paths, index + 1u64)
             }
     }
 }

@@ -87,17 +87,17 @@ machine u64_list_contains(
     list: @[u64],
     count: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= list.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match list[idx] == needle {
+            match list[index] == needle {
                 true -> true,
-                false -> u64_list_contains(list, count, needle, idx + 1u64)
+                false -> u64_list_contains(list, count, needle, index + 1u64)
             }
     }
 }
@@ -136,24 +136,24 @@ machine push_fields_rev_loop(
 // using an inner unary-peel step so wrappers (`&T`, `T in D`, `[T]`, `[T; N]`)
 // do not churn the work stack.
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
 
 machine saturating_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a == 0u64 || b == 0u64 {
+    match left == 0u64 || right == 0u64 {
         true -> 0u64,
         false ->
-            match a <= 4294967295u64 && b <= 4294967295u64 {
-                true -> a * b,
+            match left <= 4294967295u64 && right <= 4294967295u64 {
+                true -> left * right,
                 false -> 18446744073709551615u64
             }
     }
@@ -355,17 +355,17 @@ public machine collect_open_identities(
 machine find_open_extent_loop(
     open_extents: @[OpenExtentEntry],
     identity_hash: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= open_extents.length
+    requires index <= open_extents.length
     ensures result <= open_extents.length
-    terminates by open_extents.length - idx {
-    match idx < open_extents.length {
+    terminates by open_extents.length - index {
+    match index < open_extents.length {
         false -> open_extents.length,
         true ->
-            match open_extents[idx].identity_hash == identity_hash {
-                true -> idx,
-                false -> find_open_extent_loop(open_extents, identity_hash, idx + 1u64)
+            match open_extents[index].identity_hash == identity_hash {
+                true -> index,
+                false -> find_open_extent_loop(open_extents, identity_hash, index + 1u64)
             }
     }
 }
@@ -452,10 +452,10 @@ public machine resolve_array_extent(
                                                     }
                                             },
                                         false -> {
-                                            let idx: u64 = find_open_extent_loop(open_extents, input.ref_identity_hash, 0u64);
-                                            match idx < open_extents.length {
+                                            let index: u64 = find_open_extent_loop(open_extents, input.ref_identity_hash, 0u64);
+                                            match index < open_extents.length {
                                                 true -> {
-                                                    let row: OpenExtentEntry = open_extents[idx];
+                                                    let row: OpenExtentEntry = open_extents[index];
                                                     ExtentResolveResult {
                                                         status: EXT_OK,
                                                         kind: RESOLVED_PARAMETER,

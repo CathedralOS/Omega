@@ -140,10 +140,10 @@ public machine compute_section_digest(
 public machine section_aligned_padding(
     payload_len: u64
 ) -> u64 {
-    let rem: u64 = payload_len & 7u64;
-    match rem == 0u64 {
+    let remaining: u64 = payload_len & 7u64;
+    match remaining == 0u64 {
         true -> 0u64,
-        false -> 8u64 - rem
+        false -> 8u64 - remaining
     }
 }
 
@@ -168,9 +168,9 @@ machine write_zero_pad(
         true -> |slab|::SlabStatus { code: |slab|::SLAB_OK, offset: 0u64, detail: 0u64 },
         false -> {
             let zero: [u8; 1] = [0u8];
-            let s: |slab|::SlabStatus = |slab|::slab_write_bytes(writer, out_frame, @zero[..]);
-            transition s.code != |slab|::SLAB_OK {
-                true -> s,
+            let state: |slab|::SlabStatus = |slab|::slab_write_bytes(writer, out_frame, @zero[..]);
+            transition state.code != |slab|::SLAB_OK {
+                true -> state,
                 false -> write_zero_pad(writer, out_frame, remaining - 1u64)
             }
         }

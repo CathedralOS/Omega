@@ -30,10 +30,10 @@ public data BlockTransfer [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         _ -> 0u64
     }
 }
@@ -121,20 +121,20 @@ public machine compute_block_transfer(
     machine rev_ops(
         op_defs: @[u64],
         op_uses: @[u64],
-        rem: u64,
+        remaining: u64,
         uses: u64,
         defs: u64
     ) -> BlockTransfer
-        requires rem <= op_defs.length && rem <= op_uses.length
-        terminates by rem {
-        transition rem > 0u64 {
+        requires remaining <= op_defs.length && remaining <= op_uses.length
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let idx: u64 = rem - 1u64;
-                let d: u64 = op_defs[idx];
-                let u: u64 = op_uses[idx];
-                let next_uses: u64 = (uses & ~d) | u;
-                let next_defs: u64 = defs | d;
-                rev_ops(op_defs, op_uses, idx, next_uses, next_defs)
+                let index: u64 = remaining - 1u64;
+                let depth: u64 = op_defs[index];
+                let unit_value: u64 = op_uses[index];
+                let next_uses: u64 = (uses & ~depth) | unit_value;
+                let next_defs: u64 = defs | depth;
+                rev_ops(op_defs, op_uses, index, next_uses, next_defs)
             },
             _ -> BlockTransfer { uses: uses, defs: defs }
         }
@@ -317,20 +317,20 @@ public machine compute_live_in(
         num_blocks: u64,
         succ_mask: u64,
         live_in: @[u64],
-        s: u64,
-        acc: u64
+        state: u64,
+        accumulator: u64
     ) -> u64
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && s <= num_blocks
-        terminates by num_blocks - s {
-        transition s < num_blocks {
+        requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && state <= num_blocks
+        terminates by num_blocks - state {
+        transition state < num_blocks {
             true -> {
-                let add: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
-                    true -> live_in[s],
+                let add: u64 = match (succ_mask & bit_u64(state)) != 0u64 {
+                    true -> live_in[state],
                     _ -> 0u64
                 };
-                union_succs(num_blocks, succ_mask, live_in, s + 1u64, acc | add)
+                union_succs(num_blocks, succ_mask, live_in, state + 1u64, accumulator | add)
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 
@@ -400,17 +400,17 @@ public machine compute_live_after_call(
     machine rev_tail(
         op_defs: @[u64],
         op_uses: @[u64],
-        rem: u64,
+        remaining: u64,
         stop: u64,
         live: u64
     ) -> u64
-        requires rem <= op_defs.length && rem <= op_uses.length && stop <= rem
-        terminates by rem - stop {
-        transition rem > stop {
+        requires remaining <= op_defs.length && remaining <= op_uses.length && stop <= remaining
+        terminates by remaining - stop {
+        transition remaining > stop {
             true -> {
-                let idx: u64 = rem - 1u64;
-                let next_live: u64 = (live & ~op_defs[idx]) | op_uses[idx];
-                rev_tail(op_defs, op_uses, idx, stop, next_live)
+                let index: u64 = remaining - 1u64;
+                let next_live: u64 = (live & ~op_defs[index]) | op_uses[index];
+                rev_tail(op_defs, op_uses, index, stop, next_live)
             },
             _ -> live
         }
@@ -628,20 +628,20 @@ public machine compute_live_in_csr_with_scratch(
         pred_starts: @mutable [u64],
         block_index: u64,
         cursor: u64,
-        cap: u64
+        capacity: u64
     ) -> bool8
-        requires num_blocks <= pred_counts.length && num_blocks <= pred_starts.length && block_index <= num_blocks && cursor <= cap
+        requires num_blocks <= pred_counts.length && num_blocks <= pred_starts.length && block_index <= num_blocks && cursor <= capacity
         terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> true,
             true -> {
                 let deg: u64 = pred_counts[block_index];
-                match deg > cap - cursor {
+                match deg > capacity - cursor {
                     true -> false,
                     _ -> {
                         pred_starts[block_index] = cursor;
                         pred_counts[block_index] = 0u64;
-                        build_pred_starts(num_blocks, pred_counts, pred_starts, block_index + 1u64, cursor + deg, cap)
+                        build_pred_starts(num_blocks, pred_counts, pred_starts, block_index + 1u64, cursor + deg, capacity)
                     }
                 }
             }
@@ -677,11 +677,11 @@ public machine compute_live_in_csr_with_scratch(
                         match pstart <= pred_targets.length {
                             false -> false,
                             true -> {
-                                let rem: u64 = pred_targets.length - pstart;
-                                match pcur < rem && pcur < pred_targets.length {
+                                let remaining: u64 = pred_targets.length - pstart;
+                                match pcur < remaining && pcur < pred_targets.length {
                                     false -> false,
                                     true -> {
-                                        write_pred_slot(pred_targets, pstart, rem, pcur, pred_block);
+                                        write_pred_slot(pred_targets, pstart, remaining, pcur, pred_block);
                                         pred_counts[target] = pcur + 1u64;
                                         scatter_span(num_blocks, pred_block, succ_targets, start, count, pred_starts, pred_counts, pred_targets, offset + 1u64)
                                     }
@@ -773,19 +773,20 @@ public machine compute_live_in_csr_with_scratch(
         count: u64,
         live_in: @[u64],
         offset: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires num_blocks <= live_in.length && start <= succ_targets.length && count <= succ_targets.length - start && offset <= count
         terminates by count - offset {
         transition offset < count {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let s: u64 = succ_targets[start + offset];
-                let add: u64 = match s < num_blocks {
-                    true -> live_in[s],
-                    _ -> 0u64
-                };
-                union_succs_csr(num_blocks, succ_targets, start, count, live_in, offset + 1u64, acc | add)
+                let state: u64 = succ_targets[start + offset];
+                let add: u64 = match
+                state < num_blocks {
+                    true -> live_in[state], _ -> 0u64
+                }
+                ;
+                union_succs_csr(num_blocks, succ_targets, start, count, live_in, offset + 1u64, accumulator | add)
             }
         }
     }
@@ -810,11 +811,11 @@ public machine compute_live_in_csr_with_scratch(
         transition offset < count {
             false -> worklist_len,
             true -> {
-                let p: u64 = pred_targets[start + offset];
-                let next_len: u64 = match p < num_blocks && !in_worklist[p] && worklist_len < worklist.length {
+                let position: u64 = pred_targets[start + offset];
+                let next_len: u64 = match position < num_blocks && !in_worklist[position] && worklist_len < worklist.length {
                     true -> {
-                        in_worklist[p] = true;
-                        worklist[worklist_len] = p;
+                        in_worklist[position] = true;
+                        worklist[worklist_len] = position;
                         worklist_len + 1u64
                     },
                     false -> worklist_len

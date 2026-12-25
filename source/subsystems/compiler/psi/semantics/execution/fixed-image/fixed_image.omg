@@ -160,10 +160,10 @@ public machine fixed_image_cheap_header_ok(
 
 // 1:1 with `verify_fixed_image_member` operation-specific shape check.
 public machine fixed_image_operation_matches(
-    op: u8,
+    operation: u8,
     shape: FixedImageOpShape
 ) -> bool8 {
-    transition op {
+    transition operation {
         0u8 -> {
             shape.declared_param_count == 0u64 && shape.param_order_count == 0u64 && shape.structural_param_count == 0u64 && shape.requires_empty
                 && shape.scalar_requires_empty && shape.crash_route_count == 0u64 && shape.result_is_addr64_scalar && shape.result_type_is_address
@@ -174,23 +174,23 @@ public machine fixed_image_operation_matches(
 
 // Check structural and scalar operands, result and blocking modality together.
 public machine primitive_signature_matches(
-    op: u8,
+    operation: u8,
     sig: ProviderSignatureShape
 ) -> bool8 {
     match {
-        op == LINEAR_MEMORY_GROW -> {
+        operation == LINEAR_MEMORY_GROW -> {
             sig.structural_param_count == 0u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U64 && sig.result_is_scalar && sig.result_scalar == SCALAR_I64
                 && !sig.published_may_block
         },
-        op == LINEAR_MEMORY_ATOMIC_WAIT32 -> {
+        operation == LINEAR_MEMORY_ATOMIC_WAIT32 -> {
             sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U32 && sig.scalar_param1 == SCALAR_I64
                 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
         },
-        op == LINEAR_MEMORY_ATOMIC_WAIT64 || op == LINEAR_MEMORY_ATOMIC_CELL_WAIT64 -> {
+        operation == LINEAR_MEMORY_ATOMIC_WAIT64 || operation == LINEAR_MEMORY_ATOMIC_CELL_WAIT64 -> {
             sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U64 && sig.scalar_param1 == SCALAR_I64
                 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
         },
-        op == LINEAR_MEMORY_ATOMIC_NOTIFY || op == LINEAR_MEMORY_ATOMIC_CELL_NOTIFY -> {
+        operation == LINEAR_MEMORY_ATOMIC_NOTIFY || operation == LINEAR_MEMORY_ATOMIC_CELL_NOTIFY -> {
             sig.structural_param_count == 1u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U32 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32
                 && !sig.published_may_block
         },
@@ -228,17 +228,17 @@ machine row_matches_choice(
 machine select_loop(
     choice: ProviderChoice,
     supplies: @[ExternalSupplyRow],
-    idx: u64,
+    index: u64,
     has_match: bool8,
     matched_pos: u64
 ) -> SelectionResult
-    requires idx <= supplies.length
-    terminates by supplies.length - idx {
-    transition idx < supplies.length {
+    requires index <= supplies.length
+    terminates by supplies.length - index {
+    transition index < supplies.length {
         true -> {
-            let row: ExternalSupplyRow = supplies[idx];
+            let row: ExternalSupplyRow = supplies[index];
             transition row_matches_choice(choice, row) {
-                false -> select_loop(choice, supplies, idx + 1u64, has_match, matched_pos),
+                false -> select_loop(choice, supplies, index + 1u64, has_match, matched_pos),
                 true -> {
                     let custody_ok: bool8 = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
                     transition custody_ok {
@@ -257,7 +257,7 @@ machine select_loop(
                                                     },
                                                 false -> {
                                                     transition row.member_verified {
-                                                        true -> select_loop(choice, supplies, idx + 1u64, true, idx),
+                                                        true -> select_loop(choice, supplies, index + 1u64, true, index),
                                                         false -> SelectionResult { status: SEL_ERR_MEMBER_MISMATCH, matched_position: 0u64 }
                                                     }
                                                 }
@@ -274,7 +274,7 @@ machine select_loop(
                                                 true -> SelectionResult { status: SEL_ERR_COMPETING_PRIMITIVE, matched_position: 0u64 },
                                                 false -> {
                                                     transition row.member_verified {
-                                                        true -> select_loop(choice, supplies, idx + 1u64, true, idx),
+                                                        true -> select_loop(choice, supplies, index + 1u64, true, index),
                                                         false -> SelectionResult { status: SEL_ERR_MEMBER_MISMATCH, matched_position: 0u64 }
                                                     }
                                                 }

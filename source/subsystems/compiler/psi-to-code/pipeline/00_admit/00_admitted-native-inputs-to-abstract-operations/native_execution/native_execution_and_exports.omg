@@ -413,17 +413,17 @@ public machine resolve_selected_intrinsic_provenance(
         plan: SelectedPlanKey,
         originals: @[OriginalPlanRow],
         leaves: @[DirectLeafRow],
-        idx: u64
+        index: u64
     ) -> PlanProvenanceResult
-        requires idx <= originals.length
-        terminates by (originals.length - idx) -> |nat|::Nat::Descending {
-        transition idx == originals.length {
+        requires index <= originals.length
+        terminates by (originals.length - index) -> |nat|::Nat::Descending {
+        transition index == originals.length {
             true -> scan_leaves(plan, leaves, 0u64),
             false -> {
-                let row: OriginalPlanRow = originals[idx];
+                let row: OriginalPlanRow = originals[index];
                 let matches_plan: bool8 = row.plan_name_hash == plan.plan_name_hash && row.plan_content_digest == plan.plan_content_digest;
                 transition matches_plan {
-                    false -> scan_originals(plan, originals, leaves, idx + 1u64),
+                    false -> scan_originals(plan, originals, leaves, index + 1u64),
                     true -> {
                         transition row.has_intrinsic_row_custody {
                             true ->
@@ -448,21 +448,21 @@ public machine resolve_selected_intrinsic_provenance(
     machine scan_leaves(
         plan: SelectedPlanKey,
         leaves: @[DirectLeafRow],
-        idx: u64
+        index: u64
     ) -> PlanProvenanceResult
-        requires idx <= leaves.length
-        terminates by (leaves.length - idx) -> |nat|::Nat::Descending {
-        transition idx == leaves.length {
+        requires index <= leaves.length
+        terminates by (leaves.length - index) -> |nat|::Nat::Descending {
+        transition index == leaves.length {
             true -> PlanProvenanceResult {
                     verdict: PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN,
                     semantic_schema_hash: 0u64,
                     row_or_intrinsic_id: 0u64
                 },
             false -> {
-                let leaf: DirectLeafRow = leaves[idx];
+                let leaf: DirectLeafRow = leaves[index];
                 let matches_plan: bool8 = leaf.plan_name_hash == plan.plan_name_hash && leaf.plan_content_digest == plan.plan_content_digest;
                 transition matches_plan {
-                    false -> scan_leaves(plan, leaves, idx + 1u64),
+                    false -> scan_leaves(plan, leaves, index + 1u64),
                     true -> {
                         match leaf.execution_kind {
                             1u64 ->
@@ -530,17 +530,17 @@ public machine lookup_reachable_provider_candidate(
     machine scan_candidates(
         slot_id: u64,
         rows: @[ProviderCandidateRow],
-        idx: u64
+        index: u64
     ) -> CandidateLookupResult
-        requires idx <= rows.length
-        terminates by (rows.length - idx) -> |nat|::Nat::Descending {
-        transition idx == rows.length {
+        requires index <= rows.length
+        terminates by (rows.length - index) -> |nat|::Nat::Descending {
+        transition index == rows.length {
             true -> CandidateLookupResult { found: false, candidate_id: 0u64 },
             false -> {
-                let row: ProviderCandidateRow = rows[idx];
+                let row: ProviderCandidateRow = rows[index];
                 transition row.in_reach && row.boundary_slot_id == slot_id {
                     true -> CandidateLookupResult { found: true, candidate_id: row.candidate_id },
-                    false -> scan_candidates(slot_id, rows, idx + 1u64)
+                    false -> scan_candidates(slot_id, rows, index + 1u64)
                 }
             }
         }
@@ -560,17 +560,17 @@ public machine admit_reachable_boundary_demands(
     machine boundary_needs_direct(
         req_hash: u64,
         rows: @[ReachableBoundaryRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by (rows.length - idx) -> |nat|::Nat::Descending {
-        transition idx == rows.length {
+        requires index <= rows.length
+        terminates by (rows.length - index) -> |nat|::Nat::Descending {
+        transition index == rows.length {
             true -> false,
             false -> {
-                let row: ReachableBoundaryRow = rows[idx];
+                let row: ReachableBoundaryRow = rows[index];
                 transition row.in_reach && !row.selected_in_provider_plan && row.identity_hash == req_hash {
                     true -> true,
-                    false -> boundary_needs_direct(req_hash, rows, idx + 1u64)
+                    false -> boundary_needs_direct(req_hash, rows, index + 1u64)
                 }
             }
         }
@@ -581,13 +581,13 @@ public machine admit_reachable_boundary_demands(
         boundaries_ref: @[ReachableBoundaryRow],
         leaves: @[DirectBoundaryLeafCandidate],
         limit: u64,
-        idx: u64,
+        index: u64,
         found_exact_match: bool8
     ) -> u64
         requires limit <= leaves.length
-        requires idx <= limit
-        terminates by (limit - idx) -> |nat|::Nat::Descending {
-        transition idx < limit {
+        requires index <= limit
+        terminates by (limit - index) -> |nat|::Nat::Descending {
+        transition index < limit {
             false -> {
                 transition found_exact_match {
                     true -> EXTERNAL_MERGE_IDENTICAL_EXISTING,
@@ -595,23 +595,23 @@ public machine admit_reachable_boundary_demands(
                 }
             },
             true -> {
-                let prior_leaf: DirectBoundaryLeafCandidate = leaves[idx];
+                let prior_leaf: DirectBoundaryLeafCandidate = leaves[index];
                 let prior_is_matched_foreign: bool8 = prior_leaf.execution_kind == DIRECT_EXEC_FOREIGN && boundary_needs_direct(
                     prior_leaf.requirement_identity_hash,
                     boundaries_ref,
                     0u64
                 );
                 transition !prior_is_matched_foreign {
-                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, found_exact_match),
+                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, found_exact_match),
                     false -> {
                         let same_slot: bool8 = prior_leaf.foreign_slot.target_id == incoming.target_id && prior_leaf.foreign_slot.requirement_identity_hash == incoming.requirement_identity_hash;
                         transition !same_slot {
-                            true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, found_exact_match),
+                            true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, found_exact_match),
                             false -> {
                                 let is_equal: bool8 = prior_leaf.foreign_slot.payload_digest_hash == incoming.payload_digest_hash;
                                 transition is_equal {
                                     false -> EXTERNAL_MERGE_REFUSE_COMPETING,
-                                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, true)
+                                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, true)
                                 }
                             }
                         }
@@ -625,16 +625,16 @@ public machine admit_reachable_boundary_demands(
         rows: @[ReachableBoundaryRow],
         leaves: @[DirectBoundaryLeafCandidate],
         existing: @[ExternalBindingSlot],
-        idx: u64,
+        index: u64,
         reachable_count: u64,
         direct_count: u64
     ) -> BoundaryDemandAdmission
-        requires idx <= rows.length
-        requires reachable_count <= idx
-        requires direct_count <= idx
+        requires index <= rows.length
+        requires reachable_count <= index
+        requires direct_count <= index
         requires direct_count <= reachable_count
-        terminates by (rows.length - idx) -> |nat|::Nat::Descending {
-        transition idx < rows.length {
+        terminates by (rows.length - index) -> |nat|::Nat::Descending {
+        transition index < rows.length {
             false -> {
                 transition direct_count == 0u64 {
                     true ->
@@ -649,9 +649,9 @@ public machine admit_reachable_boundary_demands(
                 }
             },
             true -> {
-                let row: ReachableBoundaryRow = rows[idx];
+                let row: ReachableBoundaryRow = rows[index];
                 transition !row.in_reach {
-                    true -> scan_boundaries(rows, leaves, existing, idx + 1u64, reachable_count, direct_count),
+                    true -> scan_boundaries(rows, leaves, existing, index + 1u64, reachable_count, direct_count),
                     false -> {
                         transition !row.has_exact_identity || row.identity_hash == 0u64 {
                             true ->
@@ -667,7 +667,7 @@ public machine admit_reachable_boundary_demands(
                                     true -> direct_count,
                                     false -> direct_count + 1u64
                                 };
-                                scan_boundaries(rows, leaves, existing, idx + 1u64, reachable_count + 1u64, next_direct)
+                                scan_boundaries(rows, leaves, existing, index + 1u64, reachable_count + 1u64, next_direct)
                             }
                         }
                     }
@@ -680,18 +680,18 @@ public machine admit_reachable_boundary_demands(
         rows: @[ReachableBoundaryRow],
         leaves: @[DirectBoundaryLeafCandidate],
         existing: @[ExternalBindingSlot],
-        idx: u64,
+        index: u64,
         reachable_count: u64,
         direct_count: u64,
         matched_count: u64,
         new_ext_count: u64
     ) -> BoundaryDemandAdmission
-        requires idx <= leaves.length
-        requires matched_count <= idx
-        requires new_ext_count <= idx
+        requires index <= leaves.length
+        requires matched_count <= index
+        requires new_ext_count <= index
         requires new_ext_count <= matched_count
-        terminates by (leaves.length - idx) -> |nat|::Nat::Descending {
-        transition idx < leaves.length {
+        terminates by (leaves.length - index) -> |nat|::Nat::Descending {
+        transition index < leaves.length {
             false ->
                 BoundaryDemandAdmission {
                     verdict: DEMAND_ADMIT_OK,
@@ -701,10 +701,10 @@ public machine admit_reachable_boundary_demands(
                     new_external_binding_count: new_ext_count
                 },
             true -> {
-                let leaf: DirectBoundaryLeafCandidate = leaves[idx];
+                let leaf: DirectBoundaryLeafCandidate = leaves[index];
                 let matched: bool8 = boundary_needs_direct(leaf.requirement_identity_hash, rows, 0u64);
                 transition !matched {
-                    true -> scan_direct_leaves(rows, leaves, existing, idx + 1u64, reachable_count, direct_count, matched_count, new_ext_count),
+                    true -> scan_direct_leaves(rows, leaves, existing, index + 1u64, reachable_count, direct_count, matched_count, new_ext_count),
                     false -> {
                         let valid_exec: bool8 = leaf.execution_kind == DIRECT_EXEC_INTRINSIC || leaf.execution_kind == DIRECT_EXEC_FOREIGN || leaf.execution_kind == DIRECT_EXEC_CHECKED_MACHINE;
                         transition !valid_exec {
@@ -723,7 +723,7 @@ public machine admit_reachable_boundary_demands(
                                             rows,
                                             leaves,
                                             existing,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             reachable_count,
                                             direct_count,
                                             matched_count + 1u64,
@@ -755,7 +755,7 @@ public machine admit_reachable_boundary_demands(
                                                             leaf.foreign_slot,
                                                             rows,
                                                             leaves,
-                                                            idx,
+                                                            index,
                                                             0u64,
                                                             false
                                                         );
@@ -778,7 +778,7 @@ public machine admit_reachable_boundary_demands(
                                                                     rows,
                                                                     leaves,
                                                                     existing,
-                                                                    idx + 1u64,
+                                                                    index + 1u64,
                                                                     reachable_count,
                                                                     direct_count,
                                                                     matched_count + 1u64,

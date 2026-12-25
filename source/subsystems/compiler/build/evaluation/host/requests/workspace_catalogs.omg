@@ -43,16 +43,16 @@ public machine lookup_snapshot_index(
     match opaque_identity < FIRST_SNAPSHOT {
         true -> NO_PRIOR_MEMBER,
         false -> {
-            let idx: u64 = opaque_identity - FIRST_SNAPSHOT;
-            match idx < member_count {
+            let index: u64 = opaque_identity - FIRST_SNAPSHOT;
+            match index < member_count {
                 true ->
-                    match idx < members.length {
+                    match index < members.length {
                         true -> {
-                            let m: WorkspaceMemberEntry = members[idx];
-                            match m.opaque_identity == opaque_identity {
+                            let mask: WorkspaceMemberEntry = members[index];
+                            match mask.opaque_identity == opaque_identity {
                                 true ->
-                                    match m.structural_type == structural_type {
-                                        true -> idx,
+                                    match mask.structural_type == structural_type {
+                                        true -> index,
                                         false -> NO_PRIOR_MEMBER
                                     },
                                 false -> NO_PRIOR_MEMBER
@@ -135,30 +135,30 @@ machine append_member_entry(
 }
 
 machine slices_equal_loop(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires byte_index <= a.length
-    terminates by a.length - byte_index {
-    match byte_index == a.length {
+    requires left_slice.length == bytes.length
+    requires byte_index <= left_slice.length
+    terminates by left_slice.length - byte_index {
+    match byte_index == left_slice.length {
         true -> true,
         false -> {
             transition {
-                a.length >= 8u64 && byte_index <= a.length - 8u64 ->
-                    match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
-                        true -> slices_equal_loop(a, b, byte_index + 8u64),
+                left_slice.length >= 8u64 && byte_index <= left_slice.length - 8u64 ->
+                    match |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(bytes, byte_index) {
+                        true -> slices_equal_loop(left_slice, bytes, byte_index + 8u64),
                         false -> false
                     },
-                a.length >= 4u64 && byte_index <= a.length - 4u64 ->
-                    match |byte_obs|::load_u32_le(a, byte_index) == |byte_obs|::load_u32_le(b, byte_index) {
-                        true -> slices_equal_loop(a, b, byte_index + 4u64),
+                left_slice.length >= 4u64 && byte_index <= left_slice.length - 4u64 ->
+                    match |byte_obs|::load_u32_le(left_slice, byte_index) == |byte_obs|::load_u32_le(bytes, byte_index) {
+                        true -> slices_equal_loop(left_slice, bytes, byte_index + 4u64),
                         false -> false
                     },
                 _ ->
-                    match a[byte_index] == b[byte_index] {
-                        true -> slices_equal_loop(a, b, byte_index + 1u64),
+                    match left_slice[byte_index] == bytes[byte_index] {
+                        true -> slices_equal_loop(left_slice, bytes, byte_index + 1u64),
                         false -> false
                     }
             }
@@ -168,15 +168,15 @@ machine slices_equal_loop(
 
 machine spans_equal(
     pool: @[u8],
-    a: PathSpan,
-    b: PathSpan
+    left: PathSpan,
+    right: PathSpan
 ) -> bool8 {
-    match a.len == b.len {
+    match left.len == right.len {
         true -> {
-            let a_off: u64 = a.offset;
-            let a_len: u64 = a.len;
-            let b_off: u64 = b.offset;
-            let b_len: u64 = b.len;
+            let a_off: u64 = left.offset;
+            let a_len: u64 = left.len;
+            let b_off: u64 = right.offset;
+            let b_len: u64 = right.len;
             match a_off <= pool.length {
                 true ->
                     match a_len <= pool.length - a_off {
@@ -210,13 +210,13 @@ machine span_in_chain_prefix_loop(
     match scan_idx <= stop_idx || scan_idx >= member_count || scan_idx >= members.length {
         true -> false,
         false -> {
-            let m: WorkspaceMemberEntry = members[scan_idx];
-            let sp: PathSpan = PathSpan { offset: m.path_offset, len: m.path_len };
+            let mask: WorkspaceMemberEntry = members[scan_idx];
+            let sp: PathSpan = PathSpan { offset: mask.path_offset, len: mask.path_len };
             match spans_equal(pool, sp, needle) {
                 true -> true,
                 false ->
-                    match m.prior != NO_PRIOR_MEMBER && m.prior < scan_idx {
-                        true -> span_in_chain_prefix_loop(members, member_count, pool, m.prior, stop_idx, needle),
+                    match mask.prior != NO_PRIOR_MEMBER && mask.prior < scan_idx {
+                        true -> span_in_chain_prefix_loop(members, member_count, pool, mask.prior, stop_idx, needle),
                         false -> false
                     }
             }
@@ -238,8 +238,8 @@ machine validate_catalog_chain_loop(
     match cur_idx < member_count && cur_idx < members.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
-            let m: WorkspaceMemberEntry = members[cur_idx];
-            let sp: PathSpan = PathSpan { offset: m.path_offset, len: m.path_len };
+            let mask: WorkspaceMemberEntry = members[cur_idx];
+            let sp: PathSpan = PathSpan { offset: mask.path_offset, len: mask.path_len };
             match sp.len == 0u64 || sp.offset > pool.length || sp.len > pool.length - sp.offset {
                 true -> CatalogResolveResult { status: CATALOG_ERR_INVALID_PATH, count: 0u64 },
                 false ->
@@ -250,11 +250,11 @@ machine validate_catalog_chain_loop(
                                 false -> CatalogResolveResult { status: CATALOG_ERR_CAPACITY, count: 0u64 },
                                 true -> {
                                     let next_seen: u64 = seen_count + 1u64;
-                                    match m.prior == NO_PRIOR_MEMBER {
+                                    match mask.prior == NO_PRIOR_MEMBER {
                                         true -> CatalogResolveResult { status: CATALOG_OK, count: next_seen },
                                         false ->
-                                            match m.prior < cur_idx {
-                                                true -> validate_catalog_chain_loop(members, member_count, pool, head_idx, m.prior, next_seen, out_capacity),
+                                            match mask.prior < cur_idx {
+                                                true -> validate_catalog_chain_loop(members, member_count, pool, head_idx, mask.prior, next_seen, out_capacity),
                                                 false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
                                             }
                                     }
@@ -275,9 +275,9 @@ machine reverse_spans_loop(
     terminates by right {
     match left < right {
         true -> {
-            let tmp: PathSpan = spans[left];
+            let temporary: PathSpan = spans[left];
             spans[left] = spans[right];
-            spans[right] = tmp;
+            spans[right] = temporary;
             reverse_spans_loop(spans, left + 1u64, right - 1u64)
         },
         false -> {}
@@ -296,14 +296,14 @@ machine write_catalog_chain_loop(
     match cur_idx < member_count && cur_idx < members.length && out_count < out_spans.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
-            let m: WorkspaceMemberEntry = members[cur_idx];
-            out_spans[out_count] = PathSpan { offset: m.path_offset, len: m.path_len };
+            let mask: WorkspaceMemberEntry = members[cur_idx];
+            out_spans[out_count] = PathSpan { offset: mask.path_offset, len: mask.path_len };
             let next_out: u64 = out_count + 1u64;
-            match m.prior == NO_PRIOR_MEMBER {
+            match mask.prior == NO_PRIOR_MEMBER {
                 true -> CatalogResolveResult { status: CATALOG_OK, count: next_out },
                 false ->
-                    match m.prior < cur_idx {
-                        true -> write_catalog_chain_loop(members, member_count, out_spans, m.prior, next_out),
+                    match mask.prior < cur_idx {
+                        true -> write_catalog_chain_loop(members, member_count, out_spans, mask.prior, next_out),
                         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
                     }
             }
@@ -327,21 +327,21 @@ public machine resolve_workspace_paths(
             match pre.status != CATALOG_OK {
                 true -> pre,
                 false -> {
-                    let res: CatalogResolveResult = write_catalog_chain_loop(members, member_count, out_spans, head, 0u64);
-                    match res.status == CATALOG_OK {
+                    let outcome: CatalogResolveResult = write_catalog_chain_loop(members, member_count, out_spans, head, 0u64);
+                    match outcome.status == CATALOG_OK {
                         true ->
-                            match res.count > 1u64 {
+                            match outcome.count > 1u64 {
                                 true ->
-                                    match res.count <= out_spans.length {
+                                    match outcome.count <= out_spans.length {
                                         true -> {
-                                            reverse_spans_loop(out_spans, 0u64, res.count - 1u64);
-                                            res
+                                            reverse_spans_loop(out_spans, 0u64, outcome.count - 1u64);
+                                            outcome
                                         },
-                                        false -> res
+                                        false -> outcome
                                     },
-                                false -> res
+                                false -> outcome
                             },
-                        false -> res
+                        false -> outcome
                     }
                 }
             }

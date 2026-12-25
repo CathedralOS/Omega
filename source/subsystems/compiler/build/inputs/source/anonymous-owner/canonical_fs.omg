@@ -77,8 +77,8 @@ public machine check_metadata_row_ceiling(
     transition rows >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
         true -> false,
         _ -> {
-            let rem: u64 = CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT - 1u64 - rows;
-            depth <= rem
+            let remaining: u64 = CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT - 1u64 - rows;
+            depth <= remaining
         }
     }
 }

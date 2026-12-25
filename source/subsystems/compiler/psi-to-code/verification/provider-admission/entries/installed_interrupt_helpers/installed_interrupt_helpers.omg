@@ -1268,18 +1268,18 @@ public machine validate_synchronous_provider_calls(
     installed: @[BoundaryCallPair],
     sorted_target_scratch: @mutable [u64]
 ) -> u64 {
-    let n: u64 = target_machines.length;
+    let count: u64 = target_machines.length;
     transition {
         has_target_members && (target_members_psi != artifact_psi || target_members_profile != profile) -> ERR_GRAPH_TARGET_MISMATCH,
         installation_psi != artifact_psi -> ERR_GRAPH_INSTALL_MISMATCH,
-        !has_target_members || installed.length == 0 || u64_slice_is_sorted(target_machines, n, 0) ->
+        !has_target_members || installed.length == 0 || u64_slice_is_sorted(target_machines, count, 0) ->
             validate(installed, target_machines, has_target_members, 0),
-        n > sorted_target_scratch.length -> ERR_GRAPH_CAPACITY,
+        count > sorted_target_scratch.length -> ERR_GRAPH_CAPACITY,
         _ -> {
-            copy_u64_slice(target_machines, sorted_target_scratch, n, 0);
-            build_u64_heap(sorted_target_scratch, n / 2, n);
-            drain_u64_heap(sorted_target_scratch, n);
-            validate(installed, @sorted_target_scratch[..n], true, 0)
+            copy_u64_slice(target_machines, sorted_target_scratch, count, 0);
+            build_u64_heap(sorted_target_scratch, count / 2, count);
+            drain_u64_heap(sorted_target_scratch, count);
+            validate(installed, @sorted_target_scratch[..count], true, 0)
         }
     }
 
@@ -1287,15 +1287,15 @@ public machine validate_synchronous_provider_calls(
         calls: @[BoundaryCallPair],
         targets: @[u64],
         check_members: bool8,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= calls.length
-        terminates by calls.length - i {
+        requires index <= calls.length
+        terminates by calls.length - index {
         transition {
-            i == calls.length -> IIH_OK,
-            i > 0 && calls[i - 1].boundary_id >= calls[i].boundary_id -> ERR_GRAPH_INVALID_INPUT,
-            check_members && !sorted_u64_contains(targets, targets.length, calls[i].machine_id) -> ERR_GRAPH_TARGET_MEMBER_ABSENT,
-            _ -> validate(calls, targets, check_members, i + 1)
+            index == calls.length -> IIH_OK,
+            index > 0 && calls[index - 1].boundary_id >= calls[index].boundary_id -> ERR_GRAPH_INVALID_INPUT,
+            check_members && !sorted_u64_contains(targets, targets.length, calls[index].machine_id) -> ERR_GRAPH_TARGET_MEMBER_ABSENT,
+            _ -> validate(calls, targets, check_members, index + 1)
         }
     }
 }

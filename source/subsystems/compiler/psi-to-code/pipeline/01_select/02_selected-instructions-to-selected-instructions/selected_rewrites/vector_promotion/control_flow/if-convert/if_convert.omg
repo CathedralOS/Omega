@@ -151,18 +151,18 @@ public machine arm_instructions_are_safe(
 
     machine scan(
         insts: @[ArmInst],
-        i: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         allow_flag_clobber: bool8,
         max_non_copy: u64,
         non_copy: u64,
         local_flags_defined: bool8
     ) -> bool8
-        requires n <= insts.length && i <= n && non_copy <= i
-        terminates by n - i {
-        transition i < n {
+        requires count <= insts.length && index <= count && non_copy <= index
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let row: ArmInst = insts[i];
+                let row: ArmInst = insts[index];
                 let bad_op: bool8 = !row.is_pure_gpr64 || row.has_mem_access || row.has_obligation;
                 let bad_flags: bool8 = (row.uses_flags && !local_flags_defined) || ((row.clobbers_flags || row.defines_flags) && !allow_flag_clobber);
                 match bad_op || bad_flags {
@@ -183,7 +183,7 @@ public machine arm_instructions_are_safe(
                                             _ -> local_flags_defined
                                         }
                                 };
-                                scan(insts, i + 1u64, n, allow_flag_clobber, max_non_copy, next_nc, next_flags)
+                                scan(insts, index + 1u64, count, allow_flag_clobber, max_non_copy, next_nc, next_flags)
                             }
                         }
                     }
@@ -210,17 +210,17 @@ public machine follow_arm_chain(
 
     machine in_chain(
         chain: @[u64],
-        len: u64,
-        i: u64,
+        byte_length: u64,
+        index: u64,
         target: u64
     ) -> bool8
-        requires len <= chain.length && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= chain.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match chain[i] == target {
+                match chain[index] == target {
                     true -> true,
-                    _ -> in_chain(chain, len, i + 1u64, target)
+                    _ -> in_chain(chain, byte_length, index + 1u64, target)
                 },
             _ -> false
         }
@@ -233,31 +233,31 @@ public machine follow_arm_chain(
         header_idx: u64,
         entry_idx: u64,
         out_chain: @mutable [u64],
-        len: u64,
-        rem: u64
+        byte_length: u64,
+        remaining: u64
     ) -> ChainResult
         requires count <=
-        blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length && len <= MAX_ARM_CHAIN_LEN && rem <= MAX_ARM_CHAIN_LEN && len + rem == MAX_ARM_CHAIN_LEN
-        terminates by rem {
-        transition rem > 0u64 && cur_idx < count {
+        blocks.length
+            && MAX_ARM_CHAIN_LEN <= out_chain.length
+            && byte_length <= MAX_ARM_CHAIN_LEN
+            && remaining <= MAX_ARM_CHAIN_LEN
+            && byte_length + remaining == MAX_ARM_CHAIN_LEN
+        terminates by remaining {
+        transition remaining > 0u64 && cur_idx < count {
             true -> {
-                let blk: ChainBlock = blocks[cur_idx];
-                let stop: bool8 = cur_idx == entry_idx || cur_idx == header_idx || blk.removed || blk.touched || blk.pred_count != 1u64 || blk.has_params
-                    || blk.has_bindings || !blk.is_plain_jump || blk.jump_target >= count || blk.jump_target == cur_idx || in_chain(
-                    out_chain,
-                    len,
-                    0u64,
-                    cur_idx
-                );
+                let block: ChainBlock = blocks[cur_idx];
+                let stop: bool8 = cur_idx == entry_idx || cur_idx == header_idx || block.removed || block.touched || block.pred_count != 1u64
+                    || block.has_params || block.has_bindings || !block.is_plain_jump || block.jump_target >= count || block.jump_target == cur_idx
+                    || in_chain(out_chain, byte_length, 0u64, cur_idx);
                 match stop {
-                    true -> ChainResult { end_idx: cur_idx, chain_len: len },
+                    true -> ChainResult { end_idx: cur_idx, chain_len: byte_length },
                     _ -> {
-                        out_chain[len] = cur_idx;
-                        step(blocks, count, blk.jump_target, header_idx, entry_idx, out_chain, len + 1u64, rem - 1u64)
+                        out_chain[byte_length] = cur_idx;
+                        step(blocks, count, block.jump_target, header_idx, entry_idx, out_chain, byte_length + 1u64, remaining - 1u64)
                     }
                 }
             },
-            _ -> ChainResult { end_idx: cur_idx, chain_len: len }
+            _ -> ChainResult { end_idx: cur_idx, chain_len: byte_length }
         }
     }
 }
@@ -305,16 +305,16 @@ public machine audit_diamond_mdefs(
     }
 
     machine is_strictly_ascending(
-        arr: @[u32],
-        len: u64,
-        idx: u64
+        array: @[u32],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= array.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match arr[idx - 1u64] < arr[idx] {
-                    true -> is_strictly_ascending(arr, len, idx + 1u64),
+                match array[index - 1u64] < array[index] {
+                    true -> is_strictly_ascending(array, byte_length, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -322,16 +322,16 @@ public machine audit_diamond_mdefs(
     }
 
     machine is_non_decreasing(
-        arr: @[u32],
-        len: u64,
-        idx: u64
+        array: @[u32],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= array.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match arr[idx - 1u64] <= arr[idx] {
-                    true -> is_non_decreasing(arr, len, idx + 1u64),
+                match array[index - 1u64] <= array[index] {
+                    true -> is_non_decreasing(array, byte_length, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -339,24 +339,24 @@ public machine audit_diamond_mdefs(
     }
 
     machine contains_sorted(
-        arr: @[u32],
+        array: @[u32],
         lo: u64,
         hi: u64,
-        rem: u64,
+        remaining: u64,
         target: u32
     ) -> bool8
-        requires lo <= hi && hi <= arr.length
-        terminates by rem {
-        transition lo < hi && rem > 0u64 {
+        requires lo <= hi && hi <= array.length
+        terminates by remaining {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u32 = arr[mid];
-                match v == target {
+                let value: u32 = array[mid];
+                match value == target {
                     true -> true,
                     _ ->
-                        match v < target {
-                            true -> contains_sorted(arr, mid + 1u64, hi, rem - 1u64, target),
-                            _ -> contains_sorted(arr, lo, mid, rem - 1u64, target)
+                        match value < target {
+                            true -> contains_sorted(array, mid + 1u64, hi, remaining - 1u64, target),
+                            _ -> contains_sorted(array, lo, mid, remaining - 1u64, target)
                         }
                 }
             },
@@ -365,56 +365,102 @@ public machine audit_diamond_mdefs(
     }
 
     machine merge_scan(
-        a: @[u32],
+        left_slice: @[u32],
         na: u64,
-        b: @[u32],
+        bytes: @[u32],
         nb: u64,
         live: @[u32],
         nl: u64,
-        i: u64,
-        j: u64,
+        index: u64,
+        inner_index: u64,
         shared: u64,
         asym: u64,
         live_ok: bool8,
         binding_selects: u64,
         sunk: u64,
-        rem: u64
+        remaining: u64
     ) -> MdefAudit
-        requires na <= a.length && nb <= b.length && nl <= live.length && i <= na && j <= nb
-        terminates by rem {
-        transition (i < na || j < nb) && rem > 0u64 {
+        requires na <= left_slice.length && nb <= bytes.length && nl <= live.length && index <= na && inner_index <= nb
+        terminates by remaining {
+        transition (index < na || inner_index < nb) && remaining > 0u64 {
             true -> {
-                let take_a: bool8 = i < na && (j >= nb || a[i] < b[j]);
-                let take_b: bool8 = j < nb && (i >= na || b[j] < a[i]);
+                let take_a: bool8 = index < na && (inner_index >= nb || left_slice[index] < bytes[inner_index]);
+                let take_b: bool8 = inner_index < nb && (index >= na || bytes[inner_index] < left_slice[index]);
                 let next_shared: u64 = match shared < 18446744073709551615u64 {
                     true -> shared + 1u64,
                     _ -> shared
                 };
                 match take_a {
                     true -> {
-                        let ok: bool8 = live_ok && contains_sorted(live, 0u64, nl, nl, a[i]);
+                        let ok: bool8 = live_ok && contains_sorted(live, 0u64, nl, nl, left_slice[index]);
                         let next_asym: u64 = match asym < 18446744073709551615u64 {
                             true -> asym + 1u64,
                             _ -> asym
                         };
-                        merge_scan(a, na, b, nb, live, nl, i + 1u64, j, next_shared, next_asym, ok, binding_selects, sunk, rem - 1u64)
+                        merge_scan(
+                            left_slice,
+                            na,
+                            bytes,
+                            nb,
+                            live,
+                            nl,
+                            index + 1u64,
+                            inner_index,
+                            next_shared,
+                            next_asym,
+                            ok,
+                            binding_selects,
+                            sunk,
+                            remaining - 1u64
+                        )
                     },
                     _ ->
                         match take_b {
                             true -> {
-                                let ok: bool8 = live_ok && contains_sorted(live, 0u64, nl, nl, b[j]);
+                                let ok: bool8 = live_ok && contains_sorted(live, 0u64, nl, nl, bytes[inner_index]);
                                 let next_asym: u64 = match asym < 18446744073709551615u64 {
                                     true -> asym + 1u64,
                                     _ -> asym
                                 };
-                                merge_scan(a, na, b, nb, live, nl, i, j + 1u64, next_shared, next_asym, ok, binding_selects, sunk, rem - 1u64)
+                                merge_scan(
+                                    left_slice,
+                                    na,
+                                    bytes,
+                                    nb,
+                                    live,
+                                    nl,
+                                    index,
+                                    inner_index + 1u64,
+                                    next_shared,
+                                    next_asym,
+                                    ok,
+                                    binding_selects,
+                                    sunk,
+                                    remaining - 1u64
+                                )
                             },
-                            _ -> merge_scan(a, na, b, nb, live, nl, i + 1u64, j + 1u64, next_shared, asym, live_ok, binding_selects, sunk, rem - 1u64)
+                            _ ->
+                                merge_scan(
+                                    left_slice,
+                                    na,
+                                    bytes,
+                                    nb,
+                                    live,
+                                    nl,
+                                    index + 1u64,
+                                    inner_index + 1u64,
+                                    next_shared,
+                                    asym,
+                                    live_ok,
+                                    binding_selects,
+                                    sunk,
+                                    remaining - 1u64
+                                )
                         }
                 }
             },
             _ -> {
-                let complete: bool8 = i == na && j == nb;
+                let complete: bool8 = index == na && inner_index == nb;
                 let cap_ok: bool8 = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
                 MdefAudit {
                     admitted: complete && live_ok && cap_ok,
@@ -598,11 +644,11 @@ public machine resolve_subst_vreg(
         transition remaining_hops > 0u64 {
             false -> cur_vreg,
             true -> {
-                let idx: u64 = cur_vreg as u64;
-                match idx < targets.length {
+                let index: u64 = cur_vreg as u64;
+                match index < targets.length {
                     false -> cur_vreg,
                     true -> {
-                        let next_vreg: u32 = targets[idx];
+                        let next_vreg: u32 = targets[index];
                         match next_vreg != NO_SUBST_VREG {
                             true -> step_chain(targets, next_vreg, remaining_hops - 1u64),
                             false -> cur_vreg
@@ -623,15 +669,15 @@ public machine collect_resolved_subst_targets(
     scan_subst(subst_targets, 0u64, out_is_target)
 
     machine clear_out(
-        buf: @mutable [bool8],
-        i: u64
+        buffer: @mutable [bool8],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = false;
-                clear_out(buf, i + 1u64)
+                buffer[index] = false;
+                clear_out(buffer, index + 1u64)
             },
             false -> {}
         }
@@ -722,17 +768,17 @@ machine trailing_zeros_u64(
     scan(value, 0u64)
 
     machine scan(
-        cur: u64,
+        current: u64,
         tz: u64
     ) -> u64
-        requires cur > 0u64 && tz < 64u64
+        requires current > 0u64 && tz < 64u64
         ensures result < 64u64
         terminates by 64u64 - tz {
-        transition (cur & 1u64) == 1u64 {
+        transition (current & 1u64) == 1u64 {
             true -> tz,
             false -> {
-                transition tz + 1u64 < 64u64 && (cur >> 1u64) > 0u64 {
-                    true -> scan(cur >> 1u64, tz + 1u64),
+                transition tz + 1u64 < 64u64 && (current >> 1u64) > 0u64 {
+                    true -> scan(current >> 1u64, tz + 1u64),
                     false -> tz
                 }
             }
@@ -779,11 +825,11 @@ machine find_arm_definition(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                let row: ReturnArmOp = instructions[idx];
+                let index: u64 = remaining - 1u64;
+                let row: ReturnArmOp = instructions[index];
                 match row.operand_count >= 2u8 && row.output_vreg == target_vreg {
-                    true -> idx,
-                    false -> scan_rev(instructions, idx, target_vreg)
+                    true -> index,
+                    false -> scan_rev(instructions, index, target_vreg)
                 }
             },
             false -> instructions.length
@@ -971,8 +1017,8 @@ public machine return_source_on_path(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                let row: ReturnArmOp = instructions[idx];
+                let index: u64 = remaining - 1u64;
+                let row: ReturnArmOp = instructions[index];
                 let next_result: u32 = match row.kind == RET_OP_COPY_I64 && row.operand_count == 2u8 && row.output_vreg == cur_result {
                     true -> row.left_vreg,
                     false ->
@@ -989,7 +1035,7 @@ public machine return_source_on_path(
                                 }
                         }
                 };
-                walk_rev(instructions, idx, next_result, path_block_id, block_ranges)
+                walk_rev(instructions, index, next_result, path_block_id, block_ranges)
             },
             false -> cur_result
         }
@@ -1029,17 +1075,17 @@ machine vreg_is_select_input_compatible(
 
     machine scan(
         compat: @[VregCompatibility],
-        idx: u64,
+        index: u64,
         vreg_id: u32
     ) -> bool8
-        requires idx <= compat.length
-        terminates by compat.length - idx {
-        transition idx < compat.length {
+        requires index <= compat.length
+        terminates by compat.length - index {
+        transition index < compat.length {
             true -> {
-                let row: VregCompatibility = compat[idx];
+                let row: VregCompatibility = compat[index];
                 match row.vreg_id == vreg_id {
                     true -> row.matches_gpr64_and_type && !row.is_multi_def,
-                    false -> scan(compat, idx + 1u64, vreg_id)
+                    false -> scan(compat, index + 1u64, vreg_id)
                 }
             },
             false -> false

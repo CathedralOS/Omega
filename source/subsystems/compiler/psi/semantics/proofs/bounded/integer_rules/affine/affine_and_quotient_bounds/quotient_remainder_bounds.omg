@@ -70,10 +70,10 @@ public machine quotient_or_remainder_implication_holds(
                                                         true ->
                                                             match interval.has_upper {
                                                                 true -> {
-                                                                    let q: i64 = interval.upper / goal.divisor;
+                                                                    let quotient: i64 = interval.upper / goal.divisor;
                                                                     match goal.strict {
-                                                                        true -> q < goal.bound,
-                                                                        false -> q <= goal.bound
+                                                                        true -> quotient < goal.bound,
+                                                                        false -> quotient <= goal.bound
                                                                     }
                                                                 },
                                                                 false -> false
@@ -81,10 +81,10 @@ public machine quotient_or_remainder_implication_holds(
                                                         false ->
                                                             match interval.has_lower {
                                                                 true -> {
-                                                                    let q: i64 = interval.lower / goal.divisor;
+                                                                    let query: i64 = interval.lower / goal.divisor;
                                                                     match goal.strict {
-                                                                        true -> q < goal.bound,
-                                                                        false -> q <= goal.bound
+                                                                        true -> query < goal.bound,
+                                                                        false -> query <= goal.bound
                                                                     }
                                                                 },
                                                                 false -> false
@@ -95,10 +95,10 @@ public machine quotient_or_remainder_implication_holds(
                                                         true ->
                                                             match interval.has_lower {
                                                                 true -> {
-                                                                    let q: i64 = interval.lower / goal.divisor;
+                                                                    let queue: i64 = interval.lower / goal.divisor;
                                                                     match goal.strict {
-                                                                        true -> goal.bound < q,
-                                                                        false -> goal.bound <= q
+                                                                        true -> goal.bound < queue,
+                                                                        false -> goal.bound <= queue
                                                                     }
                                                                 },
                                                                 false -> false
@@ -106,10 +106,10 @@ public machine quotient_or_remainder_implication_holds(
                                                         false ->
                                                             match interval.has_upper {
                                                                 true -> {
-                                                                    let q: i64 = interval.upper / goal.divisor;
+                                                                    let qualifier: i64 = interval.upper / goal.divisor;
                                                                     match goal.strict {
-                                                                        true -> goal.bound < q,
-                                                                        false -> goal.bound <= q
+                                                                        true -> goal.bound < qualifier,
+                                                                        false -> goal.bound <= qualifier
                                                                     }
                                                                 },
                                                                 false -> false

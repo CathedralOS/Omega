@@ -20,9 +20,9 @@ public machine seg_field(
 }
 
 public machine seg_fixed_index(
-    idx: u64
+    index: u64
 ) -> PathSeg {
-    PathSeg { kind: 1u64, a: idx, b: 0u64 }
+    PathSeg { kind: 1u64, a: index, b: 0u64 }
 }
 
 public machine seg_case(
@@ -50,10 +50,10 @@ public machine seg_extent(
 }
 
 public machine seg_equal(
-    x: PathSeg,
-    y: PathSeg
+    first_value: PathSeg,
+    second_value: PathSeg
 ) -> bool8 {
-    x.kind == y.kind && x.a == y.a && x.b == y.b
+    first_value.kind == second_value.kind && first_value.a == second_value.a && first_value.b == second_value.b
 }
 
 // Segment overlap rules matching `DescriptorLocation::overlaps`:
@@ -64,33 +64,33 @@ public machine seg_equal(
 // - RuntimeIndex overlaps FixedIndex, FixedRange, and RuntimeIndex.
 // - Extent only overlaps Extent (disjoint from indices/fields).
 public machine segs_overlap(
-    x: PathSeg,
-    y: PathSeg
+    first_value: PathSeg,
+    second_value: PathSeg
 ) -> bool8 {
-    transition (seg_equal(x, y)) {
+    transition (seg_equal(first_value, second_value)) {
         true -> true,
         false -> {
-            transition (x.kind == 2u64 && y.kind == 2u64) {
+            transition (first_value.kind == 2u64 && second_value.kind == 2u64) {
                 true -> true,
                 false -> {
-                    transition (x.kind == 3u64 && y.kind == 1u64) {
+                    transition (first_value.kind == 3u64 && second_value.kind == 1u64) {
                         true -> {
-                            x.a <= y.a && y.a < x.b
+                            first_value.a <= second_value.a && second_value.a < first_value.b
                         },
                         false -> {
-                            transition (x.kind == 1u64 && y.kind == 3u64) {
+                            transition (first_value.kind == 1u64 && second_value.kind == 3u64) {
                                 true -> {
-                                    y.a <= x.a && x.a < y.b
+                                    second_value.a <= first_value.a && first_value.a < second_value.b
                                 },
                                 false -> {
-                                    transition (x.kind == 3u64 && y.kind == 3u64) {
+                                    transition (first_value.kind == 3u64 && second_value.kind == 3u64) {
                                         true -> {
-                                            x.a < y.b && y.a < x.b
+                                            first_value.a < second_value.b && second_value.a < first_value.b
                                         },
                                         false -> {
-                                            let x_idx: bool8 = x.kind == 1u64 || x.kind == 3u64 || x.kind == 4u64;
-                                            let y_idx: bool8 = y.kind == 1u64 || y.kind == 3u64 || y.kind == 4u64;
-                                            (x.kind == 4u64 && y_idx) || (y.kind == 4u64 && x_idx)
+                                            let x_idx: bool8 = first_value.kind == 1u64 || first_value.kind == 3u64 || first_value.kind == 4u64;
+                                            let y_idx: bool8 = second_value.kind == 1u64 || second_value.kind == 3u64 || second_value.kind == 4u64;
+                                            (first_value.kind == 4u64 && y_idx) || (second_value.kind == 4u64 && x_idx)
                                         }
                                     }
                                 }
@@ -106,19 +106,19 @@ public machine segs_overlap(
 machine loc_eq_slice_loop(
     a_segs: @[PathSeg],
     b_segs: @[PathSeg],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= a_segs.length
-    requires len <= b_segs.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx < len) {
+    requires byte_length <= a_segs.length
+    requires byte_length <= b_segs.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index < byte_length) {
         false -> true,
         true -> {
-            transition (seg_equal(a_segs[idx], b_segs[idx])) {
+            transition (seg_equal(a_segs[index], b_segs[index])) {
                 false -> false,
-                true -> loc_eq_slice_loop(a_segs, b_segs, len, idx + 1u64)
+                true -> loc_eq_slice_loop(a_segs, b_segs, byte_length, index + 1u64)
             }
         }
     }
@@ -144,18 +144,18 @@ machine loc_overlaps_slice_loop(
     a_segs: @[PathSeg],
     b_segs: @[PathSeg],
     limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= a_segs.length
     requires limit <= b_segs.length
-    requires idx <= limit
-    terminates by limit - idx {
-    transition (idx < limit) {
+    requires index <= limit
+    terminates by limit - index {
+    transition (index < limit) {
         false -> true,
         true -> {
-            transition (segs_overlap(a_segs[idx], b_segs[idx])) {
+            transition (segs_overlap(a_segs[index], b_segs[index])) {
                 false -> false,
-                true -> loc_overlaps_slice_loop(a_segs, b_segs, limit, idx + 1u64)
+                true -> loc_overlaps_slice_loop(a_segs, b_segs, limit, index + 1u64)
             }
         }
     }
@@ -194,40 +194,35 @@ public data DerivationSpan [copy] {
 
 machine derivation_has_conflict_csr_scan(
     pairs: @[DerivationSpan],
-    len: u64,
+    byte_length: u64,
     segs: @[PathSeg],
     target_idx: u64,
     other_idx: u64
 ) -> bool8
-    requires len <= pairs.length
-    requires target_idx < len
-    requires other_idx <= len
-    terminates by len - other_idx {
-    transition (other_idx < len) {
+    requires byte_length <= pairs.length
+    requires target_idx < byte_length
+    requires other_idx <= byte_length
+    terminates by byte_length - other_idx {
+    transition (other_idx < byte_length) {
         false -> false,
         true -> {
-            let a: DerivationSpan = pairs[target_idx];
-            let b: DerivationSpan = pairs[other_idx];
-            transition (a.source_start <= segs.length && a.source_len <= segs.length - a.source_start && b.source_start <= segs.length && b.source_len <= segs.length - b.source_start
-                    && a.dest_start <= segs.length && a.dest_len <= segs.length - a.dest_start && b.dest_start <= segs.length && b.dest_len <= segs.length - b.dest_start) {
+            let left: DerivationSpan = pairs[target_idx];
+            let right: DerivationSpan = pairs[other_idx];
+            transition (left.source_start <= segs.length && left.source_len <= segs.length - left.source_start && right.source_start <= segs.length
+                    && right.source_len <= segs.length - right.source_start && left.dest_start <= segs.length && left.dest_len <= segs.length - left.dest_start
+                    && right.dest_start <= segs.length && right.dest_len <= segs.length - right.dest_start) {
                 false -> true,
                 true -> {
-                    let a_src: @[PathSeg] = @segs[a.source_start..(a.source_start + a.source_len)];
-                    let b_src: @[PathSeg] = @segs[b.source_start..(b.source_start + b.source_len)];
-                    let a_dst: @[PathSeg] = @segs[a.dest_start..(a.dest_start + a.dest_len)];
-                    let b_dst: @[PathSeg] = @segs[b.dest_start..(b.dest_start + b.dest_len)];
-                    let identical: bool8 = loc_equal_slices(a.source_root, a_src, a.source_len, b.source_root, b_src, b.source_len) && loc_equal_slices(
-                        a.dest_root,
-                        a_dst,
-                        a.dest_len,
-                        b.dest_root,
-                        b_dst,
-                        b.dest_len
-                    );
-                    let conflicts: bool8 = (!identical) && loc_overlaps_slices(a.dest_root, a_dst, a.dest_len, b.dest_root, b_dst, b.dest_len);
+                    let a_src: @[PathSeg] = @segs[left.source_start..(left.source_start + left.source_len)];
+                    let b_src: @[PathSeg] = @segs[right.source_start..(right.source_start + right.source_len)];
+                    let a_dst: @[PathSeg] = @segs[left.dest_start..(left.dest_start + left.dest_len)];
+                    let b_dst: @[PathSeg] = @segs[right.dest_start..(right.dest_start + right.dest_len)];
+                    let identical: bool8 = loc_equal_slices(left.source_root, a_src, left.source_len, right.source_root, b_src, right.source_len)
+                        && loc_equal_slices(left.dest_root, a_dst, left.dest_len, right.dest_root, b_dst, right.dest_len);
+                    let conflicts: bool8 = (!identical) && loc_overlaps_slices(left.dest_root, a_dst, left.dest_len, right.dest_root, b_dst, right.dest_len);
                     transition (conflicts) {
                         true -> true,
-                        false -> derivation_has_conflict_csr_scan(pairs, len, segs, target_idx, other_idx + 1u64)
+                        false -> derivation_has_conflict_csr_scan(pairs, byte_length, segs, target_idx, other_idx + 1u64)
                     }
                 }
             }
@@ -239,11 +234,11 @@ machine derivation_has_conflict_csr_scan(
 // using flat CSR segment spans. Fails closed (`false`) if any span is out of bounds.
 public machine derivation_is_disjoint_csr(
     pairs: @[DerivationSpan],
-    len: u64,
+    byte_length: u64,
     segs: @[PathSeg],
     index: u64
 ) -> bool8
-    requires len <= pairs.length
-    requires index < len {
-    !derivation_has_conflict_csr_scan(pairs, len, segs, index, 0u64)
+    requires byte_length <= pairs.length
+    requires index < byte_length {
+    !derivation_has_conflict_csr_scan(pairs, byte_length, segs, index, 0u64)
 }

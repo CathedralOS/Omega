@@ -140,8 +140,8 @@ public machine mint_fields_in_authored_order_loop(
         false -> {
             let take_erased: bool8 = match (erased_cursor < erased_total) && (erased_cursor < erased.length) {
                 true -> {
-                    let e: ErasedFieldInput = erased[erased_cursor];
-                    (e.case_valid == case_valid) && (!case_valid || (e.case_idx == case_idx)) && (e.position == position)
+                    let entry: ErasedFieldInput = erased[erased_cursor];
+                    (entry.case_valid == case_valid) && (!case_valid || (entry.case_idx == case_idx)) && (entry.position == position)
                 },
                 false -> false
             };

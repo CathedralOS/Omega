@@ -372,11 +372,11 @@ machine build_sorted_canonical_invariant_index(
             false -> write_index,
             true -> {
                 let prev: CanonicalInvariantEntry = table[write_index - 1u64];
-                let cur: CanonicalInvariantEntry = table[read_index];
-                match canonical_entry_key_compare(prev, cur) == KEY_CMP_EQUAL {
+                let current: CanonicalInvariantEntry = table[read_index];
+                match canonical_entry_key_compare(prev, current) == KEY_CMP_EQUAL {
                     true -> dedup_first_per_key(table, count, read_index + 1u64, write_index),
                     false -> {
-                        table[write_index] = cur;
+                        table[write_index] = current;
                         dedup_first_per_key(table, count, read_index + 1u64, write_index + 1u64)
                     }
                 }

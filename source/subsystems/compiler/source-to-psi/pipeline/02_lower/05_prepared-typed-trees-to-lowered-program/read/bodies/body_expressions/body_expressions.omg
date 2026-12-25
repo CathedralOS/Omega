@@ -15,29 +15,29 @@ public machine scalar_u64(
 }
 
 public machine same_carrier(
-    a: |bin|::ScalarDesc,
-    b: |bin|::ScalarDesc
+    left: |bin|::ScalarDesc,
+    right: |bin|::ScalarDesc
 ) -> bool8 {
-    |bin|::same_carrier(a, b)
+    |bin|::same_carrier(left, right)
 }
 
 public machine binary_expression(
-    op: u64,
+    operation: u64,
     left: |bin|::ScalarDesc,
     right: |bin|::ScalarDesc,
     left_anon: bool8,
     right_anon: bool8,
     suffix: u64
 ) -> |bin|::BinarySelectionResult {
-    |bin|::binary_expression(op, left, right, left_anon, right_anon, suffix)
+    |bin|::binary_expression(operation, left, right, left_anon, right_anon, suffix)
 }
 
 public machine read_unary_dispatch(
-    op: u64,
+    operation: u64,
     operand: |bin|::ScalarDesc,
     operand_is_ref: bool8
 ) -> u64 {
-    |rd|::read_unary_dispatch(op, operand, operand_is_ref)
+    |rd|::read_unary_dispatch(operation, operand, operand_is_ref)
 }
 
 public machine new_full_case_table(

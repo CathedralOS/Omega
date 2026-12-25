@@ -97,25 +97,25 @@ public data OptProviderSelection [copy] {
 }
 
 public machine exec_identity_eq(
-    a: @TerminalExecutionIdentity,
-    b: @TerminalExecutionIdentity
+    left: @TerminalExecutionIdentity,
+    right: @TerminalExecutionIdentity
 ) -> bool8 {
-    match a.is_portable == b.is_portable && a.custody_tag == b.custody_tag {
-        true -> cmp_bytes(a, b, 0u64),
+    match left.is_portable == right.is_portable && left.custody_tag == right.custody_tag {
+        true -> cmp_bytes(left, right, 0u64),
         _ -> false
     }
 
     machine cmp_bytes(
-        a: @TerminalExecutionIdentity,
-        b: @TerminalExecutionIdentity,
-        i: u64
+        left: @TerminalExecutionIdentity,
+        right: @TerminalExecutionIdentity,
+        index: u64
     ) -> bool8
-        requires i <= FINGERPRINT_LEN
-        terminates by FINGERPRINT_LEN - i {
-        transition i < FINGERPRINT_LEN {
+        requires index <= FINGERPRINT_LEN
+        terminates by FINGERPRINT_LEN - index {
+        transition index < FINGERPRINT_LEN {
             true ->
-                match a.semantic[i] == b.semantic[i] {
-                    true -> cmp_bytes(a, b, i + 1u64),
+                match left.semantic[index] == right.semantic[index] {
+                    true -> cmp_bytes(left, right, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -124,50 +124,50 @@ public machine exec_identity_eq(
 }
 
 public machine bytes_eq_slice(
-    a: @[u8],
+    left_slice: @[u8],
     a_start: u64,
     a_len: u64,
-    b: @[u8],
+    bytes: @[u8],
     b_start: u64,
     b_len: u64
 ) -> bool8
-    requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start {
+    requires a_start <= left_slice.length && a_len <= left_slice.length - a_start && b_start <= bytes.length && b_len <= bytes.length - b_start {
     match a_len == b_len {
-        true -> loop_eq(@a[a_start..a_start + a_len], @b[b_start..b_start + b_len], 0u64),
+        true -> loop_eq(@left_slice[a_start..a_start + a_len], @bytes[b_start..b_start + b_len], 0u64),
         _ -> false
     }
 
     machine loop_eq(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
-        terminates by a.length - i {
-        transition a.length >= 32u64 && i <= a.length - 32u64 {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition left_slice.length >= 32u64 && index <= left_slice.length - 32u64 {
             true ->
-                match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) && |byte_obs|::load_u64_le(a, i + 8u64) == |byte_obs|::load_u64_le(
-                        b,
-                        i + 8u64
-                    ) && |byte_obs|::load_u64_le(a, i + 16u64) == |byte_obs|::load_u64_le(b, i + 16u64) && |byte_obs|::load_u64_le(a, i + 24u64) == |byte_obs|::load_u64_le(
-                        b,
-                        i + 24u64
-                    ) {
-                    true -> loop_eq(a, b, i + 32u64),
+                match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) && |byte_obs|::load_u64_le(left_slice, index + 8u64) == |byte_obs|::load_u64_le(
+                        bytes,
+                        index + 8u64
+                    ) && |byte_obs|::load_u64_le(left_slice, index + 16u64) == |byte_obs|::load_u64_le(bytes, index + 16u64) && |byte_obs|::load_u64_le(
+                        left_slice,
+                        index + 24u64
+                    ) == |byte_obs|::load_u64_le(bytes, index + 24u64) {
+                    true -> loop_eq(left_slice, bytes, index + 32u64),
                     false -> false
                 },
             false ->
-                match a.length >= 8u64 && i <= a.length - 8u64 {
+                match left_slice.length >= 8u64 && index <= left_slice.length - 8u64 {
                     true ->
-                        match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
-                            true -> loop_eq(a, b, i + 8u64),
+                        match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
+                            true -> loop_eq(left_slice, bytes, index + 8u64),
                             false -> false
                         },
                     false ->
-                        match i < a.length {
+                        match index < left_slice.length {
                             true ->
-                                match a[i] == b[i] {
-                                    true -> loop_eq(a, b, i + 1u64),
+                                match left_slice[index] == bytes[index] {
+                                    true -> loop_eq(left_slice, bytes, index + 1u64),
                                     false -> false
                                 },
                             false -> true
@@ -185,15 +185,16 @@ public machine intern_identity_slice(
     text: @[u8]
 ) -> u32 {
     let start: u64 = $byte_len;
-    let len: u64 = text.length;
-    let idx: u64 = $count;
-    match idx < spans.length && start <= bytes.length && len <= bytes.length - start && idx <= 4294967295u64 && start <= 4294967295u64 && len <= 4294967295u64 {
+    let byte_length: u64 = text.length;
+    let index: u64 = $count;
+    match index < spans.length && start <= bytes.length && byte_length <= bytes.length - start && index <= 4294967295u64 && start <= 4294967295u64
+            && byte_length <= 4294967295u64 {
         true -> {
-            copy_bytes(@mutable bytes[start..start + len], text, len, 0u64);
-            spans[idx] = TextSpan { start: start as u32, len: len as u32 };
-            $byte_len = start + len;
-            $count = idx + 1u64;
-            idx as u32
+            copy_bytes(@mutable bytes[start..start + byte_length], text, byte_length, 0u64);
+            spans[index] = TextSpan { start: start as u32, len: byte_length as u32 };
+            $byte_len = start + byte_length;
+            $count = index + 1u64;
+            index as u32
         },
         _ ->
             match spans.length <= 4294967295u64 {
@@ -203,32 +204,32 @@ public machine intern_identity_slice(
     }
 
     machine copy_bytes(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         text: @[u8],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= dst.length && len <= text.length && i <= len
-        terminates by len - i {
-        transition len >= 32u64 && i <= len - 32u64 {
+        requires byte_length <= destination.length && byte_length <= text.length && index <= byte_length
+        terminates by byte_length - index {
+        transition byte_length >= 32u64 && index <= byte_length - 32u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(text, i));
-                |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(text, i + 8u64));
-                |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(text, i + 16u64));
-                |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(text, i + 24u64));
-                copy_bytes(dst, text, len, i + 32u64)
+                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(text, index));
+                |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(text, index + 8u64));
+                |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(text, index + 16u64));
+                |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(text, index + 24u64));
+                copy_bytes(destination, text, byte_length, index + 32u64)
             },
             false ->
-                match len >= 8u64 && i <= len - 8u64 {
+                match byte_length >= 8u64 && index <= byte_length - 8u64 {
                     true -> {
-                        |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(text, i));
-                        copy_bytes(dst, text, len, i + 8u64)
+                        |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(text, index));
+                        copy_bytes(destination, text, byte_length, index + 8u64)
                     },
                     false ->
-                        match i < len {
+                        match index < byte_length {
                             true -> {
-                                dst[i] = text[i];
-                                copy_bytes(dst, text, len, i + 1u64)
+                                destination[index] = text[index];
+                                copy_bytes(destination, text, byte_length, index + 1u64)
                             },
                             false -> {}
                         }
@@ -297,33 +298,37 @@ public machine identity_tables_same_nonempty(
 }
 
 machine u32_slices_eq(
-    a: @[u32],
+    left_slice: @[u32],
     a_start: u64,
     a_len: u64,
-    b: @[u32],
+    bytes: @[u32],
     b_start: u64,
     b_len: u64
 ) -> bool8
-    requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start {
+    requires a_start <= left_slice.length && a_len <= left_slice.length - a_start && b_start <= bytes.length && b_len <= bytes.length - b_start {
     match a_len == b_len {
-        true -> loop_eq(a, a_start, b, b_start, a_len, 0u64),
+        true -> loop_eq(left_slice, a_start, bytes, b_start, a_len, 0u64),
         _ -> false
     }
 
     machine loop_eq(
-        a: @[u32],
+        left_slice: @[u32],
         a_start: u64,
-        b: @[u32],
+        bytes: @[u32],
         b_start: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires a_start <= a.length && len <= a.length - a_start && b_start <= b.length && len <= b.length - b_start && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires a_start <= left_slice.length
+            && byte_length <= left_slice.length - a_start
+            && b_start <= bytes.length
+            && byte_length <= bytes.length - b_start
+            && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match a[a_start + i] == b[b_start + i] {
-                    true -> loop_eq(a, a_start, b, b_start, len, i + 1u64),
+                match left_slice[a_start + index] == bytes[b_start + index] {
+                    true -> loop_eq(left_slice, a_start, bytes, b_start, byte_length, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -357,16 +362,16 @@ public machine find_boundary_in_slice(
         boundaries: @[BoundaryMachineDecl],
         count: u64,
         boundary: u32,
-        i: u64
+        index: u64
     ) -> u64
-        requires count <= boundaries.length && i <= count
+        requires count <= boundaries.length && index <= count
         ensures result <= count
-        terminates by count - i {
-        transition i < count {
+        terminates by count - index {
+        transition index < count {
             true ->
-                match boundaries[i].id == boundary {
-                    true -> i,
-                    _ -> scan(boundaries, count, boundary, i + 1u64)
+                match boundaries[index].id == boundary {
+                    true -> index,
+                    _ -> scan(boundaries, count, boundary, index + 1u64)
                 },
             _ -> count
         }
@@ -399,16 +404,16 @@ public machine find_machine_in_slice(
         machines: @[MachineDecl],
         count: u64,
         machine_id: u32,
-        i: u64
+        index: u64
     ) -> u64
-        requires count <= machines.length && i <= count
+        requires count <= machines.length && index <= count
         ensures result <= count
-        terminates by count - i {
-        transition i < count {
+        terminates by count - index {
+        transition index < count {
             true ->
-                match machines[i].id == machine_id {
-                    true -> i,
-                    _ -> scan(machines, count, machine_id, i + 1u64)
+                match machines[index].id == machine_id {
+                    true -> index,
+                    _ -> scan(machines, count, machine_id, index + 1u64)
                 },
             _ -> count
         }
@@ -455,12 +460,12 @@ machine bsearch_provider_slot(
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
-                let rem: u64 = span - half;
-                match half < span && half <= count - lo && rem >= 1u64 {
+                let remaining: u64 = span - half;
+                match half < span && half <= count - lo && remaining >= 1u64 {
                     true -> {
                         let mid: u64 = lo + half;
                         match providers[mid].boundary < boundary {
-                            true -> lower_bound(providers, boundary, count, mid + 1u64, rem - 1u64),
+                            true -> lower_bound(providers, boundary, count, mid + 1u64, remaining - 1u64),
                             _ -> lower_bound(providers, boundary, count, lo, half)
                         }
                     },
@@ -620,15 +625,15 @@ public machine admitted_is_subset_of_slice(
         row: AdmittedProviderSelection,
         complete_region_args: @[u32],
         complete_region_arg_count: u64,
-        o: AdmittedProviderSelection
+        offset: AdmittedProviderSelection
     ) -> bool8
         requires sub_region_arg_count <= sub_region_args.length && complete_region_arg_count <= complete_region_args.length {
-        let same_core: bool8 = o.boundary == row.boundary && o.candidate == row.candidate && o.provider_declaration == row.provider_declaration
-            && o.declaration_application == row.declaration_application && o.receiving_application == row.receiving_application;
+        let same_core: bool8 = offset.boundary == row.boundary && offset.candidate == row.candidate && offset.provider_declaration == row.provider_declaration
+            && offset.declaration_application == row.declaration_application && offset.receiving_application == row.receiving_application;
         let a_s: u64 = row.region_arg_start;
         let a_l: u64 = row.region_arg_len;
-        let b_s: u64 = o.region_arg_start;
-        let b_l: u64 = o.region_arg_len;
+        let b_s: u64 = offset.region_arg_start;
+        let b_l: u64 = offset.region_arg_len;
         let active_sub_args: @[u32] = @sub_region_args[0u64..sub_region_arg_count];
         let active_complete_args: @[u32] = @complete_region_args[0u64..complete_region_arg_count];
         same_core && a_s <= active_sub_args.length && a_l <= active_sub_args.length - a_s && b_s <= active_complete_args.length && b_l <= active_complete_args.length - b_s
@@ -643,23 +648,23 @@ public machine admitted_is_subset_of_slice(
         complete_region_args: @[u32],
         complete_region_arg_count: u64,
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
         requires count <= sub_providers.length
             && count <= complete_providers.length
             && sub_region_arg_count <= sub_region_args.length
             && complete_region_arg_count <= complete_region_args.length
-            && i <= count
-        terminates by count - i {
-        transition i < count {
+            && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
                 match selection_matches(
                         sub_region_args,
                         sub_region_arg_count,
-                        sub_providers[i],
+                        sub_providers[index],
                         complete_region_args,
                         complete_region_arg_count,
-                        complete_providers[i]
+                        complete_providers[index]
                     ) {
                     true ->
                         check_equal(
@@ -670,7 +675,7 @@ public machine admitted_is_subset_of_slice(
                             complete_region_args,
                             complete_region_arg_count,
                             count,
-                            i + 1u64
+                            index + 1u64
                         ),
                     _ -> false
                 },
@@ -687,17 +692,17 @@ public machine admitted_is_subset_of_slice(
         complete_region_args: @[u32],
         complete_region_arg_count: u64,
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
         requires count <= sub_providers.length
             && complete_provider_count <= complete_providers.length
             && sub_region_arg_count <= sub_region_args.length
             && complete_region_arg_count <= complete_region_args.length
-            && i <= count
-        terminates by count - i {
-        transition i < count {
+            && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let row: AdmittedProviderSelection = sub_providers[i];
+                let row: AdmittedProviderSelection = sub_providers[index];
                 let other: OptProviderSelection = admitted_provider_entry_slice(complete_providers, complete_provider_count, row.boundary);
                 match other.found && selection_matches(
                         sub_region_args,
@@ -717,7 +722,7 @@ public machine admitted_is_subset_of_slice(
                             complete_region_args,
                             complete_region_arg_count,
                             count,
-                            i + 1u64
+                            index + 1u64
                         ),
                     _ -> false
                 }

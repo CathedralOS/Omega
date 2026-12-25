@@ -87,18 +87,18 @@ machine hash_bool_dep_params_loop(
     enc: @mutable |dde|::DomainDigestEncoder,
     param_pool: @[u32],
     start: u64,
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> bool8
     requires start <= param_pool.length
-    requires len <= param_pool.length - start
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= param_pool.length - start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            |dde|::dde_u64(enc, param_pool[start + idx] as u64);
-            hash_bool_dep_params_loop(enc, param_pool, start, idx + 1u64, len)
+            |dde|::dde_u64(enc, param_pool[start + index] as u64);
+            hash_bool_dep_params_loop(enc, param_pool, start, index + 1u64, byte_length)
         }
     }
 }
@@ -122,18 +122,18 @@ machine hash_portable_field_steps_loop(
     enc: @mutable |dde|::DomainDigestEncoder,
     field_steps: @[PortableFieldStep],
     start: u64,
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     text_pool: @[u8]
 ) -> bool8
     requires start <= field_steps.length
-    requires len <= field_steps.length - start
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= field_steps.length - start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            let step: PortableFieldStep = field_steps[start + idx];
+            let step: PortableFieldStep = field_steps[start + index];
             match step.owner_len != 0u64 && step.owner_start <= text_pool.length && step.owner_len <= text_pool.length - step.owner_start {
                 false -> false,
                 true ->
@@ -142,7 +142,7 @@ machine hash_portable_field_steps_loop(
                         true -> {
                             |dde|::dde_bytes(enc, @text_pool[step.owner_start..(step.owner_start + step.owner_len)]);
                             |dde|::dde_bytes(enc, @text_pool[step.field_start..(step.field_start + step.field_len)]);
-                            hash_portable_field_steps_loop(enc, field_steps, start, idx + 1u64, len, text_pool)
+                            hash_portable_field_steps_loop(enc, field_steps, start, index + 1u64, byte_length, text_pool)
                         }
                     }
             }
@@ -183,20 +183,20 @@ public machine hash_portable_write_path(
 machine hash_portable_entries_loop(
     enc: @mutable |dde|::DomainDigestEncoder,
     entries: @[PortableWriteEntry],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
 ) -> bool8
-    requires len <= entries.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= entries.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            transition !hash_portable_write_path(enc, entries[idx], field_steps, text_pool) {
+            transition !hash_portable_write_path(enc, entries[index], field_steps, text_pool) {
                 true -> false,
-                false -> hash_portable_entries_loop(enc, entries, idx + 1u64, len, field_steps, text_pool)
+                false -> hash_portable_entries_loop(enc, entries, index + 1u64, byte_length, field_steps, text_pool)
             }
         }
     }
@@ -234,48 +234,48 @@ public machine commit_published_write_frame(
 machine hash_portable_mappings_loop(
     enc: @mutable |dde|::DomainDigestEncoder,
     mappings: @[PortableWriteFrameMapping],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
 ) -> bool8
-    requires len <= mappings.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= mappings.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            let m: PortableWriteFrameMapping = mappings[idx];
-            transition m.kind == PWM_INVOKED {
+            let map_table: PortableWriteFrameMapping = mappings[index];
+            transition map_table.kind == PWM_INVOKED {
                 true -> {
                     |dde|::dde_byte(enc, 0u8);
-                    |dde|::dde_u64(enc, m.binder as u64);
-                    hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                    |dde|::dde_u64(enc, map_table.binder as u64);
+                    hash_portable_mappings_loop(enc, mappings, index + 1u64, byte_length, field_steps, text_pool)
                 },
                 false -> {
-                    transition m.kind == PWM_FORMAL {
+                    transition map_table.kind == PWM_FORMAL {
                         false -> false,
                         true -> {
                             |dde|::dde_byte(enc, 1u8);
-                            |dde|::dde_u64(enc, m.binder as u64);
-                            |dde|::dde_u64(enc, m.callee_formal as u64);
-                            transition m.target.kind == PWT_OPAQUE {
+                            |dde|::dde_u64(enc, map_table.binder as u64);
+                            |dde|::dde_u64(enc, map_table.callee_formal as u64);
+                            transition map_table.target.kind == PWT_OPAQUE {
                                 true -> {
                                     |dde|::dde_byte(enc, 0u8);
-                                    hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                                    hash_portable_mappings_loop(enc, mappings, index + 1u64, byte_length, field_steps, text_pool)
                                 },
                                 false -> {
-                                    transition m.target.kind == PWT_EXACT || m.target.kind == PWT_WHOLE {
+                                    transition map_table.target.kind == PWT_EXACT || map_table.target.kind == PWT_WHOLE {
                                         false -> false,
                                         true -> {
-                                            let tag: u8 = match m.target.kind == PWT_EXACT {
+                                            let tag: u8 = match map_table.target.kind == PWT_EXACT {
                                                 true -> 1u8,
                                                 false -> 2u8
                                             };
                                             |dde|::dde_byte(enc, tag);
-                                            transition !hash_portable_write_path(enc, m.target.entry, field_steps, text_pool) {
+                                            transition !hash_portable_write_path(enc, map_table.target.entry, field_steps, text_pool) {
                                                 true -> false,
-                                                false -> hash_portable_mappings_loop(enc, mappings, idx + 1u64, len, field_steps, text_pool)
+                                                false -> hash_portable_mappings_loop(enc, mappings, index + 1u64, byte_length, field_steps, text_pool)
                                             }
                                         }
                                     }
@@ -322,20 +322,20 @@ public machine hash_portable_write_frame_dependency(
 
 machine check_portable_mapping_binders_loop(
     mappings: @[PortableWriteFrameMapping],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     parameter_count: u64
 ) -> bool8
-    requires len <= mappings.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= mappings.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            let b: u64 = mappings[idx].binder as u64;
-            transition b >= parameter_count {
+            let right: u64 = mappings[index].binder as u64;
+            transition right >= parameter_count {
                 true -> false,
-                false -> check_portable_mapping_binders_loop(mappings, idx + 1u64, len, parameter_count)
+                false -> check_portable_mapping_binders_loop(mappings, index + 1u64, byte_length, parameter_count)
             }
         }
     }
@@ -362,17 +362,17 @@ public machine template_contract_commitment(
     requires wf_concrete_len <= wf_concrete.length
     requires wf_mappings_len <= wf_mappings.length {
     mutable zero: [u8; 32];
-    let v0: u8 = validate_bool_dep_slice(suspension, param_pool, parameter_count);
-    transition v0 != COMMIT_OK {
-        true -> CommitmentResult { status: v0, digest: zero },
+    let first_value: u8 = validate_bool_dep_slice(suspension, param_pool, parameter_count);
+    transition first_value != COMMIT_OK {
+        true -> CommitmentResult { status: first_value, digest: zero },
         false -> {
-            let v1: u8 = validate_bool_dep_slice(blocking, param_pool, parameter_count);
-            transition v1 != COMMIT_OK {
-                true -> CommitmentResult { status: v1, digest: zero },
+            let second_value: u8 = validate_bool_dep_slice(blocking, param_pool, parameter_count);
+            transition second_value != COMMIT_OK {
+                true -> CommitmentResult { status: second_value, digest: zero },
                 false -> {
-                    let v2: u8 = validate_bool_dep_slice(crash_trap, param_pool, parameter_count);
-                    transition v2 != COMMIT_OK {
-                        true -> CommitmentResult { status: v2, digest: zero },
+                    let third_value: u8 = validate_bool_dep_slice(crash_trap, param_pool, parameter_count);
+                    transition third_value != COMMIT_OK {
+                        true -> CommitmentResult { status: third_value, digest: zero },
                         false -> {
                             let v3: u8 = validate_bool_dep_slice(crash_panic, param_pool, parameter_count);
                             transition v3 != COMMIT_OK {

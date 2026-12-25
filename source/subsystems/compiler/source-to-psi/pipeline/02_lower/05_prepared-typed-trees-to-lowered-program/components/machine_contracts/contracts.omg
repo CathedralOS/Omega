@@ -236,17 +236,17 @@ machine visited_has_handle(
     visited: @[u64],
     count: u64,
     handle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= visited.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match visited[idx] == handle {
+            match visited[index] == handle {
                 true -> true,
-                false -> visited_has_handle(visited, count, handle, idx + 1u64)
+                false -> visited_has_handle(visited, count, handle, index + 1u64)
             }
     }
 }
@@ -435,22 +435,22 @@ public machine check_published_premises(
 
 machine count_scalar_formals_loop(
     slots: @[FormalSlotSummary],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= slots.length
-    requires count <= idx
+    requires index <= slots.length
+    requires count <= index
     ensures result <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> count,
         true -> {
-            let s: FormalSlotSummary = slots[idx];
-            let next: u64 = match s.is_declared && !s.is_erased && !s.is_borrowed {
+            let slot: FormalSlotSummary = slots[index];
+            let next: u64 = match slot.is_declared && !slot.is_erased && !slot.is_borrowed {
                 true -> count + 1u64,
                 false -> count
             };
-            count_scalar_formals_loop(slots, idx + 1u64, next)
+            count_scalar_formals_loop(slots, index + 1u64, next)
         }
     }
 }

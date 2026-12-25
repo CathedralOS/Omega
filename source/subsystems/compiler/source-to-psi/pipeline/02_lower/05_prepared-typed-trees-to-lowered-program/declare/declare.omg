@@ -118,10 +118,10 @@ public machine declare_should_resolve_interrupt_sources(
 }
 
 public machine declare_key_eq(
-    a: |dref|::SymbolKey,
-    b: |dref|::SymbolKey
+    left: |dref|::SymbolKey,
+    right: |dref|::SymbolKey
 ) -> bool8 {
-    |dref|::key_eq(a, b)
+    |dref|::key_eq(left, right)
 }
 
 public machine declare_targets_referenced_outside_into(

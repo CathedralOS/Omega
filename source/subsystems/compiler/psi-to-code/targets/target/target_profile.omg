@@ -219,11 +219,11 @@ public data ResolvedEntrySlot [copy] {
 }
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length == b.length {
-        true -> walk(a, b, 0u64),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
@@ -656,10 +656,10 @@ public machine machine_model(
 }
 
 public machine native_target_eq(
-    a: NativeTarget,
-    b: NativeTarget
+    left: NativeTarget,
+    right: NativeTarget
 ) -> bool8 {
-    a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
+    left.architecture == right.architecture && left.object_format == right.object_format && left.pointer_size == right.pointer_size && left.pointer_alignment == right.pointer_alignment
 }
 
 public machine target_linux_arm64(

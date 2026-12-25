@@ -31,28 +31,29 @@ public machine encodable_offset(
 }
 
 machine commutative(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == ADD || op == MUL || op == XOR || op == AND || op == OR
+    operation == ADD || operation == MUL || operation == XOR || operation == AND || operation == OR
 }
 
 machine is_binary_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    (op >= ADD && op <= FLOAT_MUL) || op == AND || op == OR
+    (operation >= ADD && operation <= FLOAT_MUL) || operation == AND || operation == OR
 }
 
 machine is_bridge_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == FLOAT_BITS_BRIDGE || op == BYTE_EXTEND_BRIDGE || op == HALF_EXTEND_BRIDGE
+    operation == FLOAT_BITS_BRIDGE || operation == BYTE_EXTEND_BRIDGE || operation == HALF_EXTEND_BRIDGE
 }
 
 machine bridge_matches_width(
-    op: u8,
+    operation: u8,
     width: u32
 ) -> bool8 {
-    (op == BYTE_EXTEND_BRIDGE && width == 1u32) || (op == HALF_EXTEND_BRIDGE && width == 2u32) || (op == FLOAT_BITS_BRIDGE && width == 4u32)
+    (operation == BYTE_EXTEND_BRIDGE && width == 1u32) || (operation == HALF_EXTEND_BRIDGE && width == 2u32) || (operation == FLOAT_BITS_BRIDGE
+        && width == 4u32)
 }
 
 const MATCH_ENTER: u8 = 0u8;
@@ -113,24 +114,32 @@ machine match_stack(
         returning -> {
             let at: u64 = size - 1u64;
             let frame: MatchFrame = stack[at];
-            let f: u64 = frame.first;
-            let l: u64 = frame.lane;
-            transition f < nodes.length && l < nodes.length {
+            let field_value: u64 = frame.first;
+            let left_bound: u64 = frame.lane;
+            transition field_value < nodes.length && left_bound < nodes.length {
                 false -> false,
                 true -> {
-                    let a: TreeNode = nodes[f];
-                    let b: TreeNode = nodes[l];
+                    let left_value: TreeNode = nodes[field_value];
+                    let second: TreeNode = nodes[left_bound];
                     transition {
                         frame.state == MATCH_WAIT_DIRECT_LEFT -> {
                             transition {
                                 last_result && size < stack.length -> {
                                     stack[at].state = MATCH_WAIT_DIRECT_RIGHT;
-                                    stack[size] = MatchFrame { first: a.right, lane: b.right, state: MATCH_ENTER };
+                                    stack[size] = MatchFrame {
+                                        first: left_value.right,
+                                        lane: second.right,
+                                        state: MATCH_ENTER
+                                    };
                                     match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
                                 },
-                                !last_result && commutative(a.op) && size < stack.length -> {
+                                !last_result && commutative(left_value.op) && size < stack.length -> {
                                     stack[at].state = MATCH_WAIT_SWAP_LEFT;
-                                    stack[size] = MatchFrame { first: a.left, lane: b.right, state: MATCH_ENTER };
+                                    stack[size] = MatchFrame {
+                                        first: left_value.left,
+                                        lane: second.right,
+                                        state: MATCH_ENTER
+                                    };
                                     match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
                                 },
                                 _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
@@ -139,9 +148,13 @@ machine match_stack(
                         frame.state == MATCH_WAIT_DIRECT_RIGHT -> {
                             transition {
                                 last_result -> match_stack(nodes, displacement, stack, at, true, true, steps - 1u64),
-                                commutative(a.op) && size < stack.length -> {
+                                commutative(left_value.op) && size < stack.length -> {
                                     stack[at].state = MATCH_WAIT_SWAP_LEFT;
-                                    stack[size] = MatchFrame { first: a.left, lane: b.right, state: MATCH_ENTER };
+                                    stack[size] = MatchFrame {
+                                        first: left_value.left,
+                                        lane: second.right,
+                                        state: MATCH_ENTER
+                                    };
                                     match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
                                 },
                                 _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
@@ -151,7 +164,11 @@ machine match_stack(
                             transition last_result && size < stack.length {
                                 true -> {
                                     stack[at].state = MATCH_WAIT_SWAP_RIGHT;
-                                    stack[size] = MatchFrame { first: a.right, lane: b.left, state: MATCH_ENTER };
+                                    stack[size] = MatchFrame {
+                                        first: left_value.right,
+                                        lane: second.left,
+                                        state: MATCH_ENTER
+                                    };
                                     match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
                                 },
                                 _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
@@ -165,27 +182,32 @@ machine match_stack(
         _ -> {
             let at: u64 = size - 1u64;
             let frame: MatchFrame = stack[at];
-            let f: u64 = frame.first;
-            let l: u64 = frame.lane;
-            transition f < nodes.length && l < nodes.length {
+            let flag: u64 = frame.first;
+            let level: u64 = frame.lane;
+            transition flag < nodes.length && level < nodes.length {
                 false -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
                 true -> {
-                    let a_id: u64 = strip_bridges(nodes, f);
-                    let b_id: u64 = strip_bridges(nodes, l);
+                    let a_id: u64 = strip_bridges(nodes, flag);
+                    let b_id: u64 = strip_bridges(nodes, level);
                     transition a_id < nodes.length && b_id < nodes.length {
                         false -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
                         true -> {
-                            let a: TreeNode = nodes[a_id];
-                            let b: TreeNode = nodes[b_id];
+                            let first_value: TreeNode = nodes[a_id];
+                            let right_value: TreeNode = nodes[b_id];
                             transition {
-                                a.op != b.op -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
-                                a.op == LOAD -> {
-                                    let load_ok: bool8 = a.base == b.base && a.place == b.place && a.origin == b.origin && ((a.offset as u64) + (displacement as u64)) == (b.offset as u64);
+                                first_value.op != right_value.op -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
+                                first_value.op == LOAD -> {
+                                    let load_ok: bool8 = first_value.base == right_value.base && first_value.place == right_value.place && first_value.origin == right_value.origin
+                                        && ((first_value.offset as u64) + (displacement as u64)) == (right_value.offset as u64);
                                     match_stack(nodes, displacement, stack, at, true, load_ok, steps - 1u64)
                                 },
-                                is_binary_op(a.op) && a.left < a_id && a.right < a_id && b.left < b_id && b.right < b_id && size < stack.length -> {
+                                is_binary_op(first_value.op) && first_value.left < a_id && first_value.right < a_id && right_value.left < b_id && right_value.right < b_id && size < stack.length -> {
                                     stack[at] = MatchFrame { first: a_id, lane: b_id, state: MATCH_WAIT_DIRECT_LEFT };
-                                    stack[size] = MatchFrame { first: a.left, lane: b.left, state: MATCH_ENTER };
+                                    stack[size] = MatchFrame {
+                                        first: first_value.left,
+                                        lane: right_value.left,
+                                        state: MATCH_ENTER
+                                    };
                                     match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
                                 },
                                 _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
@@ -284,14 +306,14 @@ public machine pack_window(
 
 machine clear_used(
     used: @mutable [bool8],
-    i: u64
+    index: u64
 )
-    requires i <= used.length
-    terminates by used.length - i {
-    transition i < used.length {
+    requires index <= used.length
+    terminates by used.length - index {
+    transition index < used.length {
         true -> {
-            used[i] = false;
-            clear_used(used, i + 1u64)
+            used[index] = false;
+            clear_used(used, index + 1u64)
         },
         false -> {}
     }
@@ -299,15 +321,15 @@ machine clear_used(
 
 machine all_used(
     used: @[bool8],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= used.length
-    terminates by used.length - i {
-    transition i >= used.length {
+    requires index <= used.length
+    terminates by used.length - index {
+    transition index >= used.length {
         true -> true,
         _ -> {
-            match used[i] {
-                true -> all_used(used, i + 1u64),
+            match used[index] {
+                true -> all_used(used, index + 1u64),
                 _ -> false
             }
         }

@@ -17,36 +17,36 @@ public machine metadata_is_unchanged(
 
 public machine registered_root_contains_build_file(
     build_files_sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     file_id: u64
 ) -> bool8
-    requires len <= build_files_sorted.length {
-    |source_frontier|::registered_root_contains_build_file(build_files_sorted, len, file_id)
+    requires byte_length <= build_files_sorted.length {
+    |source_frontier|::registered_root_contains_build_file(build_files_sorted, byte_length, file_id)
 }
 
 public machine registered_root_contains_build_file_presorted(
     build_files_sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     file_id: u64
 ) -> bool8
-    requires len <= build_files_sorted.length {
-    |source_frontier|::registered_root_contains_build_file_presorted(build_files_sorted, len, file_id)
+    requires byte_length <= build_files_sorted.length {
+    |source_frontier|::registered_root_contains_build_file_presorted(build_files_sorted, byte_length, file_id)
 }
 
 public machine insert_sorted_unique_u64_presorted(
-    buf: @mutable [u64],
-    len: u64,
+    buffer: @mutable [u64],
+    byte_length: u64,
     file_id: u64
 ) -> |source_frontier|::SortedInsertResult
-    requires len <= buf.length {
-    |source_frontier|::insert_sorted_unique_u64_presorted(buf, len, file_id)
+    requires byte_length <= buffer.length {
+    |source_frontier|::insert_sorted_unique_u64_presorted(buffer, byte_length, file_id)
 }
 
 public machine insert_visited_operand_presorted(
     visited: @mutable [|source_frontier|::OperandVisitKey],
-    len: u64,
+    byte_length: u64,
     key: |source_frontier|::OperandVisitKey
 ) -> |source_frontier|::SortedInsertResult
-    requires len <= visited.length {
-    |source_frontier|::insert_visited_operand_presorted(visited, len, key)
+    requires byte_length <= visited.length {
+    |source_frontier|::insert_visited_operand_presorted(visited, byte_length, key)
 }

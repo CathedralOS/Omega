@@ -187,16 +187,16 @@ data LookupResult [copy] {
 machine contains_u64(
     items: @[u64],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx >= items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index >= items.length {
         true -> false,
         false ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> contains_u64(items, needle, idx + 1u64)
+                false -> contains_u64(items, needle, index + 1u64)
             }
     }
 }
@@ -211,16 +211,16 @@ machine has_structural_type(
 public machine has_service(
     services: @[|svc|::ServiceDeclarationRow],
     service_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= services.length
-    terminates by services.length - idx {
-    match idx >= services.length {
+    requires index <= services.length
+    terminates by services.length - index {
+    match index >= services.length {
         true -> false,
         false ->
-            match services[idx].service_id == service_id {
+            match services[index].service_id == service_id {
                 true -> true,
-                false -> has_service(services, service_id, idx + 1u64)
+                false -> has_service(services, service_id, index + 1u64)
             }
     }
 }
@@ -228,16 +228,16 @@ public machine has_service(
 machine find_domain(
     domains: @[DomainDecl],
     domain_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupResult
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx >= domains.length {
+    requires entry_index <= domains.length
+    terminates by domains.length - entry_index {
+    match entry_index >= domains.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
-            match domains[idx].id == domain_id {
-                true -> LookupResult { found: true, index: idx },
-                false -> find_domain(domains, domain_id, idx + 1u64)
+            match domains[entry_index].id == domain_id {
+                true -> LookupResult { found: true, index: entry_index },
+                false -> find_domain(domains, domain_id, entry_index + 1u64)
             }
     }
 }
@@ -245,16 +245,16 @@ machine find_domain(
 machine find_boundary_by_id(
     boundaries: @[BoundaryDecl],
     boundary_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupResult
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    match idx >= boundaries.length {
+    requires entry_index <= boundaries.length
+    terminates by boundaries.length - entry_index {
+    match entry_index >= boundaries.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
-            match boundaries[idx].id == boundary_id {
-                true -> LookupResult { found: true, index: idx },
-                false -> find_boundary_by_id(boundaries, boundary_id, idx + 1u64)
+            match boundaries[entry_index].id == boundary_id {
+                true -> LookupResult { found: true, index: entry_index },
+                false -> find_boundary_by_id(boundaries, boundary_id, entry_index + 1u64)
             }
     }
 }
@@ -262,16 +262,16 @@ machine find_boundary_by_id(
 machine find_machine_by_id(
     machines: @[MachineDecl],
     machine_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupResult
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    match idx >= machines.length {
+    requires entry_index <= machines.length
+    terminates by machines.length - entry_index {
+    match entry_index >= machines.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
-            match machines[idx].id == machine_id {
-                true -> LookupResult { found: true, index: idx },
-                false -> find_machine_by_id(machines, machine_id, idx + 1u64)
+            match machines[entry_index].id == machine_id {
+                true -> LookupResult { found: true, index: entry_index },
+                false -> find_machine_by_id(machines, machine_id, entry_index + 1u64)
             }
     }
 }
@@ -280,10 +280,10 @@ machine require_known_services_slice(
     services: @[|svc|::ServiceDeclarationRow],
     service_ids: @[u64],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> u32
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= service_ids.length {
@@ -291,7 +291,7 @@ machine require_known_services_slice(
                 false ->
                     match has_service(services, service_ids[start], 0u64) {
                         false -> ERR_UNKNOWN_SERVICE,
-                        true -> require_known_services_slice(services, service_ids, start + 1u64, rem - 1u64)
+                        true -> require_known_services_slice(services, service_ids, start + 1u64, remaining - 1u64)
                     }
             }
     }
@@ -302,25 +302,25 @@ machine require_known_services_slice(
 machine check_routes_strictly_increasing(
     routes: @[IssuerRoute],
     start: u64,
-    rem: u64,
+    remaining: u64,
     has_prev: bool8,
     prev_key: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match start >= routes.length {
                 true -> false,
                 false -> {
-                    let k: u64 = routes[start].route_key;
+                    let key: u64 = routes[start].route_key;
                     match has_prev {
                         true ->
-                            match k <= prev_key {
+                            match key <= prev_key {
                                 true -> false,
-                                false -> check_routes_strictly_increasing(routes, start + 1u64, rem - 1u64, true, k)
+                                false -> check_routes_strictly_increasing(routes, start + 1u64, remaining - 1u64, true, key)
                             },
-                        false -> check_routes_strictly_increasing(routes, start + 1u64, rem - 1u64, true, k)
+                        false -> check_routes_strictly_increasing(routes, start + 1u64, remaining - 1u64, true, key)
                     }
                 }
             }
@@ -330,22 +330,22 @@ machine check_routes_strictly_increasing(
 machine check_route_identities(
     routes: @[IssuerRoute],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match start >= routes.length {
                 true -> false,
                 false -> {
-                    let r: IssuerRoute = routes[start];
-                    match r.declaration_id_present {
+                    let range_value: IssuerRoute = routes[start];
+                    match range_value.declaration_id_present {
                         false -> false,
                         true ->
-                            match r.callable_id_present {
+                            match range_value.callable_id_present {
                                 false -> false,
-                                true -> check_route_identities(routes, start + 1u64, rem - 1u64)
+                                true -> check_route_identities(routes, start + 1u64, remaining - 1u64)
                             }
                     }
                 }
@@ -407,17 +407,17 @@ machine validate_domains_loop(
     domains: @[DomainDecl],
     routes: @[IssuerRoute],
     known_types: @[u64],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx >= domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index >= domains.length {
         true -> OK,
         false -> {
-            let code: u32 = validate_domain_item(domains[idx], routes, known_types);
+            let code: u32 = validate_domain_item(domains[index], routes, known_types);
             match code == OK {
                 false -> code,
-                true -> validate_domains_loop(domains, routes, known_types, idx + 1u64)
+                true -> validate_domains_loop(domains, routes, known_types, index + 1u64)
             }
         }
     }
@@ -441,22 +441,22 @@ data ExactBoundaryMatch [copy] {
 machine find_exact_boundary_by_identity(
     boundaries: @[BoundaryDecl],
     req_identity: u64,
-    idx: u64,
+    entry_index: u64,
     matches: u64,
     first_idx: u64
 ) -> ExactBoundaryMatch
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    match idx >= boundaries.length {
+    requires entry_index <= boundaries.length
+    terminates by boundaries.length - entry_index {
+    match entry_index >= boundaries.length {
         true -> ExactBoundaryMatch { count: matches, index: first_idx },
         false ->
-            match boundaries[idx].identity == req_identity {
+            match boundaries[entry_index].identity == req_identity {
                 true ->
                     match matches == 0u64 {
-                        true -> find_exact_boundary_by_identity(boundaries, req_identity, idx + 1u64, 1u64, idx),
+                        true -> find_exact_boundary_by_identity(boundaries, req_identity, entry_index + 1u64, 1u64, entry_index),
                         false -> ExactBoundaryMatch { count: 2u64, index: first_idx }
                     },
-                false -> find_exact_boundary_by_identity(boundaries, req_identity, idx + 1u64, matches, first_idx)
+                false -> find_exact_boundary_by_identity(boundaries, req_identity, entry_index + 1u64, matches, first_idx)
             }
     }
 }
@@ -464,25 +464,25 @@ machine find_exact_boundary_by_identity(
 machine slice_is_strictly_increasing(
     items: @[u64],
     start: u64,
-    rem: u64,
+    remaining: u64,
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match start >= items.length {
                 true -> false,
                 false -> {
-                    let v: u64 = items[start];
+                    let value: u64 = items[start];
                     match has_prev {
                         true ->
-                            match v <= prev {
+                            match value <= prev {
                                 true -> false,
-                                false -> slice_is_strictly_increasing(items, start + 1u64, rem - 1u64, true, v)
+                                false -> slice_is_strictly_increasing(items, start + 1u64, remaining - 1u64, true, value)
                             },
-                        false -> slice_is_strictly_increasing(items, start + 1u64, rem - 1u64, true, v)
+                        false -> slice_is_strictly_increasing(items, start + 1u64, remaining - 1u64, true, value)
                     }
                 }
             }
@@ -490,25 +490,25 @@ machine slice_is_strictly_increasing(
 }
 
 machine slices_equal_u64(
-    a: @[u64],
+    left_slice: @[u64],
     a_start: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_start: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
-            match a_start >= a.length {
+            match a_start >= left_slice.length {
                 true -> false,
                 false ->
-                    match b_start >= b.length {
+                    match b_start >= bytes.length {
                         true -> false,
                         false ->
-                            match a[a_start] == b[b_start] {
+                            match left_slice[a_start] == bytes[b_start] {
                                 false -> false,
-                                true -> slices_equal_u64(a, a_start + 1u64, b, b_start + 1u64, rem - 1u64)
+                                true -> slices_equal_u64(left_slice, a_start + 1u64, bytes, b_start + 1u64, remaining - 1u64)
                             }
                     }
             }
@@ -518,11 +518,11 @@ machine slices_equal_u64(
 machine slice_contains_u64(
     items: @[u64],
     start: u64,
-    rem: u64,
+    remaining: u64,
     needle: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> false,
         false ->
             match start >= items.length {
@@ -530,7 +530,7 @@ machine slice_contains_u64(
                 false ->
                     match items[start] == needle {
                         true -> true,
-                        false -> slice_contains_u64(items, start + 1u64, rem - 1u64, needle)
+                        false -> slice_contains_u64(items, start + 1u64, remaining - 1u64, needle)
                     }
             }
     }
@@ -553,10 +553,10 @@ machine sorted_slice_contains_u64(
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
-                    let v: u64 = items[mid];
+                    let value: u64 = items[mid];
                     transition {
-                        v == needle -> true,
-                        v < needle -> sorted_slice_contains_u64(items, mid + 1u64, span_m1 - half, needle),
+                        value == needle -> true,
+                        value < needle -> sorted_slice_contains_u64(items, mid + 1u64, span_m1 - half, needle),
                         _ -> sorted_slice_contains_u64(items, low, half, needle)
                     }
                 }
@@ -566,24 +566,24 @@ machine sorted_slice_contains_u64(
 }
 
 machine all_in_ceiling(
-    src: @[u64],
+    source: @[u64],
     src_start: u64,
-    rem: u64,
+    remaining: u64,
     ceil: @[u64],
     ceil_start: u64,
     ceil_count: u64
 ) -> bool8
     requires ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
-            match src_start >= src.length {
+            match src_start >= source.length {
                 true -> false,
                 false ->
-                    match sorted_slice_contains_u64(ceil, ceil_start, ceil_count, src[src_start]) {
+                    match sorted_slice_contains_u64(ceil, ceil_start, ceil_count, source[src_start]) {
                         false -> false,
-                        true -> all_in_ceiling(src, src_start + 1u64, rem - 1u64, ceil, ceil_start, ceil_count)
+                        true -> all_in_ceiling(source, src_start + 1u64, remaining - 1u64, ceil, ceil_start, ceil_count)
                     }
             }
     }
@@ -592,7 +592,7 @@ machine all_in_ceiling(
 machine all_covered_by_union(
     ceil: @[u64],
     ceil_start: u64,
-    rem: u64,
+    remaining: u64,
     fixed: @[u64],
     fixed_start: u64,
     fixed_count: u64,
@@ -600,8 +600,8 @@ machine all_covered_by_union(
     upper_start: u64,
     upper_count: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match ceil_start >= ceil.length {
@@ -609,12 +609,23 @@ machine all_covered_by_union(
                 false -> {
                     let needle: u64 = ceil[ceil_start];
                     match slice_contains_u64(fixed, fixed_start, fixed_count, needle) {
-                        true -> all_covered_by_union(ceil, ceil_start + 1u64, rem - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count),
+                        true ->
+                            all_covered_by_union(ceil, ceil_start + 1u64, remaining - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count),
                         false ->
                             match slice_contains_u64(upper, upper_start, upper_count, needle) {
                                 false -> false,
                                 true ->
-                                    all_covered_by_union(ceil, ceil_start + 1u64, rem - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count)
+                                    all_covered_by_union(
+                                        ceil,
+                                        ceil_start + 1u64,
+                                        remaining - 1u64,
+                                        fixed,
+                                        fixed_start,
+                                        fixed_count,
+                                        upper,
+                                        upper_start,
+                                        upper_count
+                                    )
                             }
                     }
                 }
@@ -687,14 +698,14 @@ machine validate_install_deps_loop(
     boundaries: @[BoundaryDecl],
     fixed_reaches: @[u64],
     pub_ceilings: @[u64],
-    idx: u64
+    entry_index: u64
 ) -> u32
-    requires idx <= install_deps.length
-    terminates by install_deps.length - idx {
-    match idx >= install_deps.length {
+    requires entry_index <= install_deps.length
+    terminates by install_deps.length - entry_index {
+    match entry_index >= install_deps.length {
         true -> OK,
         false -> {
-            let dep: InstallDependency = install_deps[idx];
+            let dep: InstallDependency = install_deps[entry_index];
             match dep.requirement_identity == 0u64 {
                 true -> ERR_INSTALL_REQ_IDENTITY_EMPTY,
                 false -> {
@@ -709,20 +720,20 @@ machine validate_install_deps_loop(
                                     match found.index >= boundaries.length {
                                         true -> ERR_INSTALL_NO_EXACT_BOUNDARY,
                                         false -> {
-                                            let b: BoundaryDecl = boundaries[found.index];
-                                            match b.service_reach_is_installation_bound {
+                                            let right: BoundaryDecl = boundaries[found.index];
+                                            match right.service_reach_is_installation_bound {
                                                 false -> ERR_INSTALL_FIXED_REQUIREMENT,
                                                 true ->
                                                     match reach_union_matches_ceiling(
                                                             fixed_reaches,
-                                                            b.fixed_reach_start,
-                                                            b.fixed_reach_count,
+                                                            right.fixed_reach_start,
+                                                            right.fixed_reach_count,
                                                             dep_upper_bounds,
                                                             dep.upper_start,
                                                             dep.upper_count,
                                                             pub_ceilings,
-                                                            b.pub_ceil_start,
-                                                            b.pub_ceil_count
+                                                            right.pub_ceil_start,
+                                                            right.pub_ceil_count
                                                         ) {
                                                         false -> ERR_INSTALL_BOUND_MISMATCH,
                                                         true ->
@@ -733,7 +744,7 @@ machine validate_install_deps_loop(
                                                                 boundaries,
                                                                 fixed_reaches,
                                                                 pub_ceilings,
-                                                                idx + 1u64
+                                                                entry_index + 1u64
                                                             )
                                                     }
                                             }
@@ -792,10 +803,10 @@ machine validate_boundary_requires_loop(
     params: @[BoundaryParam],
     clauses: @[BoundaryQualClause],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> u32
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= clauses.length {
@@ -832,7 +843,7 @@ machine validate_boundary_requires_loop(
                                                                         params,
                                                                         clauses,
                                                                         start + 1u64,
-                                                                        rem - 1u64
+                                                                        remaining - 1u64
                                                                     )
                                                             }
                                                     }
@@ -854,10 +865,10 @@ machine validate_boundary_normal_quals_loop(
     params: @[BoundaryParam],
     clauses: @[BoundaryQualClause],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> u32
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= clauses.length {
@@ -898,7 +909,7 @@ machine validate_boundary_normal_quals_loop(
                                                                                 params,
                                                                                 clauses,
                                                                                 start + 1u64,
-                                                                                rem - 1u64
+                                                                                remaining - 1u64
                                                                             )
                                                                     }
                                                             }
@@ -1066,10 +1077,10 @@ machine struct_params_match(
     b_start: u64,
     m_params: @[BoundaryParam],
     m_start: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match b_start >= b_params.length {
@@ -1085,7 +1096,7 @@ machine struct_params_match(
                                 true ->
                                     match bp.structural_type == mp.structural_type {
                                         false -> false,
-                                        true -> struct_params_match(b_params, b_start + 1u64, m_params, m_start + 1u64, rem - 1u64)
+                                        true -> struct_params_match(b_params, b_start + 1u64, m_params, m_start + 1u64, remaining - 1u64)
                                     }
                             }
                         }
@@ -1097,10 +1108,10 @@ machine struct_params_match(
 machine all_truth_in_slice(
     props: @[u64],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> start <= props.length,
         false ->
             match start >= props.length {
@@ -1108,7 +1119,7 @@ machine all_truth_in_slice(
                 false ->
                     match props[start] == PROP_TRUTH {
                         false -> false,
-                        true -> all_truth_in_slice(props, start + 1u64, rem - 1u64)
+                        true -> all_truth_in_slice(props, start + 1u64, remaining - 1u64)
                     }
             }
     }
@@ -1129,11 +1140,11 @@ machine all_non_truth_contained(
             match n_start >= needles.length {
                 true -> false,
                 false -> {
-                    let p: u64 = needles[n_start];
-                    match p == PROP_TRUTH {
+                    let position: u64 = needles[n_start];
+                    match position == PROP_TRUTH {
                         true -> all_non_truth_contained(needles, n_start + 1u64, n_rem - 1u64, haystack, h_start, h_count),
                         false ->
-                            match slice_contains_u64(haystack, h_start, h_count, p) {
+                            match slice_contains_u64(haystack, h_start, h_count, position) {
                                 false -> false,
                                 true -> all_non_truth_contained(needles, n_start + 1u64, n_rem - 1u64, haystack, h_start, h_count)
                             }
@@ -1246,10 +1257,10 @@ machine validate_provider_scalar_clauses(
 machine all_present_bool(
     flags: @[bool8],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> true,
         false ->
             match start >= flags.length {
@@ -1257,7 +1268,7 @@ machine all_present_bool(
                 false ->
                     match flags[start] {
                         false -> false,
-                        true -> all_present_bool(flags, start + 1u64, rem - 1u64)
+                        true -> all_present_bool(flags, start + 1u64, remaining - 1u64)
                     }
             }
     }
@@ -1267,19 +1278,19 @@ machine check_sig_param_domains(
     domains: @[DomainDecl],
     quals: @[u64],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> u32
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= quals.length {
                 true -> ERR_PROVIDER_SIG_UNKNOWN_DOMAIN,
                 false -> {
-                    let d: LookupResult = find_domain(domains, quals[start], 0u64);
-                    match d.found {
+                    let depth: LookupResult = find_domain(domains, quals[start], 0u64);
+                    match depth.found {
                         false -> ERR_PROVIDER_SIG_UNKNOWN_DOMAIN,
-                        true -> check_sig_param_domains(domains, quals, start + 1u64, rem - 1u64)
+                        true -> check_sig_param_domains(domains, quals, start + 1u64, remaining - 1u64)
                     }
                 }
             }
@@ -1292,10 +1303,10 @@ machine check_provider_sig_params(
     sig_params: @[ProviderSigParam],
     sig_quals: @[u64],
     start: u64,
-    rem: u64
+    remaining: u64
 ) -> u32
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= sig_params.length {
@@ -1308,7 +1319,7 @@ machine check_provider_sig_params(
                             let d_code: u32 = check_sig_param_domains(domains, sig_quals, sp.qual_start, sp.qual_count);
                             match d_code == OK {
                                 false -> d_code,
-                                true -> check_provider_sig_params(known_types, domains, sig_params, sig_quals, start + 1u64, rem - 1u64)
+                                true -> check_provider_sig_params(known_types, domains, sig_params, sig_quals, start + 1u64, remaining - 1u64)
                             }
                         }
                     }

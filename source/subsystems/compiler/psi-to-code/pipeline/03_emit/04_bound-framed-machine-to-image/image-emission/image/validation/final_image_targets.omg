@@ -201,32 +201,32 @@ data IndexLookup [copy] {
 }
 
 machine checked_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match a <= U64_MAX - b {
-        true -> CheckedU64 { ok: true, value: a + b },
+    match left <= U64_MAX - right {
+        true -> CheckedU64 { ok: true, value: left + right },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
 machine read_u64_le_checked(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> CheckedU64 {
-    match bytes.length >= 8u64 && off <= bytes.length - 8u64 {
+    match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
         false -> CheckedU64 { ok: false, value: 0u64 },
         true -> {
-            let b0: u64 = bytes[off] as u64;
-            let b1: u64 = bytes[off + 1u64] as u64;
-            let b2: u64 = bytes[off + 2u64] as u64;
-            let b3: u64 = bytes[off + 3u64] as u64;
-            let b4: u64 = bytes[off + 4u64] as u64;
-            let b5: u64 = bytes[off + 5u64] as u64;
-            let b6: u64 = bytes[off + 6u64] as u64;
-            let b7: u64 = bytes[off + 7u64] as u64;
-            let v: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
-            CheckedU64 { ok: true, value: v }
+            let b0: u64 = bytes[offset] as u64;
+            let b1: u64 = bytes[offset + 1u64] as u64;
+            let b2: u64 = bytes[offset + 2u64] as u64;
+            let b3: u64 = bytes[offset + 3u64] as u64;
+            let b4: u64 = bytes[offset + 4u64] as u64;
+            let b5: u64 = bytes[offset + 5u64] as u64;
+            let b6: u64 = bytes[offset + 6u64] as u64;
+            let b7: u64 = bytes[offset + 7u64] as u64;
+            let entry_value: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
+            CheckedU64 { ok: true, value: entry_value }
         }
     }
 }
@@ -239,10 +239,10 @@ machine decode_image_address_target(
 ) -> |fiv|::TargetAddrResult {
     match fields.encoding_kind {
         0u8 -> {
-            let off: CheckedU64 = checked_add(ns_text_offset, fields.patch_offset);
-            match !off.ok {
+            let offset: CheckedU64 = checked_add(ns_text_offset, fields.patch_offset);
+            match !offset.ok {
                 true -> |fiv|::TargetAddrResult { status: |fiv|::FIV_ERR_OVERFLOW, address: 0u64 },
-                false -> |fiv|::decode_x86_relative_target(text_address, final_text, off.value)
+                false -> |fiv|::decode_x86_relative_target(text_address, final_text, offset.value)
             }
         },
         1u8 -> {
@@ -271,16 +271,16 @@ machine map_fiv_status(
 machine find_function_by_machine_loop(
     functions: @[ObjectFunctionRow],
     machine_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> IndexLookup
-    requires idx <= functions.length
-    terminates by functions.length - idx {
-    transition idx < functions.length {
+    requires entry_index <= functions.length
+    terminates by functions.length - entry_index {
+    transition entry_index < functions.length {
         false -> IndexLookup { found: false, index: 0u64 },
         true ->
-            match functions[idx].machine_id == machine_id {
-                true -> IndexLookup { found: true, index: idx },
-                false -> find_function_by_machine_loop(functions, machine_id, idx + 1u64)
+            match functions[entry_index].machine_id == machine_id {
+                true -> IndexLookup { found: true, index: entry_index },
+                false -> find_function_by_machine_loop(functions, machine_id, entry_index + 1u64)
             }
     }
 }
@@ -291,18 +291,18 @@ machine find_function_by_machine_loop(
 
 machine descriptors_strictly_sorted_loop(
     descriptors: @[CodeDescriptorRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= descriptors.length
-    terminates by descriptors.length - idx {
-    transition idx < descriptors.length {
+    requires index <= descriptors.length
+    terminates by descriptors.length - index {
+    transition index < descriptors.length {
         false -> true,
         true -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             match next_idx < descriptors.length {
                 false -> true,
                 true ->
-                    match descriptors[idx].machine_id < descriptors[next_idx].machine_id {
+                    match descriptors[index].machine_id < descriptors[next_idx].machine_id {
                         false -> false,
                         true -> descriptors_strictly_sorted_loop(descriptors, next_idx)
                     }
@@ -345,16 +345,16 @@ machine bsearch_descriptor(
 machine linear_descriptor(
     descriptors: @[CodeDescriptorRow],
     machine_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> IndexLookup
-    requires idx <= descriptors.length
-    terminates by descriptors.length - idx {
-    transition idx < descriptors.length {
+    requires entry_index <= descriptors.length
+    terminates by descriptors.length - entry_index {
+    transition entry_index < descriptors.length {
         false -> IndexLookup { found: false, index: 0u64 },
         true ->
-            match descriptors[idx].machine_id == machine_id {
-                true -> IndexLookup { found: true, index: idx },
-                false -> linear_descriptor(descriptors, machine_id, idx + 1u64)
+            match descriptors[entry_index].machine_id == machine_id {
+                true -> IndexLookup { found: true, index: entry_index },
+                false -> linear_descriptor(descriptors, machine_id, entry_index + 1u64)
             }
     }
 }
@@ -393,14 +393,14 @@ machine validate_code_desc_addresses_loop(
     text_address: u64,
     data_address: u64,
     final_text: @[u8],
-    idx: u64
+    entry_index: u64
 ) -> u8
-    requires idx <= addresses.length
-    terminates by addresses.length - idx {
-    transition idx < addresses.length {
+    requires entry_index <= addresses.length
+    terminates by addresses.length - entry_index {
+    transition entry_index < addresses.length {
         false -> FIT_OK,
         true -> {
-            let addr: CodeDescriptorAddressRow = addresses[idx];
+            let addr: CodeDescriptorAddressRow = addresses[entry_index];
             match !addr.has_source {
                 true -> FIT_ERR_MISSING_DESCRIPTOR,
                 false -> {
@@ -438,7 +438,7 @@ machine validate_code_desc_addresses_loop(
                                                                 text_address,
                                                                 data_address,
                                                                 final_text,
-                                                                idx + 1u64
+                                                                entry_index + 1u64
                                                             )
                                                     }
                                             }
@@ -577,17 +577,17 @@ machine validate_code_descs_loop(
     ns_data_offset: u64,
     text_address: u64,
     final_data: @[u8],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= descriptors.length
-    terminates by descriptors.length - idx {
-    transition idx < descriptors.length {
+    requires index <= descriptors.length
+    terminates by descriptors.length - index {
+    transition index < descriptors.length {
         false -> FIT_OK,
         true -> {
-            let st: u8 = validate_code_desc_row_cells(descriptors[idx], cells, functions, ns_text_offset, ns_data_offset, text_address, final_data);
+            let st: u8 = validate_code_desc_row_cells(descriptors[index], cells, functions, ns_text_offset, ns_data_offset, text_address, final_data);
             match st != FIT_OK {
                 true -> st,
-                false -> validate_code_descs_loop(descriptors, cells, functions, ns_text_offset, ns_data_offset, text_address, final_data, idx + 1u64)
+                false -> validate_code_descs_loop(descriptors, cells, functions, ns_text_offset, ns_data_offset, text_address, final_data, index + 1u64)
             }
         }
     }
@@ -629,18 +629,18 @@ public machine validate_code_descriptor_targets(
 
 machine layouts_strictly_sorted_loop(
     layouts: @[NativeCodeLayoutRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= layouts.length
-    terminates by layouts.length - idx {
-    transition idx < layouts.length {
+    requires index <= layouts.length
+    terminates by layouts.length - index {
+    transition index < layouts.length {
         false -> true,
         true -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             match next_idx < layouts.length {
                 false -> true,
                 true ->
-                    match layouts[idx].machine_id < layouts[next_idx].machine_id {
+                    match layouts[index].machine_id < layouts[next_idx].machine_id {
                         false -> false,
                         true -> layouts_strictly_sorted_loop(layouts, next_idx)
                     }
@@ -683,16 +683,16 @@ machine bsearch_layout(
 machine linear_layout(
     layouts: @[NativeCodeLayoutRow],
     machine_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> IndexLookup
-    requires idx <= layouts.length
-    terminates by layouts.length - idx {
-    transition idx < layouts.length {
+    requires entry_index <= layouts.length
+    terminates by layouts.length - entry_index {
+    transition entry_index < layouts.length {
         false -> IndexLookup { found: false, index: 0u64 },
         true ->
-            match layouts[idx].machine_id == machine_id {
-                true -> IndexLookup { found: true, index: idx },
-                false -> linear_layout(layouts, machine_id, idx + 1u64)
+            match layouts[entry_index].machine_id == machine_id {
+                true -> IndexLookup { found: true, index: entry_index },
+                false -> linear_layout(layouts, machine_id, entry_index + 1u64)
             }
     }
 }
@@ -764,14 +764,22 @@ machine validate_layout_descriptors_loop(
     base_text_address: u64,
     data_address: u64,
     final_data: @[u8],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= layouts.length
-    terminates by layouts.length - idx {
-    transition idx < layouts.length {
+    requires index <= layouts.length
+    terminates by layouts.length - index {
+    transition index < layouts.length {
         false -> FIT_OK,
         true -> {
-            let st: u8 = validate_single_layout_words(layouts[idx], region_offsets, region_lengths, ns_data_offset, base_text_address, data_address, final_data);
+            let st: u8 = validate_single_layout_words(
+                layouts[index],
+                region_offsets,
+                region_lengths,
+                ns_data_offset,
+                base_text_address,
+                data_address,
+                final_data
+            );
             match st != FIT_OK {
                 true -> st,
                 false ->
@@ -783,7 +791,7 @@ machine validate_layout_descriptors_loop(
                         base_text_address,
                         data_address,
                         final_data,
-                        idx + 1u64
+                        index + 1u64
                     )
             }
         }
@@ -799,14 +807,14 @@ machine validate_layout_addresses_loop(
     text_address: u64,
     data_address: u64,
     final_text: @[u8],
-    idx: u64
+    entry_index: u64
 ) -> u8
-    requires idx <= addresses.length
-    terminates by addresses.length - idx {
-    transition idx < addresses.length {
+    requires entry_index <= addresses.length
+    terminates by addresses.length - entry_index {
+    transition entry_index < addresses.length {
         false -> FIT_OK,
         true -> {
-            let addr: NativeCodeLayoutAddressRow = addresses[idx];
+            let addr: NativeCodeLayoutAddressRow = addresses[entry_index];
             match addr.reference_kind != REF_KIND_NATIVE_CODE_LAYOUT {
                 true -> FIT_ERR_WRONG_REF_KIND,
                 false -> {
@@ -843,7 +851,7 @@ machine validate_layout_addresses_loop(
                                                                 text_address,
                                                                 data_address,
                                                                 final_text,
-                                                                idx + 1u64
+                                                                entry_index + 1u64
                                                             )
                                                     }
                                             }
@@ -940,23 +948,23 @@ machine emit_linked_layouts_loop(
     base_text_address: u64,
     out_layouts: @mutable [LinkedNativeCodeLayoutRecord],
     out_regions: @mutable [LinkedNativeCodeRegionRecord],
-    idx: u64,
+    index: u64,
     region_cursor: u64
 ) -> InspectLayoutsResult
-    requires idx <= layouts.length && idx <= out_layouts.length && region_cursor <= out_regions.length
-    terminates by layouts.length - idx {
-    transition idx < layouts.length {
+    requires index <= layouts.length && index <= out_layouts.length && region_cursor <= out_regions.length
+    terminates by layouts.length - index {
+    transition index < layouts.length {
         false -> InspectLayoutsResult {
                 status: FIT_OK,
-                layout_count: idx,
+                layout_count: index,
                 region_count: region_cursor
             },
         true -> {
-            let row: NativeCodeLayoutRow = layouts[idx];
-            match idx < out_layouts.length {
+            let row: NativeCodeLayoutRow = layouts[index];
+            match index < out_layouts.length {
                 false -> InspectLayoutsResult {
                         status: FIT_ERR_SCRATCH_CAPACITY,
-                        layout_count: idx,
+                        layout_count: index,
                         region_count: region_cursor
                     },
                 true -> {
@@ -966,7 +974,7 @@ machine emit_linked_layouts_loop(
                             && rc <= out_regions.length - region_cursor {
                         false -> InspectLayoutsResult {
                                 status: FIT_ERR_SCRATCH_CAPACITY,
-                                layout_count: idx,
+                                layout_count: index,
                                 region_count: region_cursor
                             },
                         true -> {
@@ -975,7 +983,7 @@ machine emit_linked_layouts_loop(
                             match !data_off.ok || !entry_addr.ok {
                                 true -> InspectLayoutsResult {
                                         status: FIT_ERR_OVERFLOW,
-                                        layout_count: idx,
+                                        layout_count: index,
                                         region_count: region_cursor
                                     },
                                 false -> {
@@ -992,11 +1000,11 @@ machine emit_linked_layouts_loop(
                                     match reg_st != FIT_OK {
                                         true -> InspectLayoutsResult {
                                                 status: reg_st,
-                                                layout_count: idx,
+                                                layout_count: index,
                                                 region_count: region_cursor
                                             },
                                         false -> {
-                                            out_layouts[idx] = LinkedNativeCodeLayoutRecord {
+                                            out_layouts[index] = LinkedNativeCodeLayoutRecord {
                                                 has_private_function: has_private_function,
                                                 private_function_id: private_function_id,
                                                 data_section_offset: data_off.value,
@@ -1017,7 +1025,7 @@ machine emit_linked_layouts_loop(
                                                 base_text_address,
                                                 out_layouts,
                                                 out_regions,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 region_cursor + rc
                                             )
                                         }
@@ -1125,14 +1133,14 @@ machine validate_byte_literal_addrs_loop(
     ns_text_offset: u64,
     text_address: u64,
     final_text: @[u8],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= addresses.length
-    terminates by addresses.length - idx {
-    transition idx < addresses.length {
+    requires index <= addresses.length
+    terminates by addresses.length - index {
+    transition index < addresses.length {
         false -> FIT_OK,
         true -> {
-            let addr: ByteLiteralAddressRow = addresses[idx];
+            let addr: ByteLiteralAddressRow = addresses[index];
             let expected: CheckedU64 = checked_add(pool_base_address, addr.pool_offset);
             match !expected.ok {
                 true -> FIT_ERR_OVERFLOW,
@@ -1143,7 +1151,7 @@ machine validate_byte_literal_addrs_loop(
                         false ->
                             match actual.address != expected.value {
                                 true -> FIT_ERR_ADDRESS_MISMATCH,
-                                false -> validate_byte_literal_addrs_loop(addresses, pool_base_address, ns_text_offset, text_address, final_text, idx + 1u64)
+                                false -> validate_byte_literal_addrs_loop(addresses, pool_base_address, ns_text_offset, text_address, final_text, index + 1u64)
                             }
                     }
                 }
@@ -1204,19 +1212,19 @@ machine count_callback_relocs_loop(
     exp0_kind: u8,
     exp1_off: u64,
     exp1_kind: u8,
-    idx: u64,
+    index: u64,
     total_private: u64,
     match0: u64,
     match1: u64
 ) -> CallbackRelocMatchCounts
-    requires idx <= relocations.length
-    terminates by relocations.length - idx {
-    transition idx < relocations.length {
+    requires index <= relocations.length
+    terminates by relocations.length - index {
+    transition index < relocations.length {
         false -> CallbackRelocMatchCounts { total_private: total_private, match0: match0, match1: match1 },
         true -> {
-            let r: ObjectRelocationRow = relocations[idx];
-            let belongs: bool8 = r.symbol_handle == callback_symbol && r.origin_is_semantic_op && r.origin_function_symbol == origin_fn_symbol
-                && r.origin_operation_id == origin_op_id;
+            let row: ObjectRelocationRow = relocations[index];
+            let belongs: bool8 = row.symbol_handle == callback_symbol && row.origin_is_semantic_op && row.origin_function_symbol == origin_fn_symbol
+                && row.origin_operation_id == origin_op_id;
             match !belongs {
                 true ->
                     count_callback_relocs_loop(
@@ -1229,7 +1237,7 @@ machine count_callback_relocs_loop(
                         exp0_kind,
                         exp1_off,
                         exp1_kind,
-                        idx + 1u64,
+                        index + 1u64,
                         total_private,
                         match0,
                         match1
@@ -1239,9 +1247,9 @@ machine count_callback_relocs_loop(
                         true -> total_private + 1u64,
                         false -> total_private
                     };
-                    let form_ok: bool8 = r.section_kind == SECTION_TEXT && r.byte_width == 4u64 && r.addend == 0u64;
-                    let hit0: bool8 = form_ok && r.offset == exp0_off && r.reloc_kind == exp0_kind;
-                    let hit1: bool8 = form_ok && expected_len == 2u64 && r.offset == exp1_off && r.reloc_kind == exp1_kind;
+                    let form_ok: bool8 = row.section_kind == SECTION_TEXT && row.byte_width == 4u64 && row.addend == 0u64;
+                    let hit0: bool8 = form_ok && row.offset == exp0_off && row.reloc_kind == exp0_kind;
+                    let hit1: bool8 = form_ok && expected_len == 2u64 && row.offset == exp1_off && row.reloc_kind == exp1_kind;
                     let next_m0: u64 = match hit0 && match0 < U64_MAX {
                         true -> match0 + 1u64,
                         false -> match0
@@ -1260,7 +1268,7 @@ machine count_callback_relocs_loop(
                         exp0_kind,
                         exp1_off,
                         exp1_kind,
-                        idx + 1u64,
+                        index + 1u64,
                         next_total,
                         next_m0,
                         next_m1
@@ -1477,16 +1485,16 @@ machine validate_callback_calls_loop(
     ns_text_offset: u64,
     text_address: u64,
     final_text: @[u8],
-    idx: u64
+    entry_index: u64
 ) -> u8
-    requires idx <= calls.length
-    terminates by calls.length - idx {
-    transition idx < calls.length {
+    requires entry_index <= calls.length
+    terminates by calls.length - entry_index {
+    transition entry_index < calls.length {
         false -> FIT_OK,
         true -> {
-            let call: CallbackForeignCallRow = calls[idx];
+            let call: CallbackForeignCallRow = calls[entry_index];
             match call.callback_count == 0u64 {
-                true -> validate_callback_calls_loop(calls, callbacks, functions, relocations, ns_text_offset, text_address, final_text, idx + 1u64),
+                true -> validate_callback_calls_loop(calls, callbacks, functions, relocations, ns_text_offset, text_address, final_text, entry_index + 1u64),
                 false -> {
                     let fm: IndexLookup = find_function_by_machine_loop(functions, call.machine_id, 0u64);
                     match fm.found && fm.index < functions.length {
@@ -1527,7 +1535,7 @@ machine validate_callback_calls_loop(
                                                                 ns_text_offset,
                                                                 text_address,
                                                                 final_text,
-                                                                idx + 1u64
+                                                                entry_index + 1u64
                                                             )
                                                     }
                                                 }
@@ -1559,15 +1567,15 @@ public machine validate_callback_relocation_targets(
 
 machine zero_seen_loop(
     seen: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= seen.length
-    terminates by seen.length - idx {
-    transition idx < seen.length {
+    requires index <= seen.length
+    terminates by seen.length - index {
+    transition index < seen.length {
         false -> {},
         true -> {
-            seen[idx] = 0u8;
-            zero_seen_loop(seen, idx + 1u64)
+            seen[index] = 0u8;
+            zero_seen_loop(seen, index + 1u64)
         }
     }
 }
@@ -1576,27 +1584,27 @@ machine count_referenced_imports_loop(
     symbol_kinds: @[u8],
     relocations: @[ObjectRelocationRow],
     seen: @mutable [u8],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= relocations.length && seen.length >= symbol_kinds.length
-    terminates by relocations.length - idx {
-    transition idx < relocations.length {
+    requires index <= relocations.length && seen.length >= symbol_kinds.length
+    terminates by relocations.length - index {
+    transition index < relocations.length {
         false -> count,
         true -> {
-            let sym: u64 = relocations[idx].symbol_handle;
+            let sym: u64 = relocations[index].symbol_handle;
             match sym < symbol_kinds.length {
-                false -> count_referenced_imports_loop(symbol_kinds, relocations, seen, idx + 1u64, count),
+                false -> count_referenced_imports_loop(symbol_kinds, relocations, seen, index + 1u64, count),
                 true ->
                     match symbol_kinds[sym] == SYMBOL_IMPORT && seen[sym] == 0u8 {
-                        false -> count_referenced_imports_loop(symbol_kinds, relocations, seen, idx + 1u64, count),
+                        false -> count_referenced_imports_loop(symbol_kinds, relocations, seen, index + 1u64, count),
                         true -> {
                             seen[sym] = 1u8;
                             let next_count: u64 = match count < U64_MAX {
                                 true -> count + 1u64,
                                 false -> count
                             };
-                            count_referenced_imports_loop(symbol_kinds, relocations, seen, idx + 1u64, next_count)
+                            count_referenced_imports_loop(symbol_kinds, relocations, seen, index + 1u64, next_count)
                         }
                     }
             }

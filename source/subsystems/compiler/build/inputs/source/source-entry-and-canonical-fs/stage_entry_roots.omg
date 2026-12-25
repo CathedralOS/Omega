@@ -88,23 +88,23 @@ machine spelling_loop(
     pool: @[u8],
     l_off: u64,
     r_off: u64,
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     main_separator: u8
 ) -> bool8
     requires l_off <= pool.length
-    requires len <= pool.length - l_off
+    requires byte_length <= pool.length - l_off
     requires r_off <= pool.length
-    requires len <= pool.length - r_off
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
+    requires byte_length <= pool.length - r_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            let lb: u8 = normalize_sep(pool[l_off + idx], main_separator);
-            let rb: u8 = normalize_sep(pool[r_off + idx], main_separator);
+            let lb: u8 = normalize_sep(pool[l_off + index], main_separator);
+            let rb: u8 = normalize_sep(pool[r_off + index], main_separator);
             transition lb == rb {
-                true -> spelling_loop(pool, l_off, r_off, len, idx + 1u64, main_separator),
+                true -> spelling_loop(pool, l_off, r_off, byte_length, index + 1u64, main_separator),
                 false -> false
             }
         }
@@ -125,26 +125,26 @@ machine selected_by_loop(
     self_path_id: u64,
     bindings: @[RootBindingItem],
     binding_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires binding_count <= bindings.length
-    requires idx <= binding_count
-    terminates by binding_count - idx {
-    transition idx == binding_count {
+    requires index <= binding_count
+    terminates by binding_count - index {
+    transition index == binding_count {
         true -> false,
         false -> {
-            let b: RootBindingItem = bindings[idx];
-            let matched: bool8 = match b.kind == BINDING_DESCRIBED {
-                true -> b.described_path_id == self_path_id,
+            let right: RootBindingItem = bindings[index];
+            let matched: bool8 = match right.kind == BINDING_DESCRIBED {
+                true -> right.described_path_id == self_path_id,
                 false ->
-                    match b.kind == BINDING_AUTHORED_PATH {
-                        true -> !b.authored_is_build && b.has_matching_free_machine,
+                    match right.kind == BINDING_AUTHORED_PATH {
+                        true -> !right.authored_is_build && right.has_matching_free_machine,
                         false -> false
                     }
             };
             transition matched {
                 true -> true,
-                false -> selected_by_loop(self_path_id, bindings, binding_count, idx + 1u64)
+                false -> selected_by_loop(self_path_id, bindings, binding_count, index + 1u64)
             }
         }
     }
@@ -296,18 +296,18 @@ machine find_build_scope_file(
     build_path_id: u64,
     selected_files: @[SelectedSourceRow],
     selected_count: u64,
-    idx: u64
+    index: u64
 ) -> BuildEntryResolveOutcome
     requires selected_count <= selected_files.length
-    requires idx <= selected_count
-    terminates by selected_count - idx {
-    transition idx == selected_count {
+    requires index <= selected_count
+    terminates by selected_count - index {
+    transition index == selected_count {
         true -> BuildEntryResolveOutcome { status: ENTRY_ERR_BUILD_SOURCE_NOT_ALLOWED, source_id: 0u64 },
         false -> {
-            let row: SelectedSourceRow = selected_files[idx];
+            let row: SelectedSourceRow = selected_files[index];
             transition row.path_id == build_path_id && row.scope == |cfs|::SCOPE_BUILD {
                 true -> BuildEntryResolveOutcome { status: ENTRY_OK, source_id: row.source_id },
-                false -> find_build_scope_file(build_path_id, selected_files, selected_count, idx + 1u64)
+                false -> find_build_scope_file(build_path_id, selected_files, selected_count, index + 1u64)
             }
         }
     }

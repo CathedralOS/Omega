@@ -260,19 +260,19 @@ public machine is_pure_structural_effect_tag(
 
 machine reject_unexpected_se_step(
     rows: @[StructuralEffectRow],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> u8
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= rows.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> SE_OK,
         false -> {
-            let canonical: StructuralEffectRowLookup = structural_effect_row_for_tag(rows[idx].tag);
+            let canonical: StructuralEffectRowLookup = structural_effect_row_for_tag(rows[index].tag);
             transition canonical.found {
                 false -> SE_UNEXPECTED,
-                true -> reject_unexpected_se_step(rows, idx + 1u64, len)
+                true -> reject_unexpected_se_step(rows, index + 1u64, byte_length)
             }
         }
     }
@@ -280,18 +280,18 @@ machine reject_unexpected_se_step(
 
 machine find_exact_se_row_step(
     rows: @[StructuralEffectRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     tag: u16,
     seen: u64,
     first_idx: u64
 ) -> u8
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= rows.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> {
-            transition seen == 1u64 && first_idx < len {
+            transition seen == 1u64 && first_idx < byte_length {
                 false -> SE_MISSING,
                 true -> {
                     let row: StructuralEffectRow = rows[first_idx];
@@ -305,11 +305,11 @@ machine find_exact_se_row_step(
             }
         },
         false -> {
-            transition rows[idx].tag != tag {
-                true -> find_exact_se_row_step(rows, idx + 1u64, len, tag, seen, first_idx),
+            transition rows[index].tag != tag {
+                true -> find_exact_se_row_step(rows, index + 1u64, byte_length, tag, seen, first_idx),
                 false -> {
                     transition seen == 0u64 {
-                        true -> find_exact_se_row_step(rows, idx + 1u64, len, tag, 1u64, idx),
+                        true -> find_exact_se_row_step(rows, index + 1u64, byte_length, tag, 1u64, index),
                         false -> SE_DUPLICATE
                     }
                 }
@@ -320,19 +320,19 @@ machine find_exact_se_row_step(
 
 machine validate_all_se_tags_step(
     rows: @[StructuralEffectRow],
-    len: u64,
+    byte_length: u64,
     tag_idx: u64
 ) -> u8
-    requires len <= rows.length
+    requires byte_length <= rows.length
     requires tag_idx <= SE_COHORT_COUNT
     terminates by SE_COHORT_COUNT - tag_idx {
     transition tag_idx == SE_COHORT_COUNT {
         true -> SE_OK,
         false -> {
-            let status: u8 = find_exact_se_row_step(rows, 0u64, len, tag_idx as u16, 0u64, 0u64);
+            let status: u8 = find_exact_se_row_step(rows, 0u64, byte_length, tag_idx as u16, 0u64, 0u64);
             transition status != SE_OK {
                 true -> status,
-                false -> validate_all_se_tags_step(rows, len, tag_idx + 1u64)
+                false -> validate_all_se_tags_step(rows, byte_length, tag_idx + 1u64)
             }
         }
     }
@@ -340,13 +340,13 @@ machine validate_all_se_tags_step(
 
 public machine validate_structural_effect_semantic_rows(
     rows: @[StructuralEffectRow],
-    len: u64
+    byte_length: u64
 ) -> u8
-    requires len <= rows.length {
-    let unexpected: u8 = reject_unexpected_se_step(rows, 0u64, len);
+    requires byte_length <= rows.length {
+    let unexpected: u8 = reject_unexpected_se_step(rows, 0u64, byte_length);
     transition unexpected != SE_OK {
         true -> unexpected,
-        false -> validate_all_se_tags_step(rows, len, 0u64)
+        false -> validate_all_se_tags_step(rows, byte_length, 0u64)
     }
 }
 
@@ -387,22 +387,22 @@ machine compare_coord_paths_step(
     left_start: u64,
     right_start: u64,
     offset: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires offset <= len
+    requires offset <= byte_length
     requires left_start <= segs.length
-    requires len <= segs.length - left_start
+    requires byte_length <= segs.length - left_start
     requires right_start <= segs.length
-    requires len <= segs.length - right_start
-    terminates by len - offset {
-    transition offset == len {
+    requires byte_length <= segs.length - right_start
+    terminates by byte_length - offset {
+    transition offset == byte_length {
         true -> true,
         false -> {
             let l_idx: u64 = left_start + offset;
             let r_idx: u64 = right_start + offset;
             transition segs_equal(segs[l_idx], segs[r_idx]) {
                 false -> false,
-                true -> compare_coord_paths_step(segs, left_start, right_start, offset + 1u64, len)
+                true -> compare_coord_paths_step(segs, left_start, right_start, offset + 1u64, byte_length)
             }
         }
     }

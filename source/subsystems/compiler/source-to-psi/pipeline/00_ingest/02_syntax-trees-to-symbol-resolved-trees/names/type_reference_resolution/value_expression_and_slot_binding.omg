@@ -117,22 +117,22 @@ public machine machine_declaration_for_type_slot(
 
 machine find_local_non_value_binder_rev(
     binders: @[LocalBinderRow],
-    idx: u64,
+    index: u64,
     name_hash: u64,
     role: u8
 ) -> u32
-    requires idx <= binders.length
-    terminates by idx {
-    match idx == 0u64 {
+    requires index <= binders.length
+    terminates by index {
+    match index == 0u64 {
         true -> SYM_INVALID,
         false -> {
-            let cur: u64 = idx - 1u64;
-            let row: LocalBinderRow = binders[cur];
+            let current: u64 = index - 1u64;
+            let row: LocalBinderRow = binders[current];
             let role_matches: bool8 = (role == BINDER_ROLE_CALLABLE && (row.kind == PARAM_KIND_MACHINE || row.kind == PARAM_KIND_PROOF)) || (role == BINDER_ROLE_IMPLEMENTATION
                 && (row.kind == PARAM_KIND_IMPLEMENTATION || row.kind == PARAM_KIND_CONST));
             match row.name_hash == name_hash && role_matches {
                 true -> row.symbol,
-                false -> find_local_non_value_binder_rev(binders, cur, name_hash, role)
+                false -> find_local_non_value_binder_rev(binders, current, name_hash, role)
             }
         }
     }
@@ -164,23 +164,23 @@ machine bind_slots_loop(
     local_binders: @[LocalBinderRow],
     formals: @[FormalSlotRow],
     actuals: @mutable [ActualArgRow],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> u64
     requires limit <= formals.length
     requires limit <= actuals.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
-        false -> idx,
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
+        false -> index,
         true -> {
-            let formal: FormalSlotRow = formals[idx];
-            let actual: ActualArgRow = actuals[idx];
+            let formal: FormalSlotRow = formals[index];
+            let actual: ActualArgRow = actuals[index];
             match formal.role == BINDER_ROLE_VALUE {
                 true ->
                     match actual.node_kind == TYPE_REF_NAMED && actual.value_lookup_sym != SYM_INVALID {
                         true -> {
-                            actuals[idx] = ActualArgRow {
+                            actuals[index] = ActualArgRow {
                                 node_kind: actual.node_kind,
                                 symbol: actual.value_lookup_sym,
                                 name_hash: actual.name_hash,
@@ -194,15 +194,15 @@ machine bind_slots_loop(
                                 static_arg_parent: actual.static_arg_parent,
                                 static_arg_parent_kind: actual.static_arg_parent_kind
                             };
-                            bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                            bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit)
                         },
-                        false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                        false -> bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit)
                     },
                 false ->
                     match formal.role == BINDER_ROLE_CALLABLE {
                         true ->
                             match actual.node_kind == TYPE_REF_NAMED {
-                                false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit),
+                                false -> bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit),
                                 true -> {
                                     let raw: u32 = resolve_non_value_slot_argument(
                                         local_binders,
@@ -224,7 +224,7 @@ machine bind_slots_loop(
                                     };
                                     match adjusted != SYM_INVALID {
                                         true -> {
-                                            actuals[idx] = ActualArgRow {
+                                            actuals[index] = ActualArgRow {
                                                 node_kind: actual.node_kind,
                                                 symbol: adjusted,
                                                 name_hash: actual.name_hash,
@@ -238,15 +238,15 @@ machine bind_slots_loop(
                                                 static_arg_parent: actual.static_arg_parent,
                                                 static_arg_parent_kind: actual.static_arg_parent_kind
                                             };
-                                            bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                            bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit)
                                         },
-                                        false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                        false -> bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit)
                                     }
                                 }
                             },
                         false ->
                             match formal.role == BINDER_ROLE_IMPLEMENTATION && (actual.node_kind == TYPE_REF_NAMED || actual.node_kind == TYPE_REF_GENERIC) {
-                                false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit),
+                                false -> bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit),
                                 true -> {
                                     let selected: u32 = resolve_non_value_slot_argument(
                                         local_binders,
@@ -257,7 +257,7 @@ machine bind_slots_loop(
                                     );
                                     match selected != SYM_INVALID {
                                         true -> {
-                                            actuals[idx] = ActualArgRow {
+                                            actuals[index] = ActualArgRow {
                                                 node_kind: actual.node_kind,
                                                 symbol: selected,
                                                 name_hash: actual.name_hash,
@@ -271,9 +271,9 @@ machine bind_slots_loop(
                                                 static_arg_parent: actual.static_arg_parent,
                                                 static_arg_parent_kind: actual.static_arg_parent_kind
                                             };
-                                            bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                            bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit)
                                         },
-                                        false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                        false -> bind_slots_loop(local_binders, formals, actuals, index + 1u64, limit)
                                     }
                                 }
                             }
@@ -298,17 +298,17 @@ public machine bind_named_slot_arguments(
 
 machine find_type_param_by_name(
     binders: @[LocalBinderRow],
-    idx: u64,
+    index: u64,
     name_hash: u64
 ) -> u32
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx < binders.length {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match index < binders.length {
         false -> SYM_INVALID,
         true ->
-            match binders[idx].name_hash == name_hash {
-                true -> binders[idx].symbol,
-                false -> find_type_param_by_name(binders, idx + 1u64, name_hash)
+            match binders[index].name_hash == name_hash {
+                true -> binders[index].symbol,
+                false -> find_type_param_by_name(binders, index + 1u64, name_hash)
             }
     }
 }

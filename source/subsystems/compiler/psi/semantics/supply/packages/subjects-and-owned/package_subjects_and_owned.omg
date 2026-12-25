@@ -87,11 +87,11 @@ public data OwnedOriginResult [copy] {
 
 machine mask_has(
     mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8 {
-    transition (idx < 64u64) {
+    transition (index < 64u64) {
         true -> {
-            (mask & (1u64 << idx)) != 0u64
+            (mask & (1u64 << index)) != 0u64
         },
         false -> false
     }
@@ -123,21 +123,21 @@ public machine same_storage_at(
 }
 
 public machine same_observed_value(
-    a: Observation,
-    b: Observation
+    left: Observation,
+    right: Observation
 ) -> bool8 {
-    transition (!a.valid || !b.valid || a.home_id != b.home_id) {
+    transition (!left.valid || !right.valid || left.home_id != right.home_id) {
         true -> false,
         false -> {
-            transition (a.at_site == b.at_site) {
+            transition (left.at_site == right.at_site) {
                 true -> true,
                 false -> {
-                    let direct_unchanged: bool8 = mask_has(a.unchanged_to_mask, b.at_site) || mask_has(b.unchanged_to_mask, a.at_site);
+                    let direct_unchanged: bool8 = mask_has(left.unchanged_to_mask, right.at_site) || mask_has(right.unchanged_to_mask, left.at_site);
                     transition (direct_unchanged) {
                         true -> true,
                         false -> {
-                            let origin_eligible: bool8 = a.home_kind == PLACE_PARAM || a.home_kind == PLACE_OP_RESULT;
-                            origin_eligible && a.unchanged_from_origin && b.unchanged_from_origin
+                            let origin_eligible: bool8 = left.home_kind == PLACE_PARAM || left.home_kind == PLACE_OP_RESULT;
+                            origin_eligible && left.unchanged_from_origin && right.unchanged_from_origin
                         }
                     }
                 }
@@ -149,16 +149,16 @@ public machine same_observed_value(
 machine chain_contains(
     obs: @[Observation],
     chain: @[u64],
-    len: u64,
+    byte_length: u64,
     cand_idx: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= chain.length
-    terminates by chain.length - pos {
-    transition (pos < len && pos < chain.length && cand_idx < obs.length) {
+    requires position <= chain.length
+    terminates by chain.length - position {
+    transition (position < byte_length && position < chain.length && cand_idx < obs.length) {
         false -> false,
         true -> {
-            let prev_idx: u64 = chain[pos];
+            let prev_idx: u64 = chain[position];
             transition (prev_idx < obs.length) {
                 false -> false,
                 true -> {
@@ -166,7 +166,7 @@ machine chain_contains(
                     let cand: Observation = obs[cand_idx];
                     transition (prev.home_id == cand.home_id && prev.at_site == cand.at_site) {
                         true -> true,
-                        false -> chain_contains(obs, chain, len, cand_idx, pos + 1u64)
+                        false -> chain_contains(obs, chain, byte_length, cand_idx, position + 1u64)
                     }
                 }
             }
@@ -183,26 +183,26 @@ machine build_ancestry_loop(
     obs: @[Observation],
     cur_idx: u64,
     chain: @mutable [u64],
-    len: u64
+    byte_length: u64
 ) -> AncestryBuildResult
-    requires len <= chain.length
+    requires byte_length <= chain.length
     ensures result.len <= chain.length
-    terminates by chain.length - len {
+    terminates by chain.length - byte_length {
     transition (cur_idx < obs.length) {
-        false -> AncestryBuildResult { len: len, truncated: false },
+        false -> AncestryBuildResult { len: byte_length, truncated: false },
         true -> {
-            let o: Observation = obs[cur_idx];
-            transition (!o.valid) {
-                true -> AncestryBuildResult { len: len, truncated: false },
+            let offset: Observation = obs[cur_idx];
+            transition (!offset.valid) {
+                true -> AncestryBuildResult { len: byte_length, truncated: false },
                 false -> {
-                    transition (chain_contains(obs, @chain[..], len, cur_idx, 0u64)) {
-                        true -> AncestryBuildResult { len: len, truncated: false },
+                    transition (chain_contains(obs, @chain[..], byte_length, cur_idx, 0u64)) {
+                        true -> AncestryBuildResult { len: byte_length, truncated: false },
                         false -> {
-                            transition (len < chain.length) {
-                                false -> AncestryBuildResult { len: len, truncated: true },
+                            transition (byte_length < chain.length) {
+                                false -> AncestryBuildResult { len: byte_length, truncated: true },
                                 true -> {
-                                    chain[len] = cur_idx;
-                                    build_ancestry_loop(obs, o.copied_from_idx, chain, len + 1u64)
+                                    chain[byte_length] = cur_idx;
+                                    build_ancestry_loop(obs, offset.copied_from_idx, chain, byte_length + 1u64)
                                 }
                             }
                         }
@@ -215,7 +215,7 @@ machine build_ancestry_loop(
 
 machine any_pair_inner(
     obs: @[Observation],
-    a: Observation,
+    left: Observation,
     right: @[u64],
     right_len: u64,
     rj: u64
@@ -229,9 +229,9 @@ machine any_pair_inner(
             transition (ridx < obs.length) {
                 false -> false,
                 true -> {
-                    transition (same_observed_value(a, obs[ridx])) {
+                    transition (same_observed_value(left, obs[ridx])) {
                         true -> true,
-                        false -> any_pair_inner(obs, a, right, right_len, rj + 1u64)
+                        false -> any_pair_inner(obs, left, right, right_len, rj + 1u64)
                     }
                 }
             }
@@ -363,17 +363,17 @@ public machine classify_owned_write(
 
 machine clear_seen_prefix(
     seen: @mutable [bool8],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires len <= seen.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= seen.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {},
         false -> {
-            seen[idx] = false;
-            clear_seen_prefix(seen, len, idx + 1u64)
+            seen[index] = false;
+            clear_seen_prefix(seen, byte_length, index + 1u64)
         }
     }
 }

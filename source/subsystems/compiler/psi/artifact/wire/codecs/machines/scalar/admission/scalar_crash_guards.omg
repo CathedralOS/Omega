@@ -148,14 +148,14 @@ public machine normalize_guard(
         ops[index].kind == |scalar|::BOOLEAN_NOT -> normalize_guard(ops, index, |scalar|::BooleanGuard { value: ops[index].left, expected: !fact.expected }),
         ops[index].kind != |scalar|::BOOLEAN_EQUAL -> fact,
         _ -> {
-            let op: |scalar|::ScalarOperation = ops[index];
-            let right: u64 = producer(ops, index, op.right);
-            let left: u64 = producer(ops, index, op.left);
+            let operation: |scalar|::ScalarOperation = ops[index];
+            let right: u64 = producer(ops, index, operation.right);
+            let left: u64 = producer(ops, index, operation.left);
             transition {
                 right < ops.length && ops[right].kind == |scalar|::BOOLEAN_CONSTANT ->
-                    normalize_guard(ops, index, |scalar|::BooleanGuard { value: op.left, expected: fact.expected == (ops[right].constant == 1) }),
+                    normalize_guard(ops, index, |scalar|::BooleanGuard { value: operation.left, expected: fact.expected == (ops[right].constant == 1) }),
                 left < ops.length && ops[left].kind == |scalar|::BOOLEAN_CONSTANT ->
-                    normalize_guard(ops, index, |scalar|::BooleanGuard { value: op.right, expected: fact.expected == (ops[left].constant == 1) }),
+                    normalize_guard(ops, index, |scalar|::BooleanGuard { value: operation.right, expected: fact.expected == (ops[left].constant == 1) }),
                 _ -> fact
             }
         }
@@ -361,22 +361,22 @@ public machine proves_dispatch_arrival(
     machine checked_sites(
         ops: @[|scalar|::ScalarOperation],
         prior: u64,
-        i: u64,
+        index: u64,
         last: u64,
         count: u64
     ) -> u64
-        requires i <= ops.length
-        terminates by ops.length - i {
+        requires index <= ops.length
+        terminates by ops.length - index {
         transition {
-            i == ops.length ->
+            index == ops.length ->
                 match last <= prior +| count {
                     true -> count,
                     false -> ops.length +| 1
                 },
-            ops[i].runtime_index_slot != 0 -> ops.length +| 1,
-            ops[i].obligation == 0 -> checked_sites(ops, prior, i + 1, last, count),
-            ops[i].obligation <= last || !|leaf_checks|::native_checked_integer(ops[i].kind) -> ops.length +| 1,
-            _ -> checked_sites(ops, prior, i + 1, ops[i].obligation, count +| 1)
+            ops[index].runtime_index_slot != 0 -> ops.length +| 1,
+            ops[index].obligation == 0 -> checked_sites(ops, prior, index + 1, last, count),
+            ops[index].obligation <= last || !|leaf_checks|::native_checked_integer(ops[index].kind) -> ops.length +| 1,
+            _ -> checked_sites(ops, prior, index + 1, ops[index].obligation, count +| 1)
         }
     }
 
@@ -394,20 +394,20 @@ public machine proves_dispatch_arrival(
         left: u64
     ) -> bool8
         terminates by left {
-        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
-        let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-        let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+        let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
+        let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
         transition {
             left == 0 || !machine_id.ok || machine_id.value != owner || !header.ok || header.value <= previous || header.value == body.entry_block -> false,
-            !arrival(bytes, @mutable pos, empty, table, body, ops, arguments, prior, header.value) -> false,
-            pos.offset == bytes.length -> true,
-            _ -> headers(bytes, owner, table, body, ops, arguments, empty, prior, pos.offset, header.value, left - 1)
+            !arrival(bytes, @mutable cursor_position, empty, table, body, ops, arguments, prior, header.value) -> false,
+            cursor_position.offset == bytes.length -> true,
+            _ -> headers(bytes, owner, table, body, ops, arguments, empty, prior, cursor_position.offset, header.value, left - 1)
         }
     }
 
     machine arrival(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         empty: @|local_records|::Locals,
         table: @|scalar|::ScalarBlocks,
         body: @|scalar|::ScalarBodyResult,
@@ -434,15 +434,8 @@ public machine proves_dispatch_arrival(
                     target.param_count != 1 || formal >= table.param_count || formal >= table.params.length -> false,
                     _ -> {
                         let edge: |guarantees|::Witness = binding(table, body, ops, row.id, table.params[formal], arguments[argument]);
-                        edge.parameter != 0 && |guarantees|::predicate(bytes, empty, pos, edge) && |row_fields|::count_is(bytes, pos, 1) && arrival_id(
-                            bytes,
-                            pos,
-                            table,
-                            body,
-                            source,
-                            jump.edge,
-                            prior
-                        )
+                        edge.parameter != 0 && |guarantees|::predicate(bytes, empty, cursor_position, edge) && |row_fields|::count_is(bytes, cursor_position, 1)
+                            && arrival_id(bytes, cursor_position, table, body, source, jump.edge, prior)
                     }
                 }
             }
@@ -451,15 +444,15 @@ public machine proves_dispatch_arrival(
 
     machine arrival_id(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         table: @|scalar|::ScalarBlocks,
         body: @|scalar|::ScalarBodyResult,
         source: u64,
         edge: u64,
         prior: u64
     ) -> bool8 {
-        let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-        let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+        let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+        let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
         // Joins without predicates still consume arrival IDs.
         let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge, 0);
         id.ok && id.value != 0 && id.value == edge && |formations|::unique_edge_source(table, body, edge, 0, |scalar|::MAX_BLOCKS) == source && obligation.ok
@@ -548,10 +541,11 @@ public machine proves_dispatch_arrival(
         first: u64,
         second: u64
     ) -> bool8 {
-        let a: u64 = producer(ops, count, first);
-        let b: u64 = producer(ops, count, second);
-        a < ops.length && b < ops.length && ops[a].kind == |scalar|::BOOLEAN_CONSTANT && ops[b].kind == |scalar|::BOOLEAN_CONSTANT && |scalar|::is_boolean(ops[a].result.scalar_type)
-            && |scalar|::is_boolean(ops[b].result.scalar_type) && ops[a].constant <= 1 && ops[a].constant == ops[b].constant
+        let left: u64 = producer(ops, count, first);
+        let right: u64 = producer(ops, count, second);
+        left < ops.length && right < ops.length && ops[left].kind == |scalar|::BOOLEAN_CONSTANT && ops[right].kind == |scalar|::BOOLEAN_CONSTANT
+            && |scalar|::is_boolean(ops[left].result.scalar_type) && |scalar|::is_boolean(ops[right].result.scalar_type) && ops[left].constant <= 1
+            && ops[left].constant == ops[right].constant
     }
 }
 
@@ -627,10 +621,10 @@ public machine valid_guards(
 ) -> bool8
     requires block_slot < |scalar|::MAX_BLOCKS {
     let row: |scalar|::ScalarBlock = table.rows[block_slot];
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
     (guards.count == 1 && guard_from_transfers(table, body, arguments, row, guards.first)) || all(
         bytes,
-        @mutable pos,
+        @mutable cursor_position,
         table,
         block_slot,
         params,
@@ -642,7 +636,7 @@ public machine valid_guards(
 
     machine all(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         table: @|scalar|::ScalarBlocks,
         block_slot: u64,
         params: @[|scalar|::ScalarValue],
@@ -656,14 +650,14 @@ public machine valid_guards(
         transition remaining == 0 {
             true -> true,
             false -> {
-                let claim: |scalar|::BooleanGuard = |block_rows|::read_boolean_guard(bytes, pos);
+                let claim: |scalar|::BooleanGuard = |block_rows|::read_boolean_guard(bytes, cursor_position);
                 transition {
                     claim.value == 0 || !|scalar|::is_boolean(|value_checks|::visible_type(table, block_slot, params, body, ops, at, claim.value)) -> false,
                     _ -> {
                         let wanted: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, claim);
                         let fact: |scalar|::BooleanGuard = branch_fact(table, body, ops, table.rows[block_slot].id, body.block_count, wanted);
                         transition wanted.value != 0 && fact.value != 0 {
-                            true -> all(bytes, pos, table, block_slot, params, body, ops, at, remaining - 1),
+                            true -> all(bytes, cursor_position, table, block_slot, params, body, ops, at, remaining - 1),
                             false -> false
                         }
                     }

@@ -29,32 +29,32 @@ public data ExpandResult [copy] {
 }
 
 machine contains_u32(
-    buf: @[u32],
-    len: u64,
+    buffer: @[u32],
+    byte_length: u64,
     target: u32
 ) -> bool8 {
-    let bound: u64 = match len <= buf.length {
-        true -> len,
-        false -> buf.length
+    let bound: u64 = match byte_length <= buffer.length {
+        true -> byte_length,
+        false -> buffer.length
     };
-    walk(buf, bound, target, bound)
+    walk(buffer, bound, target, bound)
 
     machine walk(
-        buf: @[u32],
+        buffer: @[u32],
         bound: u64,
         target: u32,
         remaining: u64
     ) -> bool8
-        requires bound <= buf.length
+        requires bound <= buffer.length
         requires remaining <= bound
         terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = bound - remaining;
-                match buf[idx] == target {
+                let index: u64 = bound - remaining;
+                match buffer[index] == target {
                     true -> true,
-                    false -> walk(buf, bound, target, remaining - 1u64)
+                    false -> walk(buffer, bound, target, remaining - 1u64)
                 }
             }
         }
@@ -84,8 +84,8 @@ machine frame_stack_contains(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = bound - remaining;
-                match frames[idx].symbol == target {
+                let index: u64 = bound - remaining;
+                match frames[index].symbol == target {
                     true -> true,
                     false -> walk(frames, bound, target, remaining - 1u64)
                 }
@@ -96,12 +96,12 @@ machine frame_stack_contains(
 
 machine contains_member(
     out: @[ExpandedMember],
-    len: u64,
+    byte_length: u64,
     sym: u32,
     carrier: u32
 ) -> bool8 {
-    let bound: u64 = match len <= out.length {
-        true -> len,
+    let bound: u64 = match byte_length <= out.length {
+        true -> byte_length,
         false -> out.length
     };
     walk(out, bound, sym, carrier, bound)
@@ -119,9 +119,9 @@ machine contains_member(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = bound - remaining;
-                let m: ExpandedMember = out[idx];
-                match m.symbol == sym && m.carrier_type == carrier {
+                let index: u64 = bound - remaining;
+                let mask: ExpandedMember = out[index];
+                match mask.symbol == sym && mask.carrier_type == carrier {
                     true -> true,
                     false -> walk(out, bound, sym, carrier, remaining - 1u64)
                 }
@@ -372,16 +372,16 @@ machine indexed_member_key_less(
 machine indexed_member_keys_is_sorted_loop(
     indexed_keys: @[IndexedMemberKey],
     key_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires key_count <= indexed_keys.length && idx <= key_count
-    terminates by key_count - idx {
-    transition idx >= key_count {
+    requires key_count <= indexed_keys.length && index <= key_count
+    terminates by key_count - index {
+    transition index >= key_count {
         true -> true,
         false ->
-            match idx > 0u64 && indexed_member_key_less(indexed_keys[idx], indexed_keys[idx - 1u64]) {
+            match index > 0u64 && indexed_member_key_less(indexed_keys[index], indexed_keys[index - 1u64]) {
                 true -> false,
-                false -> indexed_member_keys_is_sorted_loop(indexed_keys, key_count, idx + 1u64)
+                false -> indexed_member_keys_is_sorted_loop(indexed_keys, key_count, index + 1u64)
             }
     }
 }
@@ -424,14 +424,14 @@ machine indexed_member_keys_sift_down(
 
 machine indexed_member_keys_heapify_loop(
     indexed_keys: @mutable [IndexedMemberKey],
-    idx: u64,
+    index: u64,
     key_count: u64
 )
-    requires key_count <= indexed_keys.length && idx <= key_count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires key_count <= indexed_keys.length && index <= key_count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             indexed_member_keys_sift_down(indexed_keys, parent, key_count);
             indexed_member_keys_heapify_loop(indexed_keys, parent, key_count)
         },
@@ -448,9 +448,9 @@ machine indexed_member_keys_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: IndexedMemberKey = indexed_keys[0u64];
+            let temporary: IndexedMemberKey = indexed_keys[0u64];
             indexed_keys[0u64] = indexed_keys[last];
-            indexed_keys[last] = tmp;
+            indexed_keys[last] = temporary;
             indexed_member_keys_sift_down(indexed_keys, 0u64, last);
             indexed_member_keys_extract_loop(indexed_keys, last)
         },

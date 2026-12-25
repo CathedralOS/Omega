@@ -23,33 +23,33 @@ public data Projections {
 // suffix needs field-identity substitution and cannot become a root.
 public machine selected(
     input: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     writes: @mutable u64
 ) -> bool8 {
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
-    let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, cursor_position);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
     $writes = 0;
-    tag.ok && tag.value == 1 && n.ok && n.value <= 64 && roots(input, pos, writes, 0, n.value as u64)
+    tag.ok && tag.value == 1 && count.ok && count.value <= 64 && roots(input, cursor_position, writes, 0, count.value as u64)
 
     machine roots(
         input: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         writes: @mutable u64,
         minimum: u64,
-        n: u64
+        count: u64
     ) -> bool8
-        terminates by n {
-        transition n == 0 {
+        terminates by count {
+        transition count == 0 {
             true -> true,
             false -> {
-                let index: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
-                let fields: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
-                let i: u64 = index.value as u64;
+                let index: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
+                let fields: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
+                let entry_index: u64 = index.value as u64;
                 transition {
-                    !index.ok || i < minimum || i >= 64 || !fields.ok || fields.value != 0 -> false,
+                    !index.ok || entry_index < minimum || entry_index >= 64 || !fields.ok || fields.value != 0 -> false,
                     _ -> {
-                        $writes = $writes | (1u64 <<% i);
-                        roots(input, pos, writes, i + 1, n - 1)
+                        $writes = $writes | (1u64 <<% entry_index);
+                        roots(input, cursor_position, writes, entry_index + 1, count - 1)
                     }
                 }
             }
@@ -61,55 +61,55 @@ public machine selected(
 // targets. Preserve the canonical order (binder, callee, target).
 public machine read(
     input: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     formals: |inputs|::Formals,
     scalars: u64,
     out: @mutable Projections,
-    n: u64
+    total_count: u64
 ) -> bool8 {
     let arity: u64 = scalars +| (formals.span.count as u64);
     let end: u64 = formals.start;
-    out.count = n;
+    out.count = total_count;
     transition {
-        n == 0 -> true,
-        n > out.rows.length || end < arity || end > input.length -> false,
-        _ -> decode(input, pos, @input[end - arity..end], @mutable out.rows[..n], 0)
+        total_count == 0 -> true,
+        total_count > out.rows.length || end < arity || end > input.length -> false,
+        _ -> decode(input, cursor_position, @input[end - arity..end], @mutable out.rows[..total_count], 0)
     }
 
     machine decode(
         input: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         order: @[u8],
         rows: @mutable [Projection],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i == rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index == rows.length {
             true -> true,
             false -> {
-                let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
-                let binder: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
-                let callee: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
-                let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
-                let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
-                let depth: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, cursor_position);
+                let binder: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
+                let callee: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
+                let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, cursor_position);
+                let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
+                let depth: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
                 let authored: u64 = position(order, target.value, 0);
                 transition {
                     !tag.ok || tag.value != 1 || !binder.ok || !callee.ok || callee.value >= 64 -> false,
                     !kind.ok || kind.value != 1 || !target.ok || target.value >= 64 || !depth.ok || depth.value != 0 -> false,
                     authored >= order.length -> false,
                     _ -> {
-                        rows[i] = Projection {
+                        rows[index] = Projection {
                             binder: binder.value,
                             callee: callee.value,
                             target: target.value,
                             authored: authored,
                             ..
                         };
-                        transition i > 0 && !before(rows[i - 1], rows[i]) {
+                        transition index > 0 && !before(rows[index - 1], rows[index]) {
                             true -> false,
-                            false -> decode(input, pos, order, rows, i + 1)
+                            false -> decode(input, cursor_position, order, rows, index + 1)
                         }
                     }
                 }
@@ -118,29 +118,29 @@ public machine read(
     }
 
     machine before(
-        a: Projection,
-        b: Projection
+        left: Projection,
+        right: Projection
     ) -> bool8 {
         transition {
-            a.binder != b.binder -> a.binder < b.binder,
-            a.callee != b.callee -> a.callee < b.callee,
-            _ -> a.target < b.target
+            left.binder != right.binder -> left.binder < right.binder,
+            left.callee != right.callee -> left.callee < right.callee,
+            _ -> left.target < right.target
         }
     }
 
     machine position(
         order: @[u8],
         ordinal: u32,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= order.length
-        terminates by order.length - i {
+        requires index <= order.length
+        terminates by order.length - index {
         transition {
-            i == order.length -> i,
-            order[i] == |contract|::PARAM_KIND_SCALAR -> position(order, ordinal, i + 1),
-            order[i] != |contract|::PARAM_KIND_STRUCTURAL -> order.length,
-            ordinal == 0 -> i,
-            _ -> position(order, ordinal - 1, i + 1)
+            index == order.length -> index,
+            order[index] == |contract|::PARAM_KIND_SCALAR -> position(order, ordinal, index + 1),
+            order[index] != |contract|::PARAM_KIND_STRUCTURAL -> order.length,
+            ordinal == 0 -> index,
+            _ -> position(order, ordinal - 1, index + 1)
         }
     }
 }
@@ -148,15 +148,15 @@ public machine read(
 public machine commit(
     encoder: @mutable |digest|::DomainDigestEncoder,
     projections: @Projections,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 64
-    terminates by 64 - i {
+    requires index <= 64
+    terminates by 64 - index {
     transition {
-        i == projections.count -> true,
-        i >= 64 || i >= projections.rows.length -> false,
+        index == projections.count -> true,
+        index >= 64 || index >= projections.rows.length -> false,
         _ -> {
-            let row: Projection = projections.rows[i];
+            let row: Projection = projections.rows[index];
             |digest|::dde_byte(encoder, 1);
             |digest|::dde_u64(encoder, row.binder as u64);
             |digest|::dde_u64(encoder, row.callee as u64);
@@ -164,7 +164,7 @@ public machine commit(
             |digest|::dde_byte(encoder, 0);
             |digest|::dde_u64(encoder, row.authored);
             |digest|::dde_len(encoder, 0);
-            commit(encoder, projections, i + 1)
+            commit(encoder, projections, index + 1)
         }
     }
 }
@@ -189,21 +189,21 @@ public machine apply(
         binder: u32,
         writes: u64,
         out: @mutable Projections,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= args.length
-        terminates by args.length - i {
+        requires index <= args.length
+        terminates by args.length - index {
         transition {
-            i == args.length -> writes == 0,
-            i >= 64 -> false,
+            index == args.length -> writes == 0,
+            index >= 64 -> false,
             _ -> {
-                let row: |inputs|::Input = args[i];
+                let row: |inputs|::Input = args[index];
                 let written: bool8 = (writes & 1) != 0;
                 let writable: bool8 = |inputs|::writable(row.access);
                 transition {
                     written && !writable -> false,
                     writable && (row.place == 0 || row.place >(parameters.count as u64) || row.place > 64) -> false,
-                    writable && !consume(out, binder, i, row.place -| 1, 0) -> false,
+                    writable && !consume(out, binder, index, row.place -| 1, 0) -> false,
                     _ -> {
                         match written {
                             true -> {
@@ -211,7 +211,7 @@ public machine apply(
                             },
                             false -> {}
                         };
-                        walk(args, parameters, binder, writes >>% 1, out, i + 1)
+                        walk(args, parameters, binder, writes >>% 1, out, index + 1)
                     }
                 }
             }
@@ -223,16 +223,16 @@ public machine apply(
         binder: u32,
         callee: u64,
         target: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= 64
-        terminates by 64 - i {
+        requires index <= 64
+        terminates by 64 - index {
         transition {
-            i >= out.count || i >= 64 || i >= out.rows.length -> false,
-            out.rows[i].binder != binder || (out.rows[i].callee as u64) != callee || (out.rows[i].target as u64) != target ->
-                consume(out, binder, callee, target, i + 1),
+            index >= out.count || index >= 64 || index >= out.rows.length -> false,
+            out.rows[index].binder != binder || (out.rows[index].callee as u64) != callee || (out.rows[index].target as u64) != target ->
+                consume(out, binder, callee, target, index + 1),
             _ -> {
-                out.rows[i].used = true;
+                out.rows[index].used = true;
                 true
             }
         }
@@ -241,13 +241,13 @@ public machine apply(
 
 public machine complete(
     projections: @Projections,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 64
-    terminates by 64 - i {
+    requires index <= 64
+    terminates by 64 - index {
     transition {
-        i == projections.count -> true,
-        i >= 64 || i >= projections.rows.length || !projections.rows[i].used -> false,
-        _ -> complete(projections, i + 1)
+        index == projections.count -> true,
+        index >= 64 || index >= projections.rows.length || !projections.rows[index].used -> false,
+        _ -> complete(projections, index + 1)
     }
 }

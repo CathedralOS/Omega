@@ -29,14 +29,14 @@ public data KnownBoolEntry [copy] {
 }
 
 public machine join_handle_state(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8 {
-    match a > HANDLE_UNKNOWN || b > HANDLE_UNKNOWN {
+    match first_byte > HANDLE_UNKNOWN || byte > HANDLE_UNKNOWN {
         true -> HANDLE_UNKNOWN,
         _ ->
-            match a == b {
-                true -> a,
+            match first_byte == byte {
+                true -> first_byte,
                 _ -> HANDLE_UNKNOWN
             }
     }
@@ -61,29 +61,29 @@ machine join_handles_loop(
                 true -> {
                     match li < left.length && ri < right.length {
                         true -> {
-                            let l: HandleEntry = left[li];
-                            let r: HandleEntry = right[ri];
-                            match l.acq_site == r.acq_site {
+                            let left_bound: HandleEntry = left[li];
+                            let range_value: HandleEntry = right[ri];
+                            match left_bound.acq_site == range_value.acq_site {
                                 true -> {
                                     out[written] = HandleEntry {
-                                        acq_site: l.acq_site,
-                                        state: join_handle_state(l.state, r.state)
+                                        acq_site: left_bound.acq_site,
+                                        state: join_handle_state(left_bound.state, range_value.state)
                                     };
                                     join_handles_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64)
                                 },
                                 _ -> {
-                                    match l.acq_site < r.acq_site {
+                                    match left_bound.acq_site < range_value.acq_site {
                                         true -> {
                                             out[written] = HandleEntry {
-                                                acq_site: l.acq_site,
-                                                state: join_handle_state(l.state, HANDLE_UNACQUIRED)
+                                                acq_site: left_bound.acq_site,
+                                                state: join_handle_state(left_bound.state, HANDLE_UNACQUIRED)
                                             };
                                             join_handles_loop(left, right, li + 1u64, ri, out, written + 1u64)
                                         },
                                         _ -> {
                                             out[written] = HandleEntry {
-                                                acq_site: r.acq_site,
-                                                state: join_handle_state(HANDLE_UNACQUIRED, r.state)
+                                                acq_site: range_value.acq_site,
+                                                state: join_handle_state(HANDLE_UNACQUIRED, range_value.state)
                                             };
                                             join_handles_loop(left, right, li, ri + 1u64, out, written + 1u64)
                                         }
@@ -94,18 +94,18 @@ machine join_handles_loop(
                         _ -> {
                             match li < left.length {
                                 true -> {
-                                    let l: HandleEntry = left[li];
+                                    let level: HandleEntry = left[li];
                                     out[written] = HandleEntry {
-                                        acq_site: l.acq_site,
-                                        state: join_handle_state(l.state, HANDLE_UNACQUIRED)
+                                        acq_site: level.acq_site,
+                                        state: join_handle_state(level.state, HANDLE_UNACQUIRED)
                                     };
                                     join_handles_loop(left, right, li + 1u64, ri, out, written + 1u64)
                                 },
                                 _ -> {
-                                    let r: HandleEntry = right[ri];
+                                    let right_value: HandleEntry = right[ri];
                                     out[written] = HandleEntry {
-                                        acq_site: r.acq_site,
-                                        state: join_handle_state(HANDLE_UNACQUIRED, r.state)
+                                        acq_site: right_value.acq_site,
+                                        state: join_handle_state(HANDLE_UNACQUIRED, right_value.state)
                                     };
                                     join_handles_loop(left, right, li, ri + 1u64, out, written + 1u64)
                                 }
@@ -143,21 +143,21 @@ machine join_bits_clear_loop(
     terminates by left.length - li + (right.length - ri) {
     transition li < left.length && ri < right.length {
         true -> {
-            let l: BitClearEntry = left[li];
-            let r: BitClearEntry = right[ri];
-            match l.value_id == r.value_id {
+            let left_bound: BitClearEntry = left[li];
+            let range_value: BitClearEntry = right[ri];
+            match left_bound.value_id == range_value.value_id {
                 true -> {
-                    let both: u64 = l.mask & r.mask;
+                    let both: u64 = left_bound.mask & range_value.mask;
                     match both != 0u64 && written < out.length {
                         true -> {
-                            out[written] = BitClearEntry { value_id: l.value_id, mask: both };
+                            out[written] = BitClearEntry { value_id: left_bound.value_id, mask: both };
                             join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64)
                         },
                         _ -> join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written)
                     }
                 },
                 _ -> {
-                    match l.value_id < r.value_id {
+                    match left_bound.value_id < range_value.value_id {
                         true -> join_bits_clear_loop(left, right, li + 1u64, ri, out, written),
                         _ -> join_bits_clear_loop(left, right, li, ri + 1u64, out, written)
                     }
@@ -236,17 +236,17 @@ machine u32_seen_earlier_identity(
 
 machine check_boundaries_loop(
     rows: @[BoundaryDeclRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            let r: BoundaryDeclRow = rows[idx];
-            let valid: bool8 = r.boundary_id != 0u32 && r.identity_index != 0u32 && !u32_seen_earlier_boundary_id(rows, r.boundary_id, idx, 0u64)
-                && !u32_seen_earlier_identity(rows, r.identity_index, idx, 0u64);
+            let row: BoundaryDeclRow = rows[index];
+            let valid: bool8 = row.boundary_id != 0u32 && row.identity_index != 0u32 && !u32_seen_earlier_boundary_id(rows, row.boundary_id, index, 0u64)
+                && !u32_seen_earlier_identity(rows, row.identity_index, index, 0u64);
             match valid {
-                true -> check_boundaries_loop(rows, idx + 1u64),
+                true -> check_boundaries_loop(rows, index + 1u64),
                 _ -> false
             }
         },
@@ -276,16 +276,16 @@ machine u32_in_prefix(
 // An empty identity outranks a duplicate, even when the duplicate comes first.
 machine check_mechanisms(
     values: @[u32],
-    idx: u64,
+    index: u64,
     duplicate: bool8
 ) -> u32
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx < values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index < values.length {
         true ->
-            match values[idx] == 0u32 {
+            match values[index] == 0u32 {
                 true -> CTX_DUP_OR_EMPTY_BOUNDARY,
-                false -> check_mechanisms(values, idx + 1u64, duplicate || u32_in_prefix(values, values[idx], idx, 0u64))
+                false -> check_mechanisms(values, index + 1u64, duplicate || u32_in_prefix(values, values[index], index, 0u64))
             },
         false ->
             match duplicate {
@@ -298,19 +298,19 @@ machine check_mechanisms(
 machine check_bindings_loop(
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= native_binding_boundaries.length
-    terminates by native_binding_boundaries.length - idx {
-    transition idx < native_binding_boundaries.length {
+    requires index <= native_binding_boundaries.length
+    terminates by native_binding_boundaries.length - index {
+    transition index < native_binding_boundaries.length {
         true -> {
-            let b: u32 = native_binding_boundaries[idx];
-            match b == 0u32 || !u32_in_prefix(mechanism_boundaries, b, mechanism_boundaries.length, 0u64) {
+            let right: u32 = native_binding_boundaries[index];
+            match right == 0u32 || !u32_in_prefix(mechanism_boundaries, right, mechanism_boundaries.length, 0u64) {
                 true -> CTX_MISSING_MECHANISM,
                 _ -> {
-                    match u32_in_prefix(native_binding_boundaries, b, idx, 0u64) {
+                    match u32_in_prefix(native_binding_boundaries, right, index, 0u64) {
                         true -> CTX_COMPETING_BINDING,
-                        _ -> check_bindings_loop(mechanism_boundaries, native_binding_boundaries, idx + 1u64)
+                        _ -> check_bindings_loop(mechanism_boundaries, native_binding_boundaries, index + 1u64)
                     }
                 }
             }
@@ -396,20 +396,20 @@ public machine is_admitted_interrupt_mechanism(
 
     machine mechanisms_valid_and_strictly_sorted(
         rows: @[|si|::ExecutionPair],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let row: |si|::ExecutionPair = rows[idx];
+                let row: |si|::ExecutionPair = rows[index];
                 match row.boundary_id == 0u64 || row.operation_kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                     true -> false,
                     false ->
-                        match idx > 0u64 && rows[idx - 1u64].boundary_id >= row.boundary_id {
+                        match index > 0u64 && rows[index - 1u64].boundary_id >= row.boundary_id {
                             true -> false,
-                            false -> mechanisms_valid_and_strictly_sorted(rows, idx + 1u64)
+                            false -> mechanisms_valid_and_strictly_sorted(rows, index + 1u64)
                         }
                 }
             }

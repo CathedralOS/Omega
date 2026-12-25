@@ -111,7 +111,7 @@ public machine codec_address(
 public machine codec_ieee_float(
     format: u8
 ) -> ScalarStorageCodec {
-    let sz: u8 = match format == |sc|::IEEE_FMT_BINARY32 {
+    let size: u8 = match format == |sc|::IEEE_FMT_BINARY32 {
         true -> 4u8,
         false ->
             match format == |sc|::IEEE_FMT_BINARY64 {
@@ -121,7 +121,7 @@ public machine codec_ieee_float(
     };
     ScalarStorageCodec {
         kind: CODEC_IEEE_FLOAT,
-        byte_size: sz,
+        byte_size: size,
         sign: 0u8,
         float_format: format,
         callable_contract: 0u64
@@ -141,10 +141,10 @@ public machine codec_callable(
 }
 
 public machine scalar_storage_codec_eq(
-    a: ScalarStorageCodec,
-    b: ScalarStorageCodec
+    left: ScalarStorageCodec,
+    right: ScalarStorageCodec
 ) -> bool8 {
-    a.kind == b.kind && a.byte_size == b.byte_size && a.sign == b.sign && a.float_format == b.float_format && a.callable_contract == b.callable_contract
+    left.kind == right.kind && left.byte_size == right.byte_size && left.sign == right.sign && left.float_format == right.float_format && left.callable_contract == right.callable_contract
 }
 
 // Mirrors `ScalarStorageCodec::from_closed_scalar` (and `from_scalar` when
@@ -236,15 +236,15 @@ public machine scalar_storage_codec_encode(
     let none: OptU64 = OptU64 { some: false, value: 0u64 };
     match codec.kind {
         1u8 -> {
-            let sz: u8 = codec.byte_size;
-            match sz >= 1u8 && sz <= 8u8 {
+            let size: u8 = codec.byte_size;
+            match size >= 1u8 && size <= 8u8 {
                 false -> none,
                 true ->
                     match codec.sign == |ic|::SIGN_UNSIGNED {
-                        true -> OptU64 { some: true, value: sz as u64 },
+                        true -> OptU64 { some: true, value: size as u64 },
                         false ->
                             match codec.sign == |ic|::SIGN_SIGNED {
-                                true -> OptU64 { some: true, value: (sz as u64) | 256u64 },
+                                true -> OptU64 { some: true, value: (size as u64) | 256u64 },
                                 false -> none
                             }
                     }

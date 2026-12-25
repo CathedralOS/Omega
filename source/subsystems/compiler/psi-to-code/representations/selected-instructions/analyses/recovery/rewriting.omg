@@ -53,17 +53,17 @@ public machine policy_empty(
 }
 
 public machine policy_union(
-    a: PreAllocationPolicy,
-    b: PreAllocationPolicy
+    left: PreAllocationPolicy,
+    right: PreAllocationPolicy
 ) -> PreAllocationPolicy {
-    PreAllocationPolicy { enabled: a.enabled | b.enabled }
+    PreAllocationPolicy { enabled: left.enabled | right.enabled }
 }
 
 public machine policy_contains(
-    a: PreAllocationPolicy,
+    left: PreAllocationPolicy,
     other: PreAllocationPolicy
 ) -> bool8 {
-    (a.enabled & other.enabled) == other.enabled
+    (left.enabled & other.enabled) == other.enabled
 }
 
 public machine isolated_declaration(
@@ -75,22 +75,23 @@ public machine isolated_declaration(
 machine last_def_scan_loop(
     operands: @[OperandEntry],
     op_len: u64,
-    idx: u64,
+    index: u64,
     position: u64,
     register: u32,
     found: bool8,
     best_pos: u64
 ) -> LastDefResult
-    requires op_len <= operands.length && idx <= op_len
-    terminates by op_len - idx {
-    transition (idx >= op_len) {
+    requires op_len <= operands.length && index <= op_len
+    terminates by op_len - index {
+    transition (index >= op_len) {
         true -> LastDefResult { found: found, position: best_pos },
         false -> {
-            let op: OperandEntry = operands[idx];
-            let is_def_before: bool8 = op.instruction_index < position && (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && op.virtual_register == register;
-            transition (is_def_before && (!found || op.instruction_index >= best_pos)) {
-                true -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, true, op.instruction_index),
-                false -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, found, best_pos)
+            let operation: OperandEntry = operands[index];
+            let is_def_before: bool8 = operation.instruction_index < position && (operation.access == ACCESS_DEF || operation.access == ACCESS_USE_DEF)
+                && operation.virtual_register == register;
+            transition (is_def_before && (!found || operation.instruction_index >= best_pos)) {
+                true -> last_def_scan_loop(operands, op_len, index + 1u64, position, register, true, operation.instruction_index),
+                false -> last_def_scan_loop(operands, op_len, index + 1u64, position, register, found, best_pos)
             }
         }
     }
@@ -111,18 +112,18 @@ public machine last_definition_before(
 machine count_register_occurrences_capped(
     operands: @[OperandEntry],
     op_len: u64,
-    idx: u64,
+    index: u64,
     register: u32,
     count: u64
 ) -> u64
-    requires op_len <= operands.length && idx <= op_len && count <= 2u64
-    terminates by op_len - idx {
-    transition (count > 1u64 || idx >= op_len) {
+    requires op_len <= operands.length && index <= op_len && count <= 2u64
+    terminates by op_len - index {
+    transition (count > 1u64 || index >= op_len) {
         true -> count,
         false -> {
-            transition (operands[idx].virtual_register == register) {
-                true -> count_register_occurrences_capped(operands, op_len, idx + 1u64, register, count + 1u64),
-                false -> count_register_occurrences_capped(operands, op_len, idx + 1u64, register, count)
+            transition (operands[index].virtual_register == register) {
+                true -> count_register_occurrences_capped(operands, op_len, index + 1u64, register, count + 1u64),
+                false -> count_register_occurrences_capped(operands, op_len, index + 1u64, register, count)
             }
         }
     }
@@ -141,20 +142,20 @@ public machine register_occurs_once(
 
 machine validate_settlements_loop(
     rows: @[BoundarySettlementRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     block: u32,
     body_len: u32
 ) -> bool8
-    requires len <= rows.length && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            let s: BoundarySettlementRow = rows[idx];
-            transition (s.block == block && s.instruction_index > body_len) {
+            let state: BoundarySettlementRow = rows[index];
+            transition (state.block == block && state.instruction_index > body_len) {
                 true -> false,
-                false -> validate_settlements_loop(rows, len, idx + 1u64, block, body_len)
+                false -> validate_settlements_loop(rows, byte_length, index + 1u64, block, body_len)
             }
         }
     }
@@ -162,26 +163,26 @@ machine validate_settlements_loop(
 
 machine apply_shift_settlements_loop(
     rows: @mutable [BoundarySettlementRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     block: u32,
     removed: u32
 )
-    requires len <= rows.length && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {},
         false -> {
-            let s: BoundarySettlementRow = rows[idx];
-            transition (s.block == block && s.instruction_index > removed) {
+            let state: BoundarySettlementRow = rows[index];
+            transition (state.block == block && state.instruction_index > removed) {
                 true -> {
-                    rows[idx] = BoundarySettlementRow {
-                        block: s.block,
-                        instruction_index: s.instruction_index - 1u32
+                    rows[index] = BoundarySettlementRow {
+                        block: state.block,
+                        instruction_index: state.instruction_index - 1u32
                     };
-                    apply_shift_settlements_loop(rows, len, idx + 1u64, block, removed)
+                    apply_shift_settlements_loop(rows, byte_length, index + 1u64, block, removed)
                 },
-                false -> apply_shift_settlements_loop(rows, len, idx + 1u64, block, removed)
+                false -> apply_shift_settlements_loop(rows, byte_length, index + 1u64, block, removed)
             }
         }
     }
@@ -189,18 +190,18 @@ machine apply_shift_settlements_loop(
 
 public machine shift_boundary_settlements(
     rows: @mutable [BoundarySettlementRow],
-    len: u64,
+    byte_length: u64,
     block: u32,
     body_len: u32,
     removed: u32
 ) -> u8 {
-    transition (len > rows.length) {
+    transition (byte_length > rows.length) {
         true -> SHIFT_ERR_SOURCE_MISMATCH,
         false -> {
-            transition (!validate_settlements_loop(rows, len, 0u64, block, body_len)) {
+            transition (!validate_settlements_loop(rows, byte_length, 0u64, block, body_len)) {
                 true -> SHIFT_ERR_SOURCE_MISMATCH,
                 false -> {
-                    apply_shift_settlements_loop(rows, len, 0u64, block, removed);
+                    apply_shift_settlements_loop(rows, byte_length, 0u64, block, removed);
                     SHIFT_OK
                 }
             }

@@ -23,9 +23,26 @@ public data ChainsState [copy] {
 
 public machine empty_chains_state(
 ) -> ChainsState {
-    let z: |tr|::SiteCoord = |tr|::empty_site_coord();
+    let third_value: |tr|::SiteCoord = |tr|::empty_site_coord();
     ChainsState {
-        entries: [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z],
+        entries: [
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value,
+            third_value
+        ],
         count: 0u64
     }
 }
@@ -48,20 +65,20 @@ public machine chain_matches(
 
     machine has_edge(
         rows: @[CopyEdge],
-        len: u64,
-        src: u32,
-        dst: u32,
+        byte_length: u64,
+        source_value: u32,
+        destination_value: u32,
         index: u64
     ) -> bool8
-        requires len <= rows.length && index <= len
-        terminates by len - index {
-        transition index < len {
+        requires byte_length <= rows.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true -> {
                 let row: CopyEdge = rows[index];
-                match row.is_copy && row.source == src && row.destination == dst {
+                match row.is_copy && row.source == source_value && row.destination == destination_value {
                     true -> true,
-                    false -> has_edge(rows, len, src, dst, index + 1u64)
+                    false -> has_edge(rows, byte_length, source_value, destination_value, index + 1u64)
                 }
             }
         }
@@ -72,7 +89,7 @@ public machine chain_matches(
         input_len: u64,
         output: @[CopyEdge],
         output_len: u64,
-        src: u32,
+        source_value: u32,
         first_dst: u32,
         index: u64
     ) -> bool8
@@ -82,7 +99,7 @@ public machine chain_matches(
             false -> false,
             true -> {
                 let row: CopyEdge = input[index];
-                let ok: bool8 = row.is_copy && row.source == src && row.destination != first_dst && has_edge(
+                let ok: bool8 = row.is_copy && row.source == source_value && row.destination != first_dst && has_edge(
                     output,
                     output_len,
                     first_dst,
@@ -91,7 +108,7 @@ public machine chain_matches(
                 );
                 match ok {
                     true -> true,
-                    false -> scan_second(input, input_len, output, output_len, src, first_dst, index + 1u64)
+                    false -> scan_second(input, input_len, output, output_len, source_value, first_dst, index + 1u64)
                 }
             }
         }
@@ -195,27 +212,27 @@ public machine chains_consider(
                     }
                 },
             true -> {
-                let cur: |tr|::SiteCoord = existing[src_idx];
+                let current: |tr|::SiteCoord = existing[src_idx];
                 match inserted {
                     true -> {
-                        out[dst_idx] = cur;
+                        out[dst_idx] = current;
                         insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 1u64, true, out)
                     },
                     false ->
-                        match |tr|::site_coord_eq(coord, cur) {
+                        match |tr|::site_coord_eq(coord, current) {
                             true -> {
-                                out[dst_idx] = cur;
+                                out[dst_idx] = current;
                                 insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 1u64, true, out)
                             },
                             false ->
-                                match |tr|::site_coord_lt(coord, cur) {
+                                match |tr|::site_coord_lt(coord, current) {
                                     true -> {
                                         out[dst_idx] = coord;
-                                        out[dst_idx + 1u64] = cur;
+                                        out[dst_idx + 1u64] = current;
                                         insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 2u64, true, out)
                                     },
                                     false -> {
-                                        out[dst_idx] = cur;
+                                        out[dst_idx] = current;
                                         insert_sorted_unique(existing, count, coord, src_idx + 1u64, dst_idx + 1u64, false, out)
                                     }
                                 }

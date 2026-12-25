@@ -6,18 +6,18 @@ use forwarding_and_declarations.omg as forwarding_decls;
 
 public machine content_core_has_duplicate_composition_row(
     sorted_fingerprints: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= sorted_fingerprints.length {
-    |entry_claims|::has_duplicate_composition_row(sorted_fingerprints, len)
+    requires byte_length <= sorted_fingerprints.length {
+    |entry_claims|::has_duplicate_composition_row(sorted_fingerprints, byte_length)
 }
 
 public machine content_core_claims_strictly_sorted_by_place(
     rows: @[|entry_claims|::EntryClaimKey],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= rows.length {
-    |entry_claims|::claims_strictly_sorted_by_place(rows, len)
+    requires byte_length <= rows.length {
+    |entry_claims|::claims_strictly_sorted_by_place(rows, byte_length)
 }
 
 public machine content_core_forwarding_terminator_admitted(

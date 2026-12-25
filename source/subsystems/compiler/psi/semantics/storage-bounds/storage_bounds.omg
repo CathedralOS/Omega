@@ -45,13 +45,13 @@ public machine branch_span_valid(
 // Returns true when `a` is a prefix of `b` inside `pool`.
 public machine branch_covers(
     pool: @[u32],
-    a: ActivationClaimBranchSpan,
-    b: ActivationClaimBranchSpan
+    left: ActivationClaimBranchSpan,
+    right: ActivationClaimBranchSpan
 ) -> bool8 {
-    let a_st: u64 = a.start;
-    let a_ln: u64 = a.len;
-    let b_st: u64 = b.start;
-    let b_ln: u64 = b.len;
+    let a_st: u64 = left.start;
+    let a_ln: u64 = left.len;
+    let b_st: u64 = right.start;
+    let b_ln: u64 = right.len;
     match a_st <= pool.length && a_ln <= pool.length - a_st && b_st <= pool.length && b_ln <= pool.length - b_st {
         true -> {
             let a_end: u64 = a_st + a_ln;
@@ -73,14 +73,14 @@ public machine branch_covers(
         machine eq_loop(
             xs: @[u32],
             ys: @[u32],
-            i: u64
+            index: u64
         ) -> bool8
-            requires xs.length <= ys.length && i <= xs.length
-            terminates by xs.length - i {
-            transition i < xs.length {
+            requires xs.length <= ys.length && index <= xs.length
+            terminates by xs.length - index {
+            transition index < xs.length {
                 true ->
-                    match xs[i] == ys[i] {
-                        true -> eq_loop(xs, ys, i + 1u64),
+                    match xs[index] == ys[index] {
+                        true -> eq_loop(xs, ys, index + 1u64),
                         false -> false
                     },
                 false -> true
@@ -91,10 +91,10 @@ public machine branch_covers(
 
 public machine branch_mutually_exclusive(
     pool: @[u32],
-    a: ActivationClaimBranchSpan,
-    b: ActivationClaimBranchSpan
+    left: ActivationClaimBranchSpan,
+    right: ActivationClaimBranchSpan
 ) -> bool8 {
-    branch_span_valid(pool.length, a) && branch_span_valid(pool.length, b) && !branch_covers(pool, a, b) && !branch_covers(pool, b, a)
+    branch_span_valid(pool.length, left) && branch_span_valid(pool.length, right) && !branch_covers(pool, left, right) && !branch_covers(pool, right, left)
 }
 
 public machine aligned_claim_bound(
@@ -175,15 +175,15 @@ public machine compose_claim_bounds(
     machine precheck_rows(
         pool: @[u32],
         rows: @[ClaimBoundRow],
-        i: u64,
+        index: u64,
         trunk_sum: u64,
         trunk_overflow: bool8
     ) -> u8
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: ClaimBoundRow = rows[i];
+                let row: ClaimBoundRow = rows[index];
                 match !row.has_bound {
                     true -> BOUND_ERR_UNBOUNDED_CLAIM,
                     false ->
@@ -197,10 +197,10 @@ public machine compose_claim_bounds(
                                         match row.branch.len == 0u64 {
                                             true ->
                                                 match trunk_overflow || al.value > U64_MAX - trunk_sum {
-                                                    true -> precheck_rows(pool, rows, i + 1u64, trunk_sum, true),
-                                                    false -> precheck_rows(pool, rows, i + 1u64, trunk_sum + al.value, false)
+                                                    true -> precheck_rows(pool, rows, index + 1u64, trunk_sum, true),
+                                                    false -> precheck_rows(pool, rows, index + 1u64, trunk_sum + al.value, false)
                                                 },
-                                            false -> precheck_rows(pool, rows, i + 1u64, trunk_sum, trunk_overflow)
+                                            false -> precheck_rows(pool, rows, index + 1u64, trunk_sum, trunk_overflow)
                                         }
                                 }
                             }
@@ -219,17 +219,17 @@ public machine compose_claim_bounds(
         pool: @[u32],
         rows: @[ClaimBoundRow],
         aligned: @mutable [u64],
-        i: u64,
+        index: u64,
         trunk_sum: u64,
         trunk_overflow: bool8,
         non_trunk_count: u64,
         last_non_trunk_idx: u64
     ) -> PreparedClaims
-        requires aligned.length >= rows.length && i <= rows.length && non_trunk_count <= i
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires aligned.length >= rows.length && index <= rows.length && non_trunk_count <= index
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: ClaimBoundRow = rows[i];
+                let row: ClaimBoundRow = rows[index];
                 match !row.has_bound {
                     true ->
                         PreparedClaims {
@@ -261,24 +261,26 @@ public machine compose_claim_bounds(
                                             last_non_trunk_idx: 0u64
                                         },
                                     false -> {
-                                        aligned[i] = al.value;
+                                        aligned[index] = al.value;
                                         match row.branch.len == 0u64 {
                                             true ->
                                                 match trunk_overflow || al.value > U64_MAX - trunk_sum {
-                                                    true -> prepare_aligned(pool, rows, aligned, i + 1u64, trunk_sum, true, non_trunk_count, last_non_trunk_idx),
+                                                    true ->
+                                                        prepare_aligned(pool, rows, aligned, index + 1u64, trunk_sum, true, non_trunk_count, last_non_trunk_idx),
                                                     false ->
                                                         prepare_aligned(
                                                             pool,
                                                             rows,
                                                             aligned,
-                                                            i + 1u64,
+                                                            index + 1u64,
                                                             trunk_sum + al.value,
                                                             false,
                                                             non_trunk_count,
                                                             last_non_trunk_idx
                                                         )
                                                 },
-                                            false -> prepare_aligned(pool, rows, aligned, i + 1u64, trunk_sum, trunk_overflow, non_trunk_count + 1u64, i)
+                                            false ->
+                                                prepare_aligned(pool, rows, aligned, index + 1u64, trunk_sum, trunk_overflow, non_trunk_count + 1u64, index)
                                         }
                                     }
                                 }
@@ -302,28 +304,28 @@ public machine compose_claim_bounds(
         rows: @[ClaimBoundRow],
         aligned: @[u64],
         target: ActivationClaimBranchSpan,
-        j: u64,
-        acc: u64
+        inner_index: u64,
+        accumulator: u64
     ) -> BoundResult
-        requires aligned.length >= rows.length && j <= rows.length
-        terminates by rows.length - j {
-        transition j < rows.length {
+        requires aligned.length >= rows.length && inner_index <= rows.length
+        terminates by rows.length - inner_index {
+        transition inner_index < rows.length {
             true ->
-                match rows[j].branch.len == 0u64 {
-                    true -> inner_sum(pool, rows, aligned, target, j + 1u64, acc),
+                match rows[inner_index].branch.len == 0u64 {
+                    true -> inner_sum(pool, rows, aligned, target, inner_index + 1u64, accumulator),
                     false ->
-                        match branch_covers(pool, rows[j].branch, target) {
+                        match branch_covers(pool, rows[inner_index].branch, target) {
                             true -> {
-                                let contrib: u64 = aligned[j];
-                                match contrib > U64_MAX - acc {
+                                let contrib: u64 = aligned[inner_index];
+                                match contrib > U64_MAX - accumulator {
                                     true -> BoundResult { status: BOUND_ERR_COMPOSITION_OVERFLOW, value: 0u64 },
-                                    false -> inner_sum(pool, rows, aligned, target, j + 1u64, acc + contrib)
+                                    false -> inner_sum(pool, rows, aligned, target, inner_index + 1u64, accumulator + contrib)
                                 }
                             },
-                            false -> inner_sum(pool, rows, aligned, target, j + 1u64, acc)
+                            false -> inner_sum(pool, rows, aligned, target, inner_index + 1u64, accumulator)
                         }
                 },
-            false -> BoundResult { status: BOUND_OK, value: acc }
+            false -> BoundResult { status: BOUND_OK, value: accumulator }
         }
     }
 
@@ -331,18 +333,18 @@ public machine compose_claim_bounds(
         pool: @[u32],
         rows: @[ClaimBoundRow],
         aligned: @[u64],
-        i: u64,
+        index: u64,
         trunk_sum: u64,
         worst: u64
     ) -> BoundResult
-        requires aligned.length >= rows.length && i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires aligned.length >= rows.length && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match rows[i].branch.len == 0u64 {
-                    true -> outer_loop(pool, rows, aligned, i + 1u64, trunk_sum, worst),
+                match rows[index].branch.len == 0u64 {
+                    true -> outer_loop(pool, rows, aligned, index + 1u64, trunk_sum, worst),
                     false -> {
-                        let sum_res: BoundResult = inner_sum(pool, rows, aligned, rows[i].branch, 0u64, trunk_sum);
+                        let sum_res: BoundResult = inner_sum(pool, rows, aligned, rows[index].branch, 0u64, trunk_sum);
                         match sum_res.status != BOUND_OK {
                             true -> sum_res,
                             false -> {
@@ -350,7 +352,7 @@ public machine compose_claim_bounds(
                                     true -> sum_res.value,
                                     false -> worst
                                 };
-                                outer_loop(pool, rows, aligned, i + 1u64, trunk_sum, next_worst)
+                                outer_loop(pool, rows, aligned, index + 1u64, trunk_sum, next_worst)
                             }
                         }
                     }

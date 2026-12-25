@@ -48,16 +48,16 @@ machine write_services(
                 transition spec.first_parent <= input.service_parent_count && spec.parent_count <= input.service_parent_count - spec.first_parent {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
-                        let s: u8 = |sreach|::encode_service(
+                        let state: u8 = |sreach|::encode_service(
                             writer,
                             semantic_out,
                             spec.id,
                             scratch.service_id_idx[svc_index],
                             @input.service_parents[spec.first_parent..spec.first_parent + spec.parent_count]
                         );
-                        match s == |decl_err|::CODEC_OK {
+                        match state == |decl_err|::CODEC_OK {
                             true -> walk_services_out(input, scratch, semantic_out, writer, svc_index + 1u64),
-                            false -> s
+                            false -> state
                         }
                     }
                 }
@@ -140,13 +140,13 @@ machine collect_boundary_struct_params(
     transition offset == count {
         true -> {},
         _ -> {
-            let p: |canon|::PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
+            let parameter: |canon|::PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
             out[offset] = |acall|::BoundaryStructuralParamWire {
-                place_id: p.place_id,
-                position: p.position,
-                structural_type: p.structural_type,
-                multiplicity: p.multiplicity,
-                access: p.access
+                place_id: parameter.place_id,
+                position: parameter.position,
+                structural_type: parameter.structural_type,
+                multiplicity: parameter.multiplicity,
+                access: parameter.access
             };
             collect_boundary_struct_params(input, first, count, offset + 1u64, out)
         }
@@ -165,8 +165,11 @@ machine collect_boundary_requires(
     transition offset == count {
         true -> {},
         _ -> {
-            let r: |canon|::PublishedBoundaryDomainReq = input.boundary_requires[first + offset];
-            out[offset] = |acall|::BoundaryDomainReqWire { argument_index: r.argument_index, domain: r.domain };
+            let range_value: |canon|::PublishedBoundaryDomainReq = input.boundary_requires[first + offset];
+            out[offset] = |acall|::BoundaryDomainReqWire {
+                argument_index: range_value.argument_index,
+                domain: range_value.domain
+            };
             collect_boundary_requires(input, first, count, offset + 1u64, out)
         }
     }
@@ -210,34 +213,34 @@ machine write_candidates(
                 _ -> {
                     let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[row.boundary - 1];
                     let body: |canon|::PublishedMachineSpec = input.machines[row.candidate - 1];
-                    let p: u64 = boundary.first_struct_param;
-                    let n: u64 = boundary.struct_param_count;
-                    let d: u64 = boundary.first_require;
-                    let m: u64 = boundary.require_count;
-                    let s: u64 = body.first_service_reach;
-                    let k: u64 = body.service_reach_count;
+                    let position: u64 = boundary.first_struct_param;
+                    let count: u64 = boundary.struct_param_count;
+                    let depth: u64 = boundary.first_require;
+                    let mask: u64 = boundary.require_count;
+                    let state: u64 = body.first_service_reach;
+                    let key: u64 = body.service_reach_count;
                     mutable parameters: [|acall|::BoundaryStructuralParamWire; |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS];
                     mutable domains: [|acall|::BoundaryDomainReqWire; |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES];
                     transition {
                         boundary.id != row.boundary || body.id != row.candidate -> false,
-                        input.boundary_struct_param_count > |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS || p > input.boundary_struct_param_count || n > input.boundary_struct_param_count - p || n > parameters.length ->
+                        input.boundary_struct_param_count > |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS || position > input.boundary_struct_param_count || count > input.boundary_struct_param_count - position || count > parameters.length ->
                             false,
-                        input.boundary_require_count > |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES || d > input.boundary_require_count || m > input.boundary_require_count - d || m > domains.length ->
+                        input.boundary_require_count > |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES || depth > input.boundary_require_count || mask > input.boundary_require_count - depth || mask > domains.length ->
                             false,
-                        input.machine_service_id_count > input.machine_service_ids.length || s > input.machine_service_id_count || k > input.machine_service_id_count - s ->
+                        input.machine_service_id_count > input.machine_service_ids.length || state > input.machine_service_id_count || key > input.machine_service_id_count - state ->
                             false,
                         _ -> {
-                            collect_boundary_struct_params(input, p, n, 0, @mutable parameters[..]);
-                            collect_boundary_requires(input, d, m, 0, @mutable domains[..]);
+                            collect_boundary_struct_params(input, position, count, 0, @mutable parameters[..]);
+                            collect_boundary_requires(input, depth, mask, 0, @mutable domains[..]);
                             transition |candidates|::write(
                                     writer,
                                     semantic_out,
                                     row,
                                     keys,
                                     @body.package_key,
-                                    @parameters[..n],
-                                    @domains[..m],
-                                    @input.machine_service_ids[s..s + k]
+                                    @parameters[..count],
+                                    @domains[..mask],
+                                    @input.machine_service_ids[state..state + key]
                                 ) {
                                 false -> false,
                                 true -> write_candidates(input, scratch, semantic_out, writer, index + 1)
@@ -345,16 +348,16 @@ machine write_boundary_machines(
                                         };
                                         mutable scalar_req_buf: [u8; 4096];
                                         let srf: u64 = spec.scalar_require_first as u64;
-                                        let src: u64 = spec.scalar_require_count as u64;
-                                        let sr_res: |codec_bytes|::WriteResult = match src == 0u64 {
+                                        let source: u64 = spec.scalar_require_count as u64;
+                                        let sr_res: |codec_bytes|::WriteResult = match source == 0u64 {
                                             true -> |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 },
                                             false ->
-                                                match srf <= input.contract_require_count && src <= input.contract_require_count - srf && srf + src <= input.contract_requires.length {
+                                                match srf <= input.contract_require_count && source <= input.contract_require_count - srf && srf + source <= input.contract_requires.length {
                                                     true ->
                                                         |evidence|::write_contract_requires_list(
                                                             @mutable scalar_req_buf[..],
                                                             0u64,
-                                                            @input.contract_requires[srf..srf + src]
+                                                            @input.contract_requires[srf..srf + source]
                                                         ),
                                                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
                                                 }

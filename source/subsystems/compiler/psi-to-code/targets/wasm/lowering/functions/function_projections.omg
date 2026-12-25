@@ -58,14 +58,14 @@ public data ReturnTerminatorSpec [copy] {
 machine push_op(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
-            out_ops[cursor] = op;
+            out_ops[cursor] = operation;
             |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
         }
     }
@@ -297,8 +297,8 @@ public machine emit_coro_mark_returned(
     match out_ops.length - start_cursor >= 4u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
-            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
-            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, CORO_DONE_AND_RETURNED_PACKED_U64));
+            let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, second_value.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, CORO_DONE_AND_RETURNED_PACKED_U64));
             let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::STATE_TAG_OFFSET));
             push_op(out_ops, r3.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, |lact|::OUTCOME_RETURNED))
         }
@@ -390,10 +390,10 @@ machine emit_drop_loop(
     transition remaining > 0u64 {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
-            let r: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_simple(|am|::OP_DROP));
-            match r.ok {
-                false -> r,
-                _ -> emit_drop_loop(out_ops, r.count, remaining - 1u64)
+            let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_simple(|am|::OP_DROP));
+            match range_value.ok {
+                false -> range_value,
+                _ -> emit_drop_loop(out_ops, range_value.count, remaining - 1u64)
             }
         }
     }

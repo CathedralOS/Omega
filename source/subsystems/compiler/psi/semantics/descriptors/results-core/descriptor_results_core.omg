@@ -88,29 +88,29 @@ public data LookupResult [copy] {
 // Mirrors `FlatIdMap::get`: O(1) dense-key and out-of-range fast path + O(log N) binary search.
 public machine flat_map_lookup(
     rows: @[FlatEntry],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> LookupResult
-    requires len <= rows.length {
-    match len == 0u64 {
+    requires byte_length <= rows.length {
+    match byte_length == 0u64 {
         true -> LookupResult { found: false, index: 0u64 },
         false -> {
             let first_key: u64 = rows[0u64].key;
-            let last_key: u64 = rows[len - 1u64].key;
+            let last_key: u64 = rows[byte_length - 1u64].key;
             match key < first_key {
                 true -> LookupResult { found: false, index: 0u64 },
                 false ->
                     match key > last_key {
-                        true -> LookupResult { found: false, index: len },
+                        true -> LookupResult { found: false, index: byte_length },
                         false -> {
                             let dense_offset: u64 = key - first_key;
-                            match dense_offset < len && dense_offset < rows.length {
+                            match dense_offset < byte_length && dense_offset < rows.length {
                                 true ->
                                     match rows[dense_offset].key == key {
                                         true -> LookupResult { found: true, index: dense_offset },
-                                        false -> flat_map_lookup_loop(rows, len, key, 0u64, len)
+                                        false -> flat_map_lookup_loop(rows, byte_length, key, 0u64, byte_length)
                                     },
-                                false -> flat_map_lookup_loop(rows, len, key, 0u64, len)
+                                false -> flat_map_lookup_loop(rows, byte_length, key, 0u64, byte_length)
                             }
                         }
                     }
@@ -121,29 +121,29 @@ public machine flat_map_lookup(
 
 machine flat_map_lookup_loop(
     rows: @[FlatEntry],
-    len: u64,
+    byte_length: u64,
     key: u64,
     lo: u64,
     span: u64
 ) -> LookupResult
-    requires len <= rows.length && lo <= len && span <= len - lo
+    requires byte_length <= rows.length && lo <= byte_length && span <= byte_length - lo
     terminates by span {
     match span == 0u64 {
         true -> LookupResult { found: false, index: lo },
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < len - lo {
+            match half <= span_m1 && half < byte_length - lo {
                 false -> LookupResult { found: false, index: lo },
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = rows[mid].key;
-                    match cur == key {
+                    let current: u64 = rows[mid].key;
+                    match current == key {
                         true -> LookupResult { found: true, index: mid },
                         false ->
-                            match cur < key {
-                                true -> flat_map_lookup_loop(rows, len, key, mid + 1u64, span_m1 - half),
-                                false -> flat_map_lookup_loop(rows, len, key, lo, half)
+                            match current < key {
+                                true -> flat_map_lookup_loop(rows, byte_length, key, mid + 1u64, span_m1 - half),
+                                false -> flat_map_lookup_loop(rows, byte_length, key, lo, half)
                             }
                     }
                 }
@@ -155,40 +155,40 @@ machine flat_map_lookup_loop(
 // Mirrors in-place last-wins deduplication in `FlatIdMap::from_iter`.
 public machine flat_map_dedup_last_in_place(
     rows: @mutable [FlatEntry],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= rows.length
-    ensures result <= len {
-    match len <= 1u64 {
-        true -> len,
-        false -> flat_map_dedup_loop(rows, len, 1u64, 0u64)
+    requires byte_length <= rows.length
+    ensures result <= byte_length {
+    match byte_length <= 1u64 {
+        true -> byte_length,
+        false -> flat_map_dedup_loop(rows, byte_length, 1u64, 0u64)
     }
 }
 
 machine flat_map_dedup_loop(
     rows: @mutable [FlatEntry],
-    len: u64,
+    byte_length: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= rows.length
-    requires read_idx <= len
+    requires byte_length <= rows.length
+    requires read_idx <= byte_length
     requires write_idx < read_idx
-    ensures result <= len
-    terminates by len - read_idx {
-    match read_idx >= len {
+    ensures result <= byte_length
+    terminates by byte_length - read_idx {
+    match read_idx >= byte_length {
         true -> write_idx + 1u64,
         false -> {
-            let cur: FlatEntry = rows[read_idx];
-            match rows[write_idx].key == cur.key {
+            let current: FlatEntry = rows[read_idx];
+            match rows[write_idx].key == current.key {
                 true -> {
-                    rows[write_idx] = cur;
-                    flat_map_dedup_loop(rows, len, read_idx + 1u64, write_idx)
+                    rows[write_idx] = current;
+                    flat_map_dedup_loop(rows, byte_length, read_idx + 1u64, write_idx)
                 },
                 false -> {
                     let next_w: u64 = write_idx + 1u64;
-                    rows[next_w] = cur;
-                    flat_map_dedup_loop(rows, len, read_idx + 1u64, next_w)
+                    rows[next_w] = current;
+                    flat_map_dedup_loop(rows, byte_length, read_idx + 1u64, next_w)
                 }
             }
         }
@@ -598,18 +598,18 @@ public machine bitset_set(
 }
 
 machine zero_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     index: u64
 )
     reaches none
-    requires count <= buf.length && index <= count
+    requires count <= buffer.length && index <= count
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            buf[index] = 0u64;
-            zero_u64_prefix(buf, count, index + 1u64)
+            buffer[index] = 0u64;
+            zero_u64_prefix(buffer, count, index + 1u64)
         }
     }
 }
@@ -711,10 +711,10 @@ public machine build_incoming_flow_csr(
         transition edge_id < edge_count {
             false -> {},
             true -> {
-                let dst: u64 = targets[edge_id];
-                match dst < node_count {
+                let destination: u64 = targets[edge_id];
+                match destination < node_count {
                     true -> {
-                        let slot: u64 = dst + 1u64;
+                        let slot: u64 = destination + 1u64;
                         match slot < offsets.length {
                             true -> {
                                 let prev: u64 = offsets[slot];
@@ -775,11 +775,11 @@ public machine build_incoming_flow_csr(
         transition edge_id < edge_end {
             false -> true,
             true -> {
-                let dst: u64 = targets[edge_id];
-                match dst < node_count {
+                let destination: u64 = targets[edge_id];
+                match destination < node_count {
                     false -> false,
                     true -> {
-                        let slot: u64 = cursors[dst];
+                        let slot: u64 = cursors[destination];
                         match slot < incoming_edges.length {
                             false -> false,
                             true -> {
@@ -788,7 +788,7 @@ public machine build_incoming_flow_csr(
                                     ordinal: edge_id - edge_start,
                                     edge_id: edge_id
                                 };
-                                cursors[dst] = slot + 1u64;
+                                cursors[destination] = slot + 1u64;
                                 scatter_edges(targets, src_index, edge_start, edge_end, edge_id + 1u64, node_count, cursors, incoming_edges)
                             }
                         }
@@ -869,10 +869,10 @@ public machine compute_entry_reachable_mask(
         transition edge_id < edge_end {
             false -> tail,
             true -> {
-                let dst: u64 = targets[edge_id];
-                let next_tail: u64 = match dst < node_count && tail < node_count && bitset_set(reachable_mask, dst) {
+                let destination: u64 = targets[edge_id];
+                let next_tail: u64 = match destination < node_count && tail < node_count && bitset_set(reachable_mask, destination) {
                     true -> {
-                        queue[tail] = dst;
+                        queue[tail] = destination;
                         tail + 1u64
                     },
                     false -> tail
@@ -897,12 +897,12 @@ public machine compute_entry_reachable_mask(
         transition head < tail {
             false -> true,
             true -> {
-                let src: u64 = queue[head];
-                match src < node_count {
+                let source: u64 = queue[head];
+                match source < node_count {
                     false -> false,
                     true -> {
-                        let start: u64 = forward_offsets[src];
-                        let end: u64 = forward_offsets[src + 1u64];
+                        let start: u64 = forward_offsets[source];
+                        let end: u64 = forward_offsets[source + 1u64];
                         match start <= end && end <= forward_targets.length {
                             false -> false,
                             true -> {
@@ -955,7 +955,7 @@ public machine compute_predecessor_edge_mask(
         node_count: u64,
         edge_count: u64,
         incoming_edges: @[IncomingEdgeRow],
-        pos: u64,
+        position: u64,
         end: u64,
         visited_mask: @mutable [u64],
         edge_mask: @mutable [u64],
@@ -963,13 +963,13 @@ public machine compute_predecessor_edge_mask(
         tail: u64
     ) -> u64
         reaches none
-        requires pos <= end && end <= incoming_edges.length && node_count <= queue.length && tail <= node_count
+        requires position <= end && end <= incoming_edges.length && node_count <= queue.length && tail <= node_count
         ensures result >= tail && result <= node_count
-        terminates by end - pos {
-        transition pos < end {
+        terminates by end - position {
+        transition position < end {
             false -> tail,
             true -> {
-                let row: IncomingEdgeRow = incoming_edges[pos];
+                let row: IncomingEdgeRow = incoming_edges[position];
                 match row.edge_id < edge_count {
                     true -> {
                         _ = bitset_set(edge_mask, row.edge_id);
@@ -983,7 +983,7 @@ public machine compute_predecessor_edge_mask(
                     },
                     false -> tail
                 };
-                expand_incoming(node_count, edge_count, incoming_edges, pos + 1u64, end, visited_mask, edge_mask, queue, next_tail)
+                expand_incoming(node_count, edge_count, incoming_edges, position + 1u64, end, visited_mask, edge_mask, queue, next_tail)
             }
         }
     }
@@ -1005,12 +1005,12 @@ public machine compute_predecessor_edge_mask(
         transition head < tail {
             false -> true,
             true -> {
-                let dst: u64 = queue[head];
-                match dst < node_count {
+                let destination: u64 = queue[head];
+                match destination < node_count {
                     false -> false,
                     true -> {
-                        let start: u64 = incoming_offsets[dst];
-                        let end: u64 = incoming_offsets[dst + 1u64];
+                        let start: u64 = incoming_offsets[destination];
+                        let end: u64 = incoming_offsets[destination + 1u64];
                         match start <= end && end <= incoming_edges.length {
                             false -> false,
                             true -> {

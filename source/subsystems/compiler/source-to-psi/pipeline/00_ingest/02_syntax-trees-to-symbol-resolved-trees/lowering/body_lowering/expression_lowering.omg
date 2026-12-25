@@ -70,15 +70,15 @@ machine find_capture_reverse(
     match limit == 0u64 {
         true -> SavedSubjectLookup { found: false, resolved_capture: 0u32, resolved_head: 0u32 },
         false -> {
-            let idx: u64 = limit - 1u64;
-            let entry: MatchArmCaptureEntry = captures[idx];
+            let index: u64 = limit - 1u64;
+            let entry: MatchArmCaptureEntry = captures[index];
             match entry.syntax_capture == target_capture && entry.syntax_head == target_head {
                 true -> SavedSubjectLookup {
                         found: true,
                         resolved_capture: entry.resolved_capture,
                         resolved_head: entry.resolved_head
                     },
-                false -> find_capture_reverse(captures, idx, target_capture, target_head)
+                false -> find_capture_reverse(captures, index, target_capture, target_head)
             }
         }
     }

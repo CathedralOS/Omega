@@ -4350,15 +4350,15 @@ machine checked_add_offset(
 machine zero_seen_allowed_loop(
     seen_allowed: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= seen_allowed.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= seen_allowed.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            seen_allowed[idx] = false;
-            zero_seen_allowed_loop(seen_allowed, limit, idx + 1u64)
+            seen_allowed[index] = false;
+            zero_seen_allowed_loop(seen_allowed, limit, index + 1u64)
         }
     }
 }
@@ -4394,7 +4394,7 @@ machine section_adv_err(
 }
 
 machine finish_spaces_section(
-    res: SpacesStepResult,
+    outcome: SpacesStepResult,
     sec_end: u64,
     core_module_sections: u32,
     custom_sections: u32,
@@ -4403,9 +4403,10 @@ machine finish_spaces_section(
     spaces: ComponentValidatorSpaces
 ) -> SectionAdvanceResult {
     match {
-        res.status != COMP_VAL_OK -> section_adv_err(res.status, res.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
-        res.next_cursor != sec_end ->
-            section_adv_err(COMP_VAL_ERR_SECTION_SIZE_MISMATCH, res.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
+        outcome.status != COMP_VAL_OK ->
+            section_adv_err(outcome.status, outcome.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
+        outcome.next_cursor != sec_end ->
+            section_adv_err(COMP_VAL_ERR_SECTION_SIZE_MISMATCH, outcome.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
         _ ->
             SectionAdvanceResult {
                 status: COMP_VAL_OK,
@@ -4414,7 +4415,7 @@ machine finish_spaces_section(
                 custom_sections: custom_sections,
                 seen_imports: seen_imports,
                 seen_exports: seen_exports,
-                spaces: res.spaces
+                spaces: outcome.spaces
             }
     }
 }
@@ -4477,12 +4478,12 @@ machine validate_one_component_section(
             }
         },
         2u8 -> {
-            let res: SpacesStepResult = validate_core_instance_section(buffer, payload_start, sec_end, spaces);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let outcome: SpacesStepResult = validate_core_instance_section(buffer, payload_start, sec_end, spaces);
+            finish_spaces_section(outcome, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         3u8 -> {
-            let res: SpacesStepResult = validate_core_type_section(buffer, payload_start, sec_end, spaces, core_stack);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let computed: SpacesStepResult = validate_core_type_section(buffer, payload_start, sec_end, spaces, core_stack);
+            finish_spaces_section(computed, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         4u8 -> {
             let inner_header_status: u8 = validate_component_header(@buffer[payload_start..sec_end], payload_len);
@@ -4499,27 +4500,27 @@ machine validate_one_component_section(
             }
         },
         5u8 -> {
-            let res: SpacesStepResult = validate_comp_instance_section(buffer, payload_start, sec_end, spaces);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let output: SpacesStepResult = validate_comp_instance_section(buffer, payload_start, sec_end, spaces);
+            finish_spaces_section(output, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         6u8 -> {
-            let res: SpacesStepResult = validate_alias_section(buffer, payload_start, sec_end, spaces);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let return_value: SpacesStepResult = validate_alias_section(buffer, payload_start, sec_end, spaces);
+            finish_spaces_section(return_value, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         7u8 -> {
-            let res: SpacesStepResult = validate_comp_type_section(buffer, payload_start, sec_end, spaces, comp_frames, core_stack);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let step_outcome: SpacesStepResult = validate_comp_type_section(buffer, payload_start, sec_end, spaces, comp_frames, core_stack);
+            finish_spaces_section(step_outcome, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         8u8 -> {
-            let res: SpacesStepResult = validate_canon_section(buffer, payload_start, sec_end, spaces);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let outcome_2: SpacesStepResult = validate_canon_section(buffer, payload_start, sec_end, spaces);
+            finish_spaces_section(outcome_2, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         9u8 -> {
-            let res: SpacesStepResult = validate_start_section(buffer, payload_start, sec_end, spaces);
-            finish_spaces_section(res, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
+            let outcome_3: SpacesStepResult = validate_start_section(buffer, payload_start, sec_end, spaces);
+            finish_spaces_section(outcome_3, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         10u8 -> {
-            let res: ImportSectionResult = validate_import_section(
+            let outcome_4: ImportSectionResult = validate_import_section(
                 buffer,
                 payload_start,
                 sec_end,
@@ -4531,37 +4532,37 @@ machine validate_one_component_section(
                 require_exact
             );
             match {
-                res.status != COMP_VAL_OK ->
-                    section_adv_err(res.status, res.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
-                res.next_cursor != sec_end ->
+                outcome_4.status != COMP_VAL_OK ->
+                    section_adv_err(outcome_4.status, outcome_4.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
+                outcome_4.next_cursor != sec_end ->
                     section_adv_err(
                         COMP_VAL_ERR_SECTION_SIZE_MISMATCH,
-                        res.next_cursor,
+                        outcome_4.next_cursor,
                         core_module_sections,
                         custom_sections,
                         seen_imports,
                         seen_exports,
                         spaces
                     ),
-                _ -> section_adv_err(COMP_VAL_OK, 0u64, core_module_sections, custom_sections, res.seen_import_count, seen_exports, res.spaces)
+                _ -> section_adv_err(COMP_VAL_OK, 0u64, core_module_sections, custom_sections, outcome_4.seen_import_count, seen_exports, outcome_4.spaces)
             }
         },
         11u8 -> {
-            let res: ExportSectionResult = validate_export_section(buffer, payload_start, sec_end, spaces, seen_exports);
+            let outcome_5: ExportSectionResult = validate_export_section(buffer, payload_start, sec_end, spaces, seen_exports);
             match {
-                res.status != COMP_VAL_OK ->
-                    section_adv_err(res.status, res.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
-                res.next_cursor != sec_end ->
+                outcome_5.status != COMP_VAL_OK ->
+                    section_adv_err(outcome_5.status, outcome_5.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
+                outcome_5.next_cursor != sec_end ->
                     section_adv_err(
                         COMP_VAL_ERR_SECTION_SIZE_MISMATCH,
-                        res.next_cursor,
+                        outcome_5.next_cursor,
                         core_module_sections,
                         custom_sections,
                         seen_imports,
                         seen_exports,
                         spaces
                     ),
-                _ -> section_adv_err(COMP_VAL_OK, 0u64, core_module_sections, custom_sections, seen_imports, res.seen_export_count, res.spaces)
+                _ -> section_adv_err(COMP_VAL_OK, 0u64, core_module_sections, custom_sections, seen_imports, outcome_5.seen_export_count, outcome_5.spaces)
             }
         },
         _ -> section_adv_err(COMP_VAL_ERR_BAD_SECTION_ID, sec_offset, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)

@@ -49,14 +49,14 @@ public machine scan_root_summary(
         roots: @|parser|::ParsedRootItems,
         index: u64,
         limit: u64,
-        acc: RootSummary
+        accumulator: RootSummary
     ) -> RootSummary
         requires index <= limit && limit <= roots.items.length
         terminates by limit - index {
         transition index < limit {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                mutable next: RootSummary = acc;
+                mutable next: RootSummary = accumulator;
                 match roots.items[index] {
                     |parser|::Root::Constant { declaration } -> {
                         next.has_const = true;
@@ -777,17 +777,17 @@ machine result_lifetime_deps(
         at: u64,
         index: u64,
         remaining: u32,
-        acc: u64
+        accumulator: u64
     ) -> u64
         terminates by remaining {
         transition {
             // Later parameters cannot contribute a bit to this mask.
-            index >= 64u64 || remaining == 0 || at == 0 || at > roots.parameters.used as u64 || at > roots.parameters.items.length -> acc,
+            index >= 64u64 || remaining == 0 || at == 0 || at > roots.parameters.used as u64 || at > roots.parameters.items.length -> accumulator,
             _ -> {
                 let param: |machine_decl|::StateParameterNode = roots.parameters.items[at - 1];
                 let next_acc: u64 = match !param.is_const && !param.is_erased && matches_binder(source, roots, param.type_reference, target) {
-                    true -> acc | (1u64 << index),
-                    false -> acc
+                    true -> accumulator | (1u64 << index),
+                    false -> accumulator
                 };
                 param_mask(source, roots, target, at + 1, index + 1u64, remaining - 1, next_acc)
             }
@@ -2665,14 +2665,14 @@ public machine type_imports(
                 let loaded: bool8 = |packed|::read(additional, index, restored);
                 let count: u64 = restored.roots.tables.expressions.count;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
-                let len: u64 = |packed|::source_file(additional, index).source.len;
+                let byte_length: u64 = |packed|::source_file(additional, index).source.len;
                 transition loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == output[0].headers_only && start <= bytes.length
                         && id == bindings[index].source_id && prior.present && id > prior.source_id && bindings[index].generation > prior.generation
                         && offset <= 18446744073709551615u64 - count {
                     false -> ModuleResult::InvalidPage { source_id: id },
                     true -> {
                         let tail: @[u8] = @bytes[start..bytes.length];
-                        transition len <= tail.length {
+                        transition byte_length <= tail.length {
                             false -> ModuleResult::InvalidPage { source_id: id },
                             true -> {
                                 let scope: u64 = bindings[index].module_scope as u64;
@@ -2730,7 +2730,7 @@ public machine type_imports(
                                     false -> {}
                                 };
                                 let result: ModuleResult = visit_packed(
-                                    @tail[..len],
+                                    @tail[..byte_length],
                                     @restored.roots,
                                     @bindings[index],
                                     phase,

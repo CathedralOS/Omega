@@ -169,8 +169,8 @@ public machine build_machine_summary_v2_rows(
         terminates by digests.length - entry_index {
         transition entry_index < digests.length {
             true -> {
-                let d: [u8; 32] = digests[entry_index];
-                |de|::dde_raw(digest_enc, @d[..]);
+                let depth: [u8; 32] = digests[entry_index];
+                |de|::dde_raw(digest_enc, @depth[..]);
                 hash_content_digests_loop(digest_enc, digests, entry_index + 1u64)
             },
             false -> {}

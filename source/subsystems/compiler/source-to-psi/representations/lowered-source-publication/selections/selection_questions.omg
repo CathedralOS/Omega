@@ -80,11 +80,11 @@ public machine declaration_custody(
     symbol_valid: bool8,
     symbol_index: u32
 ) -> CustodyOutcome {
-    let idx: u64 = symbol_index as u64;
-    transition (!symbol_valid || idx >= table.length) {
+    let index: u64 = symbol_index as u64;
+    transition (!symbol_valid || index >= table.length) {
         true -> CustodyOutcome { status: CUSTODY_ERR_MISSING_OR_STALE, custody_code: 0u32 },
         false -> {
-            let entry: SymbolCustodyEntry = table[idx];
+            let entry: SymbolCustodyEntry = table[index];
             transition (!entry.valid) {
                 true -> CustodyOutcome { status: CUSTODY_ERR_MISSING_OR_STALE, custody_code: 0u32 },
                 false -> CustodyOutcome { status: CUSTODY_OK, custody_code: entry.custody_code }

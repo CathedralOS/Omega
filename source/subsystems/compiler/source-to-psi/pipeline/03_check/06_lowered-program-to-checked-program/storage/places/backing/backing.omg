@@ -6,10 +6,10 @@ use byte_views_and_predicates.omg as bvp;
 
 public machine backing_enclosing_allocation_len(
     pool: @[|br|::PathSegment],
-    off: u64,
-    len: u64
+    offset: u64,
+    length: u64
 ) -> u64 {
-    |br|::enclosing_allocation_len(pool, off, len)
+    |br|::enclosing_allocation_len(pool, offset, length)
 }
 
 public machine backing_is_plain_byte_element(

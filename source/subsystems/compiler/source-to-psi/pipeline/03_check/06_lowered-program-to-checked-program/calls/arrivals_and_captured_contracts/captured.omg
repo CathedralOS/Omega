@@ -57,18 +57,18 @@ machine is_boundary_established(
 
 machine any_boundary_established_loop(
     spec: @CapturedHeaderSpec,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < spec.membership_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < spec.membership_count) && (index < 4u64) {
         false -> false,
         true ->
-            match is_boundary_established(spec.memberships[idx], spec.result_place) {
+            match is_boundary_established(spec.memberships[index], spec.result_place) {
                 true -> true,
                 false ->
-                    match idx < 3u64 {
-                        true -> any_boundary_established_loop(spec, idx + 1u64),
+                    match index < 3u64 {
+                        true -> any_boundary_established_loop(spec, index + 1u64),
                         false -> false
                     }
             }
@@ -78,21 +78,21 @@ machine any_boundary_established_loop(
 machine count_kept_memberships_loop(
     spec: @CapturedHeaderSpec,
     strip: bool8,
-    idx: u64,
+    index: u64,
     kept: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < spec.membership_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < spec.membership_count) && (index < 4u64) {
         false -> kept,
         true -> {
-            let drop_row: bool8 = strip && is_boundary_established(spec.memberships[idx], spec.result_place);
+            let drop_row: bool8 = strip && is_boundary_established(spec.memberships[index], spec.result_place);
             let next_kept: u64 = match !drop_row && (kept < 4u64) {
                 true -> kept + 1u64,
                 false -> kept
             };
-            match idx < 3u64 {
-                true -> count_kept_memberships_loop(spec, strip, idx + 1u64, next_kept),
+            match index < 3u64 {
+                true -> count_kept_memberships_loop(spec, strip, index + 1u64, next_kept),
                 false -> next_kept
             }
         }
@@ -102,22 +102,22 @@ machine count_kept_memberships_loop(
 machine verify_selected_tail_loop(
     spec: @CapturedHeaderSpec,
     ordinary: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < spec.captured_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < spec.captured_count) && (index < 4u64) {
         false -> true,
         true ->
-            match (ordinary <= 4u64) && (ordinary + idx < spec.selected_scalar_count) && (ordinary + idx < 8u64) {
+            match (ordinary <= 4u64) && (ordinary + index < spec.selected_scalar_count) && (ordinary + index < 8u64) {
                 false -> false,
                 true -> {
-                    let formal: ScalarParam = spec.selected_scalars[ordinary + idx];
-                    match (formal.scalar_type == spec.captured_types[idx]) && !formal.has_qualifications {
+                    let formal: ScalarParam = spec.selected_scalars[ordinary + index];
+                    match (formal.scalar_type == spec.captured_types[index]) && !formal.has_qualifications {
                         false -> false,
                         true ->
-                            match idx < 3u64 {
-                                true -> verify_selected_tail_loop(spec, ordinary, idx + 1u64),
+                            match index < 3u64 {
+                                true -> verify_selected_tail_loop(spec, ordinary, index + 1u64),
                                 false -> true
                             }
                     }
@@ -129,20 +129,20 @@ machine verify_selected_tail_loop(
 machine mint_captured_ids_loop(
     captured_count: u64,
     last_id: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [u64]
 ) -> u64
-    requires idx <= out.length
-    terminates by out.length - idx {
-    match (idx < captured_count) && (idx < out.length) {
+    requires index <= out.length
+    terminates by out.length - index {
+    match (index < captured_count) && (index < out.length) {
         false -> 0u64,
         true ->
             match last_id < 1000000u64 {
                 false -> 3u64,
                 true -> {
                     let next_id: u64 = last_id + 1u64;
-                    out[idx] = next_id;
-                    mint_captured_ids_loop(captured_count, next_id, idx + 1u64, out)
+                    out[index] = next_id;
+                    mint_captured_ids_loop(captured_count, next_id, index + 1u64, out)
                 }
             }
     }

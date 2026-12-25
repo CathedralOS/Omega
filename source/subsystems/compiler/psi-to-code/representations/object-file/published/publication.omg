@@ -43,28 +43,28 @@ public data StagedObjectContainerView [copy] {
 }
 
 public machine object_publication_same_issuance(
-    a: @ObjectPublicationView,
-    b: @ObjectPublicationView
+    left: @ObjectPublicationView,
+    right: @ObjectPublicationView
 ) -> bool8 {
-    a.object_handle == b.object_handle
+    left.object_handle == right.object_handle
 }
 
 public machine object_publication_same_text(
-    a: @ObjectPublicationView,
-    b: @ObjectPublicationView,
+    left: @ObjectPublicationView,
+    right: @ObjectPublicationView,
     text_structurally_eq: bool8,
     fixed_activations_structurally_eq: bool8
 ) -> bool8 {
-    (a.text_handle == b.text_handle || text_structurally_eq) && (a.fixed_activations_handle == b.fixed_activations_handle || fixed_activations_structurally_eq)
+    (left.text_handle == right.text_handle || text_structurally_eq) && (left.fixed_activations_handle == right.fixed_activations_handle || fixed_activations_structurally_eq)
 }
 
 public machine object_publication_eq(
-    a: @ObjectPublicationView,
-    b: @ObjectPublicationView
+    left: @ObjectPublicationView,
+    right: @ObjectPublicationView
 ) -> bool8 {
-    a.object_handle == b.object_handle && a.text_handle == b.text_handle && a.fixed_activations_handle == b.fixed_activations_handle && a.contracts_handle == b.contracts_handle
-        && a.body_handle == b.body_handle && a.native_layouts_ok == b.native_layouts_ok && a.native_layouts_handle == b.native_layouts_handle
-        && a.needs_installed_branch_checks == b.needs_installed_branch_checks
+    left.object_handle == right.object_handle && left.text_handle == right.text_handle && left.fixed_activations_handle == right.fixed_activations_handle
+        && left.contracts_handle == right.contracts_handle && left.body_handle == right.body_handle && left.native_layouts_ok == right.native_layouts_ok
+        && left.native_layouts_handle == right.native_layouts_handle && left.needs_installed_branch_checks == right.needs_installed_branch_checks
 }
 
 // Mirrors `StagedOptimizedRelocationFreeObjectContainer::published_object`,

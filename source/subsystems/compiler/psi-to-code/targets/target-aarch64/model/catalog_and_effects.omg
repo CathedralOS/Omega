@@ -268,22 +268,22 @@ public data MachineEffectDecl [copy] {
 // --- Catalog model & effect input validation (`constraint_catalog.rs`, `machine_effects.rs`) ---
 
 public machine digests_equal(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    eq_at(a, b, 0u64)
+    eq_at(left_slice, bytes, 0u64)
 
     machine eq_at(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> eq_at(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> eq_at(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -396,63 +396,63 @@ machine op_shape_len(
 
 machine op_shape_item(
     shape: u8,
-    idx: u64
+    index: u64
 ) -> |cc|::RegisterOperandConstraint
-    requires idx < 4u64 {
-    let pos: u16 = idx as u16;
+    requires index < 4u64 {
+    let position: u16 = index as u16;
     match shape {
         1u8 -> alloc_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false),
         2u8 -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         8u8 -> fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(0u8)),
         3u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
                 false -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
             }
         },
-        4u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        4u8 -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         5u8 -> {
-            match idx < 2u64 {
-                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+            match index < 2u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
                 false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
             }
         },
-        6u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        6u8 -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         7u8 -> {
-            match idx < 3u64 {
-                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+            match index < 3u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
                 false -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
             }
         },
         9u8 -> {
-            match idx < 2u64 {
-                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+            match index < 2u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
                 false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
             }
         },
         10u8 -> {
-            match idx < 3u64 {
-                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+            match index < 3u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
                 false -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
             }
         },
-        11u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        11u8 -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         12u8 -> {
-            match idx < 2u64 {
-                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
+            match index < 2u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
                 false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_FLOAT64, false)
             }
         },
-        13u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
+        13u8 -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
         14u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
                 false -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
             }
         },
         15u8 -> {
-            match idx < 2u64 {
-                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
+            match index < 2u64 {
+                true -> alloc_op(position, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
                 false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
             }
         },
@@ -480,13 +480,13 @@ machine imp_use_len(
 
 machine imp_use_unit(
     imp: u8,
-    idx: u64
+    index: u64
 ) -> u16 {
     match imp {
         2u8 -> |fe|::UNIT_NZCV,
         3u8 -> |fe|::UNIT_NZCV,
         4u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> |fe|::UNIT_NZCV,
                 false -> |fe|::UNIT_PC
             }
@@ -494,20 +494,20 @@ machine imp_use_unit(
         5u8 -> |fe|::UNIT_PC,
         6u8 -> |fe|::UNIT_SP,
         7u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> UNIT_X30,
                 false -> |fe|::UNIT_SP
             }
         },
         8u8 -> |fe|::UNIT_FPCR,
         9u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> |fe|::UNIT_SP,
                 false -> |fe|::UNIT_FPCR
             }
         },
         10u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> |fe|::UNIT_SP,
                 false -> |fe|::UNIT_FPCR
             }
@@ -567,18 +567,18 @@ machine clob_len(
 
 machine clob_unit(
     clob: u8,
-    idx: u64
+    index: u64
 ) -> u16 {
     match clob {
         1u8 -> |fe|::UNIT_NZCV,
         2u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> UNIT_Q0_LO,
                 false -> UNIT_Q0_HI
             }
         },
         3u8 -> {
-            match idx {
+            match index {
                 0u64 -> UNIT_Q0_LO,
                 1u64 -> UNIT_Q0_HI,
                 2u64 -> UNIT_Q1_LO,
@@ -586,7 +586,7 @@ machine clob_unit(
             }
         },
         4u8 -> {
-            match idx {
+            match index {
                 0u64 -> UNIT_Q0_LO,
                 1u64 -> UNIT_Q0_HI,
                 2u64 -> UNIT_Q1_LO,
@@ -596,7 +596,7 @@ machine clob_unit(
             }
         },
         5u8 -> {
-            match idx {
+            match index {
                 0u64 -> UNIT_Q0_LO,
                 1u64 -> UNIT_Q0_HI,
                 2u64 -> UNIT_Q1_LO,
@@ -608,19 +608,19 @@ machine clob_unit(
             }
         },
         6u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> UNIT_Q31_LO,
                 false -> UNIT_Q31_HI
             }
         },
         7u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> |fe|::UNIT_X9,
                 false -> |fe|::UNIT_X15
             }
         },
         8u8 -> {
-            match idx {
+            match index {
                 0u64 -> |fe|::UNIT_X9,
                 1u64 -> |fe|::UNIT_X10,
                 2u64 -> |fe|::UNIT_X11,
@@ -628,7 +628,7 @@ machine clob_unit(
             }
         },
         9u8 -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> |fe|::UNIT_X9,
                 false -> |fe|::UNIT_X16
             }
@@ -641,7 +641,7 @@ public machine append_core_constraint_row(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    cur: |ck|::CallRowPoolCursor,
+    current: |ck|::CallRowPoolCursor,
     key: |cc|::RegisterConstraintKey,
     op_shape: u8,
     imp: u8,
@@ -653,27 +653,27 @@ public machine append_core_constraint_row(
     let n_defs: u64 = imp_def_len(imp);
     let n_clobs: u64 = clob_len(clob);
     let n_units: u64 = n_uses + n_defs + n_clobs;
-    transition !cur.ok || !tags_valid || cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.unit_len > 1000000000u64 {
+    transition !current.ok || !tags_valid || current.row_len >= rows.length || current.row_len > 65535u64 || current.op_len > 1000000000u64 || current.unit_len > 1000000000u64 {
         true -> |ck|::CallRowPoolCursor {
                 ok: false,
-                row_len: cur.row_len,
-                op_len: cur.op_len,
-                unit_len: cur.unit_len
+                row_len: current.row_len,
+                op_len: current.op_len,
+                unit_len: current.unit_len
             },
         false -> {
-            transition cur.op_len + n_ops > op_pool.length || cur.unit_len + n_units > unit_pool.length {
+            transition current.op_len + n_ops > op_pool.length || current.unit_len + n_units > unit_pool.length {
                 true -> |ck|::CallRowPoolCursor {
                         ok: false,
-                        row_len: cur.row_len,
-                        op_len: cur.op_len,
-                        unit_len: cur.unit_len
+                        row_len: current.row_len,
+                        op_len: current.op_len,
+                        unit_len: current.unit_len
                     },
                 false -> {
-                    let op_start: u64 = cur.op_len;
+                    let op_start: u64 = current.op_len;
                     let op_end: u64 = op_start + n_ops;
                     write_ops(op_pool, op_start, op_shape, 0u64, n_ops);
 
-                    let use_start: u64 = cur.unit_len;
+                    let use_start: u64 = current.unit_len;
                     let use_end: u64 = use_start + n_uses;
                     write_uses(unit_pool, use_start, imp, 0u64, n_uses);
 
@@ -685,8 +685,8 @@ public machine append_core_constraint_row(
                     let clob_end: u64 = clob_start + n_clobs;
                     write_clobs(unit_pool, clob_start, clob, 0u64, n_clobs);
 
-                    let id_u16: u16 = cur.row_len as u16;
-                    rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                    let id_u16: u16 = current.row_len as u16;
+                    rows[current.row_len] = |cc|::RegisterInstructionConstraint {
                         id: id_u16,
                         key: key,
                         operands: |rv|::SliceRange { start: op_start, end: op_end },
@@ -696,7 +696,7 @@ public machine append_core_constraint_row(
                     };
                     |ck|::CallRowPoolCursor {
                         ok: true,
-                        row_len: cur.row_len + 1u64,
+                        row_len: current.row_len + 1u64,
                         op_len: op_end,
                         unit_len: clob_end
                     }
@@ -781,13 +781,13 @@ public machine append_aarch64_core_sample_rows(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
-    cur: |ck|::CallRowPoolCursor
+    current: |ck|::CallRowPoolCursor
 ) -> |ck|::CallRowPoolCursor {
     let c0: |ck|::CallRowPoolCursor = append_core_constraint_row(
         rows,
         op_pool,
         unit_pool,
-        cur,
+        current,
         |ck|::key_ret(|ck|::RET_AAPCS64_I64),
         OP_SHAPE_RET_X0,
         IMP_SP_X30_USE_PC_DEF,
@@ -1498,8 +1498,8 @@ machine ul8(
 
 machine make_eff(
     rc: u8,
-    r0: u16,
-    r1: u16,
+    first_value: u16,
+    second_value: u16,
     r2: u16,
     r3: u16,
     wc: u8,
@@ -1511,21 +1511,21 @@ machine make_eff(
     defs: |fe|::UnitList,
     clobs: |fe|::UnitList,
     mem: u8,
-    ptr: u16,
+    pointer: u16,
     mbytes: u16,
     trap: u8,
     ctrl: u8
 ) -> |fe|::EncodedFormEffects {
     |fe|::EncodedFormEffects {
         read_count: rc,
-        reads: [r0, r1, r2, r3],
+        reads: [first_value, second_value, r2, r3],
         write_count: wc,
         writes: [w0, w1, w2, w3],
         uses: uses,
         defs: defs,
         clobbers: clobs,
         memory_tag: mem,
-        memory_sp_or_ptr: ptr,
+        memory_sp_or_ptr: pointer,
         memory_bytes: mbytes,
         memory_atomic_ordinal: 0u8,
         trap: trap,

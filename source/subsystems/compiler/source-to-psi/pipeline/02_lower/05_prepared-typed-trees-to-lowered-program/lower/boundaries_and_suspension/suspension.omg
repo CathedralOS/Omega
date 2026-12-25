@@ -44,33 +44,33 @@ machine scan_machine_ops(
     match (op_idx < machine_row.op_count) && (op_idx < 4u64) {
         false -> true,
         true -> {
-            let op: OpSpec = machine_row.ops[op_idx];
+            let operation: OpSpec = machine_row.ops[op_idx];
             mutable suspends: bool8 = false;
-            match op.is_callable_invocation {
+            match operation.is_callable_invocation {
                 true -> {
                     // Lazy computation: only build callable_values once upon encountering a callable call.
                     $callable_values_computed = true;
-                    suspends = op.callable_may_suspend;
+                    suspends = operation.callable_may_suspend;
                 },
                 false -> {
-                    suspends = op.direct_may_suspend;
+                    suspends = operation.direct_may_suspend;
                 }
             };
             match suspends && ($coord_count < coords.length) {
                 true -> {
-                    let c: u64 = $coord_count;
-                    let crossing_id: u64 = c + 1u64;
+                    let count: u64 = $coord_count;
+                    let crossing_id: u64 = count + 1u64;
                     machine_row.ops[op_idx] = OpSpec {
-                        operation_id: op.operation_id,
-                        is_callable_invocation: op.is_callable_invocation,
-                        direct_may_suspend: op.direct_may_suspend,
-                        callable_may_suspend: op.callable_may_suspend,
+                        operation_id: operation.operation_id,
+                        is_callable_invocation: operation.is_callable_invocation,
+                        direct_may_suspend: operation.direct_may_suspend,
+                        callable_may_suspend: operation.callable_may_suspend,
                         assigned_crossing: crossing_id
                     };
-                    coords[c] = CrossingCoord {
+                    coords[count] = CrossingCoord {
                         machine_idx: machine_idx,
                         op_idx: op_idx,
-                        operation_id: op.operation_id,
+                        operation_id: operation.operation_id,
                         crossing_id: crossing_id
                     };
                     $coord_count = crossing_id;
@@ -105,60 +105,60 @@ machine scan_all_machines(
 machine count_machine_chunks(
     coords: @[CrossingCoord],
     count: u64,
-    idx: u64,
+    index: u64,
     prev_machine: u64,
     has_prev: bool8,
     chunks: u64
 ) -> u64
-    requires idx <= coords.length
-    terminates by coords.length - idx {
-    match (idx < count) && (idx < coords.length) {
+    requires index <= coords.length
+    terminates by coords.length - index {
+    match (index < count) && (index < coords.length) {
         false -> chunks,
         true -> {
-            let m: u64 = coords[idx].machine_idx;
-            let next_chunks: u64 = match ((!has_prev) || (m != prev_machine)) && (chunks < 1000u64) {
+            let mask: u64 = coords[index].machine_idx;
+            let next_chunks: u64 = match ((!has_prev) || (mask != prev_machine)) && (chunks < 1000u64) {
                 true -> chunks + 1u64,
                 false -> chunks
             };
-            count_machine_chunks(coords, count, idx + 1u64, m, true, next_chunks)
+            count_machine_chunks(coords, count, index + 1u64, mask, true, next_chunks)
         }
     }
 }
 
 machine coord_le(
-    a: CrossingCoord,
-    b: CrossingCoord
+    left: CrossingCoord,
+    right: CrossingCoord
 ) -> bool8 {
-    match a.operation_id < b.operation_id {
+    match left.operation_id < right.operation_id {
         true -> true,
         false ->
-            match a.operation_id > b.operation_id {
+            match left.operation_id > right.operation_id {
                 true -> false,
-                false -> a.crossing_id <= b.crossing_id
+                false -> left.crossing_id <= right.crossing_id
             }
     }
 }
 
 machine coord_lt(
-    a: CrossingCoord,
-    b: CrossingCoord
+    left: CrossingCoord,
+    right: CrossingCoord
 ) -> bool8 {
-    a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.crossing_id < b.crossing_id)
+    left.operation_id < right.operation_id || (left.operation_id == right.operation_id && left.crossing_id < right.crossing_id)
 }
 
 machine coords_is_sorted_loop(
     coords: @[CrossingCoord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= coords.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= coords.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match idx > 0u64 && coord_lt(coords[idx], coords[idx - 1u64]) {
+            match index > 0u64 && coord_lt(coords[index], coords[index - 1u64]) {
                 true -> false,
-                false -> coords_is_sorted_loop(coords, count, idx + 1u64)
+                false -> coords_is_sorted_loop(coords, count, index + 1u64)
             }
     }
 }
@@ -201,14 +201,14 @@ machine coords_sift_down(
 
 machine coords_heapify_loop(
     coords: @mutable [CrossingCoord],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= coords.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= coords.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             coords_sift_down(coords, parent, count);
             coords_heapify_loop(coords, parent, count)
         },
@@ -225,9 +225,9 @@ machine coords_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: CrossingCoord = coords[0u64];
+            let temporary: CrossingCoord = coords[0u64];
             coords[0u64] = coords[last];
-            coords[last] = tmp;
+            coords[last] = temporary;
             coords_sift_down(coords, 0u64, last);
             coords_extract_loop(coords, last)
         },
@@ -237,12 +237,12 @@ machine coords_extract_loop(
 
 machine sort_coords_insertion(
     coords: @mutable [CrossingCoord],
-    len: u64,
+    byte_length: u64,
     _i: u64
 ) -> bool8
     requires coords.length > 0u64 && _i <= coords.length {
-    let count: u64 = match len <= coords.length {
-        true -> len,
+    let count: u64 = match byte_length <= coords.length {
+        true -> byte_length,
         false -> coords.length
     };
     match count > 1u64 && !coords_is_sorted_loop(coords, count, 1u64) {
@@ -258,38 +258,38 @@ machine sort_coords_insertion(
 machine copy_plan_outputs(
     coords: @[CrossingCoord],
     count: u64,
-    idx: u64,
+    index: u64,
     plan_ops: @mutable [u64],
     plan_crossings: @mutable [u64]
 ) -> bool8
-    requires idx <= coords.length && plan_ops.length >= coords.length && plan_crossings.length >= coords.length
-    terminates by coords.length - idx {
-    match (idx < count) && (idx < coords.length) {
+    requires index <= coords.length && plan_ops.length >= coords.length && plan_crossings.length >= coords.length
+    terminates by coords.length - index {
+    match (index < count) && (index < coords.length) {
         false -> true,
         true -> {
-            plan_ops[idx] = coords[idx].operation_id;
-            plan_crossings[idx] = coords[idx].crossing_id;
-            copy_plan_outputs(coords, count, idx + 1u64, plan_ops, plan_crossings)
+            plan_ops[index] = coords[index].operation_id;
+            plan_crossings[index] = coords[index].crossing_id;
+            copy_plan_outputs(coords, count, index + 1u64, plan_ops, plan_crossings)
         }
     }
 }
 
 machine coords_are_sorted(
     coords: @[CrossingCoord],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires i <= coords.length
-    terminates by coords.length - i {
-    match (i < len) && (i < coords.length) {
+    requires index <= coords.length
+    terminates by coords.length - index {
+    match (index < byte_length) && (index < coords.length) {
         false -> true,
         true ->
-            match i == 0u64 {
-                true -> coords_are_sorted(coords, len, 1u64),
+            match index == 0u64 {
+                true -> coords_are_sorted(coords, byte_length, 1u64),
                 false ->
-                    match coord_le(coords[i - 1u64], coords[i]) {
+                    match coord_le(coords[index - 1u64], coords[index]) {
                         false -> false,
-                        true -> coords_are_sorted(coords, len, i + 1u64)
+                        true -> coords_are_sorted(coords, byte_length, index + 1u64)
                     }
             }
     }

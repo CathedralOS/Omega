@@ -62,15 +62,15 @@ public machine check_shift_chain_steps(
         value_carrier: u8,
         width: u16,
         steps: @[ShiftChainStep],
-        i: u64,
+        index: u64,
         has_prev: bool8,
         prev_ax: u32
     ) -> u8
-        requires i <= steps.length
-        terminates by steps.length - i {
-        transition i < steps.length {
+        requires index <= steps.length
+        terminates by steps.length - index {
+        transition index < steps.length {
             true -> {
-                let st: ShiftChainStep = steps[i];
+                let st: ShiftChainStep = steps[index];
                 match has_prev && prev_ax >= st.definition_axiom {
                     true -> CHAIN_ERR_UNORDERED_AXIOMS,
                     _ ->
@@ -80,10 +80,10 @@ public machine check_shift_chain_steps(
                                 match st.count >= width {
                                     true -> CHAIN_ERR_COUNT_OUTSIDE_WIDTH,
                                     _ ->
-                                        match repeats_operand(steps, st.next_val, i + 1u64) {
+                                        match repeats_operand(steps, st.next_val, index + 1u64) {
                                             true -> CHAIN_ERR_CYCLIC_VALUE,
                                             _ -> {
-                                                walk(st.next_val, target_val, value_carrier, width, steps, i + 1u64, true, st.definition_axiom)
+                                                walk(st.next_val, target_val, value_carrier, width, steps, index + 1u64, true, st.definition_axiom)
                                             }
                                         }
                                 }

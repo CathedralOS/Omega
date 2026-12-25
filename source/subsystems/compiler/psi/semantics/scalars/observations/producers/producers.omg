@@ -6,11 +6,11 @@ use float_meaning_sources.omg as fms;
 use unchanged_scalar.omg as us;
 
 public machine scalar_producers_atomic_read_modify_write(
-    op: u8,
+    operation: u8,
     prior: |au|::AtomicScalarValue,
     operand: |au|::AtomicScalarValue
 ) -> |au|::AtomicUpdateResult {
-    |au|::atomic_read_modify_write(op, prior, operand)
+    |au|::atomic_read_modify_write(operation, prior, operand)
 }
 
 public machine scalar_producers_empty_float_source(

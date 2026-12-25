@@ -1114,9 +1114,9 @@ public machine init_prepared_side_table(
 machine mix_spec_u64(
     value: u64
 ) -> u64 {
-    let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
-    let b: u64 = (a ^ (a >> 33u64)) *% 14181476777654086739u64;
-    b ^ (b >> 33u64)
+    let left: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
+    let right: u64 = (left ^ (left >> 33u64)) *% 14181476777654086739u64;
+    right ^ (right >> 33u64)
 }
 
 machine mono_spec_bucket(

@@ -81,10 +81,10 @@ machine saturating_inc_u32(
 }
 
 machine saturating_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let wide: u64 = (a as u64) + (b as u64);
+    let wide: u64 = (left as u64) + (right as u64);
     match wide <= 4294967295u64 {
         true -> wide as u32,
         false -> 4294967295u32
@@ -92,13 +92,13 @@ machine saturating_add_u32(
 }
 
 machine write_u32_at(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     index: u64,
     value: u32
 ) {
-    transition index < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[index] = value;
+            buffer[index] = value;
         },
         false -> {}
     }
@@ -267,16 +267,16 @@ machine origin_dfs_budget(
 
 machine push_worklist(
     worklist: @mutable [u32],
-    len: u32,
+    byte_length: u32,
     node: u32
 ) -> WorklistPushResult {
-    let slot: u64 = len as u64;
-    match slot < worklist.length && len < 4294967295u32 {
+    let slot: u64 = byte_length as u64;
+    match slot < worklist.length && byte_length < 4294967295u32 {
         true -> {
             worklist[slot] = node;
-            WorklistPushResult { len: len + 1u32, overflow: false }
+            WorklistPushResult { len: byte_length + 1u32, overflow: false }
         },
-        false -> WorklistPushResult { len: len, overflow: true }
+        false -> WorklistPushResult { len: byte_length, overflow: true }
     }
 }
 
@@ -329,16 +329,16 @@ machine collect_origins_loop(
                                                 builtin_operator_count: next_ops,
                                                 overflow: counts.overflow
                                             };
-                                            let p1: WorklistPushResult = match node.has_authored_origin {
+                                            let second_param: WorklistPushResult = match node.has_authored_origin {
                                                 true -> push_worklist(worklist, top_slot, node.authored_origin),
                                                 false -> WorklistPushResult { len: top_slot, overflow: false }
                                             };
-                                            match p1.overflow {
+                                            match second_param.overflow {
                                                 true -> mark_origin_overflow(next_counts),
                                                 false -> {
                                                     let p2: WorklistPushResult = match node.kind == TYPE_GRAPH_UNARY || node.kind == TYPE_GRAPH_BINARY {
-                                                        true -> push_worklist(worklist, p1.len, node.child_a),
-                                                        false -> WorklistPushResult { len: p1.len, overflow: false }
+                                                        true -> push_worklist(worklist, second_param.len, node.child_a),
+                                                        false -> WorklistPushResult { len: second_param.len, overflow: false }
                                                     };
                                                     match p2.overflow {
                                                         true -> mark_origin_overflow(next_counts),
@@ -378,10 +378,10 @@ public machine collect_derived_const_arg_origins(
         builtin_operator_count: 0u32,
         overflow: false
     };
-    let p0: WorklistPushResult = push_worklist(worklist, 0u32, root);
-    match p0.overflow {
+    let first_param: WorklistPushResult = push_worklist(worklist, 0u32, root);
+    match first_param.overflow {
         true -> mark_origin_overflow(init),
-        false -> collect_origins_loop(nodes, visited, worklist, p0.len, init, origin_dfs_budget(nodes.length))
+        false -> collect_origins_loop(nodes, visited, worklist, first_param.len, init, origin_dfs_budget(nodes.length))
     }
 }
 

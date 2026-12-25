@@ -30,14 +30,14 @@ public data Result [copy] {
 // and compiler builtin boundaries. Reject a malformed order before searching.
 machine strictly_increasing(
     ids: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= ids.length
-    terminates by ids.length - i {
+    requires index <= ids.length
+    terminates by ids.length - index {
     transition {
-        i >= ids.length -> true,
-        i > 0 && ids[i - 1] >= ids[i] -> false,
-        _ -> strictly_increasing(ids, i + 1)
+        index >= ids.length -> true,
+        index > 0 && ids[index - 1] >= ids[index] -> false,
+        _ -> strictly_increasing(ids, index + 1)
     }
 }
 
@@ -82,14 +82,14 @@ machine find_unique(
 machine index_calling(
     apps: @[|physical|::InstalledCalling],
     lookup: @mutable [|index|::Row],
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= apps.length && apps.length == lookup.length
-    terminates by apps.length - i {
-    transition i < apps.length {
+    requires entry_index <= apps.length && apps.length == lookup.length
+    terminates by apps.length - entry_index {
+    transition entry_index < apps.length {
         true -> {
-            lookup[i] = |index|::plain(apps[i].application.entry.abi_id, i);
-            index_calling(apps, lookup, i + 1)
+            lookup[entry_index] = |index|::plain(apps[entry_index].application.entry.abi_id, entry_index);
+            index_calling(apps, lookup, entry_index + 1)
         },
         false -> |index|::prepare(lookup)
     }

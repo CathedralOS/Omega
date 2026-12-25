@@ -12,11 +12,11 @@ use fixed_precolored_segment_homes.omg as fpsh;
 use fixed_precolored_split_requirements.omg as fpsr;
 
 public machine precolored_resolve_point(
-    c: |fpi|::FixedConstraintRow,
+    count: |fpi|::FixedConstraintRow,
     frags: @[|fpi|::LiveFragmentRow],
     frag_len: u64
 ) -> |fpi|::ResolvedPoint {
-    |fpi|::resolve_point(c, frags, frag_len)
+    |fpi|::resolve_point(count, frags, frag_len)
 }
 
 public machine precolored_segment_placement_lowest_view(
@@ -26,10 +26,10 @@ public machine precolored_segment_placement_lowest_view(
 }
 
 public machine precolored_binary_search_u16_slice(
-    buf: @[u16],
+    buffer: @[u16],
     start: u64,
-    len: u64,
+    length: u64,
     needle: u16
 ) -> bool8 {
-    |fpsr|::binary_search_u16_slice(buf, start, len, needle)
+    |fpsr|::binary_search_u16_slice(buffer, start, length, needle)
 }

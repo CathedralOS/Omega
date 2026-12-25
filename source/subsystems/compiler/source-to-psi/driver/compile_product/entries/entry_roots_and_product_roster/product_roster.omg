@@ -276,26 +276,26 @@ machine policy_probe_contains(
 
 machine policy_probe_insert(
     items: @[u64],
-    idx: u64,
-    val: u64,
+    index: u64,
+    value: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < items.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+    requires index < items.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
     reaches none {
-    let start: u64 = hash_policy_u64_slot(val, mask);
-    step(items, idx, val, slots, mask, start, 0u64);
+    let start: u64 = hash_policy_u64_slot(value, mask);
+    step(items, index, value, slots, mask, start, 0u64);
 
     machine step(
         items: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < items.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        requires index < items.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
         reaches none
         terminates by slots.length - probes {
         transition probes < slots.length {
@@ -303,13 +303,13 @@ machine policy_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && items[stored] == val {
+                        match stored < index && items[stored] == value {
                             true -> {},
-                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }

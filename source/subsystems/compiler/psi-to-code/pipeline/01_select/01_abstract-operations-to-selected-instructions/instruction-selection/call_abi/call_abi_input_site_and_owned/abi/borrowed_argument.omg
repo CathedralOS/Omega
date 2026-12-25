@@ -81,19 +81,19 @@ public machine count_prior_structural_args(
 
     machine scan(
         xs: @[CallArgRow],
-        idx: u64,
-        lim: u64,
+        index: u64,
+        limit: u64,
         count: u64
     ) -> u64
-        requires count <= idx && idx <= lim && lim <= xs.length
-        terminates by lim - idx
+        requires count <= index && index <= limit && limit <= xs.length
+        terminates by limit - index
         reaches none {
-        match idx >= lim {
+        match index >= limit {
             true -> count,
             false ->
-                match xs[idx].kind == ARG_KIND_STRUCTURAL {
-                    true -> scan(xs, idx + 1u64, lim, count + 1u64),
-                    false -> scan(xs, idx + 1u64, lim, count)
+                match xs[index].kind == ARG_KIND_STRUCTURAL {
+                    true -> scan(xs, index + 1u64, limit, count + 1u64),
+                    false -> scan(xs, index + 1u64, limit, count)
                 }
         }
     }
@@ -109,17 +109,17 @@ public machine has_claim_transfer_for_structural_arg(
     machine scan(
         ts: @[u64],
         target: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= ts.length
-        terminates by ts.length - idx
+        requires index <= ts.length
+        terminates by ts.length - index
         reaches none {
-        match idx >= ts.length {
+        match index >= ts.length {
             true -> false,
             false ->
-                match ts[idx] == target {
+                match ts[index] == target {
                     true -> true,
-                    false -> scan(ts, target, idx + 1u64)
+                    false -> scan(ts, target, index + 1u64)
                 }
         }
     }
@@ -147,18 +147,18 @@ public machine stored_argument_placement_matches(
 
     machine all_scalar_args_match(
         xs: @[CallArgRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= xs.length
-        terminates by xs.length - idx
+        requires index <= xs.length
+        terminates by xs.length - index
         reaches none {
-        match idx >= xs.length {
+        match index >= xs.length {
             true -> true,
             false -> {
-                let r: CallArgRow = xs[idx];
-                match r.kind == ARG_KIND_SCALAR && !r.scalar_shape_matches_placement {
+                let row: CallArgRow = xs[index];
+                match row.kind == ARG_KIND_SCALAR && !row.scalar_shape_matches_placement {
                     true -> false,
-                    false -> all_scalar_args_match(xs, idx + 1u64)
+                    false -> all_scalar_args_match(xs, index + 1u64)
                 }
             }
         }
@@ -360,11 +360,11 @@ machine resolve_byte_owner_shape(
     spec: BorrowedArgSpec
 ) -> OptAbiShape
     reaches none {
-    let cap: u64 = spec.byte_owner_capacity;
-    match spec.byte_owner_offset == spec.target_source_byte_offset && cap <= U32_MAX_U64 - 8u64 {
+    let capacity: u64 = spec.byte_owner_capacity;
+    match spec.byte_owner_offset == spec.target_source_byte_offset && capacity <= U32_MAX_U64 - 8u64 {
         true -> OptAbiShape {
                 found: true,
-                shape: |nf|::abi_shape_borrowed_ref((cap + 8u64) as u32, 8u16)
+                shape: |nf|::abi_shape_borrowed_ref((capacity + 8u64) as u32, 8u16)
             },
         false -> opt_abi_none()
     }

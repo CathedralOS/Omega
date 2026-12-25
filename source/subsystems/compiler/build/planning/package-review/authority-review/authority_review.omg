@@ -31,38 +31,38 @@ public const INTRINSIC_HOSTED_EXIT_PROCESS_I32: u8 = 1u8;
 public const INTRINSIC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        i: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && i <= x.length
-        terminates by x.length - i {
-        transition i < x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length {
             false -> true,
             true -> {
                 transition {
-                    x.length >= 8u64 && i <= x.length - 8u64 ->
-                        match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) {
-                            true -> walk(x, y, i + 8u64),
+                    first_value.length >= 8u64 && index <= first_value.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(first_value, index) == |byte_obs|::load_u64_le(second_value, index) {
+                            true -> walk(first_value, second_value, index + 8u64),
                             false -> false
                         },
-                    x.length >= 4u64 && i <= x.length - 4u64 ->
-                        match |byte_obs|::load_u32_le(x, i) == |byte_obs|::load_u32_le(y, i) {
-                            true -> walk(x, y, i + 4u64),
+                    first_value.length >= 4u64 && index <= first_value.length - 4u64 ->
+                        match |byte_obs|::load_u32_le(first_value, index) == |byte_obs|::load_u32_le(second_value, index) {
+                            true -> walk(first_value, second_value, index + 4u64),
                             false -> false
                         },
                     _ ->
-                        match x[i] == y[i] {
-                            true -> walk(x, y, i + 1u64),
+                        match first_value[index] == second_value[index] {
+                            true -> walk(first_value, second_value, index + 1u64),
                             false -> false
                         }
                 }
@@ -729,12 +729,12 @@ public machine unsafe_admission_range_for_callable(
                 let half: u64 = span / 2u64;
                 match half < span {
                     true -> {
-                        let rem: u64 = span - half;
-                        match rem > 0u64 && half <= rs.length - lo {
+                        let remaining: u64 = span - half;
+                        match remaining > 0u64 && half <= rs.length - lo {
                             true -> {
                                 let mid: u64 = lo + half;
                                 match callable_lt(rs[mid].origin, target) {
-                                    true -> lower_bound(rs, target, mid + 1u64, rem - 1u64),
+                                    true -> lower_bound(rs, target, mid + 1u64, remaining - 1u64),
                                     false -> lower_bound(rs, target, lo, half)
                                 }
                             },
@@ -751,17 +751,17 @@ public machine unsafe_admission_range_for_callable(
     machine scan_end(
         rs: @[UnsafeAdmissionRow],
         target: CallableNode,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             true ->
-                match callable_node_eq(rs[i].origin, target) {
-                    true -> scan_end(rs, target, i + 1u64),
-                    false -> i
+                match callable_node_eq(rs[index].origin, target) {
+                    true -> scan_end(rs, target, index + 1u64),
+                    false -> index
                 },
-            false -> i
+            false -> index
         }
     }
 }

@@ -69,13 +69,16 @@ public machine accumulate(
             match (add & 0xffe0_fc00u32) != expected_add {
                 true -> |ldp|::OptWord { some: false, word: 0u32 },
                 false -> {
-                    let tmp: u32 = shift & A64_REG_MASK;
-                    let dst: u32 = add & A64_REG_MASK;
+                    let temporary: u32 = shift & A64_REG_MASK;
+                    let destination: u32 = add & A64_REG_MASK;
                     let left: u32 = (add >> 5u32) & A64_REG_MASK;
                     let right: u32 = (add >> 16u32) & A64_REG_MASK;
-                    let matches_acc: bool8 = tmp != dst && ((left == tmp && right == dst) || (right == tmp && left == dst));
+                    let matches_acc: bool8 = temporary != destination && ((left == temporary && right == destination) || (right == temporary && left == destination));
                     match matches_acc {
-                        true -> |ldp|::OptWord { some: true, word: (shift & 0xffff_ffe0u32) | 0x1000u32 | dst },
+                        true -> |ldp|::OptWord {
+                                some: true,
+                                word: (shift & 0xffff_ffe0u32) | 0x1000u32 | destination
+                            },
                         false -> |ldp|::OptWord { some: false, word: 0u32 }
                     }
                 }
@@ -101,35 +104,35 @@ public machine return_scratch_mask(
 // 1:1 port of `aarch64_neon::ends_lifetime`.
 public machine ends_lifetime(
     word: u32,
-    tmp: u32
+    temporary: u32
 ) -> u8 {
-    let reg: u32 = tmp & A64_REG_MASK;
-    let dst: u32 = word & A64_REG_MASK;
-    let src: u32 = (word >> 5u32) & A64_REG_MASK;
+    let register: u32 = temporary & A64_REG_MASK;
+    let destination: u32 = word & A64_REG_MASK;
+    let source: u32 = (word >> 5u32) & A64_REG_MASK;
     let hi22: u32 = word & 0xffff_fc00u32;
     transition {
         hi22 == 0x9e66_0000u32 || hi22 == 0x4e18_3c00u32 -> {
-            match src == reg {
+            match source == register {
                 true -> LIFE_USED,
                 false -> LIFE_SKIP
             }
         },
         hi22 == 0x9e67_0000u32 -> {
-            match dst == reg {
+            match destination == register {
                 true -> LIFE_KILLED,
                 false -> LIFE_SKIP
             }
         },
         hi22 == 0x4e18_1c00u32 -> {
-            match dst == reg {
+            match destination == register {
                 true -> LIFE_USED,
                 false -> LIFE_SKIP
             }
         },
         vec_shr_imm_size(word) <= 3u8 || is_vec_shl_imm(word) -> {
             transition {
-                src == reg -> LIFE_USED,
-                dst == reg -> LIFE_KILLED,
+                source == register -> LIFE_USED,
+                destination == register -> LIFE_KILLED,
                 _ -> LIFE_SKIP
             }
         },
@@ -141,7 +144,7 @@ public machine ends_lifetime(
                 true -> LIFE_USED,
                 false -> {
                     let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
-                    let mask: u64 = 1u64 <<% (32u64 + (reg as u64));
+                    let mask: u64 = 1u64 <<% (32u64 + (register as u64));
                     transition {
                         dec.is_barrier || (dec.reads & mask) != 0u64 -> LIFE_USED,
                         (dec.writes & mask) != 0u64 -> LIFE_KILLED,
@@ -160,20 +163,20 @@ public machine scan_words_lifetime(
     words: @[u32],
     start: u64,
     end: u64,
-    tmp: u32
+    temporary: u32
 ) -> u8
     requires start <= end && end <= words.length
     terminates by end - start {
     transition start == end {
         true -> LIFE_SKIP,
         false -> {
-            let w: u32 = words[start];
-            transition w == |ldp|::WORD_ELIDED {
-                true -> scan_words_lifetime(words, start + 1u64, end, tmp),
+            let width: u32 = words[start];
+            transition width == |ldp|::WORD_ELIDED {
+                true -> scan_words_lifetime(words, start + 1u64, end, temporary),
                 false -> {
-                    let st: u8 = ends_lifetime(w, tmp);
+                    let st: u8 = ends_lifetime(width, temporary);
                     transition st == LIFE_SKIP {
-                        true -> scan_words_lifetime(words, start + 1u64, end, tmp),
+                        true -> scan_words_lifetime(words, start + 1u64, end, temporary),
                         false -> st
                     }
                 }
@@ -206,28 +209,28 @@ public machine vector_unused_in_cfg(
     succs: @[u64],
     start_block: u64,
     start_offset: u64,
-    tmp: u32,
+    temporary: u32,
     discard_on_return: bool8
 ) -> bool8
     requires start_block <
     blocks.length {
     mutable pending: [u64; 32];
-    walk_cfg(blocks, words, succs, @mutable pending[..], 0u64, 0u64, 128u64, start_block, start_offset, tmp, discard_on_return, 33u64)
+    walk_cfg(blocks, words, succs, @mutable pending[..], 0u64, 0u64, 128u64, start_block, start_offset, temporary, discard_on_return, 33u64)
 
     machine pending_contains(
         queue: @[u64],
         count: u64,
-        idx: u64,
+        index: u64,
         target: u64
     ) -> bool8
-        requires idx <= count && count <= queue.length
-        terminates by count - idx {
-        transition idx == count {
+        requires index <= count && count <= queue.length
+        terminates by count - index {
+        transition index == count {
             true -> false,
             false -> {
-                match queue[idx] == target {
+                match queue[index] == target {
                     true -> true,
-                    false -> pending_contains(queue, count, idx + 1u64, target)
+                    false -> pending_contains(queue, count, index + 1u64, target)
                 }
             }
         }
@@ -280,7 +283,7 @@ public machine vector_unused_in_cfg(
         budget: u64,
         block_idx: u64,
         offset: u64,
-        tmp: u32,
+        temporary: u32,
         discard_on_return: bool8,
         steps: u64
     ) -> bool8
@@ -290,28 +293,28 @@ public machine vector_unused_in_cfg(
         transition steps == 0u64 {
             true -> false,
             false -> {
-                let blk: NeonCfgBlock = blocks[block_idx];
-                let valid_span: bool8 = offset <= blk.word_count && blk.word_start <= words.length && blk.word_count <= words.length - blk.word_start;
-                transition !valid_span || blk.has_blocking_fixup {
+                let block: NeonCfgBlock = blocks[block_idx];
+                let valid_span: bool8 = offset <= block.word_count && block.word_start <= words.length && block.word_count <= words.length - block.word_start;
+                transition !valid_span || block.has_blocking_fixup {
                     true -> false,
                     false -> {
-                        let rem: u64 = blk.word_count - offset;
-                        transition rem > budget {
+                        let remaining: u64 = block.word_count - offset;
+                        transition remaining > budget {
                             true -> false,
                             false -> {
-                                let next_budget: u64 = budget - rem;
-                                let abs_start: u64 = blk.word_start + offset;
-                                let abs_end: u64 = blk.word_start + blk.word_count;
-                                let scan_end: u64 = match (blk.ends_with_return || blk.ends_with_branch) && abs_end > abs_start {
+                                let next_budget: u64 = budget - remaining;
+                                let abs_start: u64 = block.word_start + offset;
+                                let abs_end: u64 = block.word_start + block.word_count;
+                                let scan_end: u64 = match (block.ends_with_return || block.ends_with_branch) && abs_end > abs_start {
                                     true -> abs_end - 1u64,
                                     false -> abs_end
                                 };
-                                let st: u8 = scan_words_lifetime(words, abs_start, scan_end, tmp);
+                                let st: u8 = scan_words_lifetime(words, abs_start, scan_end, temporary);
                                 transition st == LIFE_USED {
                                     true -> false,
                                     false -> {
-                                        let ret_ok: bool8 = blk.ends_with_return && discard_on_return && ends_with_ret_word(words, abs_start, abs_end);
-                                        transition st == LIFE_SKIP && blk.ends_with_return && !ret_ok {
+                                        let ret_ok: bool8 = block.ends_with_return && discard_on_return && ends_with_ret_word(words, abs_start, abs_end);
+                                        transition st == LIFE_SKIP && block.ends_with_return && !ret_ok {
                                             true -> false,
                                             false -> {
                                                 let killed: bool8 = st == LIFE_KILLED || ret_ok;
@@ -333,7 +336,7 @@ public machine vector_unused_in_cfg(
                                                                             next_budget,
                                                                             next_blk,
                                                                             0u64,
-                                                                            tmp,
+                                                                            temporary,
                                                                             discard_on_return,
                                                                             steps - 1u64
                                                                         ),
@@ -343,7 +346,7 @@ public machine vector_unused_in_cfg(
                                                         }
                                                     },
                                                     false -> {
-                                                        let succ_valid: bool8 = blk.succ_count > 0u64 && blk.succ_start <= succs.length && blk.succ_count <= succs.length - blk.succ_start;
+                                                        let succ_valid: bool8 = block.succ_count > 0u64 && block.succ_start <= succs.length && block.succ_count <= succs.length - block.succ_start;
                                                         transition !succ_valid {
                                                             true -> false,
                                                             false -> {
@@ -351,8 +354,8 @@ public machine vector_unused_in_cfg(
                                                                     succs,
                                                                     blocks.length,
                                                                     queue,
-                                                                    blk.succ_start,
-                                                                    blk.succ_start + blk.succ_count,
+                                                                    block.succ_start,
+                                                                    block.succ_start + block.succ_count,
                                                                     count
                                                                 );
                                                                 transition !enq.ok {
@@ -374,7 +377,7 @@ public machine vector_unused_in_cfg(
                                                                                             next_budget,
                                                                                             next_blk,
                                                                                             0u64,
-                                                                                            tmp,
+                                                                                            temporary,
                                                                                             discard_on_return,
                                                                                             steps - 1u64
                                                                                         ),
@@ -417,7 +420,7 @@ public machine fold_shift_add_words(
     machine dead_after(
         ws: @[u32],
         start: u64,
-        reg: u32,
+        register: u32,
         disp_mask: u32,
         ret_at_end: bool8
     ) -> bool8
@@ -426,63 +429,63 @@ public machine fold_shift_add_words(
             true -> ws.length - 1u64,
             false -> ws.length
         };
-        let st: u8 = scan_words_lifetime(ws, start, end_scan, reg);
-        let can_discard: bool8 = ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD && (disp_mask & (1u32 <<% (reg & A64_REG_MASK))) != 0u32;
+        let st: u8 = scan_words_lifetime(ws, start, end_scan, register);
+        let can_discard: bool8 = ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD && (disp_mask & (1u32 <<% (register & A64_REG_MASK))) != 0u32;
         st == LIFE_KILLED || (st == LIFE_SKIP && can_discard)
     }
 
     machine walk(
         ws: @mutable [u32],
-        idx: u64,
+        index: u64,
         disp_mask: u32,
         ret_at_end: bool8,
         changed: bool8
     ) -> bool8
-        requires idx >= 1u64 && idx <= ws.length
-        terminates by ws.length - idx {
-        transition idx >= ws.length {
+        requires index >= 1u64 && index <= ws.length
+        terminates by ws.length - index {
+        transition index >= ws.length {
             true -> changed,
             false -> {
-                let shift: u32 = ws[idx - 1u64];
-                let add: u32 = ws[idx];
+                let shift: u32 = ws[index - 1u64];
+                let add: u32 = ws[index];
                 let size: u8 = vec_shr_imm_size(shift);
                 let fused: |ldp|::OptWord = accumulate(shift, add);
                 transition size > 3u8 || !fused.some {
-                    true -> walk(ws, idx + 1u64, disp_mask, ret_at_end, changed),
+                    true -> walk(ws, index + 1u64, disp_mask, ret_at_end, changed),
                     false -> {
-                        let tmp: u32 = shift & A64_REG_MASK;
-                        let tmp_dead: bool8 = dead_after(@ws[..], idx + 1u64, tmp, disp_mask, ret_at_end);
+                        let temporary: u32 = shift & A64_REG_MASK;
+                        let tmp_dead: bool8 = dead_after(@ws[..], index + 1u64, temporary, disp_mask, ret_at_end);
                         transition !tmp_dead {
-                            true -> walk(ws, idx + 1u64, disp_mask, ret_at_end, changed),
+                            true -> walk(ws, index + 1u64, disp_mask, ret_at_end, changed),
                             false -> {
-                                let acc: u32 = fused.word & A64_REG_MASK;
+                                let accumulator: u32 = fused.word & A64_REG_MASK;
                                 let matching_sub: u32 = 0x6e20_8400u32 | ((size as u32) <<% 22u32);
-                                let can_try_sub: bool8 = idx + 1u64 < ws.length;
+                                let can_try_sub: bool8 = index + 1u64 < ws.length;
                                 transition can_try_sub {
                                     true -> {
-                                        let sub: u32 = ws[idx + 1u64];
+                                        let sub: u32 = ws[index + 1u64];
                                         let sub_dst: u32 = sub & A64_REG_MASK;
-                                        let sub_shape: bool8 = (sub & 0xffe0_fc00u32) == matching_sub && ((sub >> 5u32) & A64_REG_MASK) == acc
-                                            && ((sub >> 16u32) & A64_REG_MASK) != acc && sub_dst != ((fused.word >> 5u32) & A64_REG_MASK);
-                                        let acc_ok: bool8 = sub_dst == acc || dead_after(@ws[..], idx + 2u64, acc, disp_mask, ret_at_end);
+                                        let sub_shape: bool8 = (sub & 0xffe0_fc00u32) == matching_sub && ((sub >> 5u32) & A64_REG_MASK) == accumulator
+                                            && ((sub >> 16u32) & A64_REG_MASK) != accumulator && sub_dst != ((fused.word >> 5u32) & A64_REG_MASK);
+                                        let acc_ok: bool8 = sub_dst == accumulator || dead_after(@ws[..], index + 2u64, accumulator, disp_mask, ret_at_end);
                                         transition sub_shape && acc_ok {
                                             true -> {
-                                                ws[idx - 1u64] = |ldp|::WORD_ELIDED;
-                                                ws[idx] = sub;
-                                                ws[idx + 1u64] = (fused.word & 0xffff_ffe0u32) | sub_dst;
-                                                walk(ws, idx + 1u64, disp_mask, ret_at_end, true)
+                                                ws[index - 1u64] = |ldp|::WORD_ELIDED;
+                                                ws[index] = sub;
+                                                ws[index + 1u64] = (fused.word & 0xffff_ffe0u32) | sub_dst;
+                                                walk(ws, index + 1u64, disp_mask, ret_at_end, true)
                                             },
                                             false -> {
-                                                ws[idx - 1u64] = |ldp|::WORD_ELIDED;
-                                                ws[idx] = fused.word;
-                                                walk(ws, idx + 1u64, disp_mask, ret_at_end, true)
+                                                ws[index - 1u64] = |ldp|::WORD_ELIDED;
+                                                ws[index] = fused.word;
+                                                walk(ws, index + 1u64, disp_mask, ret_at_end, true)
                                             }
                                         }
                                     },
                                     false -> {
-                                        ws[idx - 1u64] = |ldp|::WORD_ELIDED;
-                                        ws[idx] = fused.word;
-                                        walk(ws, idx + 1u64, disp_mask, ret_at_end, true)
+                                        ws[index - 1u64] = |ldp|::WORD_ELIDED;
+                                        ws[index] = fused.word;
+                                        walk(ws, index + 1u64, disp_mask, ret_at_end, true)
                                     }
                                 }
                             }

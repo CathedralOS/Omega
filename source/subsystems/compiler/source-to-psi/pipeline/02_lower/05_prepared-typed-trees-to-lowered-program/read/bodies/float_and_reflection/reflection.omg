@@ -186,15 +186,15 @@ machine match_unique_field_loop(
     start: u64,
     count: u64,
     target_name: u64,
-    idx: u64,
+    index: u64,
     hits: u64,
     found_pos: u64,
     found_type: u64
 ) -> FieldSlotMatch
-    requires idx <= count
-    requires hits <= idx
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    requires hits <= index
+    terminates by count - index {
+    match index < count {
         false ->
             match hits == 1u64 {
                 true -> FieldSlotMatch { status: REF_OK, position: found_pos, type_kind: found_type },
@@ -204,16 +204,16 @@ machine match_unique_field_loop(
             match start <= fields.length {
                 false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
                 true ->
-                    match idx < fields.length - start {
+                    match index < fields.length - start {
                         false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
                         true -> {
-                            let row: RecordFieldRow = fields[start + idx];
+                            let row: RecordFieldRow = fields[start + index];
                             match row.name_id == target_name {
-                                false -> match_unique_field_loop(fields, start, count, target_name, idx + 1u64, hits, found_pos, found_type),
+                                false -> match_unique_field_loop(fields, start, count, target_name, index + 1u64, hits, found_pos, found_type),
                                 true ->
                                     match hits >= 1u64 {
                                         true -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
-                                        false -> match_unique_field_loop(fields, start, count, target_name, idx + 1u64, hits + 1u64, idx, row.type_kind)
+                                        false -> match_unique_field_loop(fields, start, count, target_name, index + 1u64, hits + 1u64, index, row.type_kind)
                                     }
                             }
                         }
@@ -238,19 +238,19 @@ machine check_required_fields_loop(
     required_names: @[u64],
     required_types: @[u64],
     req_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires req_count <= required_names.length
     requires req_count <= required_types.length
-    requires idx <= req_count
-    terminates by req_count - idx {
-    match idx < req_count {
+    requires index <= req_count
+    terminates by req_count - index {
+    match index < req_count {
         false -> REF_OK,
         true -> {
-            let m: FieldSlotMatch = match_unique_field(fields, start, count, required_names[idx]);
-            match m.status != REF_OK || m.type_kind != required_types[idx] {
+            let mask: FieldSlotMatch = match_unique_field(fields, start, count, required_names[index]);
+            match mask.status != REF_OK || mask.type_kind != required_types[index] {
                 true -> REF_ERR_FOREIGN,
-                false -> check_required_fields_loop(fields, start, count, required_names, required_types, req_count, idx + 1u64)
+                false -> check_required_fields_loop(fields, start, count, required_names, required_types, req_count, index + 1u64)
             }
         }
     }
@@ -401,26 +401,26 @@ public machine validate_schema_description(
 machine find_unique_case_loop(
     cases: @[CaseHeaderRow],
     target_kind: u64,
-    idx: u64,
+    index: u64,
     hits: u64,
     found_idx: u64
 ) -> FieldSlotMatch
-    requires idx <= cases.length
-    requires hits <= idx
-    terminates by cases.length - idx {
-    match idx < cases.length {
+    requires index <= cases.length
+    requires hits <= index
+    terminates by cases.length - index {
+    match index < cases.length {
         false ->
             match hits == 1u64 {
                 true -> FieldSlotMatch { status: REF_OK, position: found_idx, type_kind: 0u64 },
                 false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 }
             },
         true ->
-            match cases[idx].case_kind == target_kind {
-                false -> find_unique_case_loop(cases, target_kind, idx + 1u64, hits, found_idx),
+            match cases[index].case_kind == target_kind {
+                false -> find_unique_case_loop(cases, target_kind, index + 1u64, hits, found_idx),
                 true ->
                     match hits >= 1u64 {
                         true -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
-                        false -> find_unique_case_loop(cases, target_kind, idx + 1u64, hits + 1u64, idx)
+                        false -> find_unique_case_loop(cases, target_kind, index + 1u64, hits + 1u64, index)
                     }
             }
     }

@@ -102,20 +102,20 @@ public machine site_is_valid(
 }
 
 public machine site_eq(
-    a: WorkChargeSite,
-    b: WorkChargeSite
+    left: WorkChargeSite,
+    right: WorkChargeSite
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 // Canonical `Ord` order: `Operation(1..)` strictly precedes `Edge(1..)`.
 public machine site_lt(
-    a: WorkChargeSite,
-    b: WorkChargeSite
+    left: WorkChargeSite,
+    right: WorkChargeSite
 ) -> bool8 {
-    match a.kind != b.kind {
-        true -> a.kind < b.kind,
-        _ -> a.id < b.id
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
+        _ -> left.id < right.id
     }
 }
 
@@ -125,8 +125,8 @@ public machine attribution_zero(
 }
 
 public machine attribution_eq(
-    a: WorkAttribution,
-    b: WorkAttribution
+    left: WorkAttribution,
+    right: WorkAttribution
 ) -> bool8 {
-    a.executions == b.executions && a.units == b.units
+    left.executions == right.executions && left.units == right.units
 }

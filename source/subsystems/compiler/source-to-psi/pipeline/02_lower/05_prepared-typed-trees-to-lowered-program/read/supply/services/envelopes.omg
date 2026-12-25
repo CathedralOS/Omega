@@ -9,66 +9,66 @@ public data CallbackCallEdge [copy] {
 }
 
 machine fill_u8_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    val: u8,
-    pos: u64
+    value: u8,
+    position: u64
 ) -> u64
-    requires count <= buf.length
-    requires pos <= count
-    terminates by count - pos {
-    let word: u64 = (val as u64) *% 0x0101010101010101u64;
-    fill_words(buf, count, val, word, pos)
+    requires count <= buffer.length
+    requires position <= count
+    terminates by count - position {
+    let word: u64 = (value as u64) *% 0x0101010101010101u64;
+    fill_words(buffer, count, value, word, position)
 
     machine fill_words(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         count: u64,
-        val: u8,
+        value: u8,
         word: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires count <= buf.length
-        requires pos <= count
-        terminates by count - pos {
-        transition count >= 32u64 && pos <= count - 32u64 {
+        requires count <= buffer.length
+        requires position <= count
+        terminates by count - position {
+        transition count >= 32u64 && position <= count - 32u64 {
             true -> {
-                |byte_obs|::store_u64_le(buf, pos, word);
-                |byte_obs|::store_u64_le(buf, pos + 8u64, word);
-                |byte_obs|::store_u64_le(buf, pos + 16u64, word);
-                |byte_obs|::store_u64_le(buf, pos + 24u64, word);
-                fill_words(buf, count, val, word, pos + 32u64)
+                |byte_obs|::store_u64_le(buffer, position, word);
+                |byte_obs|::store_u64_le(buffer, position + 8u64, word);
+                |byte_obs|::store_u64_le(buffer, position + 16u64, word);
+                |byte_obs|::store_u64_le(buffer, position + 24u64, word);
+                fill_words(buffer, count, value, word, position + 32u64)
             },
-            false -> fill_tail(buf, count, val, word, pos)
+            false -> fill_tail(buffer, count, value, word, position)
         }
     }
 
     machine fill_tail(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         count: u64,
-        val: u8,
+        value: u8,
         word: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires count <= buf.length
-        requires pos <= count
-        terminates by count - pos {
-        transition count >= 8u64 && pos <= count - 8u64 {
+        requires count <= buffer.length
+        requires position <= count
+        terminates by count - position {
+        transition count >= 8u64 && position <= count - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(buf, pos, word);
-                fill_tail(buf, count, val, word, pos + 8u64)
+                |byte_obs|::store_u64_le(buffer, position, word);
+                fill_tail(buffer, count, value, word, position + 8u64)
             },
             false ->
-                match count >= 4u64 && pos <= count - 4u64 {
+                match count >= 4u64 && position <= count - 4u64 {
                     true -> {
-                        |byte_obs|::store_u32_le(buf, pos, (word & 0xffffffffu64) as u32);
-                        fill_tail(buf, count, val, word, pos + 4u64)
+                        |byte_obs|::store_u32_le(buffer, position, (word & 0xffffffffu64) as u32);
+                        fill_tail(buffer, count, value, word, position + 4u64)
                     },
                     false ->
-                        match pos >= count {
+                        match position >= count {
                             true -> count,
                             false -> {
-                                buf[pos] = val;
-                                fill_tail(buf, count, val, word, pos + 1u64)
+                                buffer[position] = value;
+                                fill_tail(buffer, count, value, word, position + 1u64)
                             }
                         }
                 }
@@ -77,73 +77,73 @@ machine fill_u8_loop(
 }
 
 machine fill_u64_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    val: u64,
-    pos: u64
+    value: u64,
+    position: u64
 ) -> u64
-    requires count <= buf.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires count <= buffer.length
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> count,
         false -> {
-            buf[pos] = val;
-            fill_u64_loop(buf, count, val, pos + 1u64)
+            buffer[position] = value;
+            fill_u64_loop(buffer, count, value, position + 1u64)
         }
     }
 }
 
 machine any_nonzero_u8_loop(
-    buf: @[u8],
+    buffer: @[u8],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires count <= buf.length
-    requires pos <= count
-    terminates by count - pos {
-    transition count >= 32u64 && pos <= count - 32u64 {
+    requires count <= buffer.length
+    requires position <= count
+    terminates by count - position {
+    transition count >= 32u64 && position <= count - 32u64 {
         true -> {
-            let word0: u64 = |byte_obs|::load_u64_le(buf, pos);
-            let word1: u64 = |byte_obs|::load_u64_le(buf, pos + 8u64);
-            let word2: u64 = |byte_obs|::load_u64_le(buf, pos + 16u64);
-            let word3: u64 = |byte_obs|::load_u64_le(buf, pos + 24u64);
+            let word0: u64 = |byte_obs|::load_u64_le(buffer, position);
+            let word1: u64 = |byte_obs|::load_u64_le(buffer, position + 8u64);
+            let word2: u64 = |byte_obs|::load_u64_le(buffer, position + 16u64);
+            let word3: u64 = |byte_obs|::load_u64_le(buffer, position + 24u64);
             match ((word0 | word1) | (word2 | word3)) != 0u64 {
                 true -> true,
-                false -> any_nonzero_u8_loop(buf, count, pos + 32u64)
+                false -> any_nonzero_u8_loop(buffer, count, position + 32u64)
             }
         },
-        false -> nonzero_tail(buf, count, pos)
+        false -> nonzero_tail(buffer, count, position)
     }
 
     machine nonzero_tail(
-        buf: @[u8],
+        buffer: @[u8],
         count: u64,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires count <= buf.length
-        requires pos <= count
-        terminates by count - pos {
-        transition count >= 8u64 && pos <= count - 8u64 {
+        requires count <= buffer.length
+        requires position <= count
+        terminates by count - position {
+        transition count >= 8u64 && position <= count - 8u64 {
             true ->
-                match |byte_obs|::load_u64_le(buf, pos) != 0u64 {
+                match |byte_obs|::load_u64_le(buffer, position) != 0u64 {
                     true -> true,
-                    false -> nonzero_tail(buf, count, pos + 8u64)
+                    false -> nonzero_tail(buffer, count, position + 8u64)
                 },
             false ->
-                match count >= 4u64 && pos <= count - 4u64 {
+                match count >= 4u64 && position <= count - 4u64 {
                     true ->
-                        match |byte_obs|::load_u32_le(buf, pos) != 0u32 {
+                        match |byte_obs|::load_u32_le(buffer, position) != 0u32 {
                             true -> true,
-                            false -> nonzero_tail(buf, count, pos + 4u64)
+                            false -> nonzero_tail(buffer, count, position + 4u64)
                         },
                     false ->
-                        match pos >= count {
+                        match position >= count {
                             true -> false,
                             false ->
-                                match buf[pos] != 0u8 {
+                                match buffer[position] != 0u8 {
                                     true -> true,
-                                    false -> nonzero_tail(buf, count, pos + 1u64)
+                                    false -> nonzero_tail(buffer, count, position + 1u64)
                                 }
                         }
                 }
@@ -154,15 +154,15 @@ machine any_nonzero_u8_loop(
 // Mark before enqueueing so duplicate edges and cycles cannot requeue a caller.
 machine enqueue_downgrade(
     caller: u64,
-    n: u64,
+    count: u64,
     downgraded: @mutable [u8],
     pending: @mutable [u64],
     tail: u64
 ) -> u64
-    requires n <= downgraded.length && n <= pending.length
-    requires tail <= n
-    ensures result <= n {
-    match caller < n && tail < n && downgraded[caller] == 0u8 {
+    requires count <= downgraded.length && count <= pending.length
+    requires tail <= count
+    ensures result <= count {
+    match caller < count && tail < count && downgraded[caller] == 0u8 {
         false -> tail,
         true -> {
             downgraded[caller] = 1u8;
@@ -176,7 +176,7 @@ machine enqueue_downgrade(
 // only propagates a downgrade from an existing callee. A link is the edge
 // position plus one, and zero ends the list.
 machine index_callback_edges(
-    n: u64,
+    count: u64,
     binders: @[u8],
     authored_terminates: @[u8],
     edges: @[CallbackCallEdge],
@@ -187,24 +187,24 @@ machine index_callback_edges(
     pending: @mutable [u64],
     tail: u64
 ) -> u64
-    requires n <= binders.length && n <= authored_terminates.length
-    requires n <= first_edge.length && n <= downgraded.length && n <= pending.length
+    requires count <= binders.length && count <= authored_terminates.length
+    requires count <= first_edge.length && count <= downgraded.length && count <= pending.length
     requires position <= edges.length && edges.length <= previous.length
-    requires tail <= n
-    ensures result <= n
+    requires tail <= count
+    ensures result <= count
     terminates by edges.length - position {
     transition position < edges.length {
         false -> tail,
         true -> {
             let edge: CallbackCallEdge = edges[position];
-            let next_tail: u64 = match edge.caller < n && binders[edge.caller] != 0u8 {
+            let next_tail: u64 = match edge.caller < count && binders[edge.caller] != 0u8 {
                 false -> tail,
                 true -> {
-                    let direct: bool8 = edge.is_static_binding && (edge.callee >= n || authored_terminates[edge.callee] == 0u8);
+                    let direct: bool8 = edge.is_static_binding && (edge.callee >= count || authored_terminates[edge.callee] == 0u8);
                     match direct {
-                        true -> enqueue_downgrade(edge.caller, n, downgraded, pending, tail),
+                        true -> enqueue_downgrade(edge.caller, count, downgraded, pending, tail),
                         false -> {
-                            match (edge.is_static_binding || edge.has_forwarded_binders) && edge.callee < n && binders[edge.callee] != 0u8 {
+                            match (edge.is_static_binding || edge.has_forwarded_binders) && edge.callee < count && binders[edge.callee] != 0u8 {
                                 true -> {
                                     previous[position] = first_edge[edge.callee];
                                     first_edge[edge.callee] = position + 1u64;
@@ -216,13 +216,13 @@ machine index_callback_edges(
                     }
                 }
             };
-            index_callback_edges(n, binders, authored_terminates, edges, position + 1u64, first_edge, previous, downgraded, pending, next_tail)
+            index_callback_edges(count, binders, authored_terminates, edges, position + 1u64, first_edge, previous, downgraded, pending, next_tail)
         }
     }
 }
 
 machine enqueue_callers(
-    n: u64,
+    count: u64,
     edges: @[CallbackCallEdge],
     previous: @[u64],
     link: u64,
@@ -231,18 +231,18 @@ machine enqueue_callers(
     tail: u64
 ) -> u64
     requires edges.length <= previous.length
-    requires n <= downgraded.length && n <= pending.length
-    requires tail <= n
-    ensures result <= n
+    requires count <= downgraded.length && count <= pending.length
+    requires tail <= count
+    ensures result <= count
     terminates by link {
     transition link > 0u64 && link <= edges.length {
         false -> tail,
         true -> {
             let position: u64 = link - 1u64;
-            let next_tail: u64 = enqueue_downgrade(edges[position].caller, n, downgraded, pending, tail);
+            let next_tail: u64 = enqueue_downgrade(edges[position].caller, count, downgraded, pending, tail);
             let next_link: u64 = previous[position];
             transition next_link < link {
-                true -> enqueue_callers(n, edges, previous, next_link, downgraded, pending, next_tail),
+                true -> enqueue_callers(count, edges, previous, next_link, downgraded, pending, next_tail),
                 false -> next_tail
             }
         }
@@ -250,7 +250,7 @@ machine enqueue_callers(
 }
 
 machine propagate_downgrades(
-    n: u64,
+    count: u64,
     edges: @[CallbackCallEdge],
     first_edge: @[u64],
     previous: @[u64],
@@ -260,18 +260,18 @@ machine propagate_downgrades(
     tail: u64
 )
     requires edges.length <= previous.length
-    requires n <= first_edge.length && n <= downgraded.length && n <= pending.length
-    requires head <= n && tail <= n
-    terminates by n - head {
+    requires count <= first_edge.length && count <= downgraded.length && count <= pending.length
+    requires head <= count && tail <= count
+    terminates by count - head {
     transition head < tail {
         false -> {},
         true -> {
             let callee: u64 = pending[head];
-            let next_tail: u64 = match callee < n {
-                true -> enqueue_callers(n, edges, previous, first_edge[callee], downgraded, pending, tail),
+            let next_tail: u64 = match callee < count {
+                true -> enqueue_callers(count, edges, previous, first_edge[callee], downgraded, pending, tail),
                 false -> tail
             };
-            propagate_downgrades(n, edges, first_edge, previous, downgraded, pending, head + 1u64, next_tail)
+            propagate_downgrades(count, edges, first_edge, previous, downgraded, pending, head + 1u64, next_tail)
         }
     }
 }
@@ -279,7 +279,7 @@ machine propagate_downgrades(
 // The queue holds at most n machines. Clearing the list heads makes
 // the previous links unreachable until their slots are overwritten.
 public machine compute_callback_downgrades(
-    n: u64,
+    count: u64,
     has_binder_instance: @[u8],
     authored_terminates: @[u8],
     edges: @[CallbackCallEdge],
@@ -289,17 +289,17 @@ public machine compute_callback_downgrades(
     pending: @mutable [u64],
     downgraded: @mutable [u8]
 )
-    requires n <= has_binder_instance.length && n <= authored_terminates.length
+    requires count <= has_binder_instance.length && count <= authored_terminates.length
     requires edge_count <= edges.length && edge_count <= previous.length
-    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length {
-    _ = fill_u8_loop(downgraded, n, 0u8, 0u64);
-    match any_nonzero_u8_loop(has_binder_instance, n, 0u64) {
+    requires count <= first_edge.length && count <= pending.length && count <= downgraded.length {
+    _ = fill_u8_loop(downgraded, count, 0u8, 0u64);
+    match any_nonzero_u8_loop(has_binder_instance, count, 0u64) {
         false -> {},
         true -> {
-            _ = fill_u64_loop(first_edge, n, 0u64, 0u64);
+            _ = fill_u64_loop(first_edge, count, 0u64, 0u64);
             let active: @[CallbackCallEdge] = @edges[0u64..edge_count];
-            let tail: u64 = index_callback_edges(n, has_binder_instance, authored_terminates, active, 0u64, first_edge, previous, downgraded, pending, 0u64);
-            propagate_downgrades(n, active, @first_edge[..], @previous[..], downgraded, pending, 0u64, tail)
+            let tail: u64 = index_callback_edges(count, has_binder_instance, authored_terminates, active, 0u64, first_edge, previous, downgraded, pending, 0u64);
+            propagate_downgrades(count, active, @first_edge[..], @previous[..], downgraded, pending, 0u64, tail)
         }
     }
 }

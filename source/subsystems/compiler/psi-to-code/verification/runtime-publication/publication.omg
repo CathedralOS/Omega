@@ -53,22 +53,22 @@ public data SelectIndicesResult [copy] {
 }
 
 public machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    loop_eq(a, b, 0u64)
+    loop_eq(left_slice, bytes, 0u64)
 
     machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_eq(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -77,23 +77,23 @@ public machine digest32_eq(
 }
 
 machine digest32_lt(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    loop_lt(a, b, 0u64)
+    loop_lt(left_slice, bytes, 0u64)
 
     machine loop_lt(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_lt(a, b, byte_index + 1u64),
-                    false -> a[byte_index] < b[byte_index]
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_lt(left_slice, bytes, byte_index + 1u64),
+                    false -> left_slice[byte_index] < bytes[byte_index]
                 },
             false -> false
         }
@@ -101,9 +101,9 @@ machine digest32_lt(
 }
 
 public machine is_power_of_two_u32(
-    v: u32
+    value: u32
 ) -> bool8 {
-    v != 0u32 && (v & (v - 1u32)) == 0u32
+    value != 0u32 && (value & (value - 1u32)) == 0u32
 }
 
 // Mirrors `RuntimeComponent::validate_same_stack`.
@@ -421,20 +421,20 @@ machine select_component_indices_core(
         comps_sorted: bool8,
         limit: u64,
         target_comp: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires limit <= calls.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= calls.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> false,
             true -> {
                 let prev: SelectIndicesResult = match comps_sorted {
-                    true -> find_component_match_sorted(receiver_psi, calls[idx], comps),
-                    false -> find_component_match_linear(receiver_psi, calls[idx], comps)
+                    true -> find_component_match_sorted(receiver_psi, calls[index], comps),
+                    false -> find_component_match_linear(receiver_psi, calls[index], comps)
                 };
                 match prev.status == ROSTER_OK && prev.count == target_comp {
                     true -> true,
-                    false -> earlier_call_matched(receiver_psi, calls, comps, comps_sorted, limit, target_comp, idx + 1u64)
+                    false -> earlier_call_matched(receiver_psi, calls, comps, comps_sorted, limit, target_comp, index + 1u64)
                 }
             }
         }
@@ -534,19 +534,19 @@ public machine select_component_indices_indexed(
         marks: @mutable [u32],
         comp_count: u64,
         mark_generation: u32,
-        idx: u64
+        index: u64
     )
-        requires comp_count <= marks.length && idx <= comp_count
-        terminates by comp_count - idx {
-        transition idx < comp_count {
+        requires comp_count <= marks.length && index <= comp_count
+        terminates by comp_count - index {
+        transition index < comp_count {
             true -> {
-                match marks[idx] == mark_generation {
+                match marks[index] == mark_generation {
                     true -> {
-                        marks[idx] = 0u32;
+                        marks[index] = 0u32;
                     },
                     false -> {}
                 };
-                clear_generation_marks(marks, comp_count, mark_generation, idx + 1u64)
+                clear_generation_marks(marks, comp_count, mark_generation, index + 1u64)
             },
             false -> {}
         }
@@ -635,16 +635,16 @@ public machine validate_component_roster(
 
     machine clear_states(
         visit_states: @mutable [u8],
-        len: u64,
+        byte_length: u64,
         state_index: u64
     )
-        requires len <= visit_states.length
-        requires state_index <= len
-        terminates by len - state_index {
-        transition state_index < len {
+        requires byte_length <= visit_states.length
+        requires state_index <= byte_length
+        terminates by byte_length - state_index {
+        transition state_index < byte_length {
             true -> {
                 visit_states[state_index] = STATE_UNVISITED;
-                clear_states(visit_states, len, state_index + 1u64)
+                clear_states(visit_states, byte_length, state_index + 1u64)
             },
             false -> done()
         }
@@ -772,16 +772,16 @@ public machine validate_component_roster(
 
     machine all_checked(
         visit_states: @[u8],
-        len: u64,
+        byte_length: u64,
         state_index: u64
     ) -> bool8
-        requires len <= visit_states.length
-        requires state_index <= len
-        terminates by len - state_index {
-        transition state_index < len {
+        requires byte_length <= visit_states.length
+        requires state_index <= byte_length
+        terminates by byte_length - state_index {
+        transition state_index < byte_length {
             true ->
                 match visit_states[state_index] == STATE_CHECKED {
-                    true -> all_checked(visit_states, len, state_index + 1u64),
+                    true -> all_checked(visit_states, byte_length, state_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -936,15 +936,15 @@ public machine validate_component_roster_indexed(
 
     machine clear_marks(
         marks: @mutable [u32],
-        len: u64,
+        byte_length: u64,
         mark_index: u64
     )
-        requires len <= marks.length && mark_index <= len
-        terminates by len - mark_index {
-        transition mark_index < len {
+        requires byte_length <= marks.length && mark_index <= byte_length
+        terminates by byte_length - mark_index {
+        transition mark_index < byte_length {
             true -> {
                 marks[mark_index] = 0u32;
-                clear_marks(marks, len, mark_index + 1u64)
+                clear_marks(marks, byte_length, mark_index + 1u64)
             },
             false -> {}
         }
@@ -952,15 +952,15 @@ public machine validate_component_roster_indexed(
 
     machine clear_states(
         visit_states: @mutable [u8],
-        len: u64,
+        byte_length: u64,
         state_index: u64
     )
-        requires len <= visit_states.length && state_index <= len
-        terminates by len - state_index {
-        transition state_index < len {
+        requires byte_length <= visit_states.length && state_index <= byte_length
+        terminates by byte_length - state_index {
+        transition state_index < byte_length {
             true -> {
                 visit_states[state_index] = STATE_UNVISITED;
-                clear_states(visit_states, len, state_index + 1u64)
+                clear_states(visit_states, byte_length, state_index + 1u64)
             },
             false -> {}
         }
@@ -1118,15 +1118,15 @@ public machine validate_component_roster_indexed(
 
     machine all_checked(
         visit_states: @[u8],
-        len: u64,
+        byte_length: u64,
         state_index: u64
     ) -> bool8
-        requires len <= visit_states.length && state_index <= len
-        terminates by len - state_index {
-        transition state_index < len {
+        requires byte_length <= visit_states.length && state_index <= byte_length
+        terminates by byte_length - state_index {
+        transition state_index < byte_length {
             true ->
                 match visit_states[state_index] == STATE_CHECKED {
-                    true -> all_checked(visit_states, len, state_index + 1u64),
+                    true -> all_checked(visit_states, byte_length, state_index + 1u64),
                     false -> false
                 },
             false -> true

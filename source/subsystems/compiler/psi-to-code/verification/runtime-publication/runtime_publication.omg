@@ -8,16 +8,16 @@ use publication.omg;
 use runtime_provisions.omg;
 
 public machine runtime_publication_digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |publication|::digest32_eq(a, b)
+    |publication|::digest32_eq(left_slice, bytes)
 }
 
 public machine runtime_publication_is_power_of_two_u32(
-    v: u32
+    value: u32
 ) -> bool8 {
-    |publication|::is_power_of_two_u32(v)
+    |publication|::is_power_of_two_u32(value)
 }
 
 public machine runtime_publication_should_retain_host_provision(

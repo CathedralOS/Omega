@@ -48,17 +48,17 @@ public data RecordFieldScalarSpec [copy] {
 
 machine all_record_fields_plain_loop(
     fields: @[RecordFieldScalarSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < fields.length {
         false -> true,
         true -> {
-            let f: RecordFieldScalarSpec = fields[idx];
-            match f.erased || (f.is_scalar && is_plain_scalar(f.scalar_kind)) {
+            let field: RecordFieldScalarSpec = fields[index];
+            match field.erased || (field.is_scalar && is_plain_scalar(field.scalar_kind)) {
                 false -> false,
-                true -> all_record_fields_plain_loop(fields, idx + 1u64)
+                true -> all_record_fields_plain_loop(fields, index + 1u64)
             }
         }
     }
@@ -97,17 +97,17 @@ public data CallableEnvelopeSpec [copy] {
 
 // 1:1 port of `borrowed_call_frame::closed_callback`.
 public machine closed_callback(
-    env: CallableEnvelopeSpec
+    environment: CallableEnvelopeSpec
 ) -> bool8 {
-    env.service_reach_count == 0u64 && env.invocation_count == 0u64 && !env.suspends && !env.blocks
+    environment.service_reach_count == 0u64 && environment.invocation_count == 0u64 && !environment.suspends && !environment.blocks
 }
 
 // 1:1 port of callee envelope admissibility gate in `BorrowedCallFrame::argument_writes`.
 public machine envelope_admits_borrowed_frame(
-    env: CallableEnvelopeSpec,
+    environment: CallableEnvelopeSpec,
     argument_count: u64
 ) -> bool8 {
-    env.service_reach_count == 0u64 && !env.has_service_invocation && !env.suspends && !env.blocks && argument_count > 0u64
+    environment.service_reach_count == 0u64 && !environment.has_service_invocation && !environment.suspends && !environment.blocks && argument_count > 0u64
 }
 
 public data PackageFieldSpec [copy] {

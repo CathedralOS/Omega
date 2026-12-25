@@ -191,15 +191,15 @@ machine leaf(
     }
 
     machine same(
-        a: @|homes|::FieldKey,
-        b: @|homes|::FieldKey,
+        left: @|homes|::FieldKey,
+        right: @|homes|::FieldKey,
         remaining: u64
     ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            remaining > a.ids.length || remaining > b.ids.length || a.ids[remaining - 1] != b.ids[remaining - 1] -> false,
-            _ -> same(a, b, remaining - 1)
+            remaining > left.ids.length || remaining > right.ids.length || left.ids[remaining - 1] != right.ids[remaining - 1] -> false,
+            _ -> same(left, right, remaining - 1)
         }
     }
 }

@@ -47,67 +47,67 @@ data CheckedI64 [copy] {
 }
 
 machine checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let added: |checked_arith|::CheckedI64 = |checked_arith|::checked_add_i64(a, b);
+    let added: |checked_arith|::CheckedI64 = |checked_arith|::checked_add_i64(left, right);
     CheckedI64 { ok: added.ok, value: added.value }
 }
 
 machine checked_sub_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let diff: |checked_arith|::CheckedI64 = |checked_arith|::checked_sub_i64(a, b);
+    let diff: |checked_arith|::CheckedI64 = |checked_arith|::checked_sub_i64(left, right);
     CheckedI64 { ok: diff.ok, value: diff.value }
 }
 
 machine checked_neg_i64(
-    a: i64
+    left: i64
 ) -> CheckedI64 {
-    let neg: |checked_arith|::CheckedI64 = |checked_arith|::checked_neg_i64(a);
+    let neg: |checked_arith|::CheckedI64 = |checked_arith|::checked_neg_i64(left);
     CheckedI64 { ok: neg.ok, value: neg.value }
 }
 
 machine checked_mul_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> CheckedI64 {
-    let product: |checked_arith|::CheckedI64 = |checked_arith|::checked_mul_i64(a, b);
+    let product: |checked_arith|::CheckedI64 = |checked_arith|::checked_mul_i64(left, right);
     CheckedI64 { ok: product.ok, value: product.value }
 }
 
 machine min_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    transition a <= b {
-        true -> a,
-        false -> b
+    transition left <= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine max_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    transition a >= b {
-        true -> a,
-        false -> b
+    transition left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine clamp_range_i64(
     lo: i64,
     hi: i64,
-    v: i64
+    value: i64
 ) -> i64 {
-    transition v < lo {
+    transition value < lo {
         true -> lo,
         false -> {
-            transition v > hi {
+            transition value > hi {
                 true -> hi,
-                false -> v
+                false -> value
             }
         }
     }
@@ -182,15 +182,15 @@ public machine eval_four_corner_mul(
     transition left_lo > left_hi || right_lo > right_hi {
         true -> invalid,
         false -> {
-            let p0: CheckedI64 = checked_mul_i64(left_lo, right_lo);
-            let p1: CheckedI64 = checked_mul_i64(left_lo, right_hi);
+            let first_param: CheckedI64 = checked_mul_i64(left_lo, right_lo);
+            let second_param: CheckedI64 = checked_mul_i64(left_lo, right_hi);
             let p2: CheckedI64 = checked_mul_i64(left_hi, right_lo);
             let p3: CheckedI64 = checked_mul_i64(left_hi, right_hi);
-            transition !p0.ok || !p1.ok || !p2.ok || !p3.ok {
+            transition !first_param.ok || !second_param.ok || !p2.ok || !p3.ok {
                 true -> invalid,
                 false -> {
-                    let min_v: i64 = min_i64(min_i64(p0.value, p1.value), min_i64(p2.value, p3.value));
-                    let max_v: i64 = max_i64(max_i64(p0.value, p1.value), max_i64(p2.value, p3.value));
+                    let min_v: i64 = min_i64(min_i64(first_param.value, second_param.value), min_i64(p2.value, p3.value));
+                    let max_v: i64 = max_i64(max_i64(first_param.value, second_param.value), max_i64(p2.value, p3.value));
                     let l_same: bool8 = left_lo == left_hi;
                     let r_same: bool8 = right_lo == right_hi;
                     let unique: u64 = select_u64(l_same && r_same, 1u64, select_u64(l_same || r_same, 2u64, 4u64));
@@ -350,30 +350,30 @@ public machine classify_direct_quotient_bound(
 }
 
 public machine rem_eval_add_route(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> u64 {
-    transition a == 0i64 {
+    transition left == 0i64 {
         true -> EVAL_ADD_ZERO_LEFT,
         false -> {
-            transition b == 0i64 {
+            transition right == 0i64 {
                 true -> EVAL_ADD_ZERO_RIGHT,
                 false -> {
-                    transition a >= 0i64 && b >= 0i64 {
+                    transition left >= 0i64 && right >= 0i64 {
                         true -> EVAL_ADD_POS_POS,
                         false -> {
-                            transition a < 0i64 && b < 0i64 {
+                            transition left < 0i64 && right < 0i64 {
                                 true -> EVAL_ADD_NEG_NEG,
                                 false -> {
-                                    transition a >= 0i64 && b < 0i64 {
+                                    transition left >= 0i64 && right < 0i64 {
                                         true -> {
-                                            transition b == (-9223372036854775807i64 - 1i64) {
+                                            transition right == (-9223372036854775807i64 - 1i64) {
                                                 true -> EVAL_ADD_POS_NEG_LT,
                                                 false -> {
-                                                    let b_abs: i64 = 0i64 - b;
-                                                    transition a == b_abs {
+                                                    let b_abs: i64 = 0i64 - right;
+                                                    transition left == b_abs {
                                                         true -> EVAL_ADD_POS_NEG_CANCEL,
-                                                        false -> select_u64(a > b_abs, EVAL_ADD_POS_NEG_GT, EVAL_ADD_POS_NEG_LT)
+                                                        false -> select_u64(left > b_abs, EVAL_ADD_POS_NEG_GT, EVAL_ADD_POS_NEG_LT)
                                                     }
                                                 }
                                             }

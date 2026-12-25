@@ -47,13 +47,13 @@ public machine wide_top_limb_min(
     match !is_signed || bit_width <= 64u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> {
-            let rem: u64 = bit_width % 64u64;
-            match rem == 0u64 {
+            let remaining: u64 = bit_width % 64u64;
+            match remaining == 0u64 {
                 true -> 9223372036854775808u64,
                 false -> {
-                    let p: u64 = 1u64 << (rem - 1u64);
-                    let mask: u64 = match p >= 1u64 {
-                        true -> p - 1u64,
+                    let position: u64 = 1u64 << (remaining - 1u64);
+                    let mask: u64 = match position >= 1u64 {
+                        true -> position - 1u64,
                         false -> 0u64
                     };
                     18446744073709551615u64 ^ mask
@@ -70,26 +70,26 @@ public machine wide_top_limb_max(
     match bit_width <= 64u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> {
-            let rem: u64 = bit_width % 64u64;
+            let remaining: u64 = bit_width % 64u64;
             match !is_signed {
                 true ->
-                    match rem == 0u64 {
+                    match remaining == 0u64 {
                         true -> 18446744073709551615u64,
                         false -> {
-                            let p: u64 = 1u64 << rem;
-                            match p >= 1u64 {
-                                true -> p - 1u64,
+                            let position: u64 = 1u64 << remaining;
+                            match position >= 1u64 {
+                                true -> position - 1u64,
                                 false -> 0u64
                             }
                         }
                     },
                 false ->
-                    match rem == 0u64 {
+                    match remaining == 0u64 {
                         true -> 9223372036854775807u64,
                         false -> {
-                            let p: u64 = 1u64 << (rem - 1u64);
-                            match p >= 1u64 {
-                                true -> p - 1u64,
+                            let pointer: u64 = 1u64 << (remaining - 1u64);
+                            match pointer >= 1u64 {
+                                true -> pointer - 1u64,
                                 false -> 0u64
                             }
                         }
@@ -107,20 +107,20 @@ public machine canonicalize_top_limb_word(
     match bit_width <= 64u64 || bit_width > 4096u64 {
         true -> top_word,
         false -> {
-            let rem: u64 = bit_width % 64u64;
-            match rem == 0u64 {
+            let remaining: u64 = bit_width % 64u64;
+            match remaining == 0u64 {
                 true -> top_word,
                 false -> {
-                    let p: u64 = 1u64 << rem;
-                    let low_mask: u64 = match p >= 1u64 {
-                        true -> p - 1u64,
+                    let position: u64 = 1u64 << remaining;
+                    let low_mask: u64 = match position >= 1u64 {
+                        true -> position - 1u64,
                         false -> 0u64
                     };
                     let masked: u64 = top_word & low_mask;
                     match !is_signed {
                         true -> masked,
                         false -> {
-                            let sign_bit_mask: u64 = 1u64 << (rem - 1u64);
+                            let sign_bit_mask: u64 = 1u64 << (remaining - 1u64);
                             match (masked & sign_bit_mask) != 0u64 {
                                 true -> masked | (18446744073709551615u64 ^ low_mask),
                                 false -> masked
@@ -134,42 +134,42 @@ public machine canonicalize_top_limb_word(
 }
 
 machine wrapping_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let a_lo: u64 = a & 4294967295u64;
-    let b_lo: u64 = b & 4294967295u64;
+    let a_lo: u64 = left & 4294967295u64;
+    let b_lo: u64 = right & 4294967295u64;
     let lo_sum: u64 = a_lo + b_lo;
     let carry: u64 = lo_sum >> 32u64;
-    let a_hi: u64 = a >> 32u64;
-    let b_hi: u64 = b >> 32u64;
+    let a_hi: u64 = left >> 32u64;
+    let b_hi: u64 = right >> 32u64;
     let hi_sum: u64 = (a_hi + b_hi + carry) & 4294967295u64;
     (hi_sum << 32u64) | (lo_sum & 4294967295u64)
 }
 
 machine wrapping_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let neg_b: u64 = wrapping_add_u64(b ^ 18446744073709551615u64, 1u64);
-    wrapping_add_u64(a, neg_b)
+    let neg_b: u64 = wrapping_add_u64(right ^ 18446744073709551615u64, 1u64);
+    wrapping_add_u64(left, neg_b)
 }
 
 machine negate_limbs_loop(
     limbs: @mutable [u64],
     count: u64,
-    idx: u64,
+    index: u64,
     borrow: u64
 ) -> u64
     requires count <= limbs.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> borrow,
         false -> {
-            let x: u64 = limbs[idx];
-            let d1: u64 = wrapping_sub_u64(0u64, x);
-            let b1: u64 = match x != 0u64 {
+            let first_value: u64 = limbs[index];
+            let d1: u64 = wrapping_sub_u64(0u64, first_value);
+            let b1: u64 = match first_value != 0u64 {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -178,8 +178,8 @@ machine negate_limbs_loop(
                 true -> 1u64,
                 false -> 0u64
             };
-            limbs[idx] = d2;
-            negate_limbs_loop(limbs, count, idx + 1u64, b1 | b2)
+            limbs[index] = d2;
+            negate_limbs_loop(limbs, count, index + 1u64, b1 | b2)
         }
     }
 }
@@ -195,24 +195,24 @@ public machine wide_negate_limbs(
 }
 
 machine add_sub_limbs_loop(
-    a: @[u64],
-    b: @[u64],
+    left_slice: @[u64],
+    bytes: @[u64],
     out: @mutable [u64],
     count: u64,
-    idx: u64,
+    index: u64,
     carry_or_borrow: u64,
     is_sub: bool8
 ) -> u64
-    requires count <= a.length
-    requires count <= b.length
+    requires count <= left_slice.length
+    requires count <= bytes.length
     requires count <= out.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> carry_or_borrow,
         false -> {
-            let av: u64 = a[idx];
-            let bv: u64 = b[idx];
+            let av: u64 = left_slice[index];
+            let bv: u64 = bytes[index];
             match is_sub {
                 true -> {
                     let d1: u64 = wrapping_sub_u64(av, bv);
@@ -225,8 +225,8 @@ machine add_sub_limbs_loop(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    out[idx] = d2;
-                    add_sub_limbs_loop(a, b, out, count, idx + 1u64, b1 | b2, true)
+                    out[index] = d2;
+                    add_sub_limbs_loop(left_slice, bytes, out, count, index + 1u64, b1 | b2, true)
                 },
                 false -> {
                     let s1: u64 = wrapping_add_u64(av, bv);
@@ -239,8 +239,8 @@ machine add_sub_limbs_loop(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    out[idx] = s2;
-                    add_sub_limbs_loop(a, b, out, count, idx + 1u64, c1 | c2, false)
+                    out[index] = s2;
+                    add_sub_limbs_loop(left_slice, bytes, out, count, index + 1u64, c1 | c2, false)
                 }
             }
         }
@@ -248,15 +248,15 @@ machine add_sub_limbs_loop(
 }
 
 public machine wide_add_sub_limbs(
-    a: @[u64],
-    b: @[u64],
+    left_slice: @[u64],
+    bytes: @[u64],
     out: @mutable [u64],
     count: u64,
     is_sub: bool8
 ) -> u64 {
-    match count > a.length || count > b.length || count > out.length {
+    match count > left_slice.length || count > bytes.length || count > out.length {
         true -> 0u64,
-        false -> add_sub_limbs_loop(a, b, out, count, 0u64, 0u64, is_sub)
+        false -> add_sub_limbs_loop(left_slice, bytes, out, count, 0u64, 0u64, is_sub)
     }
 }
 
@@ -297,18 +297,18 @@ public machine u64_mod_width_3fold(
                     };
 
                     let recip: u64 = 34359738368u64 / divisor;
-                    let q: u64 = match x3 <= 275000000u64 && recip <= 530000000u64 {
+                    let quotient: u64 = match x3 <= 275000000u64 && recip <= 530000000u64 {
                         true -> (x3 * recip) >> 35u64,
                         false -> 0u64
                     };
-                    let prod: u64 = q * divisor;
-                    let r: u64 = match x3 >= prod {
+                    let prod: u64 = quotient * divisor;
+                    let range_value: u64 = match x3 >= prod {
                         true -> x3 - prod,
                         false -> 0u64
                     };
-                    match r >= divisor {
-                        true -> r - divisor,
-                        false -> r
+                    match range_value >= divisor {
+                        true -> range_value - divisor,
+                        false -> range_value
                     }
                 }
             }
@@ -323,13 +323,13 @@ public machine signed_i64_mod_width(
         true -> 0u64,
         false -> {
             let biased: u64 = input_bits ^ 9223372036854775808u64;
-            let r: u64 = u64_mod_width_3fold(biased, divisor);
+            let range_value: u64 = u64_mod_width_3fold(biased, divisor);
             let corr: u64 = (divisor - (9223372036854775808u64 % divisor)) % divisor;
             match corr == 0u64 {
-                true -> r,
+                true -> range_value,
                 false -> {
-                    let sum: u64 = match r < divisor && corr < divisor {
-                        true -> r + corr,
+                    let sum: u64 = match range_value < divisor && corr < divisor {
+                        true -> range_value + corr,
                         false -> 0u64
                     };
                     match sum >= divisor {
@@ -367,12 +367,12 @@ public machine plan_wide_to_narrow_convert(
                     match dst_bits == 64u64 {
                         true -> 9223372036854775808u64,
                         false -> {
-                            let p: u64 = 1u64 << (dst_bits - 1u64);
-                            let m: u64 = match p >= 1u64 {
-                                true -> p - 1u64,
+                            let position: u64 = 1u64 << (dst_bits - 1u64);
+                            let mask: u64 = match position >= 1u64 {
+                                true -> position - 1u64,
                                 false -> 0u64
                             };
-                            18446744073709551615u64 ^ m
+                            18446744073709551615u64 ^ mask
                         }
                     }
             };
@@ -381,9 +381,9 @@ public machine plan_wide_to_narrow_convert(
                     match dst_bits == 64u64 {
                         true -> 18446744073709551615u64,
                         false -> {
-                            let p: u64 = 1u64 << dst_bits;
-                            match p >= 1u64 {
-                                true -> p - 1u64,
+                            let pointer: u64 = 1u64 << dst_bits;
+                            match pointer >= 1u64 {
+                                true -> pointer - 1u64,
                                 false -> 0u64
                             }
                         }
@@ -392,9 +392,9 @@ public machine plan_wide_to_narrow_convert(
                     match dst_bits == 64u64 {
                         true -> 9223372036854775807u64,
                         false -> {
-                            let p: u64 = 1u64 << (dst_bits - 1u64);
-                            match p >= 1u64 {
-                                true -> p - 1u64,
+                            let place: u64 = 1u64 << (dst_bits - 1u64);
+                            match place >= 1u64 {
+                                true -> place - 1u64,
                                 false -> 0u64
                             }
                         }
@@ -481,23 +481,23 @@ machine limb_ext_word(
 }
 
 machine compare_limbs_down_loop(
-    a: @[u64],
+    left_slice: @[u64],
     a_ext: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_ext: u64,
-    rem: u64
+    remaining: u64
 ) -> u64
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> 0u64,
         false -> {
-            let idx: u64 = rem - 1u64;
-            let av: u64 = match idx < a.length {
-                true -> a[idx],
+            let index: u64 = remaining - 1u64;
+            let av: u64 = match index < left_slice.length {
+                true -> left_slice[index],
                 false -> a_ext
             };
-            let bv: u64 = match idx < b.length {
-                true -> b[idx],
+            let bv: u64 = match index < bytes.length {
+                true -> bytes[index],
                 false -> b_ext
             };
             match av < bv {
@@ -505,7 +505,7 @@ machine compare_limbs_down_loop(
                 false ->
                     match bv < av {
                         true -> 2u64,
-                        false -> compare_limbs_down_loop(a, a_ext, b, b_ext, idx)
+                        false -> compare_limbs_down_loop(left_slice, a_ext, bytes, b_ext, index)
                     }
             }
         }
@@ -515,17 +515,17 @@ machine compare_limbs_down_loop(
 // Exact mixed-width multiword comparison returning 0 (eq), 1 (lt), or 2 (gt)
 // mapped to `CMP_EQUAL` / `CMP_LESS_THAN` / `CMP_LESS_OR_EQUAL`.
 public machine wide_compare_limbs(
-    a: @[u64],
+    left_slice: @[u64],
     a_signed: bool8,
-    b: @[u64],
+    bytes: @[u64],
     b_signed: bool8,
     pred: u64
 ) -> bool8 {
-    match a.length == 0u64 || b.length == 0u64 || pred > CMP_LESS_OR_EQUAL {
+    match left_slice.length == 0u64 || bytes.length == 0u64 || pred > CMP_LESS_OR_EQUAL {
         true -> false,
         false -> {
-            let a_ext: u64 = limb_ext_word(a, a_signed);
-            let b_ext: u64 = limb_ext_word(b, b_signed);
+            let a_ext: u64 = limb_ext_word(left_slice, a_signed);
+            let b_ext: u64 = limb_ext_word(bytes, b_signed);
             let ord: u64 = match a_ext != b_ext {
                 true ->
                     match a_ext != 0u64 {
@@ -533,11 +533,11 @@ public machine wide_compare_limbs(
                         false -> 2u64
                     },
                 false -> {
-                    let max_len: u64 = match a.length >= b.length {
-                        true -> a.length,
-                        false -> b.length
+                    let max_len: u64 = match left_slice.length >= bytes.length {
+                        true -> left_slice.length,
+                        false -> bytes.length
                     };
-                    compare_limbs_down_loop(a, a_ext, b, b_ext, max_len)
+                    compare_limbs_down_loop(left_slice, a_ext, bytes, b_ext, max_len)
                 }
             };
             match pred == CMP_EQUAL {
@@ -633,11 +633,11 @@ machine lookup_wide_pair_loop(
     count: u64,
     value_id: u64,
     open_block_id: u64,
-    rem: u64
+    remaining: u64
 ) -> WidePairLookup
-    requires count <= pairs.length && rem <= count
-    terminates by rem {
-    match rem == 0u64 {
+    requires count <= pairs.length && remaining <= count
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> WidePairLookup {
                 found: false,
                 lo_reg: 0u64,
@@ -645,16 +645,16 @@ machine lookup_wide_pair_loop(
                 extension: WIDE_EXT_NONE
             },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let p: WideRegisterPair = pairs[idx];
-            match p.value_id == value_id {
+            let index: u64 = remaining - 1u64;
+            let position: WideRegisterPair = pairs[index];
+            match position.value_id == value_id {
                 true ->
-                    match p.block_id == open_block_id {
+                    match position.block_id == open_block_id {
                         true -> WidePairLookup {
                                 found: true,
-                                lo_reg: p.lo_reg,
-                                hi_reg: p.hi_reg,
-                                extension: p.extension
+                                lo_reg: position.lo_reg,
+                                hi_reg: position.hi_reg,
+                                extension: position.extension
                             },
                         false -> WidePairLookup {
                                 found: false,
@@ -663,7 +663,7 @@ machine lookup_wide_pair_loop(
                                 extension: WIDE_EXT_NONE
                             }
                     },
-                false -> lookup_wide_pair_loop(pairs, count, value_id, open_block_id, idx)
+                false -> lookup_wide_pair_loop(pairs, count, value_id, open_block_id, index)
             }
         }
     }
@@ -728,12 +728,12 @@ public machine wrapping_shl_u64(
 }
 
 machine sar_u64_bits(
-    x: u64,
+    first_value: u64,
     shift: u64
 ) -> u64
     requires shift < 64u64 {
-    let logical: u64 = x >> shift;
-    match (x & 9223372036854775808u64) == 0u64 || shift == 0u64 {
+    let logical: u64 = first_value >> shift;
+    match (first_value & 9223372036854775808u64) == 0u64 || shift == 0u64 {
         true -> logical,
         false -> logical | wrapping_shl_u64(18446744073709551615u64, 64u64 - shift)
     }

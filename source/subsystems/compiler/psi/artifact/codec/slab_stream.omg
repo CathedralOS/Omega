@@ -119,10 +119,10 @@ machine failed_row(
 machine padding_for_payload(
     payload_len: u64
 ) -> u64 {
-    let rem: u64 = payload_len & 7u64;
-    match rem == 0u64 {
+    let remaining: u64 = payload_len & 7u64;
+    match remaining == 0u64 {
         true -> 0u64,
-        false -> 8u64 - rem
+        false -> 8u64 - remaining
     }
 }
 

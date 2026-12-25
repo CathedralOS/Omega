@@ -555,19 +555,19 @@ machine same_place(
     remaining: u64
 ) -> bool8
     terminates by remaining {
-    let a: u64 = first as u64;
-    let b: u64 = second as u64;
+    let left: u64 = first as u64;
+    let right: u64 = second as u64;
     transition {
-        a == 0 || b == 0 || a > program.insts.length || b > program.insts.length -> false,
-        a == b -> true,
+        left == 0 || right == 0 || left > program.insts.length || right > program.insts.length -> false,
+        left == right -> true,
         _ -> {
-            let x: |ir|::LoweredInst = program.insts[a - 1];
-            let y: |ir|::LoweredInst = program.insts[b - 1];
+            let first_value: |ir|::LoweredInst = program.insts[left - 1];
+            let second_value: |ir|::LoweredInst = program.insts[right - 1];
             transition {
-                x.op != y.op || x.type_id != y.type_id -> false,
-                x.op == |ir|::OP_LOAD_LOCAL -> x.arg_a != 0 && x.arg_a == y.arg_a,
-                remaining > 0 && x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b && x.arg_a < first && y.arg_a < second ->
-                    same_place(program, x.arg_a, y.arg_a, remaining - 1),
+                first_value.op != second_value.op || first_value.type_id != second_value.type_id -> false,
+                first_value.op == |ir|::OP_LOAD_LOCAL -> first_value.arg_a != 0 && first_value.arg_a == second_value.arg_a,
+                remaining > 0 && first_value.op == |ir|::OP_FIELD_READ && first_value.arg_b == second_value.arg_b && first_value.arg_a < first && second_value.arg_a < second ->
+                    same_place(program, first_value.arg_a, second_value.arg_a, remaining - 1),
                 _ -> false
             }
         }
@@ -741,21 +741,21 @@ machine ordered_branch_proves(
             let hit: bool8 = match yes != no {
                 false -> false,
                 true -> {
-                    let b: |branches|::Branch = workspace.branches[slot];
-                    let l_le: bool8 = (yes && (b.op == |ir|::OP_LE || b.op == |ir|::OP_LT || b.op == |ir|::OP_EQ)) || (!yes && (b.op == |ir|::OP_GT
-                        || b.op == |ir|::OP_GE));
-                    let r_le: bool8 = (yes && (b.op == |ir|::OP_GE || b.op == |ir|::OP_GT || b.op == |ir|::OP_EQ)) || (!yes && (b.op == |ir|::OP_LT
-                        || b.op == |ir|::OP_LE));
-                    (l_le && same_ord_val(program, b.left_value, lhs_val) && matches_ord_rhs(
+                    let right: |branches|::Branch = workspace.branches[slot];
+                    let l_le: bool8 = (yes && (right.op == |ir|::OP_LE || right.op == |ir|::OP_LT || right.op == |ir|::OP_EQ)) || (!yes && (right.op == |ir|::OP_GT
+                        || right.op == |ir|::OP_GE));
+                    let r_le: bool8 = (yes && (right.op == |ir|::OP_GE || right.op == |ir|::OP_GT || right.op == |ir|::OP_EQ)) || (!yes && (right.op == |ir|::OP_LT
+                        || right.op == |ir|::OP_LE));
+                    (l_le && same_ord_val(program, right.left_value, lhs_val) && matches_ord_rhs(
                         program,
-                        b.right_value,
+                        right.right_value,
                         rhs_val,
                         rhs_mid,
                         rhs_child_off,
                         use_nested
-                    )) || (r_le && same_ord_val(program, b.right_value, lhs_val) && matches_ord_rhs(
+                    )) || (r_le && same_ord_val(program, right.right_value, lhs_val) && matches_ord_rhs(
                         program,
-                        b.left_value,
+                        right.left_value,
                         rhs_val,
                         rhs_mid,
                         rhs_child_off,
@@ -772,14 +772,14 @@ machine ordered_branch_proves(
 
     machine same_ord_val(
         program: @|ir|::LoweredProgram,
-        a: u32,
-        b: u32
+        left: u32,
+        right: u32
     ) -> bool8 {
-        let pa: u32 = |branches|::unique_immutable_init(program, a);
-        let pb: u32 = |branches|::unique_immutable_init(program, b);
-        let la: u32 = |branches|::stable_local(program, a);
-        let lb: u32 = |branches|::stable_local(program, b);
-        a != 0u32 && b != 0u32 && (a == b || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
+        let pa: u32 = |branches|::unique_immutable_init(program, left);
+        let pb: u32 = |branches|::unique_immutable_init(program, right);
+        let la: u32 = |branches|::stable_local(program, left);
+        let lb: u32 = |branches|::stable_local(program, right);
+        left != 0u32 && right != 0u32 && (left == right || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
     }
 
     machine matches_ord_rhs(
@@ -925,14 +925,14 @@ machine ordered_from_source_record(
 
     machine same_src(
         program: @|ir|::LoweredProgram,
-        a: u32,
-        b: u32
+        left: u32,
+        right: u32
     ) -> bool8 {
-        let pa: u32 = |branches|::unique_immutable_init(program, a);
-        let pb: u32 = |branches|::unique_immutable_init(program, b);
-        let la: u32 = |branches|::stable_local(program, a);
-        let lb: u32 = |branches|::stable_local(program, b);
-        a != 0u32 && b != 0u32 && (a == b || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
+        let pa: u32 = |branches|::unique_immutable_init(program, left);
+        let pb: u32 = |branches|::unique_immutable_init(program, right);
+        let la: u32 = |branches|::stable_local(program, left);
+        let lb: u32 = |branches|::stable_local(program, right);
+        left != 0u32 && right != 0u32 && (left == right || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
     }
 
     machine match_source_field(
@@ -989,7 +989,7 @@ machine ordered_from_source_record(
                                 || program.residual_ensures[callee_id - 1u64] {
                             true -> false,
                             false -> {
-                                let lim: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+                                let limit: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
                                     true -> program.result_field_identity_count,
                                     false -> program.result_field_identities.length
                                 };
@@ -1004,7 +1004,7 @@ machine ordered_from_source_record(
                                     rhs_off,
                                     child_off,
                                     0u64,
-                                    lim
+                                    limit
                                 )
                             }
                         }
@@ -1024,15 +1024,15 @@ machine ordered_from_source_record(
         callee_slot: u64,
         rhs_off: u64,
         child_off: u64,
-        idx: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     ) -> bool8
-        requires idx <= lim && lim <= program.result_field_identities.length
-        terminates by lim - idx {
-        transition idx >= lim {
+        requires index <= limit && limit <= program.result_field_identities.length
+        terminates by limit - index {
+        transition index >= limit {
             true -> false,
             false -> {
-                let id_row: |ir|::ResultFieldIdentity = program.result_field_identities[idx];
+                let id_row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
                 let ok: bool8 = match id_row.owner == callee_slot && !id_row.result_is_length && id_row.source_has_field && (id_row.position as u64) == child_off +| 1u64
                         && child_off < 65535u64 && (id_row.source_position as u64) == child_off {
                     false -> false,
@@ -1047,7 +1047,7 @@ machine ordered_from_source_record(
                 };
                 transition ok {
                     true -> true,
-                    false -> scan_ids(program, pool, owner, src_base, call_inst, callee, callee_slot, rhs_off, child_off, idx + 1u64, lim)
+                    false -> scan_ids(program, pool, owner, src_base, call_inst, callee, callee_slot, rhs_off, child_off, index + 1u64, limit)
                 }
             }
         }

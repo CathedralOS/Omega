@@ -42,17 +42,17 @@ public machine read(
     goals: @mutable [GoalLink],
     work: @mutable |loading|::LoadAccount
 ) -> Receipt {
-    mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
+    mutable cursor_position: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
     let markers: u32 = 1u32 | (143u32 << 16u32);
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable pos, @magic, markers);
-    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable pos, 32);
-    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(bytes, @mutable pos, 48);
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(bytes, @mutable cursor_position, @magic, markers);
+    let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable cursor_position, 32);
+    let count: |cursor|::ReadU64Result = |cursor|::cursor_counted(bytes, @mutable cursor_position, 48);
     transition {
         header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok -> Receipt::Invalid,
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
         _ -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             mutable enc: |digest|::DomainDigestEncoder;
             let size: u64 = index_size(count.value, scratch.length);
             mutable previous: |prefix|::IdentitySlot;
@@ -77,21 +77,21 @@ public machine read(
 machine clear_index(
     keys: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
-    i: u64
+    index: u64
 )
-    requires i <= keys.length
-    terminates by keys.length - i {
-    transition i < keys.length {
+    requires index <= keys.length
+    terminates by keys.length - index {
+    transition index < keys.length {
         false -> {},
         true -> {
-            keys[i] = |prefix|::IdentitySlot { .. };
-            match i < goals.length {
+            keys[index] = |prefix|::IdentitySlot { .. };
+            match index < goals.length {
                 true -> {
-                    goals[i] = GoalLink { .. };
+                    goals[index] = GoalLink { .. };
                 },
                 false -> {}
             };
-            clear_index(keys, goals, i + 1)
+            clear_index(keys, goals, index + 1)
         }
     }
 }
@@ -164,11 +164,11 @@ machine read_parts(
                 true -> {
                     let start: u64 = reader.offset;
                     let status: u8 = read_payload(reader, bytes, false);
-                    let i: u64 = key.value;
-                    match i < slots.length && i < goals.length {
+                    let index: u64 = key.value;
+                    match index < slots.length && index < goals.length {
                         true -> {
-                            goals[i].start = start;
-                            goals[i].fingerprint_start = reader.offset;
+                            goals[index].start = start;
+                            goals[index].fingerprint_start = reader.offset;
                         },
                         false -> {}
                     };
@@ -816,12 +816,12 @@ public machine projection_goal(
     work: @mutable |loading|::LoadAccount
 ) -> GoalLink {
     let position: ProbeResult = seal_position(keys, owner, obligation, work);
-    let i: u64 = position.index;
+    let entry_index: u64 = position.index;
     transition {
-        position.exhausted || i >= keys.length || i >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
-        operation == 0 || value == 0 || goals[i].psi_operation != operation || goals[i].projection_index != value || goals[i].site.operation != 0 ->
+        position.exhausted || entry_index >= keys.length || entry_index >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
+        operation == 0 || value == 0 || goals[entry_index].psi_operation != operation || goals[entry_index].projection_index != value || goals[entry_index].site.operation != 0 ->
             GoalLink { .. },
-        _ -> goals[i]
+        _ -> goals[entry_index]
     }
 }
 
@@ -939,11 +939,11 @@ public machine finish_site_matches(
         keys: @[|prefix|::IdentitySlot],
         sites: @SiteMatches,
         expected_seals: u64,
-        idx: u64
+        index: u64
     ) -> SealAttachmentOutcome
-        requires idx <= keys.length
-        terminates by keys.length - idx {
-        transition idx < keys.length {
+        requires index <= keys.length
+        terminates by keys.length - index {
+        transition index < keys.length {
             false ->
                 match sites.matched == expected_seals {
                     true -> SealAttachmentOutcome {
@@ -961,11 +961,11 @@ public machine finish_site_matches(
                         }
                 },
             true -> {
-                let slot: |prefix|::IdentitySlot = keys[idx];
+                let slot: |prefix|::IdentitySlot = keys[index];
                 match slot.start == 0 {
-                    true -> scan_unowned(keys, sites, expected_seals, idx + 1),
+                    true -> scan_unowned(keys, sites, expected_seals, index + 1),
                     false -> {
-                        let word: u64 = idx / 64;
+                        let word: u64 = index / 64;
                         transition word >= sites.seen.length {
                             true ->
                                 SealAttachmentOutcome {
@@ -975,7 +975,7 @@ public machine finish_site_matches(
                                     ambiguous: false
                                 },
                             false -> {
-                                let bit: u64 = 1u64 << (idx % 64);
+                                let bit: u64 = 1u64 << (index % 64);
                                 match (sites.seen[word] & bit) == 0 {
                                     true ->
                                         SealAttachmentOutcome {
@@ -984,7 +984,7 @@ public machine finish_site_matches(
                                             unowned_obligation: slot.end,
                                             ambiguous: false
                                         },
-                                    false -> scan_unowned(keys, sites, expected_seals, idx + 1)
+                                    false -> scan_unowned(keys, sites, expected_seals, index + 1)
                                 }
                             }
                         }

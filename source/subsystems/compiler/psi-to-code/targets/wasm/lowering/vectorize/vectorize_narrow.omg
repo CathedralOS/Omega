@@ -202,15 +202,16 @@ machine match_unary_body(
     transition fn_idx < fn_count {
         false -> no_unary_body(),
         true -> {
-            let f: NarrowFunctionEntry = functions[fn_idx];
-            let header_ok: bool8 = f.param_count == 1u64 && f.block_count == 1u64 && f.entry_block_id == f.block_id && f.param_scalar_type == source_type
-                && f.has_scalar_result && f.result_scalar_type == target_type && !f.has_structural_params && !f.has_entry_claims && !f.has_block_entry_claims
-                && !f.has_service_ceiling && !f.block_has_params && !f.block_has_structural_params;
+            let function: NarrowFunctionEntry = functions[fn_idx];
+            let header_ok: bool8 = function.param_count == 1u64 && function.block_count == 1u64 && function.entry_block_id == function.block_id
+                && function.param_scalar_type == source_type && function.has_scalar_result && function.result_scalar_type == target_type && !function.has_structural_params
+                && !function.has_entry_claims && !function.has_block_entry_claims && !function.has_service_ceiling && !function.block_has_params
+                && !function.block_has_structural_params;
             transition header_ok {
                 false -> no_unary_body(),
                 true -> {
-                    let ops_start: u64 = f.ops_start;
-                    let ops_len: u64 = f.ops_len;
+                    let ops_start: u64 = function.ops_start;
+                    let ops_len: u64 = function.ops_len;
                     transition ops_len > 0u64 {
                         false -> no_unary_body(),
                         true -> {
@@ -223,14 +224,14 @@ machine match_unary_body(
                                             let fn_ops: @[NarrowOpEntry] = @ops[ops_start..ops_start + ops_len];
                                             let body_len: u64 = ops_len - 1u64;
                                             let ret: NarrowOpEntry = fn_ops[body_len];
-                                            let ret_ok: bool8 = ret.kind == NARROW_OP_RETURN && ret.result_scalar_type == f.result_scalar_type
-                                                && ret.result_value_id == f.result_value_id && !ret.has_cleanup_actions;
+                                            let ret_ok: bool8 = ret.kind == NARROW_OP_RETURN && ret.result_scalar_type == function.result_scalar_type
+                                                && ret.result_value_id == function.result_value_id && !ret.has_cleanup_actions;
                                             transition ret_ok {
                                                 false -> no_unary_body(),
                                                 true ->
                                                     UnaryBodyMatch {
                                                         found: true,
-                                                        param_value_id: f.param_value_id,
+                                                        param_value_id: function.param_value_id,
                                                         body_start: ops_start,
                                                         body_end: ops_start + body_len,
                                                         returned_value_id: ret.left_value_id

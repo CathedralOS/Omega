@@ -30,23 +30,23 @@ public machine insert_function(
     machine insert(
         rows: @mutable [|physical|::PhysicalStackFunction],
         offsets: @mutable [u32],
-        pos: u64,
+        position: u64,
         row: |physical|::PhysicalStackFunction,
         offset: u32
     ) -> bool8
-        requires pos < rows.length && pos < offsets.length
-        terminates by pos {
+        requires position < rows.length && position < offsets.length
+        terminates by position {
         transition {
-            pos == 0 || rows[pos - 1].machine_id < row.machine_id -> {
-                rows[pos] = row;
-                offsets[pos] = offset;
+            position == 0 || rows[position - 1].machine_id < row.machine_id -> {
+                rows[position] = row;
+                offsets[position] = offset;
                 true
             },
-            rows[pos - 1].machine_id == row.machine_id -> false,
+            rows[position - 1].machine_id == row.machine_id -> false,
             _ -> {
-                rows[pos] = rows[pos - 1];
-                offsets[pos] = offsets[pos - 1];
-                insert(rows, offsets, pos - 1, row, offset)
+                rows[position] = rows[position - 1];
+                offsets[position] = offsets[position - 1];
+                insert(rows, offsets, position - 1, row, offset)
             }
         }
     }

@@ -121,21 +121,21 @@ machine compute_free_rank(
 machine renumber_loop(
     rows: @mutable [PremiseRow],
     count: u64,
-    idx: u64,
+    index: u64,
     spacing: u64,
     cur_rank: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> 0u64,
         false ->
-            match idx < rows.length && spacing <= ALL_ONES - cur_rank {
+            match index < rows.length && spacing <= ALL_ONES - cur_rank {
                 true -> {
                     let next_rank: u64 = cur_rank + spacing;
-                    let old: PremiseRow = rows[idx];
-                    rows[idx] = PremiseRow { key: old.key, rank: next_rank, closed: old.closed };
-                    renumber_loop(rows, count, idx + 1u64, spacing, next_rank)
+                    let old: PremiseRow = rows[index];
+                    rows[index] = PremiseRow { key: old.key, rank: next_rank, closed: old.closed };
+                    renumber_loop(rows, count, index + 1u64, spacing, next_rank)
                 },
                 false -> 0u64
             }
@@ -145,15 +145,15 @@ machine renumber_loop(
 machine shift_rows_right(
     rows: @mutable [PremiseRow],
     insert_pos: u64,
-    cur: u64
+    current: u64
 ) -> u64
-    requires insert_pos <= cur && cur < rows.length
-    terminates by cur - insert_pos {
-    match cur == insert_pos {
+    requires insert_pos <= current && current < rows.length
+    terminates by current - insert_pos {
+    match current == insert_pos {
         true -> 0u64,
         false -> {
-            rows[cur] = rows[cur - 1u64];
-            shift_rows_right(rows, insert_pos, cur - 1u64)
+            rows[current] = rows[current - 1u64];
+            shift_rows_right(rows, insert_pos, current - 1u64)
         }
     }
 }
@@ -161,20 +161,20 @@ machine shift_rows_right(
 machine rows_strictly_ordered(
     rows: @[PremiseRow],
     count: u64,
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_key: u64,
     prev_rank: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    match index == count {
         true -> true,
         false -> {
-            let row: PremiseRow = rows[idx];
+            let row: PremiseRow = rows[index];
             match has_prev && (prev_key >= row.key || prev_rank >= row.rank) {
                 true -> false,
-                false -> rows_strictly_ordered(rows, count, idx + 1u64, true, row.key, row.rank)
+                false -> rows_strictly_ordered(rows, count, index + 1u64, true, row.key, row.rank)
             }
         }
     }
@@ -197,36 +197,36 @@ public machine intern_premise(
                 renumbered: false
             },
         true -> {
-            let pos: u64 = lower_bound_rows(@rows[..], key, 0u64, count);
-            match pos < count && pos < rows.length && rows[pos].key == key {
+            let position: u64 = lower_bound_rows(@rows[..], key, 0u64, count);
+            match position < count && position < rows.length && rows[position].key == key {
                 true -> InternResult {
                         ok: true,
-                        idx: pos,
+                        idx: position,
                         new_count: count,
-                        rank: rows[pos].rank,
+                        rank: rows[position].rank,
                         renumbered: false
                     },
                 false ->
-                    match count < rows.length && pos <= count {
+                    match count < rows.length && position <= count {
                         false -> InternResult {
                                 ok: false,
-                                idx: pos,
+                                idx: position,
                                 new_count: count,
                                 rank: 0u64,
                                 renumbered: false
                             },
                         true -> {
-                            let first_try: RankOpt = compute_free_rank(@rows[..], count, pos, spacing);
+                            let first_try: RankOpt = compute_free_rank(@rows[..], count, position, spacing);
                             let renumbered: bool8 = !first_try.some;
                             let max_count: u64 = ALL_ONES / spacing;
-                            let can_renumber: bool8 = match pos == count {
+                            let can_renumber: bool8 = match position == count {
                                 true -> count < max_count,
                                 false -> count <= max_count
                             };
                             match !first_try.some && !can_renumber {
                                 true -> InternResult {
                                         ok: false,
-                                        idx: pos,
+                                        idx: position,
                                         new_count: count,
                                         rank: 0u64,
                                         renumbered: false
@@ -236,23 +236,23 @@ public machine intern_premise(
                                         true -> first_try,
                                         false -> {
                                             _ = renumber_loop(rows, count, 0u64, spacing, 0u64);
-                                            compute_free_rank(@rows[..], count, pos, spacing)
+                                            compute_free_rank(@rows[..], count, position, spacing)
                                         }
                                     };
                                     match !rank_opt.some {
                                         true -> InternResult {
                                                 ok: false,
-                                                idx: pos,
+                                                idx: position,
                                                 new_count: count,
                                                 rank: 0u64,
                                                 renumbered: renumbered
                                             },
                                         false -> {
-                                            _ = shift_rows_right(rows, pos, count);
-                                            rows[pos] = PremiseRow { key: key, rank: rank_opt.rank, closed: closed };
+                                            _ = shift_rows_right(rows, position, count);
+                                            rows[position] = PremiseRow { key: key, rank: rank_opt.rank, closed: closed };
                                             InternResult {
                                                 ok: true,
-                                                idx: pos,
+                                                idx: position,
                                                 new_count: count + 1u64,
                                                 rank: rank_opt.rank,
                                                 renumbered: renumbered
@@ -272,16 +272,16 @@ public machine intern_premise(
 machine mentions_any_loop(
     sorted_values: @[u64],
     definitions: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= definitions.length
-    terminates by definitions.length - idx {
-    match idx == definitions.length {
+    requires index <= definitions.length
+    terminates by definitions.length - index {
+    match index == definitions.length {
         true -> false,
         false ->
-            match bsearch_u64(sorted_values, definitions[idx], 0u64, sorted_values.length) {
+            match bsearch_u64(sorted_values, definitions[index], 0u64, sorted_values.length) {
                 true -> true,
-                false -> mentions_any_loop(sorted_values, definitions, idx + 1u64)
+                false -> mentions_any_loop(sorted_values, definitions, index + 1u64)
             }
     }
 }
@@ -300,12 +300,12 @@ public machine survives_payload_retirement(
 // Mirrors contains_rebound_premises in retirement.rs
 machine is_non_decreasing(
     items: @[u64],
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    requires idx <= items.length {
-    let _unused_idx: u64 = idx;
+    requires index <= items.length {
+    let _unused_idx: u64 = index;
     let _unused_has_prev: bool8 = has_prev;
     let _unused_prev: u64 = prev;
     |slice_ordering|::u64_slice_is_nondecreasing(items)
@@ -313,31 +313,31 @@ machine is_non_decreasing(
 
 machine is_non_decreasing_prefix(
     items: @[u64],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    requires len <= items.length && idx <= len {
-    let _unused_idx: u64 = idx;
+    requires byte_length <= items.length && index <= byte_length {
+    let _unused_idx: u64 = index;
     let _unused_has_prev: bool8 = has_prev;
     let _unused_prev: u64 = prev;
-    |slice_ordering|::u64_prefix_is_nondecreasing(items, len)
+    |slice_ordering|::u64_prefix_is_nondecreasing(items, byte_length)
 }
 
 machine advance_to_at_least(
     items: @[u64],
-    idx: u64,
+    index: u64,
     target: u64
 ) -> u64
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx == items.length {
-        true -> idx,
+    requires index <= items.length
+    terminates by items.length - index {
+    match index == items.length {
+        true -> index,
         false ->
-            match items[idx] < target {
-                true -> advance_to_at_least(items, idx + 1u64, target),
-                false -> idx
+            match items[index] < target {
+                true -> advance_to_at_least(items, index + 1u64, target),
+                false -> index
             }
     }
 }
@@ -524,14 +524,14 @@ machine retain_common_loop(
     match r_idx == ret_len {
         true -> w_idx,
         false -> {
-            let v: u64 = retained[r_idx];
+            let value: u64 = retained[r_idx];
             let next_i: u64 = match i_idx <= incoming.length {
-                true -> advance_to_at_least(incoming, i_idx, v),
+                true -> advance_to_at_least(incoming, i_idx, value),
                 false -> incoming.length
             };
-            match next_i < incoming.length && incoming[next_i] == v && w_idx < ret_len {
+            match next_i < incoming.length && incoming[next_i] == value && w_idx < ret_len {
                 true -> {
-                    retained[w_idx] = v;
+                    retained[w_idx] = value;
                     retain_common_loop(retained, ret_len, r_idx + 1u64, w_idx + 1u64, incoming, next_i)
                 },
                 false -> retain_common_loop(retained, ret_len, r_idx + 1u64, w_idx, incoming, next_i)
@@ -570,20 +570,20 @@ machine retain_captured_loop(
     match r_idx == inc_len {
         true -> w_idx,
         false -> {
-            let v: u64 = incoming[r_idx];
+            let value: u64 = incoming[r_idx];
             let next_l: u64 = match l_idx <= local.length {
-                true -> advance_to_at_least(local, l_idx, v),
+                true -> advance_to_at_least(local, l_idx, value),
                 false -> local.length
             };
             let next_c: u64 = match c_idx <= common.length {
-                true -> advance_to_at_least(common, c_idx, v),
+                true -> advance_to_at_least(common, c_idx, value),
                 false -> common.length
             };
-            let in_local: bool8 = next_l < local.length && local[next_l] == v;
-            let in_common: bool8 = next_c < common.length && common[next_c] == v;
+            let in_local: bool8 = next_l < local.length && local[next_l] == value;
+            let in_common: bool8 = next_c < common.length && common[next_c] == value;
             match (in_local || in_common) && w_idx < inc_len {
                 true -> {
-                    incoming[w_idx] = v;
+                    incoming[w_idx] = value;
                     retain_captured_loop(incoming, inc_len, r_idx + 1u64, w_idx + 1u64, local, next_l, common, next_c)
                 },
                 false -> retain_captured_loop(incoming, inc_len, r_idx + 1u64, w_idx, local, next_l, common, next_c)

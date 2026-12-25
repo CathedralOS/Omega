@@ -56,23 +56,23 @@ public data TagEntry [copy] {
 }
 
 public machine is_non_escaping_header(
-    f: BoundaryHeaderFlags
+    field_value: BoundaryHeaderFlags
 ) -> bool8 {
-    f.empty_service_ceiling && f.empty_fixed_reach && f.empty_sync_entries && f.no_attachment && f.empty_ref_outputs && f.has_decl && !f.may_suspend
-        && !f.may_block
+    field_value.empty_service_ceiling && field_value.empty_fixed_reach && field_value.empty_sync_entries && field_value.no_attachment && field_value.empty_ref_outputs
+        && field_value.has_decl && !field_value.may_suspend && !field_value.may_block
 }
 
 public machine is_read_only_boundary_call(
-    f: BoundaryHeaderFlags
+    field_value: BoundaryHeaderFlags
 ) -> bool8 {
-    is_non_escaping_header(f) && !f.has_mut_or_wo_arg && !f.has_mut_or_wo_param
+    is_non_escaping_header(field_value) && !field_value.has_mut_or_wo_arg && !field_value.has_mut_or_wo_param
 }
 
 public machine is_closed_observation_call(
-    f: BoundaryHeaderFlags
+    field_value: BoundaryHeaderFlags
 ) -> bool8 {
-    is_non_escaping_header(f) && f.empty_args && f.empty_struct_args && f.empty_receipts && f.empty_param_order && f.empty_content_guarantees
-        && f.empty_local_root_intros && f.empty_result_ref_regions && f.unit_or_scalar_result
+    is_non_escaping_header(field_value) && field_value.empty_args && field_value.empty_struct_args && field_value.empty_receipts && field_value.empty_param_order
+        && field_value.empty_content_guarantees && field_value.empty_local_root_intros && field_value.empty_result_ref_regions && field_value.unit_or_scalar_result
 }
 
 // Binary search sorted candidates by place; flips private -> false and decrements remaining.
@@ -94,11 +94,11 @@ machine find_candidate(
                     match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                         false -> candidates.length,
                         true -> {
-                            let cur: u64 = candidates[mid].place;
-                            match cur == place {
+                            let current: u64 = candidates[mid].place;
+                            match current == place {
                                 true -> mid,
                                 false ->
-                                    match cur < place {
+                                    match current < place {
                                         true -> find_candidate(candidates, place, mid + 1u64, hi),
                                         false -> find_candidate(candidates, place, lo, mid)
                                     }
@@ -114,22 +114,22 @@ machine expose_uses_loop(
     candidates: @mutable [CandidateSlot],
     cand_count: u64,
     uses: @[u64],
-    idx: u64,
+    index: u64,
     remaining_private: u64
 ) -> u64
-    requires cand_count <= candidates.length && idx <= uses.length
-    terminates by uses.length - idx {
-    match idx == uses.length || remaining_private == 0u64 {
+    requires cand_count <= candidates.length && index <= uses.length
+    terminates by uses.length - index {
+    match index == uses.length || remaining_private == 0u64 {
         true -> remaining_private,
         false -> {
-            let pos: u64 = find_candidate(@candidates[..], uses[idx], 0u64, cand_count);
-            match pos < cand_count && pos < candidates.length && candidates[pos].is_private {
+            let position: u64 = find_candidate(@candidates[..], uses[index], 0u64, cand_count);
+            match position < cand_count && position < candidates.length && candidates[position].is_private {
                 true -> {
-                    let old: CandidateSlot = candidates[pos];
-                    candidates[pos] = CandidateSlot { place: old.place, is_private: false };
-                    expose_uses_loop(candidates, cand_count, uses, idx + 1u64, remaining_private - 1u64)
+                    let old: CandidateSlot = candidates[position];
+                    candidates[position] = CandidateSlot { place: old.place, is_private: false };
+                    expose_uses_loop(candidates, cand_count, uses, index + 1u64, remaining_private - 1u64)
                 },
-                false -> expose_uses_loop(candidates, cand_count, uses, idx + 1u64, remaining_private)
+                false -> expose_uses_loop(candidates, cand_count, uses, index + 1u64, remaining_private)
             }
         }
     }
@@ -148,15 +148,15 @@ machine candidates_strictly_sorted(
     machine scan(
         xs: @[CandidateSlot],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index >= 1u64 && index <= limit && limit <= xs.length
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true ->
-                match xs[idx - 1u64].place < xs[idx].place {
-                    true -> scan(xs, limit, idx + 1u64),
+                match xs[index - 1u64].place < xs[index].place {
+                    true -> scan(xs, limit, index + 1u64),
                     false -> false
                 }
         }
@@ -166,16 +166,16 @@ machine candidates_strictly_sorted(
 machine expose_all_candidates(
     candidates: @mutable [CandidateSlot],
     cand_count: u64,
-    idx: u64
+    index: u64
 )
-    requires cand_count <= candidates.length && idx <= cand_count
-    terminates by cand_count - idx {
-    transition idx == cand_count {
+    requires cand_count <= candidates.length && index <= cand_count
+    terminates by cand_count - index {
+    transition index == cand_count {
         true -> {},
         false -> {
-            let old: CandidateSlot = candidates[idx];
-            candidates[idx] = CandidateSlot { place: old.place, is_private: false };
-            expose_all_candidates(candidates, cand_count, idx + 1u64)
+            let old: CandidateSlot = candidates[index];
+            candidates[index] = CandidateSlot { place: old.place, is_private: false };
+            expose_all_candidates(candidates, cand_count, index + 1u64)
         }
     }
 }
@@ -183,17 +183,17 @@ machine expose_all_candidates(
 machine count_private_candidates(
     candidates: @[CandidateSlot],
     cand_count: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires cand_count <= candidates.length && idx <= cand_count && acc <= idx
-    terminates by cand_count - idx {
-    transition idx == cand_count {
-        true -> acc,
+    requires cand_count <= candidates.length && index <= cand_count && accumulator <= index
+    terminates by cand_count - index {
+    transition index == cand_count {
+        true -> accumulator,
         false -> {
-            transition candidates[idx].is_private && acc < cand_count {
-                true -> count_private_candidates(candidates, cand_count, idx + 1u64, acc + 1u64),
-                false -> count_private_candidates(candidates, cand_count, idx + 1u64, acc)
+            transition candidates[index].is_private && accumulator < cand_count {
+                true -> count_private_candidates(candidates, cand_count, index + 1u64, accumulator + 1u64),
+                false -> count_private_candidates(candidates, cand_count, index + 1u64, accumulator)
             }
         }
     }
@@ -226,22 +226,22 @@ public machine expose_private_candidates(
 
 // Mirrors path_overwrites_tag in descriptors/dataflow/case_flow/values.rs
 machine segment_eq(
-    a: PathSegment,
-    b: PathSegment
+    left: PathSegment,
+    right: PathSegment
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine common_prefix_matches(
     pool: @[PathSegment],
     a_start: u64,
     b_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
             match a_start <= pool.length && offset < pool.length - a_start && b_start <= pool.length && offset < pool.length - b_start {
@@ -249,7 +249,7 @@ machine common_prefix_matches(
                 true ->
                     match segment_eq(pool[a_start + offset], pool[b_start + offset]) {
                         false -> false,
-                        true -> common_prefix_matches(pool, a_start, b_start, len, offset + 1u64)
+                        true -> common_prefix_matches(pool, a_start, b_start, byte_length, offset + 1u64)
                     }
             }
     }
@@ -333,14 +333,14 @@ machine observe_tags_loop(
     has_selected: bool8,
     sel_start: u64,
     sel_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires tag_count <= tags.length && idx <= tag_count
-    terminates by tag_count - idx {
-    match idx == tag_count {
+    requires tag_count <= tags.length && index <= tag_count
+    terminates by tag_count - index {
+    match index == tag_count {
         true -> 0u64,
         false -> {
-            let entry: TagEntry = tags[idx];
+            let entry: TagEntry = tags[index];
             match entry.root != root {
                 true -> 0u64,
                 false -> {
@@ -353,15 +353,15 @@ machine observe_tags_loop(
                     ));
                     match should_expose {
                         true -> {
-                            tags[idx] = TagEntry {
+                            tags[index] = TagEntry {
                                 root: entry.root,
                                 path_start: entry.path_start,
                                 path_len: entry.path_len,
                                 is_private: false
                             };
-                            observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                            observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, index + 1u64)
                         },
-                        false -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                        false -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, index + 1u64)
                     }
                 }
             }
@@ -382,15 +382,15 @@ machine tags_sorted_by_root(
     machine scan(
         xs: @[TagEntry],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index >= 1u64 && index <= limit && limit <= xs.length
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true ->
-                match xs[idx - 1u64].root <= xs[idx].root {
-                    true -> scan(xs, limit, idx + 1u64),
+                match xs[index - 1u64].root <= xs[index].root {
+                    true -> scan(xs, limit, index + 1u64),
                     false -> false
                 }
         }
@@ -399,21 +399,21 @@ machine tags_sorted_by_root(
 
 machine expose_all_tags(
     tags: @mutable [TagEntry],
-    idx: u64
+    index: u64
 )
-    requires idx <= tags.length
-    terminates by tags.length - idx {
-    transition idx == tags.length {
+    requires index <= tags.length
+    terminates by tags.length - index {
+    transition index == tags.length {
         true -> {},
         false -> {
-            let entry: TagEntry = tags[idx];
-            tags[idx] = TagEntry {
+            let entry: TagEntry = tags[index];
+            tags[index] = TagEntry {
                 root: entry.root,
                 path_start: entry.path_start,
                 path_len: entry.path_len,
                 is_private: false
             };
-            expose_all_tags(tags, idx + 1u64)
+            expose_all_tags(tags, index + 1u64)
         }
     }
 }
@@ -426,14 +426,14 @@ machine observe_tags_linear_loop(
     has_selected: bool8,
     sel_start: u64,
     sel_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires tag_count <= tags.length && idx <= tag_count
-    terminates by tag_count - idx {
-    match idx == tag_count {
+    requires tag_count <= tags.length && index <= tag_count
+    terminates by tag_count - index {
+    match index == tag_count {
         true -> 0u64,
         false -> {
-            let entry: TagEntry = tags[idx];
+            let entry: TagEntry = tags[index];
             let should_expose: bool8 = entry.root == root && entry.is_private && (!has_selected || path_overwrites_tag(
                 pool,
                 sel_start,
@@ -443,15 +443,15 @@ machine observe_tags_linear_loop(
             ));
             match should_expose {
                 true -> {
-                    tags[idx] = TagEntry {
+                    tags[index] = TagEntry {
                         root: entry.root,
                         path_start: entry.path_start,
                         path_len: entry.path_len,
                         is_private: false
                     };
-                    observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                    observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, index + 1u64)
                 },
-                false -> observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, idx + 1u64)
+                false -> observe_tags_linear_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, index + 1u64)
             }
         }
     }
@@ -555,33 +555,33 @@ machine u64_all_distinct(
 
     machine inner(
         xs: @[u64],
-        val: u64,
-        j: u64
+        value: u64,
+        inner_index: u64
     ) -> bool8
-        requires j <= xs.length
-        terminates by xs.length - j {
-        transition j < xs.length {
+        requires inner_index <= xs.length
+        terminates by xs.length - inner_index {
+        transition inner_index < xs.length {
             false -> true,
             true ->
-                match xs[j] == val {
+                match xs[inner_index] == value {
                     true -> false,
-                    false -> inner(xs, val, j + 1u64)
+                    false -> inner(xs, value, inner_index + 1u64)
                 }
         }
     }
 
     machine outer(
         xs: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= xs.length
-        terminates by xs.length - i {
-        transition i < xs.length {
+        requires index <= xs.length
+        terminates by xs.length - index {
+        transition index < xs.length {
             false -> true,
             true ->
-                match inner(xs, xs[i], i + 1u64) {
+                match inner(xs, xs[index], index + 1u64) {
                     false -> false,
-                    true -> outer(xs, i + 1u64)
+                    true -> outer(xs, index + 1u64)
                 }
         }
     }
@@ -590,19 +590,19 @@ machine u64_all_distinct(
 machine check_slots_covered_loop(
     slots: @[u64],
     sorted_outputs: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index == slots.length {
         true -> true,
         false -> {
-            let slot: u64 = slots[idx];
+            let slot: u64 = slots[index];
             let lo: u64 = lower_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length);
             let hi: u64 = upper_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length);
             match hi >= lo && hi - lo == 1u64 {
                 false -> false,
-                true -> check_slots_covered_loop(slots, sorted_outputs, idx + 1u64)
+                true -> check_slots_covered_loop(slots, sorted_outputs, index + 1u64)
             }
         }
     }
@@ -698,15 +698,15 @@ machine call_restoration_next_slot(
 
 machine call_restoration_clear_slots_u64(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index == slots.length {
         true -> {},
         false -> {
-            slots[idx] = 0u64;
-            call_restoration_clear_slots_u64(slots, idx + 1u64)
+            slots[index] = 0u64;
+            call_restoration_clear_slots_u64(slots, index + 1u64)
         }
     }
 }
@@ -952,9 +952,9 @@ data CheckedU64 [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    let added: |checked_arith|::CheckedU64 = |checked_arith|::checked_add_u64(a, b);
+    let added: |checked_arith|::CheckedU64 = |checked_arith|::checked_add_u64(left, right);
     CheckedU64 { ok: added.ok, value: added.value }
 }

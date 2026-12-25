@@ -34,16 +34,16 @@ machine lower_bound_u64_slice(
 
 machine shift_right_u64_slice(
     occurrences: @mutable [u64],
-    pos: u64,
+    position: u64,
     cursor: u64
 )
-    requires pos <= cursor && cursor < occurrences.length
-    terminates by cursor - pos {
-    transition cursor > pos {
+    requires position <= cursor && cursor < occurrences.length
+    terminates by cursor - position {
+    transition cursor > position {
         false -> {},
         true -> {
             occurrences[cursor] = occurrences[cursor - 1u64];
-            shift_right_u64_slice(occurrences, pos, cursor - 1u64)
+            shift_right_u64_slice(occurrences, position, cursor - 1u64)
         }
     }
 }
@@ -56,11 +56,11 @@ public machine exclusions_insert_slice(
     count: @mutable u64,
     occurrence: u64
 ) -> bool8 {
-    let n: u64 = $count;
-    match n <= occurrences.length {
+    let total_count: u64 = $count;
+    match total_count <= occurrences.length {
         false -> false,
         true ->
-            match n == 0u64 {
+            match total_count == 0u64 {
                 true ->
                     match occurrences.length == 0u64 {
                         true -> false,
@@ -71,30 +71,30 @@ public machine exclusions_insert_slice(
                         }
                     },
                 false -> {
-                    let last: u64 = occurrences[n - 1u64];
+                    let last: u64 = occurrences[total_count - 1u64];
                     match last == occurrence {
                         true -> true,
                         false ->
                             match last < occurrence {
                                 true ->
-                                    match n < occurrences.length {
+                                    match total_count < occurrences.length {
                                         true -> {
-                                            occurrences[n] = occurrence;
-                                            $count = n + 1u64;
+                                            occurrences[total_count] = occurrence;
+                                            $count = total_count + 1u64;
                                             true
                                         },
                                         false -> false
                                     },
                                 false -> {
-                                    let pos: u64 = lower_bound_u64_slice(@occurrences[..], 0u64, n, occurrence);
-                                    match pos < n && occurrences[pos] == occurrence {
+                                    let position: u64 = lower_bound_u64_slice(@occurrences[..], 0u64, total_count, occurrence);
+                                    match position < total_count && occurrences[position] == occurrence {
                                         true -> true,
                                         false ->
-                                            match n < occurrences.length && pos <= n {
+                                            match total_count < occurrences.length && position <= total_count {
                                                 true -> {
-                                                    shift_right_u64_slice(occurrences, pos, n);
-                                                    occurrences[pos] = occurrence;
-                                                    $count = n + 1u64;
+                                                    shift_right_u64_slice(occurrences, position, total_count);
+                                                    occurrences[position] = occurrence;
+                                                    $count = total_count + 1u64;
                                                     true
                                                 },
                                                 false -> false
@@ -117,8 +117,8 @@ public machine exclusions_contains_slice(
     match count <= occurrences.length {
         false -> false,
         true -> {
-            let pos: u64 = lower_bound_u64_slice(occurrences, 0u64, count, occurrence);
-            pos < count && occurrences[pos] == occurrence
+            let position: u64 = lower_bound_u64_slice(occurrences, 0u64, count, occurrence);
+            position < count && occurrences[position] == occurrence
         }
     }
 }
@@ -243,19 +243,19 @@ public machine exclusions_compact_slice(
     occurrences: @mutable [u64],
     count: @mutable u64
 ) -> bool8 {
-    let n: u64 = $count;
-    match n <= occurrences.length {
+    let total_count: u64 = $count;
+    match total_count <= occurrences.length {
         false -> false,
         true ->
-            match n <= 1u64 {
+            match total_count <= 1u64 {
                 true -> true,
                 false ->
-                    match is_strictly_sorted_u64(@occurrences[..], n, 1u64) {
+                    match is_strictly_sorted_u64(@occurrences[..], total_count, 1u64) {
                         true -> true,
                         false -> {
-                            build_heap_u64(occurrences, n, n / 2u64);
-                            drain_heap_u64(occurrences, n);
-                            $count = dedup_sorted_u64(occurrences, n, 1u64, 1u64);
+                            build_heap_u64(occurrences, total_count, total_count / 2u64);
+                            drain_heap_u64(occurrences, total_count);
+                            $count = dedup_sorted_u64(occurrences, total_count, 1u64, 1u64);
                             true
                         }
                     }

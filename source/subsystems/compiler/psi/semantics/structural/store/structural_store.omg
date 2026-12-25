@@ -622,27 +622,27 @@ machine hash_ss_u32_slot(
 
 machine ss_decl_probe_insert(
     decls: @[PlaceDeclRow],
-    idx: u64,
+    index: u64,
     decls_len: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < decls_len && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let pid: u32 = decls[idx].place_id;
+    requires index < decls_len && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let pid: u32 = decls[index].place_id;
     let start: u64 = hash_ss_u32_slot(pid, mask);
-    step(decls, idx, pid, slots, mask, start, 0u64);
+    step(decls, index, pid, slots, mask, start, 0u64);
 
     machine step(
         decls: @[PlaceDeclRow],
-        idx: u64,
+        index: u64,
         pid: u32,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < decls.length
-            && idx < SS_PROBE_WIDE_CAP
+        requires index < decls.length
+            && index < SS_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -653,18 +653,18 @@ machine ss_decl_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true ->
                         match enc == SS_DUP_SENTINEL {
-                            true -> step(decls, idx, pid, slots, mask, (slot + 1u64) & mask, probes + 1u64),
+                            true -> step(decls, index, pid, slots, mask, (slot + 1u64) & mask, probes + 1u64),
                             false -> {
                                 let stored: u64 = (enc - 1u16) as u64;
-                                match stored < idx && decls[stored].place_id == pid {
+                                match stored < index && decls[stored].place_id == pid {
                                     true -> {
                                         slots[slot] = SS_DUP_SENTINEL;
                                     },
-                                    false -> step(decls, idx, pid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                    false -> step(decls, index, pid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                                 }
                             }
                         }
@@ -677,17 +677,17 @@ machine ss_decl_probe_insert(
 
 machine ss_decl_probe_build(
     decls: @[PlaceDeclRow],
-    idx: u64,
+    index: u64,
     decls_len: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx <= decls_len && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by decls_len - idx {
-    transition idx < decls_len {
+    requires index <= decls_len && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by decls_len - index {
+    transition index < decls_len {
         true -> {
-            ss_decl_probe_insert(decls, idx, decls_len, slots, mask);
-            ss_decl_probe_build(decls, idx + 1u64, decls_len, slots, mask)
+            ss_decl_probe_insert(decls, index, decls_len, slots, mask);
+            ss_decl_probe_build(decls, index + 1u64, decls_len, slots, mask)
         },
         false -> {}
     }
@@ -746,27 +746,27 @@ machine ss_decl_probe_lookup(
 
 machine ss_claim_probe_insert(
     claims: @[u32],
-    idx: u64,
+    index: u64,
     claims_len: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < claims_len && claims_len <= claims.length && claims_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let val: u32 = claims[idx];
-    let start: u64 = hash_ss_u32_slot(val, mask);
-    step(claims, idx, val, slots, mask, start, 0u64);
+    requires index < claims_len && claims_len <= claims.length && claims_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let value: u32 = claims[index];
+    let start: u64 = hash_ss_u32_slot(value, mask);
+    step(claims, index, value, slots, mask, start, 0u64);
 
     machine step(
         claims: @[u32],
-        idx: u64,
-        val: u32,
+        index: u64,
+        value: u32,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < claims.length
-            && idx < SS_PROBE_WIDE_CAP
+        requires index < claims.length
+            && index < SS_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -777,13 +777,13 @@ machine ss_claim_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && claims[stored] == val {
+                        match stored < index && claims[stored] == value {
                             true -> {},
-                            false -> step(claims, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(claims, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -795,17 +795,17 @@ machine ss_claim_probe_insert(
 
 machine ss_claim_probe_build(
     claims: @[u32],
-    idx: u64,
+    index: u64,
     claims_len: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx <= claims_len && claims_len <= claims.length && claims_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by claims_len - idx {
-    transition idx < claims_len {
+    requires index <= claims_len && claims_len <= claims.length && claims_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by claims_len - index {
+    transition index < claims_len {
         true -> {
-            ss_claim_probe_insert(claims, idx, claims_len, slots, mask);
-            ss_claim_probe_build(claims, idx + 1u64, claims_len, slots, mask)
+            ss_claim_probe_insert(claims, index, claims_len, slots, mask);
+            ss_claim_probe_build(claims, index + 1u64, claims_len, slots, mask)
         },
         false -> {}
     }

@@ -21,9 +21,9 @@ use process_entry.omg as pe;
 use vocabulary.omg as voc;
 
 public machine cc_host_capability_name(
-    cap: u8
+    capacity: u8
 ) -> @[u8] {
-    |ho|::host_capability_name(cap)
+    |ho|::host_capability_name(capacity)
 }
 
 public machine cc_has_ordinal_case_tags(
@@ -89,9 +89,9 @@ public machine cc_validate_abi_shape_with_scratch(
 }
 
 public machine cc_is_power_of_two_u16(
-    v: u16
+    value: u16
 ) -> bool8 {
-    |cpe|::is_power_of_two_u16(v)
+    |cpe|::is_power_of_two_u16(value)
 }
 
 public machine cc_callback_param_ref(
@@ -101,18 +101,18 @@ public machine cc_callback_param_ref(
 }
 
 public machine cc_hash_plan_u8(
-    h: @mutable |pi|::PlanHasher,
-    v: u8
+    hash_value: @mutable |pi|::PlanHasher,
+    value: u8
 ) -> u64 {
-    |pi|::ph_init(h);
-    |pi|::ph_u8(h, v);
-    |pi|::ph_finish_compact(h)
+    |pi|::ph_init(hash_value);
+    |pi|::ph_u8(hash_value, value);
+    |pi|::ph_finish_compact(hash_value)
 }
 
 public machine cc_machine_state_for_registers(
-    regs: @[|na|::MachineRegister]
+    registers: @[|na|::MachineRegister]
 ) -> |voc|::MachineStateSet {
-    |pl|::machine_state_for_registers(regs)
+    |pl|::machine_state_for_registers(registers)
 }
 
 public machine cc_canonicalize_locations_slice(
@@ -133,15 +133,15 @@ public machine cc_linux_riscv64_entry_plan(
 }
 
 public machine cc_adapter_register_view_name(
-    reg: |na|::MachineRegister,
+    register: |na|::MachineRegister,
     size: u8
 ) -> @[u8] {
-    |voc|::adapter_register_view_name(reg, size)
+    |voc|::adapter_register_view_name(register, size)
 }
 
 public machine cc_reg_eq(
-    a: |na|::MachineRegister,
-    b: |na|::MachineRegister
+    left: |na|::MachineRegister,
+    right: |na|::MachineRegister
 ) -> bool8 {
-    |voc|::reg_eq(a, b)
+    |voc|::reg_eq(left, right)
 }

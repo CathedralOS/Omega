@@ -165,18 +165,18 @@ machine lower_bound_provider_candidate_fast(
 machine candidates_non_decreasing_step(
     candidates: @[SortedProviderCandidate],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= candidates.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            transition candidates[idx - 1u64].requirement_identity <= candidates[idx].requirement_identity {
+            transition candidates[index - 1u64].requirement_identity <= candidates[index].requirement_identity {
                 false -> false,
-                true -> candidates_non_decreasing_step(candidates, count, idx + 1u64)
+                true -> candidates_non_decreasing_step(candidates, count, index + 1u64)
             }
         }
     }
@@ -197,26 +197,26 @@ machine scan_unique_provider_candidate(
     candidates: @[SortedProviderCandidate],
     count: u64,
     requirement_identity: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     matched_id: u64
 ) -> ProviderCandidateSelection
     requires count <= candidates.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true ->
             match found_count == 0u64 {
                 true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_MISSING, candidate_id: 0u64 },
                 false -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_UNIQUE, candidate_id: matched_id }
             },
         false ->
-            match candidates[idx].requirement_identity == requirement_identity {
-                false -> scan_unique_provider_candidate(candidates, count, requirement_identity, idx + 1u64, found_count, matched_id),
+            match candidates[index].requirement_identity == requirement_identity {
+                false -> scan_unique_provider_candidate(candidates, count, requirement_identity, index + 1u64, found_count, matched_id),
                 true ->
                     match found_count > 0u64 {
                         true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_AMBIGUOUS, candidate_id: 0u64 },
-                        false -> scan_unique_provider_candidate(candidates, count, requirement_identity, idx + 1u64, 1u64, candidates[idx].candidate_id)
+                        false -> scan_unique_provider_candidate(candidates, count, requirement_identity, index + 1u64, 1u64, candidates[index].candidate_id)
                     }
             }
     }

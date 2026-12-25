@@ -113,8 +113,8 @@ machine inst_defines_vreg_loop(
     transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: AfOperand = operands[op_index];
-            transition op.access != ACCESS_USE && op.vreg == vreg {
+            let operation: AfOperand = operands[op_index];
+            transition operation.access != ACCESS_USE && operation.vreg == vreg {
                 true -> true,
                 _ -> inst_defines_vreg_loop(operands, op_index + 1u64, op_end, vreg)
             }
@@ -136,11 +136,11 @@ machine last_def_before_loop(
             let inst_index: u64 = cursor - 1u64;
             let inst: AfInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
-            let len: u64 = inst.operands_len as u64;
-            transition start > operands.length || len > operands.length - start {
+            let byte_length: u64 = inst.operands_len as u64;
+            transition start > operands.length || byte_length > operands.length - start {
                 true -> insts.length,
                 _ -> {
-                    transition inst_defines_vreg_loop(operands, start, start + len, vreg) {
+                    transition inst_defines_vreg_loop(operands, start, start + byte_length, vreg) {
                         true -> inst_index,
                         _ -> last_def_before_loop(insts, operands, vreg, inst_index)
                     }
@@ -209,11 +209,11 @@ machine base_redefined_in_window(
         _ -> {
             let inst: AfInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
-            let len: u64 = inst.operands_len as u64;
-            transition start > operands.length || len > operands.length - start {
+            let byte_length: u64 = inst.operands_len as u64;
+            transition start > operands.length || byte_length > operands.length - start {
                 true -> true,
                 _ -> {
-                    transition inst_defines_vreg_loop(operands, start, start + len, base_vreg) {
+                    transition inst_defines_vreg_loop(operands, start, start + byte_length, base_vreg) {
                         true -> true,
                         _ -> base_redefined_in_window(insts, operands, inst_index + 1u64, end, base_vreg)
                     }
@@ -313,26 +313,22 @@ machine admit_address_fold_producer(
     requires consumer_index < insts.length
     requires operands.length >= 2u64
     requires p_start <= operands.length - 2u64 {
-    let p0: AfOperand = operands[p_start];
-    let p1: AfOperand = operands[p_start + 1u64];
-    let p_ok: bool8 = !prod.is_normalized_foreign_call && prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && p0.operand == 0u16
-        && p0.access == ACCESS_USE && p0.plain && p1.operand == 1u16 && p1.access == ACCESS_DEF && p1.plain && p1.vreg == c0.vreg && p0.vreg != c0.vreg;
+    let first_param: AfOperand = operands[p_start];
+    let second_param: AfOperand = operands[p_start + 1u64];
+    let p_ok: bool8 = !prod.is_normalized_foreign_call && prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && first_param.operand == 0u16
+        && first_param.access == ACCESS_USE && first_param.plain && second_param.operand == 1u16 && second_param.access == ACCESS_DEF && second_param.plain
+        && second_param.vreg == c0.vreg && first_param.vreg != c0.vreg;
     transition !p_ok {
         true -> af_err(AF_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
-            transition p0.reg_class != c0.reg_class {
+            transition first_param.reg_class != c0.reg_class {
                 true -> af_err(AF_ERR_UNSUPPORTED_USE),
                 _ -> {
                     transition !prod.constraint_matches {
                         true -> af_err(AF_ERR_CONSTRAINT_MISMATCH),
                         _ -> {
-                            let redef: bool8 = base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, p0.vreg) || base_redefined_in_window(
-                                insts,
-                                operands,
-                                producer_index + 1u64,
-                                consumer_index,
-                                c0.vreg
-                            );
+                            let redef: bool8 = base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, first_param.vreg)
+                                || base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, c0.vreg);
                             transition redef {
                                 true -> af_err(AF_ERR_UNSUPPORTED_USE),
                                 _ -> {
@@ -343,11 +339,11 @@ machine admit_address_fold_producer(
                                             transition !|mode|::offset_admitted(arch, combined, scale, |mode|::OffsetUse::Scaled) {
                                                 true -> af_err(AF_ERR_UNSUPPORTED_OFFSET),
                                                 _ -> {
-                                                    let n: u64 = insts.length;
-                                                    transition n > 9223372036854775807u64 {
+                                                    let count: u64 = insts.length;
+                                                    transition count > 9223372036854775807u64 {
                                                         true -> af_err(AF_ERR_IDENTITY_OVERFLOW),
                                                         _ -> {
-                                                            let dbl: u64 = n + n;
+                                                            let dbl: u64 = count + count;
                                                             transition base_scan_steps > 18446744073709551615u64 - dbl {
                                                                 true -> af_err(AF_ERR_IDENTITY_OVERFLOW),
                                                                 _ -> {
@@ -359,7 +355,7 @@ machine admit_address_fold_producer(
                                                                                 status: AF_OK,
                                                                                 consumer_index: consumer_index,
                                                                                 producer_index: producer_index,
-                                                                                base_vreg: p0.vreg,
+                                                                                base_vreg: first_param.vreg,
                                                                                 combined_offset: combined,
                                                                                 measured_steps: total
                                                                             }

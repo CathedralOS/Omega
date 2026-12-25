@@ -60,16 +60,16 @@ public machine classify_law_script_dispatch(
 machine any_arm_out_of_range_loop(
     arms: @[SplitArmRow],
     case_count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= arms.length
-    terminates by arms.length - pos {
-    match pos >= arms.length {
+    requires position <= arms.length
+    terminates by arms.length - position {
+    match position >= arms.length {
         true -> false,
         false ->
-            match arms[pos].case_index >= case_count {
+            match arms[position].case_index >= case_count {
                 true -> true,
-                false -> any_arm_out_of_range_loop(arms, case_count, pos + 1u64)
+                false -> any_arm_out_of_range_loop(arms, case_count, position + 1u64)
             }
     }
 }
@@ -77,27 +77,27 @@ machine any_arm_out_of_range_loop(
 machine find_unique_arm_loop(
     arms: @[SplitArmRow],
     target_case: u64,
-    pos: u64,
+    position: u64,
     found_count: u64,
     first_idx: u64
 ) -> u64
-    requires pos <= arms.length
+    requires position <= arms.length
     requires found_count <= 2u64
-    terminates by arms.length - pos {
-    match pos >= arms.length {
+    terminates by arms.length - position {
+    match position >= arms.length {
         true ->
             match found_count == 1u64 {
                 true -> first_idx,
                 false -> 18446744073709551615u64
             },
         false ->
-            match arms[pos].case_index == target_case {
+            match arms[position].case_index == target_case {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_arm_loop(arms, target_case, pos + 1u64, 1u64, pos),
+                        true -> find_unique_arm_loop(arms, target_case, position + 1u64, 1u64, position),
                         false -> 18446744073709551615u64
                     },
-                false -> find_unique_arm_loop(arms, target_case, pos + 1u64, found_count, first_idx)
+                false -> find_unique_arm_loop(arms, target_case, position + 1u64, found_count, first_idx)
             }
     }
 }
@@ -187,16 +187,16 @@ public machine plan_split_case_scopes(
                         shifted_slot_writes: 0u64
                     },
                 false -> {
-                    let res: SplitPlanOutcome = plan_split_cases_loop(case_arities, arms, outer_slot_count, 0u64, 0u64, 0u64);
-                    match res.status == STATUS_OK && arms.length != res.emitted_cases {
+                    let outcome: SplitPlanOutcome = plan_split_cases_loop(case_arities, arms, outer_slot_count, 0u64, 0u64, 0u64);
+                    match outcome.status == STATUS_OK && arms.length != outcome.emitted_cases {
                         true ->
                             SplitPlanOutcome {
                                 status: STATUS_FOREIGN_IDENTITY,
-                                emitted_cases: res.emitted_cases,
-                                zero_arity_reused_count: res.zero_arity_reused_count,
-                                shifted_slot_writes: res.shifted_slot_writes
+                                emitted_cases: outcome.emitted_cases,
+                                zero_arity_reused_count: outcome.zero_arity_reused_count,
+                                shifted_slot_writes: outcome.shifted_slot_writes
                             },
-                        false -> res
+                        false -> outcome
                     }
                 }
             }

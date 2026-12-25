@@ -208,34 +208,34 @@ public machine lp_obligation_kind_is_conserved(
 
 public machine lp_obligation_slice_push(
     rows: @mutable [|lp_obl|::ObligationRow],
-    len: u64,
+    byte_length: u64,
     row: |lp_obl|::ObligationRow
 ) -> |lp_obl|::ObligationPushSliceResult
     ensures result.next_len <= rows.length || result.id == 0u64 {
-    |lp_obl|::obligation_slice_push(rows, len, row)
+    |lp_obl|::obligation_slice_push(rows, byte_length, row)
 }
 
 public machine lp_obligation_slice_get(
     rows: @[|lp_obl|::ObligationRow],
-    len: u64,
+    length: u64,
     obligation_id: u64,
     out: @mutable |lp_obl|::ObligationRow
 ) -> bool8 {
-    |lp_obl|::obligation_slice_get(rows, len, obligation_id, out)
+    |lp_obl|::obligation_slice_get(rows, length, obligation_id, out)
 }
 
 public machine lp_obligation_slice_count_conserved(
     rows: @[|lp_obl|::ObligationRow],
-    len: u64
+    length: u64
 ) -> u64 {
-    |lp_obl|::obligation_slice_count_conserved(rows, len)
+    |lp_obl|::obligation_slice_count_conserved(rows, length)
 }
 
 public machine lp_obligation_slice_count_preceding(
     rows: @[|lp_obl|::ObligationRow],
-    len: u64
+    length: u64
 ) -> u64 {
-    |lp_obl|::obligation_slice_count_preceding(rows, len)
+    |lp_obl|::obligation_slice_count_preceding(rows, length)
 }
 
 public machine lp_prop_span_empty(
@@ -244,16 +244,16 @@ public machine lp_prop_span_empty(
 }
 
 public machine lp_prop_arena_hash_u64(
-    v: u64
+    value: u64
 ) -> u64 {
-    |lp_pa|::pa_hash_u64(v)
+    |lp_pa|::pa_hash_u64(value)
 }
 
 public machine lp_place_segment_cmp(
-    a: |lp_bind|::PlaceSegment,
-    b: |lp_bind|::PlaceSegment
+    left: |lp_bind|::PlaceSegment,
+    right: |lp_bind|::PlaceSegment
 ) -> u8 {
-    |lp_bind|::segment_cmp(a, b)
+    |lp_bind|::segment_cmp(left, right)
 }
 
 public machine lp_entry_snapshot_segment(

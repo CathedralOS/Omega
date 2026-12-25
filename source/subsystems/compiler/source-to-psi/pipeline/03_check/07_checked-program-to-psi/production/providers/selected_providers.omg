@@ -367,12 +367,12 @@ machine method(
                         0
                     )
                 },
-                |types|::DeclaredBoundary::Method { first, count as n, result as span, terminates_guarantee } -> {
+                |types|::DeclaredBoundary::Method { first, count as total_count, result as span, terminates_guarantee } -> {
                     contract.terminates_guarantee = terminates_guarantee;
                     let start: u64 = first as u64;
                     let text: @[u8] = declared(@typed.boundary_types, span);
                     transition {
-                        (n as u64) != count || (result != |types|::TYPE_UNIT && text.length == 0) -> false,
+                        (total_count as u64) != count || (result != |types|::TYPE_UNIT && text.length == 0) -> false,
                         start > typed.boundary_types.parameters.length || count > typed.boundary_types.parameters.length - start || start + count > typed.boundary_types.count ->
                             false,
                         !|surface|::begin_method(@mutable work.declaration, service_name, name(resolved, member), contract, text) -> false,

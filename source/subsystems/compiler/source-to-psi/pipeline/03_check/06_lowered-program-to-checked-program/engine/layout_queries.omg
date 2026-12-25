@@ -421,8 +421,8 @@ machine composite_geometry(
                     },
                     frame.kind == LAYOUT_FRAME_RECORD -> {
                         let aligned: |lowered_types|::LayoutQueryResult = align_up_checked(frame.offset, res_align);
-                        let rem: u64 = frame.field_rem;
-                        transition aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && rem > 0u64 {
+                        let remaining: u64 = frame.field_rem;
+                        transition aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && remaining > 0u64 {
                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                             true -> {
                                 frames[parent].offset = aligned.bytes + res_size;
@@ -431,7 +431,7 @@ machine composite_geometry(
                                     false -> frame.max_align
                                 };
                                 frames[parent].field_index = frame.field_index +| 1u64;
-                                frames[parent].field_rem = rem - 1u64;
+                                frames[parent].field_rem = remaining - 1u64;
                                 advance_frame(program, pool, frames, parent, fuel - 1u64)
                             }
                         }
@@ -452,13 +452,13 @@ machine composite_geometry(
                     },
                     frame.kind == LAYOUT_FRAME_SUM_END -> {
                         let aligned: |lowered_types|::LayoutQueryResult = align_up_checked(frame.offset, res_align);
-                        let rem: u64 = frame.field_rem;
-                        transition aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && rem > 0u64 {
+                        let remaining_count: u64 = frame.field_rem;
+                        transition aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && remaining_count > 0u64 {
                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                             true -> {
                                 frames[parent].offset = aligned.bytes + res_size;
                                 frames[parent].field_index = frame.field_index +| 1u64;
-                                frames[parent].field_rem = rem - 1u64;
+                                frames[parent].field_rem = remaining_count - 1u64;
                                 advance_frame(program, pool, frames, parent, fuel - 1u64)
                             }
                         }
@@ -473,10 +473,10 @@ machine composite_geometry(
 machine layout_query_interval(
     program: @|lpir|::LoweredProgram,
     pool: @|lowered_types|::TypePool,
-    op: u8,
+    operation: u8,
     queried_ty: u32
 ) -> |cverdict|::Interval {
-    let alignment: bool8 = op == |lpir|::OP_ALIGN_OF;
+    let alignment: bool8 = operation == |lpir|::OP_ALIGN_OF;
     match composite_geometry(program, pool, queried_ty) {
         |lowered_types|::PrimitiveGeometry::Known { size, align } -> {
             let bytes: u64 = match alignment {

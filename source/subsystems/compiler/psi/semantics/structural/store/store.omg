@@ -22,10 +22,10 @@ public machine st_atomic_cell_type(
 // 2. structural_claims.omg
 public machine st_claim_paths_equal(
     segs: @[|sc|::ClaimPathSeg],
-    a: |sc|::ClaimPathRange,
-    b: |sc|::ClaimPathRange
+    left: |sc|::ClaimPathRange,
+    right: |sc|::ClaimPathRange
 ) -> bool8 {
-    |sc|::claim_paths_equal(segs, a, b)
+    |sc|::claim_paths_equal(segs, left, right)
 }
 
 // 3. structural_store.omg

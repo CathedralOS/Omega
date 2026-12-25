@@ -638,26 +638,26 @@ machine op_in_codec_guarantee_fragment(
     program: @|ir|::LoweredProgram,
     numbering: |machine_order|::Numbering,
     input: @|codec|::CanonicalPublishInput,
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     positive_lower: bool8
 ) -> bool8 {
     transition {
         // A forward call can supply interval evidence only if its own
         // edges are representable. The codec still checks the entire
         // call graph and rejects circular or unsatisfied evidence.
-        op.kind == |scalar|::SCALAR_CALL -> {
-            let callee: u64 = |machine_order|::original(numbering, op.callee);
+        operation.kind == |scalar|::SCALAR_CALL -> {
+            let callee: u64 = |machine_order|::original(numbering, operation.callee);
             transition {
-                op.callee <= input.machine_count +| 1 -> |codec|::callee_has_wire_ensures(input, op.callee),
+                operation.callee <= input.machine_count +| 1 -> |codec|::callee_has_wire_ensures(input, operation.callee),
                 callee == 0 || callee > program.machine_count as u64 || callee > program.machines.length -> false,
                 _ -> interval_edges(program, callee - 1)
             }
         },
-        op.kind == |codec|::OP_STRUCTURAL_DISPATCH -> {
-            transition op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
+        operation.kind == |codec|::OP_STRUCTURAL_DISPATCH -> {
+            transition operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length {
                 false -> false,
                 true ->
-                    match |ranges|::structural_rule(input.struct_ops[op.constant].op_tag) {
+                    match |ranges|::structural_rule(input.struct_ops[operation.constant].op_tag) {
                         |ranges|::StructuralRule::Unsupported -> false,
                         |ranges|::StructuralRule::Remainder -> !positive_lower,
                         |ranges|::StructuralRule::Add -> true,
@@ -671,7 +671,7 @@ machine op_in_codec_guarantee_fragment(
             }
         },
         _ ->
-            match |scalar|::leaf_operands(op.kind) {
+            match |scalar|::leaf_operands(operation.kind) {
                 |scalar|::ScalarLeafOperands::IntegerLiteral -> true,
                 |scalar|::ScalarLeafOperands::IntegerComparison -> true,
                 |scalar|::ScalarLeafOperands::UnaryInteger -> true,

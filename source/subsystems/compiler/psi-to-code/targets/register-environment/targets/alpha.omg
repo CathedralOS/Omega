@@ -45,43 +45,43 @@ public machine alpha_register(
 }
 
 public machine alpha_view_is_allocatable(
-    reg: u8
+    register: u8
 ) -> bool8
     reaches none {
-    reg >= ALPHA_ARGUMENT_FIRST && reg < |abi|::CALLEE_SAVED_END
+    register >= ALPHA_ARGUMENT_FIRST && register < |abi|::CALLEE_SAVED_END
 }
 
 public machine alpha_unit_is_fixed(
-    reg: u16
+    register: u16
 ) -> bool8
     reaches none {
-    reg == (|abi|::FRAME as u16) || reg == (|abi|::STRIDE as u16)
+    register == (|abi|::FRAME as u16) || register == (|abi|::STRIDE as u16)
 }
 
 machine append_literal(
     pool: @mutable [u8],
     cursor: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> |rv|::SliceRange
-    requires cursor <= pool.length && src.length <= pool.length - cursor
+    requires cursor <= pool.length && source.length <= pool.length - cursor
     reaches none {
-    copy_bytes(pool, cursor, src, 0u64);
-    |rv|::SliceRange { start: cursor, end: cursor + src.length }
+    copy_bytes(pool, cursor, source, 0u64);
+    |rv|::SliceRange { start: cursor, end: cursor + source.length }
 
     machine copy_bytes(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         base: u64,
         bytes: @[u8],
-        idx: u64
+        index: u64
     )
-        requires base <= dst.length && bytes.length <= dst.length - base && idx <= bytes.length
-        terminates by bytes.length - idx
+        requires base <= destination.length && bytes.length <= destination.length - base && index <= bytes.length
+        terminates by bytes.length - index
         reaches none {
-        match idx >= bytes.length {
+        match index >= bytes.length {
             true -> {},
             false -> {
-                dst[base + idx] = bytes[idx];
-                copy_bytes(dst, base, bytes, idx + 1u64)
+                destination[base + index] = bytes[index];
+                copy_bytes(destination, base, bytes, index + 1u64)
             }
         }
     }
@@ -90,29 +90,29 @@ machine append_literal(
 machine append_reg_name(
     pool: @mutable [u8],
     cursor: u64,
-    reg: u64
+    register: u64
 ) -> |rv|::SliceRange
-    requires reg <= 255u64 && cursor <= 1276u64 && pool.length == 1280u64
+    requires register <= 255u64 && cursor <= 1276u64 && pool.length == 1280u64
     reaches none {
     pool[cursor] = 114u8; // 'r'
-    match reg < 10u64 {
+    match register < 10u64 {
         true -> {
-            pool[cursor + 1u64] = (48u64 + reg) as u8;
+            pool[cursor + 1u64] = (48u64 + register) as u8;
             |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
         },
         false ->
-            match reg < 100u64 {
+            match register < 100u64 {
                 true -> {
-                    pool[cursor + 1u64] = (48u64 + (reg / 10u64)) as u8;
-                    pool[cursor + 2u64] = (48u64 + (reg % 10u64)) as u8;
+                    pool[cursor + 1u64] = (48u64 + (register / 10u64)) as u8;
+                    pool[cursor + 2u64] = (48u64 + (register % 10u64)) as u8;
                     |rv|::SliceRange { start: cursor, end: cursor + 3u64 }
                 },
                 false -> {
-                    let hundreds: u64 = reg / 100u64;
-                    let rem: u64 = reg % 100u64;
+                    let hundreds: u64 = register / 100u64;
+                    let remaining: u64 = register % 100u64;
                     pool[cursor + 1u64] = (48u64 + hundreds) as u8;
-                    pool[cursor + 2u64] = (48u64 + (rem / 10u64)) as u8;
-                    pool[cursor + 3u64] = (48u64 + (rem % 10u64)) as u8;
+                    pool[cursor + 2u64] = (48u64 + (remaining / 10u64)) as u8;
+                    pool[cursor + 3u64] = (48u64 + (remaining % 10u64)) as u8;
                     |rv|::SliceRange { start: cursor, end: cursor + 4u64 }
                 }
             }
@@ -158,51 +158,51 @@ public machine build_alpha_physical_register_model(
 
     machine fill_regs(
         model: @mutable AlphaPhysicalModel,
-        idx: u64,
+        index: u64,
         name_cursor: u64
     ) -> u64
-        requires idx <= ALPHA_REGISTER_COUNT
-        requires name_cursor <= 10u64 + idx * 4u64
-        terminates by ALPHA_REGISTER_COUNT - idx
+        requires index <= ALPHA_REGISTER_COUNT
+        requires name_cursor <= 10u64 + index * 4u64
+        terminates by ALPHA_REGISTER_COUNT - index
         reaches none {
-        match idx >= ALPHA_REGISTER_COUNT {
+        match index >= ALPHA_REGISTER_COUNT {
             true -> name_cursor,
             false -> {
-                let reg_u16: u16 = idx as u16;
-                let reg_u8: u8 = idx as u8;
-                let name_range: |rv|::SliceRange = append_reg_name(@mutable model.name_pool[..], name_cursor, idx);
-                let next_idx: u64 = idx + 1u64;
+                let reg_u16: u16 = index as u16;
+                let reg_u8: u8 = index as u8;
+                let name_range: |rv|::SliceRange = append_reg_name(@mutable model.name_pool[..], name_cursor, index);
+                let next_idx: u64 = index + 1u64;
                 let max_next_cursor: u64 = 10u64 + next_idx * 4u64;
                 let next_name_cursor: u64 = match name_range.end <= max_next_cursor {
                     true -> name_range.end,
                     false -> max_next_cursor
                 };
-                model.view_unit_pool[idx] = reg_u16;
-                model.class_view_pool[idx] = reg_u16;
-                model.units[idx] = |rv|::RegisterUnit {
+                model.view_unit_pool[index] = reg_u16;
+                model.class_view_pool[index] = reg_u16;
+                model.units[index] = |rv|::RegisterUnit {
                     id: reg_u16,
                     name: name_range,
                     bits: 64u16,
                     kind: |rv|::UNIT_KIND_INTEGER_LANE
                 };
                 let alloc: bool8 = alpha_view_is_allocatable(reg_u8);
-                model.views[idx] = |rv|::RegisterView {
+                model.views[index] = |rv|::RegisterView {
                     id: reg_u16,
                     name: name_range,
                     class_id: 0u16,
-                    units: |rv|::SliceRange { start: idx, end: idx + 1u64 },
-                    write_units: |rv|::SliceRange { start: idx, end: idx + 1u64 },
+                    units: |rv|::SliceRange { start: index, end: index + 1u64 },
+                    write_units: |rv|::SliceRange { start: index, end: index + 1u64 },
                     bits: 64u16,
                     write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
                     allocatable: alloc
                 };
-                match idx < ALPHA_CALLER_SAVED_COUNT {
+                match index < ALPHA_CALLER_SAVED_COUNT {
                     true -> {
-                        model.view_unit_pool[ALPHA_REGISTER_COUNT + idx] = |abi|::caller_saved(idx) as u16;
+                        model.view_unit_pool[ALPHA_REGISTER_COUNT + index] = |abi|::caller_saved(index) as u16;
                     },
                     false -> {}
                 };
-                fill_regs(model, idx + 1u64, next_name_cursor)
+                fill_regs(model, index + 1u64, next_name_cursor)
             }
         }
     }

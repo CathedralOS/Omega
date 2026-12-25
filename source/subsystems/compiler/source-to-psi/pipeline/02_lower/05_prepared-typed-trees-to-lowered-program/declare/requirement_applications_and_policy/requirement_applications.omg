@@ -7,9 +7,9 @@
 //   7 = LeaseGet, 8 = ResumeLease, 9 = LeaseGetMutable
 // Returns bitmask of static argument positions requiring exact owner type identities.
 public machine activation_exact_positions_mask(
-    op: u64
+    operation: u64
 ) -> u64 {
-    match op {
+    match operation {
         2u64 -> 1u64,
         3u64 -> 4u64,
         4u64 -> 3u64,
@@ -97,16 +97,16 @@ machine intern_id(
 
 machine app_has_machine_loop(
     app: @ReqAppSource,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 6u64
-    terminates by 6u64 - idx {
-    match (idx < app.arg_count) && (idx < 6u64) {
+    requires index <= 6u64
+    terminates by 6u64 - index {
+    match (index < app.arg_count) && (index < 6u64) {
         false -> false,
         true ->
-            match app.args[idx].kind == 3u64 {
+            match app.args[index].kind == 3u64 {
                 true -> true,
-                false -> app_has_machine_loop(app, idx + 1u64)
+                false -> app_has_machine_loop(app, index + 1u64)
             }
     }
 }
@@ -124,36 +124,36 @@ machine header_args_loop(
     app: @ReqAppSource,
     interner: @mutable InternTable,
     out: @mutable [ClosedReachArg],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - idx {
-    match (idx < app.arg_count) && (idx < 6u64) {
+    requires index <= 6u64 && out.length >= 6u64
+    terminates by 6u64 - index {
+    match (index < app.arg_count) && (index < 6u64) {
         false -> true,
         true -> {
-            let arg: ReqArgSource = app.args[idx];
+            let arg: ReqArgSource = app.args[index];
             match arg.kind {
                 1u64 -> {
-                    out[idx] = ClosedReachArg {
+                    out[index] = ClosedReachArg {
                         kind: 1u64,
                         identity: intern_id(interner, arg.a),
                         extra: 0u64
                     };
-                    header_args_loop(app, interner, out, idx + 1u64)
+                    header_args_loop(app, interner, out, index + 1u64)
                 },
                 2u64 -> {
-                    out[idx] = ClosedReachArg {
+                    out[index] = ClosedReachArg {
                         kind: 2u64,
                         identity: intern_id(interner, arg.a),
                         extra: 0u64
                     };
-                    header_args_loop(app, interner, out, idx + 1u64)
+                    header_args_loop(app, interner, out, index + 1u64)
                 },
                 4u64 -> {
                     let id_tok: u64 = intern_id(interner, arg.a);
                     let val_tok: u64 = intern_id(interner, arg.b);
-                    out[idx] = ClosedReachArg { kind: 4u64, identity: id_tok, extra: val_tok };
-                    header_args_loop(app, interner, out, idx + 1u64)
+                    out[index] = ClosedReachArg { kind: 4u64, identity: id_tok, extra: val_tok };
+                    header_args_loop(app, interner, out, index + 1u64)
                 },
                 _ -> false
             }
@@ -201,16 +201,16 @@ public machine header_arguments(
 machine contracts_is_sorted_loop(
     rows: @[MachineContractRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match idx > 0u64 && rows[idx].symbol_key < rows[idx - 1u64].symbol_key {
+            match index > 0u64 && rows[index].symbol_key < rows[index - 1u64].symbol_key {
                 true -> false,
-                false -> contracts_is_sorted_loop(rows, count, idx + 1u64)
+                false -> contracts_is_sorted_loop(rows, count, index + 1u64)
             }
     }
 }
@@ -253,14 +253,14 @@ machine contracts_sift_down(
 
 machine contracts_heapify_loop(
     rows: @mutable [MachineContractRow],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= rows.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= rows.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             contracts_sift_down(rows, parent, count);
             contracts_heapify_loop(rows, parent, count)
         },
@@ -277,9 +277,9 @@ machine contracts_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: MachineContractRow = rows[0u64];
+            let temporary: MachineContractRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             contracts_sift_down(rows, 0u64, last);
             contracts_extract_loop(rows, last)
         },
@@ -289,12 +289,12 @@ machine contracts_extract_loop(
 
 machine sort_contracts_insertion(
     rows: @mutable [MachineContractRow],
-    len: u64,
+    byte_length: u64,
     _i: u64
 ) -> bool8
     requires rows.length > 0u64 && _i <= rows.length {
-    let count: u64 = match len <= rows.length {
-        true -> len,
+    let count: u64 = match byte_length <= rows.length {
+        true -> byte_length,
         false -> rows.length
     };
     match count > 1u64 && !contracts_is_sorted_loop(rows, count, 1u64) {
@@ -447,20 +447,20 @@ machine publish_callback_args_loop(
     interner: @mutable InternTable,
     out: @mutable [ClosedReachArg],
     entry_machine: @mutable u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - idx {
-    match (idx < app.arg_count) && (idx < 6u64) {
+    requires index <= 6u64 && out.length >= 6u64
+    terminates by 6u64 - index {
+    match (index < app.arg_count) && (index < 6u64) {
         false -> 0u64,
         true -> {
             mutable single: ClosedReachArg = ClosedReachArg { kind: 0u64, identity: 0u64, extra: 0u64 };
-            let err: u64 = publish_callback_arg(app.args[idx], contracts, contract_count, is_prepare, interner, entry_machine, @mutable single);
-            match err != 0u64 {
-                true -> err,
+            let error: u64 = publish_callback_arg(app.args[index], contracts, contract_count, is_prepare, interner, entry_machine, @mutable single);
+            match error != 0u64 {
+                true -> error,
                 false -> {
-                    out[idx] = single;
-                    publish_callback_args_loop(app, contracts, contract_count, is_prepare, interner, out, entry_machine, idx + 1u64)
+                    out[index] = single;
+                    publish_callback_args_loop(app, contracts, contract_count, is_prepare, interner, out, entry_machine, index + 1u64)
                 }
             }
         }
@@ -470,17 +470,17 @@ machine publish_callback_args_loop(
 machine any_boundary_has_machine_loop(
     boundaries: @[BoundaryCallbackRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    match (idx < count) && (idx < boundaries.length) {
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    match (index < count) && (index < boundaries.length) {
         false -> false,
         true -> {
-            let row: BoundaryCallbackRow = boundaries[idx];
+            let row: BoundaryCallbackRow = boundaries[index];
             match row.has_application && app_has_machine_arg(@row.app) {
                 true -> true,
-                false -> any_boundary_has_machine_loop(boundaries, count, idx + 1u64)
+                false -> any_boundary_has_machine_loop(boundaries, count, index + 1u64)
             }
         }
     }
@@ -494,21 +494,21 @@ machine complete_boundaries_loop(
     interner: @mutable InternTable,
     caller_entries: @mutable [PreparedActivationEntry],
     caller_entry_count: @mutable u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    match (idx < boundary_count) && (idx < boundaries.length) {
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    match (index < boundary_count) && (index < boundaries.length) {
         false -> 0u64,
         true -> {
-            let row: BoundaryCallbackRow = boundaries[idx];
+            let row: BoundaryCallbackRow = boundaries[index];
             match !(row.has_application && app_has_machine_arg(@row.app)) {
                 true ->
-                    complete_boundaries_loop(boundaries, boundary_count, contracts, contract_count, interner, caller_entries, caller_entry_count, idx + 1u64),
+                    complete_boundaries_loop(boundaries, boundary_count, contracts, contract_count, interner, caller_entries, caller_entry_count, index + 1u64),
                 false -> {
                     mutable out: [ClosedReachArg; 6];
                     mutable entry_machine: u64 = 0u64;
-                    let err: u64 = publish_callback_args_loop(
+                    let error: u64 = publish_callback_args_loop(
                         @row.app,
                         contracts,
                         contract_count,
@@ -518,8 +518,8 @@ machine complete_boundaries_loop(
                         @mutable entry_machine,
                         0u64
                     );
-                    match err != 0u64 {
-                        true -> err,
+                    match error != 0u64 {
+                        true -> error,
                         false -> {
                             mutable shape_err: u64 = 0u64;
                             match row.is_prepare {
@@ -533,13 +533,13 @@ machine complete_boundaries_loop(
                                         true -> {
                                             match $caller_entry_count < caller_entries.length {
                                                 true -> {
-                                                    let c: u64 = $caller_entry_count;
-                                                    caller_entries[c] = PreparedActivationEntry {
+                                                    let count: u64 = $caller_entry_count;
+                                                    caller_entries[count] = PreparedActivationEntry {
                                                         preparation_boundary: row.boundary_id,
                                                         entry_machine: entry_machine,
                                                         storage_plan: out[3u64].identity
                                                     };
-                                                    $caller_entry_count = c + 1u64;
+                                                    $caller_entry_count = count + 1u64;
                                                 },
                                                 false -> {}
                                             };
@@ -551,7 +551,7 @@ machine complete_boundaries_loop(
                             match shape_err != 0u64 {
                                 true -> shape_err,
                                 false -> {
-                                    boundaries[idx] = BoundaryCallbackRow {
+                                    boundaries[index] = BoundaryCallbackRow {
                                         boundary_id: row.boundary_id,
                                         is_prepare: row.is_prepare,
                                         has_application: row.has_application,
@@ -567,7 +567,7 @@ machine complete_boundaries_loop(
                                         interner,
                                         caller_entries,
                                         caller_entry_count,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                                 }
                             }

@@ -97,20 +97,20 @@ public machine encode_linux_write_line_literal(
     }
 
     machine copy_slice(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_base: u64,
-        src: @[u8],
-        i: u64
+        source: @[u8],
+        index: u64
     ) -> u64
-        requires i <= src.length && dst_base <= dst.length && src.length <= dst.length - dst_base
-        terminates by src.length - i {
-        transition i < src.length {
+        requires index <= source.length && dst_base <= destination.length && source.length <= destination.length - dst_base
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[dst_base + i] = src[i];
-                copy_slice(dst, dst_base, src, i + 1u64)
+                destination[dst_base + index] = source[index];
+                copy_slice(destination, dst_base, source, index + 1u64)
             },
             _ -> {
-                dst_base + i
+                dst_base + index
             }
         }
     }

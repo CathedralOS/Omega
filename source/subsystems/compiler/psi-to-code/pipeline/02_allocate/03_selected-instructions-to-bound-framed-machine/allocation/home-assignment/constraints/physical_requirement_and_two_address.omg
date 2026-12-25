@@ -76,17 +76,17 @@ public machine referenced_contains(
 
 machine mark_pairs_loop(
     pairs: @[RegisterPairRef],
-    idx: u64,
+    index: u64,
     words: @mutable [u64]
 )
-    requires idx <= pairs.length
-    terminates by pairs.length - idx {
-    transition idx < pairs.length {
+    requires index <= pairs.length
+    terminates by pairs.length - index {
+    transition index < pairs.length {
         true -> {
-            let p: RegisterPairRef = pairs[idx];
-            referenced_insert(words, p.first);
-            referenced_insert(words, p.second);
-            mark_pairs_loop(pairs, idx + 1u64, words)
+            let position: RegisterPairRef = pairs[index];
+            referenced_insert(words, position.first);
+            referenced_insert(words, position.second);
+            mark_pairs_loop(pairs, index + 1u64, words)
         },
         false -> {}
     }
@@ -154,16 +154,16 @@ public machine empty_hint(
 }
 
 machine zero_u32_loop(
-    arr: @mutable [u32],
-    len: u64,
-    idx: u64
+    array: @mutable [u32],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len && len <= arr.length
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= byte_length && byte_length <= array.length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            arr[idx] = 0u32;
-            zero_u32_loop(arr, len, idx + 1u64)
+            array[index] = 0u32;
+            zero_u32_loop(array, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -172,16 +172,16 @@ machine zero_u32_loop(
 machine maybe_bump_hint_count(
     offsets: @mutable [u32],
     domain_count: u64,
-    d: u32
+    depth: u32
 )
     requires offsets.length > domain_count {
-    let d64: u64 = d as u64;
-    transition d != DOMAIN_NONE && d64 < domain_count {
+    let d64: u64 = depth as u64;
+    transition depth != DOMAIN_NONE && d64 < domain_count {
         true -> {
-            let cur: u32 = offsets[d64 + 1u64];
-            transition cur < 4294967295u32 {
+            let current: u32 = offsets[d64 + 1u64];
+            transition current < 4294967295u32 {
                 true -> {
-                    offsets[d64 + 1u64] = cur + 1u32;
+                    offsets[d64 + 1u64] = current + 1u32;
                 },
                 false -> {}
             }
@@ -193,17 +193,17 @@ machine maybe_bump_hint_count(
 machine count_raw_edges_loop(
     raw_edges: @[TwoAddressRawEdge],
     domain_count: u64,
-    idx: u64,
+    index: u64,
     offsets: @mutable [u32]
 )
-    requires idx <= raw_edges.length && offsets.length > domain_count
-    terminates by raw_edges.length - idx {
-    transition idx < raw_edges.length {
+    requires index <= raw_edges.length && offsets.length > domain_count
+    terminates by raw_edges.length - index {
+    transition index < raw_edges.length {
         true -> {
-            let e: TwoAddressRawEdge = raw_edges[idx];
-            maybe_bump_hint_count(offsets, domain_count, e.da);
-            maybe_bump_hint_count(offsets, domain_count, e.db);
-            count_raw_edges_loop(raw_edges, domain_count, idx + 1u64, offsets)
+            let edge: TwoAddressRawEdge = raw_edges[index];
+            maybe_bump_hint_count(offsets, domain_count, edge.da);
+            maybe_bump_hint_count(offsets, domain_count, edge.db);
+            count_raw_edges_loop(raw_edges, domain_count, index + 1u64, offsets)
         },
         false -> {}
     }
@@ -215,10 +215,10 @@ machine maybe_add_offset(
     prev: u32
 )
     requires slot < offsets.length {
-    let cur: u32 = offsets[slot];
-    transition cur <= 4294967295u32 - prev {
+    let current: u32 = offsets[slot];
+    transition current <= 4294967295u32 - prev {
         true -> {
-            offsets[slot] = cur + prev;
+            offsets[slot] = current + prev;
         },
         false -> {}
     }
@@ -227,15 +227,15 @@ machine maybe_add_offset(
 machine prefix_sum_offsets_loop(
     offsets: @mutable [u32],
     domain_count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= domain_count && offsets.length > domain_count
-    terminates by domain_count - idx {
-    transition idx < domain_count {
+    requires index <= domain_count && offsets.length > domain_count
+    terminates by domain_count - index {
+    transition index < domain_count {
         true -> {
-            let prev: u32 = offsets[idx];
-            maybe_add_offset(offsets, idx + 1u64, prev);
-            prefix_sum_offsets_loop(offsets, domain_count, idx + 1u64)
+            let prev: u32 = offsets[index];
+            maybe_add_offset(offsets, index + 1u64, prev);
+            prefix_sum_offsets_loop(offsets, domain_count, index + 1u64)
         },
         false -> {}
     }
@@ -245,25 +245,25 @@ machine maybe_scatter_hint(
     offsets: @mutable [u32],
     entries: @mutable [TwoAddressHint],
     domain_count: u64,
-    d: u32,
+    depth: u32,
     partner: u32,
     partner_domain: u32,
     weight: i16
 )
     requires offsets.length > domain_count {
-    let d64: u64 = d as u64;
-    transition d != DOMAIN_NONE && d64 < domain_count {
+    let d64: u64 = depth as u64;
+    transition depth != DOMAIN_NONE && d64 < domain_count {
         true -> {
-            let pos: u32 = offsets[d64];
-            let pos64: u64 = pos as u64;
-            transition pos64 < entries.length && pos < 4294967295u32 {
+            let position: u32 = offsets[d64];
+            let pos64: u64 = position as u64;
+            transition pos64 < entries.length && position < 4294967295u32 {
                 true -> {
                     entries[pos64] = TwoAddressHint {
                         partner: partner,
                         partner_domain: partner_domain,
                         weight: weight
                     };
-                    offsets[d64] = pos + 1u32;
+                    offsets[d64] = position + 1u32;
                 },
                 false -> {}
             }
@@ -275,18 +275,18 @@ machine maybe_scatter_hint(
 machine scatter_raw_edges_loop(
     raw_edges: @[TwoAddressRawEdge],
     domain_count: u64,
-    idx: u64,
+    index: u64,
     offsets: @mutable [u32],
     entries: @mutable [TwoAddressHint]
 )
-    requires idx <= raw_edges.length && offsets.length > domain_count
-    terminates by raw_edges.length - idx {
-    transition idx < raw_edges.length {
+    requires index <= raw_edges.length && offsets.length > domain_count
+    terminates by raw_edges.length - index {
+    transition index < raw_edges.length {
         true -> {
-            let e: TwoAddressRawEdge = raw_edges[idx];
-            maybe_scatter_hint(offsets, entries, domain_count, e.da, e.b, e.db, e.weight);
-            maybe_scatter_hint(offsets, entries, domain_count, e.db, e.a, e.da, e.weight);
-            scatter_raw_edges_loop(raw_edges, domain_count, idx + 1u64, offsets, entries)
+            let edge: TwoAddressRawEdge = raw_edges[index];
+            maybe_scatter_hint(offsets, entries, domain_count, edge.da, edge.b, edge.db, edge.weight);
+            maybe_scatter_hint(offsets, entries, domain_count, edge.db, edge.a, edge.da, edge.weight);
+            scatter_raw_edges_loop(raw_edges, domain_count, index + 1u64, offsets, entries)
         },
         false -> {}
     }
@@ -294,14 +294,14 @@ machine scatter_raw_edges_loop(
 
 machine shift_offsets_right_loop(
     offsets: @mutable [u32],
-    pos: u64
+    position: u64
 )
-    requires pos < offsets.length
-    terminates by pos {
-    transition pos > 0u64 {
+    requires position < offsets.length
+    terminates by position {
+    transition position > 0u64 {
         true -> {
-            offsets[pos] = offsets[pos - 1u64];
-            shift_offsets_right_loop(offsets, pos - 1u64)
+            offsets[position] = offsets[position - 1u64];
+            shift_offsets_right_loop(offsets, position - 1u64)
         },
         false -> {
             offsets[0u64] = 0u32;
@@ -348,9 +348,9 @@ machine partner_home(
     homes: @[u16],
     partner: u32
 ) -> u16 {
-    let idx: u64 = partner as u64;
-    match idx < homes.length {
-        true -> homes[idx],
+    let index: u64 = partner as u64;
+    match index < homes.length {
+        true -> homes[index],
         false -> VIEW_NONE
     }
 }
@@ -363,10 +363,10 @@ public machine partner_target_mask(
     homes: @[u16],
     assigned_partner_mask: @[u64]
 ) -> u64 {
-    let h: u16 = partner_home(homes, partner);
-    match h != VIEW_NONE {
+    let handle: u16 = partner_home(homes, partner);
+    match handle != VIEW_NONE {
         true -> {
-            let h64: u64 = h as u64;
+            let h64: u64 = handle as u64;
             match h64 < 64u64 {
                 true -> BIT64[h64],
                 false -> 0u64
@@ -390,27 +390,27 @@ public machine partner_target_mask(
 
 machine domain_avoid_mask_loop(
     hints: @[TwoAddressHint],
-    idx: u64,
+    index: u64,
     viable_masks: @[u64],
     active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= hints.length
-    terminates by hints.length - idx {
-    transition idx < hints.length {
+    requires index <= hints.length
+    terminates by hints.length - index {
+    transition index < hints.length {
         true -> {
-            let h: TwoAddressHint = hints[idx];
-            let next_acc: u64 = match h.weight < 0i16 {
+            let handle: TwoAddressHint = hints[index];
+            let next_acc: u64 = match handle.weight < 0i16 {
                 true -> {
-                    acc | partner_target_mask(h.partner, h.partner_domain, viable_masks, active, homes, assigned_partner_mask)
+                    accumulator | partner_target_mask(handle.partner, handle.partner_domain, viable_masks, active, homes, assigned_partner_mask)
                 },
-                false -> acc
+                false -> accumulator
             };
-            domain_avoid_mask_loop(hints, idx + 1u64, viable_masks, active, homes, assigned_partner_mask, next_acc)
+            domain_avoid_mask_loop(hints, index + 1u64, viable_masks, active, homes, assigned_partner_mask, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -452,7 +452,7 @@ machine prepare_hints_loop(
     offsets: @[u32],
     entries: @[TwoAddressHint],
     hints: @[TwoAddressHint],
-    idx: u64,
+    index: u64,
     search_mask: u64,
     viable_masks: @[u64],
     active: @[bool8],
@@ -462,16 +462,17 @@ machine prepare_hints_loop(
     out_len: u64,
     affected: u64
 ) -> PreparedHintsSummary
-    requires idx <= hints.length && out_len <= out_buf.length
+    requires index <= hints.length && out_len <= out_buf.length
     ensures result.count <= out_buf.length
-    terminates by hints.length - idx {
-    transition idx < hints.length {
+    terminates by hints.length - index {
+    transition index < hints.length {
         true -> {
-            let h: TwoAddressHint = hints[idx];
-            let target_mask: u64 = partner_target_mask(h.partner, h.partner_domain, viable_masks, active, homes, assigned_partner_mask) & search_mask;
-            let pd: u64 = h.partner_domain as u64;
-            let partner_unassigned: bool8 = partner_home(homes, h.partner) == VIEW_NONE;
-            let compat_mask: u64 = match h.weight > 0i16 && partner_unassigned && h.partner_domain != DOMAIN_NONE && pd < active.length && pd < viable_masks.length {
+            let handle: TwoAddressHint = hints[index];
+            let target_mask: u64 = partner_target_mask(handle.partner, handle.partner_domain, viable_masks, active, homes, assigned_partner_mask) & search_mask;
+            let pd: u64 = handle.partner_domain as u64;
+            let partner_unassigned: bool8 = partner_home(homes, handle.partner) == VIEW_NONE;
+            let compat_mask: u64 = match handle.weight > 0i16 && partner_unassigned && handle.partner_domain != DOMAIN_NONE && pd < active.length
+                    && pd < viable_masks.length {
                 true ->
                     match active[pd] {
                         true -> {
@@ -495,13 +496,13 @@ machine prepare_hints_loop(
                             out_buf[out_len] = PreparedHint {
                                 target_mask: target_mask,
                                 compat_mask: compat_mask,
-                                weight: h.weight
+                                weight: handle.weight
                             };
                             prepare_hints_loop(
                                 offsets,
                                 entries,
                                 hints,
-                                idx + 1u64,
+                                index + 1u64,
                                 search_mask,
                                 viable_masks,
                                 active,
@@ -519,7 +520,7 @@ machine prepare_hints_loop(
                         offsets,
                         entries,
                         hints,
-                        idx + 1u64,
+                        index + 1u64,
                         search_mask,
                         viable_masks,
                         active,
@@ -541,10 +542,10 @@ data BitScore [copy] {
 }
 
 machine sat_add_i32(
-    a: i32,
-    b: i16
+    left: i32,
+    right: i16
 ) -> i32 {
-    let sum: i64 = (a as i64) + (b as i64);
+    let sum: i64 = (left as i64) + (right as i64);
     match sum > 2147483647i64 {
         true -> 2147483647i32,
         false ->
@@ -558,19 +559,19 @@ machine sat_add_i32(
 machine score_bit_loop(
     prepared: @[PreparedHint],
     bit: u64,
-    idx: u64,
+    index: u64,
     direct: i32,
     compat: u32
 ) -> BitScore
-    requires idx <= prepared.length
-    terminates by prepared.length - idx {
-    transition idx < prepared.length {
+    requires index <= prepared.length
+    terminates by prepared.length - index {
+    transition index < prepared.length {
         true -> {
-            let ph: PreparedHint = prepared[idx];
+            let ph: PreparedHint = prepared[index];
             match (ph.target_mask & bit) != 0u64 {
                 true -> {
                     let next_direct: i32 = sat_add_i32(direct, ph.weight);
-                    score_bit_loop(prepared, bit, idx + 1u64, next_direct, compat)
+                    score_bit_loop(prepared, bit, index + 1u64, next_direct, compat)
                 },
                 false -> {
                     let next_compat: u32 = match (ph.compat_mask & bit) != 0u64 && compat < 4294967295u32 {
@@ -579,7 +580,7 @@ machine score_bit_loop(
                         },
                         false -> compat
                     };
-                    score_bit_loop(prepared, bit, idx + 1u64, direct, next_compat)
+                    score_bit_loop(prepared, bit, index + 1u64, direct, next_compat)
                 }
             }
         },

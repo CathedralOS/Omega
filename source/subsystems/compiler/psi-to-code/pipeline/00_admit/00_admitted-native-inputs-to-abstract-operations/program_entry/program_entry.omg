@@ -251,47 +251,47 @@ machine sort_u32_heapsort(
 }
 
 machine has_adjacent_duplicate_u32(
-    buf: @[u32],
-    len: u64,
-    idx: u64
+    buffer: @[u32],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    match len > 1u64 && idx < len - 1u64 {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    match byte_length > 1u64 && index < byte_length - 1u64 {
         false -> false,
         true -> {
-            match buf[idx] == buf[idx + 1u64] {
+            match buffer[index] == buffer[index + 1u64] {
                 true -> true,
-                false -> has_adjacent_duplicate_u32(buf, len, idx + 1u64)
+                false -> has_adjacent_duplicate_u32(buffer, byte_length, index + 1u64)
             }
         }
     }
 }
 
 machine binary_search_u32_span(
-    buf: @[u32],
+    buffer: @[u32],
     target: u32,
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= buf.length && span <= buf.length - lo
+    requires lo <= buffer.length && span <= buffer.length - lo
     terminates by span {
     match span == 0u64 {
-        true -> buf.length,
+        true -> buffer.length,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < buf.length - lo {
-                false -> buf.length,
+            match half <= span_m1 && half < buffer.length - lo {
+                false -> buffer.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = buf[mid];
-                    match cur == target {
+                    let current: u32 = buffer[mid];
+                    match current == target {
                         true -> mid,
                         false -> {
-                            match cur < target {
-                                true -> binary_search_u32_span(buf, target, mid + 1u64, span_m1 - half),
-                                false -> binary_search_u32_span(buf, target, lo, half)
+                            match current < target {
+                                true -> binary_search_u32_span(buffer, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_u32_span(buffer, target, lo, half)
                             }
                         }
                     }
@@ -302,15 +302,15 @@ machine binary_search_u32_span(
 }
 
 machine lookup_u32_index(
-    buf: @[u32],
-    len: u64,
+    buffer: @[u32],
+    byte_length: u64,
     target: u32
 ) -> u64
-    requires len <= buf.length {
+    requires byte_length <= buffer.length {
     let direct: u64 = target as u64;
-    match direct < len && buf[direct] == target {
+    match direct < byte_length && buffer[direct] == target {
         true -> direct,
-        false -> binary_search_u32_span(buf, target, 0u64, len)
+        false -> binary_search_u32_span(buffer, target, 0u64, byte_length)
     }
 }
 
@@ -335,19 +335,19 @@ public machine validate_entry_result(
 machine validate_uefi_params_loop(
     slot_args: @[EntrySlotArg],
     params: @[EntryStructuralParam],
-    idx: u64
+    index: u64
 ) -> u32
-    requires slot_args.length == params.length && idx <= slot_args.length
-    terminates by slot_args.length - idx {
-    match idx < slot_args.length {
+    requires slot_args.length == params.length && index <= slot_args.length
+    terminates by slot_args.length - index {
+    match index < slot_args.length {
         false -> VERDICT_OK,
         true -> {
-            let arg: EntrySlotArg = slot_args[idx];
-            let param: EntryStructuralParam = params[idx];
+            let arg: EntrySlotArg = slot_args[index];
+            let param: EntryStructuralParam = params[index];
             match arg.role == ROLE_EFI_BOOT_SESSION {
                 true -> {
                     match param.access == ACCESS_OWNED && param.byte_size == 8u64 && param.alignment == 8u64 {
-                        true -> validate_uefi_params_loop(slot_args, params, idx + 1u64),
+                        true -> validate_uefi_params_loop(slot_args, params, index + 1u64),
                         false -> VERDICT_UEFI_ROLE
                     }
                 },
@@ -355,7 +355,7 @@ machine validate_uefi_params_loop(
                     match arg.role == ROLE_EFI_SYSTEM_TABLE {
                         true -> {
                             match param.access == ACCESS_SHARED_BORROW {
-                                true -> validate_uefi_params_loop(slot_args, params, idx + 1u64),
+                                true -> validate_uefi_params_loop(slot_args, params, index + 1u64),
                                 false -> VERDICT_UEFI_ROLE
                             }
                         },
@@ -669,13 +669,13 @@ machine select_entry_policy_loop(
     records: @[CallingPolicyRecord],
     declaration_id: u32,
     owner_id: u32,
-    idx: u64,
+    index: u64,
     found: bool8,
     selected_id: u32
 ) -> SelectionOutcome
-    requires idx <= records.length
-    terminates by records.length - idx {
-    match idx < records.length {
+    requires index <= records.length
+    terminates by records.length - index {
+    match index < records.length {
         false -> {
             match found {
                 true -> SelectionOutcome { verdict: VERDICT_OK, selected_id: selected_id },
@@ -683,13 +683,13 @@ machine select_entry_policy_loop(
             }
         },
         true -> {
-            let rec: CallingPolicyRecord = records[idx];
-            match rec.declaration_id == declaration_id && rec.owner_id == owner_id {
-                false -> select_entry_policy_loop(records, declaration_id, owner_id, idx + 1u64, found, selected_id),
+            let record: CallingPolicyRecord = records[index];
+            match record.declaration_id == declaration_id && record.owner_id == owner_id {
+                false -> select_entry_policy_loop(records, declaration_id, owner_id, index + 1u64, found, selected_id),
                 true -> {
                     match found {
                         true -> SelectionOutcome { verdict: VERDICT_POLICY_COMPETING, selected_id: 0u32 },
-                        false -> select_entry_policy_loop(records, declaration_id, owner_id, idx + 1u64, true, rec.policy_id)
+                        false -> select_entry_policy_loop(records, declaration_id, owner_id, index + 1u64, true, record.policy_id)
                     }
                 }
             }
@@ -709,13 +709,13 @@ machine select_signature_loop(
     records: @[CallingSignatureRecord],
     policy_id: u32,
     requirement_id: u32,
-    idx: u64,
+    index: u64,
     found: bool8,
     selected_id: u32
 ) -> SelectionOutcome
-    requires idx <= records.length
-    terminates by records.length - idx {
-    match idx < records.length {
+    requires index <= records.length
+    terminates by records.length - index {
+    match index < records.length {
         false -> {
             match found {
                 true -> SelectionOutcome { verdict: VERDICT_OK, selected_id: selected_id },
@@ -723,13 +723,13 @@ machine select_signature_loop(
             }
         },
         true -> {
-            let rec: CallingSignatureRecord = records[idx];
-            match rec.policy_id == policy_id && rec.requirement_id == requirement_id {
-                false -> select_signature_loop(records, policy_id, requirement_id, idx + 1u64, found, selected_id),
+            let record: CallingSignatureRecord = records[index];
+            match record.policy_id == policy_id && record.requirement_id == requirement_id {
+                false -> select_signature_loop(records, policy_id, requirement_id, index + 1u64, found, selected_id),
                 true -> {
                     match found {
                         true -> SelectionOutcome { verdict: VERDICT_SIGNATURE_COMPETING, selected_id: 0u32 },
-                        false -> select_signature_loop(records, policy_id, requirement_id, idx + 1u64, true, rec.signature_id)
+                        false -> select_signature_loop(records, policy_id, requirement_id, index + 1u64, true, record.signature_id)
                     }
                 }
             }
@@ -900,22 +900,22 @@ public machine validate_entry_calling_plans(
 machine bind_physical_adapter_loop(
     rows: @[PhysicalAdapterRow],
     physical_requirement_id: u32,
-    idx: u64,
+    index: u64,
     found: bool8,
     selected_id: u32
 ) -> PhysicalAdapterBindingOutcome
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> PhysicalAdapterBindingOutcome {
                 verdict: VERDICT_OK,
                 found: found,
                 adapter_declaration_id: selected_id
             },
         true -> {
-            let row: PhysicalAdapterRow = rows[idx];
+            let row: PhysicalAdapterRow = rows[index];
             match row.requirement_identity_id == physical_requirement_id {
-                false -> bind_physical_adapter_loop(rows, physical_requirement_id, idx + 1u64, found, selected_id),
+                false -> bind_physical_adapter_loop(rows, physical_requirement_id, index + 1u64, found, selected_id),
                 true -> {
                     match row.has_selecting_owner {
                         false -> PhysicalAdapterBindingOutcome {
@@ -990,7 +990,7 @@ machine bind_physical_adapter_loop(
                                                                                             bind_physical_adapter_loop(
                                                                                                 rows,
                                                                                                 physical_requirement_id,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 true,
                                                                                                 row.adapter_declaration_id
                                                                                             )

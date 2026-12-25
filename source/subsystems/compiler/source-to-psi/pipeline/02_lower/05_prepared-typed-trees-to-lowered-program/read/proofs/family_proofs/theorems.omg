@@ -37,21 +37,22 @@ public data TheoremDispatchOutcome [copy] {
 
 machine check_param_order_loop(
     specs: @[FamilyParamSpec],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= specs.length
-    terminates by specs.length - pos {
-    match pos >= specs.length {
+    requires position <= specs.length
+    terminates by specs.length - position {
+    match position >= specs.length {
         true -> true,
         false -> {
-            let s: FamilyParamSpec = specs[pos];
-            let ok: bool8 = match s.is_type_slot {
-                true -> s.machine_param_kind == PARAM_TYPE,
-                false -> s.machine_param_kind == PARAM_VALUE && s.machine_param_symbol == s.applied_arg_symbol
-            };
+            let state: FamilyParamSpec = specs[position];
+            let ok: bool8 = match
+            state.is_type_slot {
+                true -> state.machine_param_kind == PARAM_TYPE, false -> state.machine_param_kind == PARAM_VALUE && state.machine_param_symbol == state.applied_arg_symbol
+            }
+            ;
             match ok {
                 false -> false,
-                true -> check_param_order_loop(specs, pos + 1u64)
+                true -> check_param_order_loop(specs, position + 1u64)
             }
         }
     }
@@ -82,22 +83,22 @@ public machine validate_family_theorem_signature(
 
 machine mark_arms_loop(
     arms: @[TheoremArmRow],
-    pos: u64,
+    position: u64,
     seen: @mutable [bool8],
     covered: u64,
     any_cited: bool8
 ) -> TheoremDispatchOutcome
-    requires pos <= arms.length
+    requires position <= arms.length
     requires covered <= seen.length
-    terminates by arms.length - pos {
-    match pos >= arms.length {
+    terminates by arms.length - position {
+    match position >= arms.length {
         true -> TheoremDispatchOutcome {
                 status: STATUS_OK,
                 covered_cases: covered,
                 any_cited: any_cited
             },
         false -> {
-            let arm: TheoremArmRow = arms[pos];
+            let arm: TheoremArmRow = arms[position];
             match !arm.is_transition || !arm.is_plain_case_arm || !arm.target_valid || arm.case_index >= seen.length {
                 true -> TheoremDispatchOutcome {
                         status: STATUS_VIOLATION,
@@ -117,7 +118,7 @@ machine mark_arms_loop(
                                 true -> covered + 1u64,
                                 false -> covered
                             };
-                            mark_arms_loop(arms, pos + 1u64, seen, next_covered, any_cited || arm.cites_theorem)
+                            mark_arms_loop(arms, position + 1u64, seen, next_covered, any_cited || arm.cites_theorem)
                         }
                     }
             }
@@ -139,21 +140,21 @@ public machine validate_family_theorem_dispatch(
                 any_cited: false
             },
         false -> {
-            let res: TheoremDispatchOutcome = mark_arms_loop(arms, 0u64, seen_cases, 0u64, false);
-            match res.status != STATUS_OK || res.covered_cases != seen_cases.length {
+            let outcome: TheoremDispatchOutcome = mark_arms_loop(arms, 0u64, seen_cases, 0u64, false);
+            match outcome.status != STATUS_OK || outcome.covered_cases != seen_cases.length {
                 true -> TheoremDispatchOutcome {
                         status: STATUS_VIOLATION,
-                        covered_cases: res.covered_cases,
-                        any_cited: res.any_cited
+                        covered_cases: outcome.covered_cases,
+                        any_cited: outcome.any_cited
                     },
                 false ->
-                    match rank_kind == RANK_OTHER || (rank_kind == RANK_INDEX && !ranked_index_is_unsigned) || (rank_kind == RANK_NONE && res.any_cited) {
+                    match rank_kind == RANK_OTHER || (rank_kind == RANK_INDEX && !ranked_index_is_unsigned) || (rank_kind == RANK_NONE && outcome.any_cited) {
                         true -> TheoremDispatchOutcome {
                                 status: STATUS_VIOLATION,
-                                covered_cases: res.covered_cases,
-                                any_cited: res.any_cited
+                                covered_cases: outcome.covered_cases,
+                                any_cited: outcome.any_cited
                             },
-                        false -> res
+                        false -> outcome
                     }
             }
         }

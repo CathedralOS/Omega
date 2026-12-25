@@ -75,21 +75,21 @@ public machine collect_checked_adapter_bindings(
     machine collect(
         rows: @[ProviderAdapterRow],
         out: @mutable [|fe|::BodyBindingPair],
-        i: u64,
+        index: u64,
         count: u64
     ) -> u64
-        requires i <= rows.length && rows.length <= out.length && count <= i
+        requires index <= rows.length && rows.length <= out.length && count <= index
         ensures result <= rows.length
-        terminates by rows.length - i {
-        transition i == rows.length || count == 18446744073709551615u64 {
+        terminates by rows.length - index {
+        transition index == rows.length || count == 18446744073709551615u64 {
             true -> count,
             false -> {
-                let row: ProviderAdapterRow = rows[i];
+                let row: ProviderAdapterRow = rows[index];
                 let next: u64 = match !row.is_independent && row.is_checked_adapter {
                     true -> |fe|::insert_body(out, count, |fe|::BodyBindingPair { boundary_id: row.boundary_id, machine_id: row.machine_id }),
                     false -> count
                 };
-                collect(rows, out, i + 1, next)
+                collect(rows, out, index + 1, next)
             }
         }
     }

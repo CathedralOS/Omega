@@ -83,11 +83,11 @@ public data CallerRuleRow [copy] {
 public machine find_access_view_loop(
     views: @[AccessViewRow],
     record: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= views.length
+    requires index <= views.length
     ensures result <= views.length {
-    match idx == 0u64 && views.length > 0u64 {
+    match index == 0u64 && views.length > 0u64 {
         true ->
             match record > 0u64 && record - 1u64 < views.length && views[record - 1u64].carrier == record {
                 true -> record - 1u64,
@@ -109,23 +109,23 @@ public machine find_access_view_loop(
                         }
                     }
             },
-        false -> scan(views, record, idx)
+        false -> scan(views, record, index)
     }
 
     machine scan(
         rows: @[AccessViewRow],
         target: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
-        terminates by rows.length - pos
+        requires position <= rows.length
+        terminates by rows.length - position
         ensures result <= rows.length {
-        match pos >= rows.length {
+        match position >= rows.length {
             true -> rows.length,
             false ->
-                match rows[pos].carrier == target {
-                    true -> pos,
-                    false -> scan(rows, target, pos + 1u64)
+                match rows[position].carrier == target {
+                    true -> position,
+                    false -> scan(rows, target, position + 1u64)
                 }
         }
     }
@@ -134,11 +134,11 @@ public machine find_access_view_loop(
 public machine find_accessor_leaf_loop(
     accessors: @[AccessorLeafRow],
     record: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= accessors.length
+    requires index <= accessors.length
     ensures result <= accessors.length {
-    match idx == 0u64 && accessors.length > 0u64 {
+    match index == 0u64 && accessors.length > 0u64 {
         true ->
             match record > 0u64 && record - 1u64 < accessors.length && accessors[record - 1u64].accessor_leaf == record {
                 true -> record - 1u64,
@@ -160,23 +160,23 @@ public machine find_accessor_leaf_loop(
                         }
                     }
             },
-        false -> scan(accessors, record, idx)
+        false -> scan(accessors, record, index)
     }
 
     machine scan(
         rows: @[AccessorLeafRow],
         target: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
-        terminates by rows.length - pos
+        requires position <= rows.length
+        terminates by rows.length - position
         ensures result <= rows.length {
-        match pos >= rows.length {
+        match position >= rows.length {
             true -> rows.length,
             false ->
-                match rows[pos].accessor_leaf == target {
-                    true -> pos,
-                    false -> scan(rows, target, pos + 1u64)
+                match rows[position].accessor_leaf == target {
+                    true -> position,
+                    false -> scan(rows, target, position + 1u64)
                 }
         }
     }
@@ -246,22 +246,22 @@ public machine accessor_array_matches_loop(
             match a_row.shape_kind != SHAPE_FIXED_ARRAY || d_row.shape_kind != SHAPE_FIXED_ARRAY || a_row.array_len != d_row.array_len {
                 true -> false,
                 false -> {
-                    let pos: u64 = find_accessor_leaf_loop(accessors, a_row.element_or_referent, 0u64);
-                    match pos < accessors.length {
+                    let position: u64 = find_accessor_leaf_loop(accessors, a_row.element_or_referent, 0u64);
+                    match position < accessors.length {
                         true -> {
-                            let acc: AccessorLeafRow = accessors[pos];
-                            match acc.value_kind == VALUE_SCALAR {
+                            let accumulator: AccessorLeafRow = accessors[position];
+                            match accumulator.value_kind == VALUE_SCALAR {
                                 true ->
                                     match d_row.element_or_referent >= records.length {
                                         true -> false,
                                         false -> {
                                             let leaf_row: RecordShapeRow = records[d_row.element_or_referent];
-                                            leaf_row.shape_kind == SHAPE_PRIMITIVE_SCALAR && leaf_row.scalar_tag == acc.value_id
+                                            leaf_row.shape_kind == SHAPE_PRIMITIVE_SCALAR && leaf_row.scalar_tag == accumulator.value_id
                                         }
                                     },
                                 false ->
-                                    match acc.value_kind == VALUE_RECORD {
-                                        true -> acc.value_id == d_row.element_or_referent,
+                                    match accumulator.value_kind == VALUE_RECORD {
+                                        true -> accumulator.value_id == d_row.element_or_referent,
                                         false -> false
                                     }
                             }
@@ -343,15 +343,15 @@ public machine domain_set_push(
 
 public machine domain_set_at(
     domains: DomainSet4,
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx == 0u64 {
+    match index == 0u64 {
         true -> domains.d0,
         false ->
-            match idx == 1u64 {
+            match index == 1u64 {
                 true -> domains.d1,
                 false ->
-                    match idx == 2u64 {
+                    match index == 2u64 {
                         true -> domains.d2,
                         false -> domains.d3
                     }
@@ -380,11 +380,11 @@ public machine effective_qualification_domains(
                 },
                 false -> record
             };
-            let pos: u64 = find_access_view_loop(views, carrier, 0u64);
-            match pos >= views.length {
+            let position: u64 = find_access_view_loop(views, carrier, 0u64);
+            match position >= views.length {
                 true -> current,
                 false -> {
-                    let dom: u64 = views[pos].domain_id;
+                    let dom: u64 = views[position].domain_id;
                     match domain_set_contains(current, dom) || current.len >= 4u64 {
                         true -> current,
                         false -> domain_set_push(current, dom)
@@ -398,16 +398,16 @@ public machine effective_qualification_domains(
 public machine is_observation_domain_loop(
     infos: @[DomainInfoRow],
     domain_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= infos.length
-    terminates by infos.length - idx {
-    match idx >= infos.length {
+    requires index <= infos.length
+    terminates by infos.length - index {
+    match index >= infos.length {
         true -> false,
         false ->
-            match infos[idx].domain_id == domain_id {
-                true -> infos[idx].requires_observation,
-                false -> is_observation_domain_loop(infos, domain_id, idx + 1u64)
+            match infos[index].domain_id == domain_id {
+                true -> infos[index].requires_observation,
+                false -> is_observation_domain_loop(infos, domain_id, index + 1u64)
             }
     }
 }
@@ -415,15 +415,15 @@ public machine is_observation_domain_loop(
 public machine select_observation_policy_loop(
     domains: DomainSet4,
     infos: @[DomainInfoRow],
-    idx: u64,
+    index: u64,
     found: bool8,
     selected: u64,
     remaining: DomainSet4
 ) -> PolicySelectResult
     requires domains.len <= 4u64
-    requires idx <= domains.len
-    terminates by domains.len - idx {
-    match idx >= domains.len {
+    requires index <= domains.len
+    terminates by domains.len - index {
+    match index >= domains.len {
         true -> PolicySelectResult {
                 status: AV_OK,
                 found: found,
@@ -431,7 +431,7 @@ public machine select_observation_policy_loop(
                 remaining: remaining
             },
         false -> {
-            let dom: u64 = domain_set_at(domains, idx);
+            let dom: u64 = domain_set_at(domains, index);
             match is_observation_domain_loop(infos, dom, 0u64) {
                 true ->
                     match found {
@@ -441,7 +441,7 @@ public machine select_observation_policy_loop(
                                 policy_domain: 0u64,
                                 remaining: remaining
                             },
-                        false -> select_observation_policy_loop(domains, infos, idx + 1u64, true, dom, remaining)
+                        false -> select_observation_policy_loop(domains, infos, index + 1u64, true, dom, remaining)
                     },
                 false ->
                     match remaining.len >= 4u64 {
@@ -451,7 +451,7 @@ public machine select_observation_policy_loop(
                                 policy_domain: 0u64,
                                 remaining: remaining
                             },
-                        false -> select_observation_policy_loop(domains, infos, idx + 1u64, found, selected, domain_set_push(remaining, dom))
+                        false -> select_observation_policy_loop(domains, infos, index + 1u64, found, selected, domain_set_push(remaining, dom))
                     }
             }
         }
@@ -591,21 +591,21 @@ public machine unwrap_access_field_shape_loop(
 
 public machine allowed_contains_caller_loop(
     allowed_pool: @[u64],
-    cur: u64,
+    current: u64,
     end: u64,
     caller_sym: u64,
     caller_template: u64
 ) -> bool8
-    requires cur <= end
+    requires current <= end
     requires end <= allowed_pool.length
-    terminates by end - cur {
-    match cur >= end {
+    terminates by end - current {
+    match current >= end {
         true -> false,
         false -> {
-            let sym: u64 = allowed_pool[cur];
+            let sym: u64 = allowed_pool[current];
             match sym == caller_sym || sym == caller_template {
                 true -> true,
-                false -> allowed_contains_caller_loop(allowed_pool, cur + 1u64, end, caller_sym, caller_template)
+                false -> allowed_contains_caller_loop(allowed_pool, current + 1u64, end, caller_sym, caller_template)
             }
         }
     }
@@ -620,16 +620,16 @@ public machine check_caller_rules_loop(
     field_node: u64,
     caller_sym: u64,
     caller_template: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rules.length
-    terminates by rules.length - idx {
-    match idx >= rules.length {
+    requires index <= rules.length
+    terminates by rules.length - index {
+    match index >= rules.length {
         true -> AV_OK,
         false -> {
-            let rule: CallerRuleRow = rules[idx];
+            let rule: CallerRuleRow = rules[index];
             match rule.region_node == root_node || (has_field_node && rule.region_node == field_node) {
-                false -> check_caller_rules_loop(rules, allowed_pool, root_node, has_field_node, field_node, caller_sym, caller_template, idx + 1u64),
+                false -> check_caller_rules_loop(rules, allowed_pool, root_node, has_field_node, field_node, caller_sym, caller_template, index + 1u64),
                 true ->
                     match rule.allowed_len == 0u64 {
                         true -> AV_REJECTED,
@@ -648,7 +648,7 @@ public machine check_caller_rules_loop(
                                                 field_node,
                                                 caller_sym,
                                                 caller_template,
-                                                idx + 1u64
+                                                index + 1u64
                                             ),
                                         false -> AV_REJECTED
                                     }

@@ -2,28 +2,28 @@
 // Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/places/shapes.rs
 
 machine insert_u64_down(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     key: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires arr.length > 0u64
-    terminates by pos {
-    match (pos > 0u64) && (pos < arr.length) {
+    requires array.length > 0u64
+    terminates by position {
+    match (position > 0u64) && (position < array.length) {
         false -> {
-            arr[0u64] = key;
+            array[0u64] = key;
             true
         },
         true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_val: u64 = arr[prev];
+            let prev: u64 = position - 1u64;
+            let prev_val: u64 = array[prev];
             match prev_val <= key {
                 true -> {
-                    arr[pos] = key;
+                    array[position] = key;
                     true
                 },
                 false -> {
-                    arr[pos] = prev_val;
-                    insert_u64_down(arr, key, prev)
+                    array[position] = prev_val;
+                    insert_u64_down(array, key, prev)
                 }
             }
         }
@@ -31,81 +31,81 @@ machine insert_u64_down(
 }
 
 machine sort_u64_8(
-    arr: @mutable [u64],
-    len: u64,
-    i: u64
+    array: @mutable [u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires arr.length > 0u64
-    requires i <= arr.length
-    terminates by arr.length - i {
-    match (i < len) && (i < arr.length) {
+    requires array.length > 0u64
+    requires index <= array.length
+    terminates by array.length - index {
+    match (index < byte_length) && (index < array.length) {
         false -> true,
         true -> {
-            let key: u64 = arr[i];
-            _ = insert_u64_down(arr, key, i);
-            sort_u64_8(arr, len, i + 1u64)
+            let key: u64 = array[index];
+            _ = insert_u64_down(array, key, index);
+            sort_u64_8(array, byte_length, index + 1u64)
         }
     }
 }
 
 machine copy_u64_8(
-    src: @[u64],
-    dst: @mutable [u64],
-    len: u64,
-    idx: u64
+    source: @[u64],
+    destination: @mutable [u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= src.length
-    terminates by src.length - idx {
-    match (idx < len) && (idx < src.length) && (idx < dst.length) {
+    requires index <= source.length
+    terminates by source.length - index {
+    match (index < byte_length) && (index < source.length) && (index < destination.length) {
         false -> true,
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_8(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_u64_8(source, destination, byte_length, index + 1u64)
         }
     }
 }
 
 machine has_adjacent_dup_8(
-    arr: @[u64],
-    len: u64,
-    idx: u64
+    array: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    match (arr.length > 1u64) && (idx < arr.length - 1u64) && (len > 1u64) && (idx < len - 1u64) {
+    requires index <= array.length
+    terminates by array.length - index {
+    match (array.length > 1u64) && (index < array.length - 1u64) && (byte_length > 1u64) && (index < byte_length - 1u64) {
         false -> false,
         true ->
-            match arr[idx] == arr[idx + 1u64] {
+            match array[index] == array[index + 1u64] {
                 true -> true,
-                false -> has_adjacent_dup_8(arr, len, idx + 1u64)
+                false -> has_adjacent_dup_8(array, byte_length, index + 1u64)
             }
     }
 }
 
 machine bsearch_u64_pos(
-    arr: @[u64],
+    array: @[u64],
     target: u64,
     low_index: u64,
     remaining_span: u64
 ) -> u64
-    requires low_index <= arr.length && remaining_span <= arr.length - low_index
+    requires low_index <= array.length && remaining_span <= array.length - low_index
     terminates by remaining_span {
     // Returns 1-indexed position if found, 0 if absent.
     transition remaining_span == 0u64 {
         true -> 0u64,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= arr.length - low_index {
+            transition half_span < remaining_span && half_span <= array.length - low_index {
                 false -> 0u64,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let cur: u64 = arr[mid_index];
-                    match cur == target {
+                    let current: u64 = array[mid_index];
+                    match current == target {
                         true -> mid_index + 1u64,
                         false ->
-                            match cur < target {
-                                true -> bsearch_u64_pos(arr, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
-                                false -> bsearch_u64_pos(arr, target, low_index, half_span)
+                            match current < target {
+                                true -> bsearch_u64_pos(array, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_u64_pos(array, target, low_index, half_span)
                             }
                     }
                 }
@@ -120,14 +120,14 @@ machine mark_roster_loop(
     roster: @[u64],
     roster_len: u64,
     used: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= roster.length
-    terminates by roster.length - idx {
-    match (idx < roster_len) && (idx < roster.length) {
+    requires index <= roster.length
+    terminates by roster.length - index {
+    match (index < roster_len) && (index < roster.length) {
         false -> 0u64,
         true -> {
-            let field_sym: u64 = roster[idx];
+            let field_sym: u64 = roster[index];
             let pos1: u64 = match field_sym == 0u64 || decl_len > declared.length {
                 true -> 0u64,
                 false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len)
@@ -135,12 +135,12 @@ machine mark_roster_loop(
             match (pos1 == 0u64) || (pos1 > used.length) {
                 true -> 2u64,
                 false -> {
-                    let pos: u64 = pos1 - 1u64;
-                    match used[pos] {
+                    let position: u64 = pos1 - 1u64;
+                    match used[position] {
                         true -> 1u64,
                         false -> {
-                            used[pos] = true;
-                            mark_roster_loop(declared, decl_len, roster, roster_len, used, idx + 1u64)
+                            used[position] = true;
+                            mark_roster_loop(declared, decl_len, roster, roster_len, used, index + 1u64)
                         }
                     }
                 }
@@ -151,17 +151,17 @@ machine mark_roster_loop(
 
 machine any_unused_8(
     used: @[bool8],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= used.length
-    terminates by used.length - idx {
-    match (idx < len) && (idx < used.length) {
+    requires index <= used.length
+    terminates by used.length - index {
+    match (index < byte_length) && (index < used.length) {
         false -> false,
         true ->
-            match !used[idx] {
+            match !used[index] {
                 true -> true,
-                false -> any_unused_8(used, len, idx + 1u64)
+                false -> any_unused_8(used, byte_length, index + 1u64)
             }
     }
 }
@@ -251,37 +251,37 @@ machine binder_exists_before(
     binders: @[u64],
     limit: u64,
     tag: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match (idx < limit) && (idx < binders.length) {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match (index < limit) && (index < binders.length) {
         false -> false,
         true ->
-            match binders[idx] == tag {
+            match binders[index] == tag {
                 true -> true,
-                false -> binder_exists_before(binders, limit, tag, idx + 1u64)
+                false -> binder_exists_before(binders, limit, tag, index + 1u64)
             }
     }
 }
 
 machine check_binders_loop(
     binders: @[u64],
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> u64
-    requires pos <= binders.length
-    terminates by binders.length - pos {
-    match (pos < len) && (pos < binders.length) {
+    requires position <= binders.length
+    terminates by binders.length - position {
+    match (position < byte_length) && (position < binders.length) {
         false -> 0u64,
         true -> {
-            let tag: u64 = binders[pos];
+            let tag: u64 = binders[position];
             match tag == 0u64 {
                 true -> 2u64,
                 false ->
-                    match binder_exists_before(binders, pos, tag, 0u64) {
+                    match binder_exists_before(binders, position, tag, 0u64) {
                         true -> 1u64,
-                        false -> check_binders_loop(binders, len, pos + 1u64)
+                        false -> check_binders_loop(binders, byte_length, position + 1u64)
                     }
             }
         }
@@ -291,11 +291,11 @@ machine check_binders_loop(
 // Error codes: 0 = ok, 1 = Violation (duplicate binder), 2 = ForeignIdentity (empty tag)
 public machine lifetime_binders_check(
     binders: @[u64],
-    len: u64
+    byte_length: u64
 ) -> u64 {
-    match (len == 0u64) || (len > binders.length) {
+    match (byte_length == 0u64) || (byte_length > binders.length) {
         true -> 0u64,
-        false -> check_binders_loop(binders, len, 0u64)
+        false -> check_binders_loop(binders, byte_length, 0u64)
     }
 }
 

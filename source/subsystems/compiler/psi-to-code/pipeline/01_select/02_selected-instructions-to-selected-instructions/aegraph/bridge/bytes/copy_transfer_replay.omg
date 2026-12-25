@@ -111,9 +111,9 @@ machine expr_equal(
 
 machine row_reads_reg(
     row: TransferInstRow,
-    reg: u32
+    register: u32
 ) -> bool8 {
-    (row.read_count >= 1u8 && row.read0 == reg) || (row.read_count >= 2u8 && row.read1 == reg)
+    (row.read_count >= 1u8 && row.read0 == register) || (row.read_count >= 2u8 && row.read1 == register)
 }
 
 machine copy_cost_for_target(
@@ -250,18 +250,18 @@ machine transfer_mixed_price_loop(
     instructions: @[TransferInstRow],
     target_is_x86: bool8,
     inst_index: u64,
-    acc: u32
+    accumulator: u32
 ) -> TransferPriceResult
     requires inst_index <= instructions.length
     terminates by instructions.length - inst_index {
     match inst_index < instructions.length {
-        false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: acc },
+        false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: accumulator },
         true -> {
             let row: TransferInstRow = instructions[inst_index];
             let cost: u32 = mixed_row_price(row, target_is_x86);
-            match cost == 0u32 || !row.has_bytes || row.encoded_bytes != cost || acc > 4294967295u32 - cost {
+            match cost == 0u32 || !row.has_bytes || row.encoded_bytes != cost || accumulator > 4294967295u32 - cost {
                 true -> TransferPriceResult { status: XFER_STATUS_WRONG_PRICE, total_bytes: 0u32 },
-                false -> transfer_mixed_price_loop(instructions, target_is_x86, inst_index + 1u64, acc + cost)
+                false -> transfer_mixed_price_loop(instructions, target_is_x86, inst_index + 1u64, accumulator + cost)
             }
         }
     }
@@ -349,7 +349,7 @@ machine find_orig_by_dest_loop(
 
 machine any_later_reads_reg_loop(
     retained: @[TransferInstRow],
-    reg: u32,
+    register: u32,
     inst_index: u64
 ) -> bool8
     requires inst_index <= retained.length
@@ -357,9 +357,9 @@ machine any_later_reads_reg_loop(
     match inst_index < retained.length {
         false -> false,
         true ->
-            match row_reads_reg(retained[inst_index], reg) {
+            match row_reads_reg(retained[inst_index], register) {
                 true -> true,
-                false -> any_later_reads_reg_loop(retained, reg, inst_index + 1u64)
+                false -> any_later_reads_reg_loop(retained, register, inst_index + 1u64)
             }
     }
 }
@@ -442,7 +442,7 @@ public machine verify_transfer_identities_slice(
 
 machine find_premise_bits_loop(
     premises: @[TransferPremiseLiteral],
-    reg: u32,
+    register: u32,
     slot_index: u64,
     out_bits: @mutable u64
 ) -> bool8
@@ -451,12 +451,12 @@ machine find_premise_bits_loop(
     match slot_index < premises.length {
         false -> false,
         true ->
-            match premises[slot_index].register_id == reg {
+            match premises[slot_index].register_id == register {
                 true -> {
                     $out_bits = premises[slot_index].bits;
                     true
                 },
-                false -> find_premise_bits_loop(premises, reg, slot_index + 1u64, out_bits)
+                false -> find_premise_bits_loop(premises, register, slot_index + 1u64, out_bits)
             }
     }
 }
@@ -502,19 +502,19 @@ public machine verify_single_select_transfer(
 }
 
 machine find_reg_in_slice_loop(
-    regs: @[u32],
+    registers: @[u32],
     count: u64,
     target_reg: u32,
     slot_index: u64
 ) -> u64
     requires slot_index <= count
     terminates by count - slot_index {
-    match slot_index < count && slot_index < regs.length {
+    match slot_index < count && slot_index < registers.length {
         false -> count,
         true ->
-            match regs[slot_index] == target_reg {
+            match registers[slot_index] == target_reg {
                 true -> slot_index,
-                false -> find_reg_in_slice_loop(regs, count, target_reg, slot_index + 1u64)
+                false -> find_reg_in_slice_loop(registers, count, target_reg, slot_index + 1u64)
             }
     }
 }
@@ -574,25 +574,25 @@ machine record_source_if_new(
 
 machine count_internal_reads_loop(
     original: @[TransferInstRow],
-    reg: u32,
+    register: u32,
     inst_index: u64,
-    acc: u32
+    accumulator: u32
 ) -> u32
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let row: TransferInstRow = original[inst_index];
-            let a0: u32 = match row.read_count >= 1u8 && row.read0 == reg && acc < 4294967294u32 {
-                true -> acc + 1u32,
-                false -> acc
+            let first_arg: u32 = match row.read_count >= 1u8 && row.read0 == register && accumulator < 4294967294u32 {
+                true -> accumulator + 1u32,
+                false -> accumulator
             };
-            let a1: u32 = match row.read_count >= 2u8 && row.read1 == reg && a0 < 4294967294u32 {
-                true -> a0 + 1u32,
-                false -> a0
+            let second_arg: u32 = match row.read_count >= 2u8 && row.read1 == register && first_arg < 4294967294u32 {
+                true -> first_arg + 1u32,
+                false -> first_arg
             };
-            count_internal_reads_loop(original, reg, inst_index + 1u64, a1)
+            count_internal_reads_loop(original, register, inst_index + 1u64, second_arg)
         }
     }
 }
@@ -647,9 +647,9 @@ machine build_original_classes_loop(
                                                 false ->
                                                     match row.read_count == 1u8 {
                                                         true -> {
-                                                            let pos: u64 = find_reg_in_slice_loop(@state_regs[..], counts.state_count, row.read0, 0u64);
-                                                            match pos < counts.state_count && pos < state_exprs.length {
-                                                                true -> state_exprs[pos],
+                                                            let position: u64 = find_reg_in_slice_loop(@state_regs[..], counts.state_count, row.read0, 0u64);
+                                                            match position < counts.state_count && position < state_exprs.length {
+                                                                true -> state_exprs[position],
                                                                 false -> TransferExpr { kind: EXPR_LITERAL, val0: 0u64, val1: 0u32 }
                                                             }
                                                         },
@@ -779,12 +779,12 @@ machine prune_dead_copy_sources_loop(
     match read_index < source_count && read_index < source_regs.length && read_index < source_exprs.length {
         false -> write_index,
         true -> {
-            let reg: u32 = source_regs[read_index];
+            let register: u32 = source_regs[read_index];
             let expr: TransferExpr = source_exprs[read_index];
-            match all_uses_are_dead_copies_loop(original, reg, 0u64) {
+            match all_uses_are_dead_copies_loop(original, register, 0u64) {
                 true -> prune_dead_copy_sources_loop(original, source_regs, source_exprs, source_count, read_index + 1u64, write_index),
                 false -> {
-                    source_regs[write_index] = reg;
+                    source_regs[write_index] = register;
                     source_exprs[write_index] = expr;
                     prune_dead_copy_sources_loop(original, source_regs, source_exprs, source_count, read_index + 1u64, write_index + 1u64)
                 }
@@ -832,7 +832,7 @@ machine find_first_output_for_root_loop(
 
 machine last_read_in_original_loop(
     original: @[TransferInstRow],
-    reg: u32,
+    register: u32,
     inst_index: u64,
     found: bool8,
     best_pos: u64,
@@ -846,9 +846,9 @@ machine last_read_in_original_loop(
             found
         },
         true ->
-            match row_reads_reg(original[inst_index], reg) {
-                true -> last_read_in_original_loop(original, reg, inst_index + 1u64, true, inst_index, out_pos),
-                false -> last_read_in_original_loop(original, reg, inst_index + 1u64, found, best_pos, out_pos)
+            match row_reads_reg(original[inst_index], register) {
+                true -> last_read_in_original_loop(original, register, inst_index + 1u64, true, inst_index, out_pos),
+                false -> last_read_in_original_loop(original, register, inst_index + 1u64, found, best_pos, out_pos)
             }
     }
 }
@@ -892,9 +892,9 @@ machine scan_class_sources_loop(
         true -> {
             match expr_equal(source_exprs[source_index], class_expr) {
                 true -> {
-                    let reg: u32 = source_regs[source_index];
+                    let register: u32 = source_regs[source_index];
                     mutable last_pos: u64 = 0u64;
-                    _ = last_read_in_original_loop(original, reg, 0u64, false, 0u64, @mutable last_pos);
+                    _ = last_read_in_original_loop(original, register, 0u64, false, 0u64, @mutable last_pos);
                     let limit: u64 = count_outputs_before_pos_loop(output_positions, output_count, last_pos, 0u64);
                     let cur_alts: u64 = $alt_count;
                     match cur_alts < 18446744073709551615u64 {
@@ -907,7 +907,7 @@ machine scan_class_sources_loop(
                         true -> {
                             $has_latest = true;
                             $latest_limit = limit;
-                            $latest_reg = reg;
+                            $latest_reg = register;
                             $tied = false;
                         },
                         false ->

@@ -1087,17 +1087,17 @@ public machine resolve_access_policy(
 
     machine find_module_leaf(
         source: @[u8],
-        pos: u64,
+        position: u64,
         limit: u64
     ) -> u64
-        requires pos <= limit && limit <= source.length
+        requires position <= limit && limit <= source.length
         ensures result <= limit
-        terminates by limit - pos {
-        transition limit >= 3 && pos < limit - 2 {
+        terminates by limit - position {
+        transition limit >= 3 && position < limit - 2 {
             true -> {
-                transition source[pos] == 124u8 && source[pos + 1] == 58u8 && source[pos + 2] == 58u8 {
-                    true -> pos + 3,
-                    false -> find_module_leaf(source, pos + 1, limit)
+                transition source[position] == 124u8 && source[position + 1] == 58u8 && source[position + 2] == 58u8 {
+                    true -> position + 3,
+                    false -> find_module_leaf(source, position + 1, limit)
                 }
             },
             false -> limit

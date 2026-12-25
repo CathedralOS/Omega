@@ -67,21 +67,21 @@ public machine validate_ordered_record_inventory(
     machine walk(
         expected: @[u64],
         observed: @[u64],
-        idx: u64,
+        index: u64,
         has_prev: bool8,
         prev: u64
     ) -> u32
         requires expected.length == observed.length
-        requires idx <= expected.length
-        terminates by expected.length - idx {
-        match idx >= expected.length {
+        requires index <= expected.length
+        terminates by expected.length - index {
+        match index >= expected.length {
             true -> ERR_OK,
             false -> {
-                let e: u64 = expected[idx];
-                let o: u64 = observed[idx];
-                match e != o || (has_prev && prev >= o) {
+                let entry: u64 = expected[index];
+                let offset: u64 = observed[index];
+                match entry != offset || (has_prev && prev >= offset) {
                     true -> ERR_RECORD_INVENTORY,
-                    false -> walk(expected, observed, idx + 1u64, true, o)
+                    false -> walk(expected, observed, index + 1u64, true, offset)
                 }
             }
         }
@@ -114,17 +114,17 @@ public machine slot_identity_matches(
     machine prefix_eq(
         slot_bytes: @[u8],
         decl_bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
         requires decl_bytes.length <= slot_bytes.length
-        requires idx <= decl_bytes.length
-        terminates by decl_bytes.length - idx {
-        match idx >= decl_bytes.length {
+        requires index <= decl_bytes.length
+        terminates by decl_bytes.length - index {
+        match index >= decl_bytes.length {
             true -> true,
             false ->
-                match slot_bytes[idx] != decl_bytes[idx] {
+                match slot_bytes[index] != decl_bytes[index] {
                     true -> false,
-                    false -> prefix_eq(slot_bytes, decl_bytes, idx + 1u64)
+                    false -> prefix_eq(slot_bytes, decl_bytes, index + 1u64)
                 }
         }
     }
@@ -143,23 +143,23 @@ public machine slot_identity_matches(
         slot_bytes: @[u8],
         base: u64,
         fp: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
         requires base <= slot_bytes.length
         requires 16u64 <= slot_bytes.length - base
-        requires rem <= 16u64
-        terminates by rem {
-        match rem == 0u64 {
+        requires remaining <= 16u64
+        terminates by remaining {
+        match remaining == 0u64 {
             true -> true,
             false -> {
-                let pos: u64 = base +% (rem - 1u64);
-                match pos >= slot_bytes.length {
+                let position: u64 = base +% (remaining - 1u64);
+                match position >= slot_bytes.length {
                     true -> false,
                     false -> {
                         let expected: u8 = hex_digit(fp);
-                        match slot_bytes[pos] != expected {
+                        match slot_bytes[position] != expected {
                             true -> false,
-                            false -> hex16_eq(slot_bytes, base, fp >> 4u64, rem - 1u64)
+                            false -> hex16_eq(slot_bytes, base, fp >> 4u64, remaining - 1u64)
                         }
                     }
                 }
@@ -214,8 +214,9 @@ public machine validate_native_layout_record(
                                                     match realizations.length != 1u64 || realizations[0u64].has_target {
                                                         true -> ERR_TARGET_ROSTER,
                                                         false -> {
-                                                            let r: RealizationSpec = realizations[0u64];
-                                                            match !r.has_report_size || r.report_size != authored_byte_size || r.report_align != authored_byte_align {
+                                                            let range_value: RealizationSpec = realizations[0u64];
+                                                            match !range_value.has_report_size || range_value.report_size != authored_byte_size
+                                                                    || range_value.report_align != authored_byte_align {
                                                                 true -> ERR_REPORT_EXTENT_ALIGN,
                                                                 false -> ERR_OK
                                                             }
@@ -229,19 +230,19 @@ public machine validate_native_layout_record(
     }
 
     machine fields_eq(
-        a: @[u64],
-        b: @[u64],
-        idx: u64
+        left_slice: @[u64],
+        bytes: @[u64],
+        index: u64
     ) -> bool8
-        requires a.length == b.length
-        requires idx <= a.length
-        terminates by a.length - idx {
-        match idx >= a.length {
+        requires left_slice.length == bytes.length
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
+        match index >= left_slice.length {
             true -> true,
             false ->
-                match a[idx] != b[idx] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
-                    false -> fields_eq(a, b, idx + 1u64)
+                    false -> fields_eq(left_slice, bytes, index + 1u64)
                 }
         }
     }
@@ -249,18 +250,18 @@ public machine validate_native_layout_record(
     machine roster_eq(
         expected: @[TargetFacts],
         actual: @[RealizationSpec],
-        idx: u64
+        index: u64
     ) -> bool8
         requires expected.length == actual.length
-        requires idx <= expected.length
-        terminates by expected.length - idx {
-        match idx >= expected.length {
+        requires index <= expected.length
+        terminates by expected.length - index {
+        match index >= expected.length {
             true -> true,
             false -> {
-                let a: RealizationSpec = actual[idx];
-                match !a.has_target || a.target_hash != expected[idx].target_hash {
+                let left: RealizationSpec = actual[index];
+                match !left.has_target || left.target_hash != expected[index].target_hash {
                     true -> false,
-                    false -> roster_eq(expected, actual, idx + 1u64)
+                    false -> roster_eq(expected, actual, index + 1u64)
                 }
             }
         }
@@ -269,23 +270,23 @@ public machine validate_native_layout_record(
     machine check_target_realizations(
         expected: @[TargetFacts],
         actual: @[RealizationSpec],
-        idx: u64
+        index: u64
     ) -> u32
         requires expected.length == actual.length
-        requires idx <= expected.length
-        terminates by expected.length - idx {
-        match idx >= expected.length {
+        requires index <= expected.length
+        terminates by expected.length - index {
+        match index >= expected.length {
             true -> ERR_OK,
             false -> {
-                let e: TargetFacts = expected[idx];
-                let a: RealizationSpec = actual[idx];
-                match e.pointer_size != a.pointer_size || e.pointer_alignment != a.pointer_alignment || e.case_tag_size != a.case_tag_size || e.case_tag_alignment != a.case_tag_alignment
-                        || e.little_endian != a.little_endian {
+                let entry: TargetFacts = expected[index];
+                let left: RealizationSpec = actual[index];
+                match entry.pointer_size != left.pointer_size || entry.pointer_alignment != left.pointer_alignment || entry.case_tag_size != left.case_tag_size
+                        || entry.case_tag_alignment != left.case_tag_alignment || entry.little_endian != left.little_endian {
                     true -> ERR_TARGET_FACTS,
                     false ->
-                        match !a.has_report_size || a.report_size != e.byte_size || a.report_align != e.byte_alignment {
+                        match !left.has_report_size || left.report_size != entry.byte_size || left.report_align != entry.byte_alignment {
                             true -> ERR_REPORT_EXTENT_ALIGN,
-                            false -> check_target_realizations(expected, actual, idx + 1u64)
+                            false -> check_target_realizations(expected, actual, index + 1u64)
                         }
                 }
             }
@@ -308,17 +309,17 @@ public machine validate_slot_placements(
 
     machine keys_strictly_increasing(
         placements: @[PlacementEntry],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= placements.length
-        terminates by placements.length - idx {
-        match idx >= placements.length {
+        requires index >= 1u64
+        requires index <= placements.length
+        terminates by placements.length - index {
+        match index >= placements.length {
             true -> true,
             false ->
-                match placements[idx - 1u64].sort_key < placements[idx].sort_key {
+                match placements[index - 1u64].sort_key < placements[index].sort_key {
                     false -> false,
-                    true -> keys_strictly_increasing(placements, idx + 1u64)
+                    true -> keys_strictly_increasing(placements, index + 1u64)
                 }
         }
     }
@@ -326,17 +327,17 @@ public machine validate_slot_placements(
     machine check_entries(
         placements: @[PlacementEntry],
         physical_byte_size: u64,
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= placements.length
-        terminates by placements.length - idx {
-        match idx >= placements.length {
+        requires index <= placements.length
+        terminates by placements.length - index {
+        match index >= placements.length {
             true -> ERR_OK,
             false -> {
-                let p: PlacementEntry = placements[idx];
-                match p.is_whole_at && (placements.length != 1u64 || p.offset > physical_byte_size) {
+                let place: PlacementEntry = placements[index];
+                match place.is_whole_at && (placements.length != 1u64 || place.offset > physical_byte_size) {
                     true -> ERR_WHOLE_PLACEMENT_BOUNDS,
-                    false -> check_entries(placements, physical_byte_size, idx + 1u64)
+                    false -> check_entries(placements, physical_byte_size, index + 1u64)
                 }
             }
         }

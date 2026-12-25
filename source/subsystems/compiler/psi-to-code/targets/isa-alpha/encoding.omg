@@ -128,12 +128,12 @@ public machine encode_with_imports(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let order: SymbolOrder = check_symbols(imports);
-    mutable t: |tape|::Tape;
+    mutable tag: |tape|::Tape;
     transition {
         !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             Outcome::Unsupported,
         _ -> {
-            t.functions_sorted = match program.function_count > 1u64 {
+            tag.functions_sorted = match program.function_count > 1u64 {
                 true ->
                     functions_are_sorted(
                         program,
@@ -150,15 +150,15 @@ public machine encode_with_imports(
                 false -> true
             };
             transition {
-                !generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, labels, functions) ->
+                !generate(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, labels, functions) ->
                     Outcome::Unsupported,
-                t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
+                tag.length > |tape|::MAX_BYTES || tag.length > out.length -> Outcome::BufferTooSmall,
                 _ -> {
-                    let length: u64 = t.length;
-                    t.length = 0;
-                    t.writing = true;
+                    let length: u64 = tag.length;
+                    tag.length = 0;
+                    tag.writing = true;
                     transition generate(
-                            @mutable t,
+                            @mutable tag,
                             out,
                             program,
                             bf_functions,
@@ -172,7 +172,7 @@ public machine encode_with_imports(
                             order,
                             labels,
                             functions
-                        ) && t.length == length {
+                        ) && tag.length == length {
                         true -> Outcome::Ready { length: length },
                         false -> Outcome::Unsupported
                     }
@@ -209,7 +209,7 @@ public machine encode_package(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let order: SymbolOrder = check_symbols(imports);
-    mutable t: |tape|::Tape;
+    mutable tag: |tape|::Tape;
     mutable no_patches: [AlphaCallPatch; 0];
     mutable patch_cursor: PatchCursor;
     transition {
@@ -217,12 +217,12 @@ public machine encode_package(
             PackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> PackageOutcome::SymbolBufferTooSmall,
         _ -> {
-            t.base_address = base_address;
-            t.length = base_address;
-            t.r2_is_eight = true;
-            t.const_tracking = true;
-            |tape|::reset_const_cache(@mutable t);
-            t.functions_sorted = match program.function_count > 1u64 {
+            tag.base_address = base_address;
+            tag.length = base_address;
+            tag.r2_is_eight = true;
+            tag.const_tracking = true;
+            |tape|::reset_const_cache(@mutable tag);
+            tag.functions_sorted = match program.function_count > 1u64 {
                 true ->
                     functions_are_sorted(
                         program,
@@ -239,19 +239,19 @@ public machine encode_package(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, functions) ->
+                !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, functions) ->
                     PackageOutcome::Unsupported,
-                t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
+                tag.length < base_address || tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
-                    let end_address: u64 = t.length;
+                    let end_address: u64 = tag.length;
                     let length: u64 = end_address - base_address;
-                    t.length = base_address;
-                    t.writing = true;
-                    t.const_tracking = true;
-                    |tape|::reset_const_cache(@mutable t);
+                    tag.length = base_address;
+                    tag.writing = true;
+                    tag.const_tracking = true;
+                    |tape|::reset_const_cache(@mutable tag);
                     patch_cursor.count = 0u64;
                     transition functions(
-                            @mutable t,
+                            @mutable tag,
                             out,
                             program,
                             bf_functions,
@@ -269,11 +269,11 @@ public machine encode_package(
                             0u64,
                             labels,
                             functions
-                        ) && t.length == end_address {
+                        ) && tag.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
                             match populate_exports(
-                                    @t,
+                                    @tag,
                                     program,
                                     bf_functions,
                                     bf_parameter_moves,
@@ -326,19 +326,19 @@ public machine encode_package_relocatable(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let order: SymbolOrder = check_symbols(imports);
-    mutable t: |tape|::Tape;
+    mutable tag: |tape|::Tape;
     mutable patch_cursor: PatchCursor;
     transition {
         !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             RelocatablePackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
         _ -> {
-            t.base_address = base_address;
-            t.length = base_address;
-            t.r2_is_eight = true;
-            t.const_tracking = true;
-            |tape|::reset_const_cache(@mutable t);
-            t.functions_sorted = match program.function_count > 1u64 {
+            tag.base_address = base_address;
+            tag.length = base_address;
+            tag.r2_is_eight = true;
+            tag.const_tracking = true;
+            |tape|::reset_const_cache(@mutable tag);
+            tag.functions_sorted = match program.function_count > 1u64 {
                 true ->
                     functions_are_sorted(
                         program,
@@ -355,22 +355,22 @@ public machine encode_package_relocatable(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, functions) ->
+                !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, functions) ->
                     RelocatablePackageOutcome::Unsupported,
-                t.length < base_address -> RelocatablePackageOutcome::Unsupported,
-                t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: t.length },
+                tag.length < base_address -> RelocatablePackageOutcome::Unsupported,
+                tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: tag.length },
                 patch_cursor.count > pending_patches.length -> RelocatablePackageOutcome::PatchBufferTooSmall,
                 _ -> {
-                    let end_address: u64 = t.length;
+                    let end_address: u64 = tag.length;
                     let length: u64 = end_address - base_address;
                     let expected_patches: u64 = patch_cursor.count;
-                    t.length = base_address;
-                    t.writing = true;
-                    t.const_tracking = true;
-                    |tape|::reset_const_cache(@mutable t);
+                    tag.length = base_address;
+                    tag.writing = true;
+                    tag.const_tracking = true;
+                    |tape|::reset_const_cache(@mutable tag);
                     patch_cursor.count = 0u64;
                     transition functions(
-                            @mutable t,
+                            @mutable tag,
                             out,
                             program,
                             bf_functions,
@@ -388,11 +388,11 @@ public machine encode_package_relocatable(
                             0u64,
                             labels,
                             functions
-                        ) && t.length == end_address && patch_cursor.count == expected_patches {
+                        ) && tag.length == end_address && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
                             match populate_exports(
-                                    @t,
+                                    @tag,
                                     program,
                                     bf_functions,
                                     bf_parameter_moves,
@@ -454,11 +454,11 @@ public machine encode_entry_stub(
         entry_address < |tape|::ENTRY_STUB_BYTES || entry_address >= |tape|::MAX_BYTES -> Outcome::Unsupported,
         out.length < |tape|::ENTRY_STUB_BYTES -> Outcome::BufferTooSmall,
         _ -> {
-            mutable t: |tape|::Tape;
-            t.writing = true;
-            emit_entry_stub(@mutable t, out, entry_address);
-            transition t.length == |tape|::ENTRY_STUB_BYTES {
-                true -> Outcome::Ready { length: t.length },
+            mutable tag: |tape|::Tape;
+            tag.writing = true;
+            emit_entry_stub(@mutable tag, out, entry_address);
+            transition tag.length == |tape|::ENTRY_STUB_BYTES {
+                true -> Outcome::Ready { length: tag.length },
                 false -> Outcome::Unsupported
             }
         }
@@ -466,16 +466,16 @@ public machine encode_entry_stub(
 }
 
 machine emit_entry_stub(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     entry_address: u64
 ) {
-    |tape|::immediate(t, out, 1, |tape|::FRAME_STACK_ORIGIN);
-    |tape|::immediate(t, out, 2, 8);
-    |tape|::byte(t, out, |tape|::CALL);
-    |tape|::word(t, out, entry_address);
-    |tape|::byte(t, out, |tape|::HALT);
-    |tape|::byte(t, out, 0);
+    |tape|::immediate(table, out, 1, |tape|::FRAME_STACK_ORIGIN);
+    |tape|::immediate(table, out, 2, 8);
+    |tape|::byte(table, out, |tape|::CALL);
+    |tape|::word(table, out, entry_address);
+    |tape|::byte(table, out, |tape|::HALT);
+    |tape|::byte(table, out, 0);
 }
 
 machine program_shape_valid(
@@ -722,14 +722,14 @@ machine record_deferred_call_patch(
     writing: bool8,
     deferred: bool8,
     patch_offset: u64,
-    op: @|bound|::BoundInstructionEntry,
+    operation: @|bound|::BoundInstructionEntry,
     indirect: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor
 ) -> bool8 {
     match {
         !deferred -> true,
-        patch_offset > 4294967295u64 || op.call_arg_count > 255u16 -> false,
+        patch_offset > 4294967295u64 || operation.call_arg_count > 255u16 -> false,
         _ ->
             record_call_patch(
                 writing,
@@ -737,8 +737,8 @@ machine record_deferred_call_patch(
                 patch_cursor,
                 AlphaCallPatch {
                     patch_offset: patch_offset as u32,
-                    target_machine_id: op.call_target_id,
-                    parameter_count: op.call_arg_count as u8,
+                    target_machine_id: operation.call_target_id,
+                    parameter_count: operation.call_arg_count as u8,
                     indirect_result: indirect
                 }
             )
@@ -746,7 +746,7 @@ machine record_deferred_call_patch(
 }
 
 machine resolve_direct_callee(
-    t: @|tape|::Tape,
+    tag: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound|::ParameterMove],
@@ -768,7 +768,7 @@ machine resolve_direct_callee(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let local_index: u64 = target (
-        t,
+        tag,
         program,
         bf_functions,
         bf_parameter_moves,
@@ -795,7 +795,7 @@ machine resolve_direct_callee(
 }
 
 machine populate_exports(
-    t: @|tape|::Tape,
+    tag: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound|::ParameterMove],
@@ -831,7 +831,7 @@ machine populate_exports(
                         address: functions[index]
                     };
                     populate_exports(
-                        t,
+                        tag,
                         program,
                         bf_functions,
                         bf_parameter_moves,
@@ -983,7 +983,7 @@ machine target_bsearch(
 }
 
 machine target(
-    t: @|tape|::Tape,
+    tag: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound|::ParameterMove],
@@ -1006,7 +1006,7 @@ machine target(
         true -> program.function_count,
         false -> bf_functions.length
     };
-    transition t.functions_sorted {
+    transition tag.functions_sorted {
         true -> {
             transition {
                 id < count && bf_functions[id].machine_id == id -> id,
@@ -1185,20 +1185,32 @@ machine block_index(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let start: u64 = func.blocks_start;
-    let len: u64 = func.blocks_len;
+    let byte_length: u64 = func.blocks_len;
     transition {
-        start >= bf_blocks.length || len == 0u64 || len > bf_blocks.length - start -> bf_blocks.length,
+        start >= bf_blocks.length || byte_length == 0u64 || byte_length > bf_blocks.length - start -> bf_blocks.length,
         !blocks_sorted ->
-            block_index_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, start, len),
+            block_index_linear(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                id,
+                start,
+                byte_length
+            ),
         _ -> {
             let base_id: u64 = bf_blocks[start].block_id;
             let offset: u64 = match id >= base_id {
                 true -> id - base_id,
-                false -> len
+                false -> byte_length
             };
             let candidate: u64 = start +% offset;
             transition {
-                offset < len && candidate < bf_blocks.length && bf_blocks[candidate].block_id == id -> candidate,
+                offset < byte_length && candidate < bf_blocks.length && bf_blocks[candidate].block_id == id -> candidate,
                 _ ->
                     block_bsearch(
                         program,
@@ -1211,7 +1223,7 @@ machine block_index(
                         bf_arg_rows,
                         id,
                         start,
-                        len
+                        byte_length
                     )
             }
         }
@@ -1219,7 +1231,7 @@ machine block_index(
 }
 
 machine jump(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -1261,19 +1273,19 @@ machine jump(
             let address: u64 = labels[index];
             match when_zero {
                 true -> {
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 5);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, 5);
                 },
-                false -> |tape|::byte(t, out, |tape|::JMP)
+                false -> |tape|::byte(table, out, |tape|::JMP)
             };
-            |tape|::word(t, out, address);
+            |tape|::word(table, out, address);
             true
         }
     }
 }
 
 machine test_bit_branch(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -1325,15 +1337,15 @@ machine test_bit_branch(
     );
     transition {
         raw_cond >= 128u64 || taken_idx >= labels.length || fall_idx >= labels.length -> false,
-        !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
+        !|frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
         _ -> {
             let bit_idx: u64 = raw_cond & 63u64;
             let is_tbnz: bool8 = (raw_cond & 64u64) != 0u64;
             match bit_idx < 63u64 {
                 true -> {
                     let scale: u64 = 1u64 <<% (63u64 - bit_idx);
-                    |tape|::immediate(t, out, 3, scale);
-                    |tape|::pair(t, out, |tape|::MUL, 5, 3);
+                    |tape|::immediate(table, out, 3, scale);
+                    |tape|::pair(table, out, |tape|::MUL, 5, 3);
                 },
                 false -> {}
             };
@@ -1345,13 +1357,13 @@ machine test_bit_branch(
                 true -> fall_idx,
                 false -> taken_idx
             };
-            |tape|::immediate(t, out, 3, 0u64);
-            |tape|::pair(t, out, |tape|::JLT, 5, 3);
-            |tape|::word(t, out, labels[one_idx]);
+            |tape|::immediate(table, out, 3, 0u64);
+            |tape|::pair(table, out, |tape|::JLT, 5, 3);
+            |tape|::word(table, out, labels[one_idx]);
             match zero_idx != next_block_index {
                 true -> {
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, labels[zero_idx]);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    |tape|::word(table, out, labels[zero_idx]);
                 },
                 false -> {}
             };
@@ -1361,7 +1373,7 @@ machine test_bit_branch(
 }
 
 machine finish(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -1389,9 +1401,9 @@ machine finish(
             transition term.high_result.present {
                 true -> false,
                 false -> {
-                    |tape|::immediate(t, out, 0, 0);
-                    |frame|::leave(t, out, func);
-                    |tape|::byte(t, out, |tape|::RET);
+                    |tape|::immediate(table, out, 0, 0);
+                    |frame|::leave(table, out, func);
+                    |tape|::byte(table, out, |tape|::RET);
                     true
                 }
             }
@@ -1402,17 +1414,17 @@ machine finish(
                 false -> {
                     let high_ok: bool8 = match term.high_result.present {
                         false -> true,
-                        true -> |frame|::read_home(t, out, func, term.high_result.preg, term.high_result.spill_slot, |frame|::RESULT_HIGH)
+                        true -> |frame|::read_home(table, out, func, term.high_result.preg, term.high_result.spill_slot, |frame|::RESULT_HIGH)
                     };
-                    let low_ok: bool8 = |frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 0);
-                    |frame|::leave(t, out, func);
-                    |tape|::byte(t, out, |tape|::RET);
+                    let low_ok: bool8 = |frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 0);
+                    |frame|::leave(table, out, func);
+                    |tape|::byte(table, out, |tape|::RET);
                     high_ok && low_ok
                 }
             }
         },
         |machine_forms|::TERM_CRASH -> {
-            |tape|::byte(t, out, |tape|::TRAP);
+            |tape|::byte(table, out, |tape|::TRAP);
             true
         },
         |machine_forms|::TERM_JUMP -> {
@@ -1434,8 +1446,8 @@ machine finish(
                 true -> {
                     match target_idx != next_block_index {
                         true -> {
-                            |tape|::byte(t, out, |tape|::JMP);
-                            |tape|::word(t, out, labels[target_idx]);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            |tape|::word(table, out, labels[target_idx]);
                         },
                         false -> {}
                     };
@@ -1477,32 +1489,32 @@ machine finish(
             };
             transition {
                 taken_idx >= labels.length || fall_idx >= labels.length -> false,
-                !direct_cond && !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
+                !direct_cond && !|frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
                 taken_idx == next_block_index -> {
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, cond_reg);
-                    |tape|::word(t, out, labels[fall_idx]);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, cond_reg);
+                    |tape|::word(table, out, labels[fall_idx]);
                     true
                 },
                 fall_idx == next_block_index -> {
-                    |tape|::byte(t, out, |tape|::JNZ);
-                    |tape|::byte(t, out, cond_reg);
-                    |tape|::word(t, out, labels[taken_idx]);
+                    |tape|::byte(table, out, |tape|::JNZ);
+                    |tape|::byte(table, out, cond_reg);
+                    |tape|::word(table, out, labels[taken_idx]);
                     true
                 },
                 _ -> {
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, cond_reg);
-                    |tape|::word(t, out, labels[fall_idx]);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, labels[taken_idx]);
+                    |tape|::byte(table, out, |tape|::JZ);
+                    |tape|::byte(table, out, cond_reg);
+                    |tape|::word(table, out, labels[fall_idx]);
+                    |tape|::byte(table, out, |tape|::JMP);
+                    |tape|::word(table, out, labels[taken_idx]);
                     true
                 }
             }
         },
         |machine_forms|::TERM_TEST_BIT_BRANCH ->
             test_bit_branch(
-                t,
+                table,
                 out,
                 program,
                 bf_functions,
@@ -1523,7 +1535,7 @@ machine finish(
 }
 
 machine emit_external_service(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -1534,7 +1546,7 @@ machine emit_external_service(
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
     func: @|bound|::BoundFunctionEntry,
-    op: @|bound|::BoundInstructionEntry
+    operation: @|bound|::BoundInstructionEntry
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -1543,50 +1555,50 @@ machine emit_external_service(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
+    let unit: bool8 = operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == 0;
     transition {
-        op.outgoing_bytes != 0u16 || op.high_result.present || op.result_storage_bytes != 0u16 -> false,
-        !|bound|::contains_arguments(@program.arguments, bf_arg_rows, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
+        operation.outgoing_bytes != 0u16 || operation.high_result.present || operation.result_storage_bytes != 0u16 -> false,
+        !|bound|::contains_arguments(@program.arguments, bf_arg_rows, operation.call_arg_start as u64, operation.call_arg_count as u64) -> false,
         _ -> {
-            let arg_start: u64 = op.call_arg_start as u64;
-            let arg_count: u64 = op.call_arg_count as u64;
+            let arg_start: u64 = operation.call_arg_start as u64;
+            let arg_count: u64 = operation.call_arg_count as u64;
             let args: @[|bound|::CallArgument] = @bf_arg_rows[arg_start..arg_start + arg_count];
             transition {
-                op.call_target_id == ALPHA_SERVICE_CONSOLE_READ -> {
+                operation.call_target_id == ALPHA_SERVICE_CONSOLE_READ -> {
                     transition args.length == 0u64 {
                         false -> false,
                         true ->
-                            match !unit && op.destination_spill_slot == 0u16 && op.destination_preg >= 16u8 && op.destination_preg < 32u8 {
+                            match !unit && operation.destination_spill_slot == 0u16 && operation.destination_preg >= 16u8 && operation.destination_preg < 32u8 {
                                 true -> {
-                                    |tape|::byte(t, out, |tape|::READ);
-                                    |tape|::byte(t, out, op.destination_preg);
+                                    |tape|::byte(table, out, |tape|::READ);
+                                    |tape|::byte(table, out, operation.destination_preg);
                                     true
                                 },
                                 false -> {
-                                    |tape|::byte(t, out, |tape|::READ);
-                                    |tape|::byte(t, out, 0u8);
-                                    unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
+                                    |tape|::byte(table, out, |tape|::READ);
+                                    |tape|::byte(table, out, 0u8);
+                                    unit || |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 0u8)
                                 }
                             }
                     }
                 },
-                op.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_BYTE -> {
+                operation.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_BYTE -> {
                     transition args.length == 1u64 && unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
                             transition arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
                                 true -> {
-                                    |tape|::byte(t, out, |tape|::WRITE);
-                                    |tape|::byte(t, out, arg0.preg);
+                                    |tape|::byte(table, out, |tape|::WRITE);
+                                    |tape|::byte(table, out, arg0.preg);
                                     true
                                 },
                                 false -> {
-                                    transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) {
+                                    transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) {
                                         false -> false,
                                         true -> {
-                                            |tape|::byte(t, out, |tape|::WRITE);
-                                            |tape|::byte(t, out, 5u8);
+                                            |tape|::byte(table, out, |tape|::WRITE);
+                                            |tape|::byte(table, out, 5u8);
                                             true
                                         }
                                     }
@@ -1595,14 +1607,14 @@ machine emit_external_service(
                         }
                     }
                 },
-                op.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_SLICE -> {
+                operation.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_SLICE -> {
                     transition args.length == 2u64 && unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
                             let arg1: |bound|::CallArgument = args[1u64];
-                            transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
-                                    t,
+                            transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
+                                    table,
                                     out,
                                     func,
                                     arg1.preg,
@@ -1611,42 +1623,42 @@ machine emit_external_service(
                                 ) {
                                 false -> false,
                                 true -> {
-                                    |tape|::immediate(t, out, 3u8, 1u64);
-                                    let loop_head: u64 = t.length;
-                                    |tape|::byte(t, out, |tape|::JZ);
-                                    |tape|::byte(t, out, 6u8);
-                                    let done_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::pair(t, out, |tape|::LOADB, 7u8, 5u8);
-                                    |tape|::byte(t, out, |tape|::WRITE);
-                                    |tape|::byte(t, out, 7u8);
-                                    |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
-                                    |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
-                                    |tape|::byte(t, out, |tape|::JMP);
-                                    |tape|::word(t, out, loop_head);
-                                    |tape|::resolve(t, out, done_patch);
+                                    |tape|::immediate(table, out, 3u8, 1u64);
+                                    let loop_head: u64 = table.length;
+                                    |tape|::byte(table, out, |tape|::JZ);
+                                    |tape|::byte(table, out, 6u8);
+                                    let done_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::pair(table, out, |tape|::LOADB, 7u8, 5u8);
+                                    |tape|::byte(table, out, |tape|::WRITE);
+                                    |tape|::byte(table, out, 7u8);
+                                    |tape|::pair(table, out, |tape|::ADD, 5u8, 3u8);
+                                    |tape|::pair(table, out, |tape|::SUB, 6u8, 3u8);
+                                    |tape|::byte(table, out, |tape|::JMP);
+                                    |tape|::word(table, out, loop_head);
+                                    |tape|::resolve(table, out, done_patch);
                                     true
                                 }
                             }
                         }
                     }
                 },
-                op.call_target_id == ALPHA_SERVICE_PROCESS_EXIT -> {
+                operation.call_target_id == ALPHA_SERVICE_PROCESS_EXIT -> {
                     transition args.length == 1u64 {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
                             transition arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
                                 true -> {
-                                    |tape|::byte(t, out, |tape|::HALT);
-                                    |tape|::byte(t, out, arg0.preg);
+                                    |tape|::byte(table, out, |tape|::HALT);
+                                    |tape|::byte(table, out, arg0.preg);
                                     true
                                 },
                                 false -> {
-                                    transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 0u8) {
+                                    transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 0u8) {
                                         false -> false,
                                         true -> {
-                                            |tape|::byte(t, out, |tape|::HALT);
-                                            |tape|::byte(t, out, 0u8);
+                                            |tape|::byte(table, out, |tape|::HALT);
+                                            |tape|::byte(table, out, 0u8);
                                             true
                                         }
                                     }
@@ -1655,74 +1667,74 @@ machine emit_external_service(
                         }
                     }
                 },
-                op.call_target_id == ALPHA_SERVICE_ABORT -> {
+                operation.call_target_id == ALPHA_SERVICE_ABORT -> {
                     transition args.length == 0u64 {
                         false -> false,
                         true -> {
-                            |tape|::byte(t, out, |tape|::TRAP);
+                            |tape|::byte(table, out, |tape|::TRAP);
                             true
                         }
                     }
                 },
-                op.call_target_id == ALPHA_SERVICE_HEAP_ALLOC -> {
+                operation.call_target_id == ALPHA_SERVICE_HEAP_ALLOC -> {
                     transition args.length == 1u64 && !unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
-                            transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) {
+                            transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) {
                                 false -> false,
                                 true -> {
                                     // Fail closed on negative or oversized allocation requests.
-                                    |tape|::immediate(t, out, 3u8, 0u64);
-                                    |tape|::pair(t, out, |tape|::JLT, 5u8, 3u8);
-                                    let neg_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::immediate(t, out, 3u8, ALPHA_MAX_HEAP_ALLOC_BYTES);
-                                    |tape|::pair(t, out, |tape|::JLT, 3u8, 5u8);
-                                    let over_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::byte(t, out, |tape|::JMP);
-                                    let ok_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::resolve(t, out, neg_patch);
-                                    |tape|::resolve(t, out, over_patch);
-                                    |tape|::byte(t, out, |tape|::TRAP);
-                                    |tape|::resolve(t, out, ok_patch);
+                                    |tape|::immediate(table, out, 3u8, 0u64);
+                                    |tape|::pair(table, out, |tape|::JLT, 5u8, 3u8);
+                                    let neg_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::immediate(table, out, 3u8, ALPHA_MAX_HEAP_ALLOC_BYTES);
+                                    |tape|::pair(table, out, |tape|::JLT, 3u8, 5u8);
+                                    let over_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::byte(table, out, |tape|::JMP);
+                                    let ok_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::resolve(table, out, neg_patch);
+                                    |tape|::resolve(table, out, over_patch);
+                                    |tape|::byte(table, out, |tape|::TRAP);
+                                    |tape|::resolve(table, out, ok_patch);
                                     // Round allocation up to 8-byte alignment.
-                                    |tape|::immediate(t, out, 3u8, 7u64);
-                                    |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
-                                    let align_reg: u8 = match t.r2_is_eight {
+                                    |tape|::immediate(table, out, 3u8, 7u64);
+                                    |tape|::pair(table, out, |tape|::ADD, 5u8, 3u8);
+                                    let align_reg: u8 = match table.r2_is_eight {
                                         true -> 2u8,
                                         false -> {
-                                            |tape|::immediate(t, out, 3u8, 8u64);
+                                            |tape|::immediate(table, out, 3u8, 8u64);
                                             3u8
                                         }
                                     };
-                                    |tape|::pair(t, out, |tape|::DIV, 5u8, align_reg);
-                                    |tape|::pair(t, out, |tape|::MUL, 5u8, align_reg);
+                                    |tape|::pair(table, out, |tape|::DIV, 5u8, align_reg);
+                                    |tape|::pair(table, out, |tape|::MUL, 5u8, align_reg);
                                     // Initialize heap bump cursor on first allocation, then advance.
-                                    |tape|::immediate(t, out, 4u8, |tape|::HEAP_ORIGIN);
-                                    |tape|::pair(t, out, |tape|::LOAD, 0u8, 4u8);
-                                    |tape|::byte(t, out, |tape|::JNZ);
-                                    |tape|::byte(t, out, 0u8);
-                                    let ready_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::immediate(t, out, 0u8, |tape|::HEAP_ORIGIN +% 8u64);
-                                    |tape|::resolve(t, out, ready_patch);
-                                    |tape|::pair(t, out, |tape|::MOV, 6u8, 0u8);
-                                    |tape|::pair(t, out, |tape|::ADD, 6u8, 5u8);
-                                    |tape|::guard_cursor(t, out, 6u8, |tape|::MEMORY_BYTES);
-                                    |tape|::pair(t, out, |tape|::STORE, 4u8, 6u8);
-                                    |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
+                                    |tape|::immediate(table, out, 4u8, |tape|::HEAP_ORIGIN);
+                                    |tape|::pair(table, out, |tape|::LOAD, 0u8, 4u8);
+                                    |tape|::byte(table, out, |tape|::JNZ);
+                                    |tape|::byte(table, out, 0u8);
+                                    let ready_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::immediate(table, out, 0u8, |tape|::HEAP_ORIGIN +% 8u64);
+                                    |tape|::resolve(table, out, ready_patch);
+                                    |tape|::pair(table, out, |tape|::MOV, 6u8, 0u8);
+                                    |tape|::pair(table, out, |tape|::ADD, 6u8, 5u8);
+                                    |tape|::guard_cursor(table, out, 6u8, |tape|::MEMORY_BYTES);
+                                    |tape|::pair(table, out, |tape|::STORE, 4u8, 6u8);
+                                    |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 0u8)
                                 }
                             }
                         }
                     }
                 },
-                op.call_target_id == ALPHA_SERVICE_CONSOLE_READ_SLICE -> {
+                operation.call_target_id == ALPHA_SERVICE_CONSOLE_READ_SLICE -> {
                     transition args.length == 2u64 && !unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
                             let arg1: |bound|::CallArgument = args[1u64];
-                            transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
-                                    t,
+                            transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
+                                    table,
                                     out,
                                     func,
                                     arg1.preg,
@@ -1734,26 +1746,26 @@ machine emit_external_service(
                                     // R5 = dst_ptr, R6 = remaining, R0 = bytes_read (returned).
                                     // R4 = 0 (EOF threshold), R3 = 1 (step).
                                     // Stops early on EOF (R7 < 0, since READ returns -1 at EOF).
-                                    |tape|::immediate(t, out, 0u8, 0u64);
-                                    |tape|::immediate(t, out, 4u8, 0u64);
-                                    |tape|::immediate(t, out, 3u8, 1u64);
-                                    let loop_head: u64 = t.length;
-                                    |tape|::byte(t, out, |tape|::JZ);
-                                    |tape|::byte(t, out, 6u8);
-                                    let done_len_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::byte(t, out, |tape|::READ);
-                                    |tape|::byte(t, out, 7u8);
-                                    |tape|::pair(t, out, |tape|::JLT, 7u8, 4u8);
-                                    let done_eof_patch: u64 = |tape|::forward(t, out);
-                                    |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
-                                    |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
-                                    |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
-                                    |tape|::pair(t, out, |tape|::ADD, 0u8, 3u8);
-                                    |tape|::byte(t, out, |tape|::JMP);
-                                    |tape|::word(t, out, loop_head);
-                                    |tape|::resolve(t, out, done_len_patch);
-                                    |tape|::resolve(t, out, done_eof_patch);
-                                    |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
+                                    |tape|::immediate(table, out, 0u8, 0u64);
+                                    |tape|::immediate(table, out, 4u8, 0u64);
+                                    |tape|::immediate(table, out, 3u8, 1u64);
+                                    let loop_head: u64 = table.length;
+                                    |tape|::byte(table, out, |tape|::JZ);
+                                    |tape|::byte(table, out, 6u8);
+                                    let done_len_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::byte(table, out, |tape|::READ);
+                                    |tape|::byte(table, out, 7u8);
+                                    |tape|::pair(table, out, |tape|::JLT, 7u8, 4u8);
+                                    let done_eof_patch: u64 = |tape|::forward(table, out);
+                                    |tape|::pair(table, out, |tape|::STOREB, 5u8, 7u8);
+                                    |tape|::pair(table, out, |tape|::ADD, 5u8, 3u8);
+                                    |tape|::pair(table, out, |tape|::SUB, 6u8, 3u8);
+                                    |tape|::pair(table, out, |tape|::ADD, 0u8, 3u8);
+                                    |tape|::byte(table, out, |tape|::JMP);
+                                    |tape|::word(table, out, loop_head);
+                                    |tape|::resolve(table, out, done_len_patch);
+                                    |tape|::resolve(table, out, done_eof_patch);
+                                    |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 0u8)
                                 }
                             }
                         }
@@ -1768,33 +1780,33 @@ machine emit_external_service(
 // Materialize the address through normal immediate selection, including
 // spill destinations. Both layout passes already know the absolute base.
 machine emit_operation(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     pool: @|literals|::Pool,
     trapping: @|bound|::BoundTrappingTable,
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
-    op: @|bound|::BoundInstructionEntry
+    operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     transition {
-        op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, trapping, bf_trapping, bf_arg_rows, op),
-        !|literals|::valid(pool, op.literal) || (op.literal.start as u64) > 18446744073709551615u64 - t.literal_base -> false,
+        operation.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(table, out, func, trapping, bf_trapping, bf_arg_rows, operation),
+        !|literals|::valid(pool, operation.literal) || (operation.literal.start as u64) > 18446744073709551615u64 - table.literal_base -> false,
         _ -> {
             let address: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
                 opcode: |machine_forms|::OP_MOV_IMM64,
-                destination_preg: op.destination_preg,
-                destination_spill_slot: op.destination_spill_slot,
-                immediate_value: t.literal_base + (op.literal.start as u64),
+                destination_preg: operation.destination_preg,
+                destination_spill_slot: operation.destination_spill_slot,
+                immediate_value: table.literal_base + (operation.literal.start as u64),
                 ..
             };
-            |operations|::emit(t, out, func, trapping, bf_trapping, bf_arg_rows, @address)
+            |operations|::emit(table, out, func, trapping, bf_trapping, bf_arg_rows, @address)
         }
     }
 }
 
 machine instructions(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -1829,7 +1841,7 @@ machine instructions(
     transition {
         remaining == 0 ->
             finish(
-                t,
+                table,
                 out,
                 program,
                 bf_functions,
@@ -1847,13 +1859,13 @@ machine instructions(
             ),
         index >= program.instruction_count || index >= bf_instructions.length -> false,
         _ -> {
-            let op: |bound|::BoundInstructionEntry = bf_instructions[index];
+            let operation: |bound|::BoundInstructionEntry = bf_instructions[index];
             transition {
-                op.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
-                    let saved_tracking: bool8 = t.const_tracking;
-                    t.const_tracking = false;
+                operation.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
+                    let saved_tracking: bool8 = table.const_tracking;
+                    table.const_tracking = false;
                     let ok: bool8 = emit_external_service(
-                        t,
+                        table,
                         out,
                         program,
                         bf_functions,
@@ -1864,17 +1876,17 @@ machine instructions(
                         bf_trapping,
                         bf_arg_rows,
                         func,
-                        @op
+                        @operation
                     );
-                    t.const_tracking = saved_tracking;
+                    table.const_tracking = saved_tracking;
                     match saved_tracking {
-                        true -> |tape|::reset_const_cache(t),
+                        true -> |tape|::reset_const_cache(table),
                         false -> {}
                     };
                     transition ok {
                         true ->
                             instructions(
-                                t,
+                                table,
                                 out,
                                 program,
                                 bf_functions,
@@ -1901,11 +1913,11 @@ machine instructions(
                         false -> false
                     }
                 },
-                op.opcode != |machine_forms|::OP_CALL_DIRECT -> {
-                    transition emit_operation(t, out, func, @program.literals, @program.trapping, bf_trapping, bf_arg_rows, @op) {
+                operation.opcode != |machine_forms|::OP_CALL_DIRECT -> {
+                    transition emit_operation(table, out, func, @program.literals, @program.trapping, bf_trapping, bf_arg_rows, @operation) {
                         true ->
                             instructions(
-                                t,
+                                table,
                                 out,
                                 program,
                                 bf_functions,
@@ -1934,7 +1946,7 @@ machine instructions(
                 },
                 _ -> {
                     let callee: ResolvedCallee = resolve_direct_callee(
-                        @$t,
+                        @$table,
                         program,
                         bf_functions,
                         bf_parameter_moves,
@@ -1945,82 +1957,100 @@ machine instructions(
                         bf_arg_rows,
                         imports,
                         order,
-                        op.call_target_id,
+                        operation.call_target_id,
                         functions
                     );
                     let deferred: bool8 = !callee.found && allow_unresolved;
-                    let indirect: bool8 = op.result_storage_bytes != 0u16;
-                    let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
-                    let invalid_pair: bool8 = op.high_result.present && (indirect || unit || (op.high_result.preg == op.destination_preg && op.high_result.spill_slot == op.destination_spill_slot));
+                    let indirect: bool8 = operation.result_storage_bytes != 0u16;
+                    let unit: bool8 = operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == 0;
+                    let invalid_pair: bool8 = operation.high_result.present && (indirect || unit || (operation.high_result.preg == operation.destination_preg
+                        && operation.high_result.spill_slot == operation.destination_spill_slot));
                     let bad_callee: bool8 = match callee.found {
-                        true -> op.call_arg_count > 255u16 || callee.parameter_count != (op.call_arg_count as u64) || callee.indirect_result != indirect,
-                        false -> !allow_unresolved || op.call_arg_count > 255u16 || (op.call_arg_count as u64) > |bound|::MAX_PARAMETERS
+                        true ->
+                            operation.call_arg_count > 255u16 || callee.parameter_count != (operation.call_arg_count as u64) || callee.indirect_result != indirect,
+                        false -> !allow_unresolved || operation.call_arg_count > 255u16 || (operation.call_arg_count as u64) > |bound|::MAX_PARAMETERS
                     };
                     transition {
                         bad_callee || invalid_pair -> false,
-                        !|bound|::contains_arguments(@program.arguments, bf_arg_rows, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
-                        !|frame|::marshal(t, out, func, @bf_arg_rows[(op.call_arg_start as u64)..(op.call_arg_start as u64) + (op.call_arg_count as u64)], op.outgoing_bytes) ->
+                        !|bound|::contains_arguments(@program.arguments, bf_arg_rows, operation.call_arg_start as u64, operation.call_arg_count as u64) -> false,
+                        !|frame|::marshal(table, out, func, @bf_arg_rows[(operation.call_arg_start as u64)..(operation.call_arg_start as u64) + (operation.call_arg_count as u64)], operation.outgoing_bytes) ->
                             false,
-                        indirect && !|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 0u8) -> false,
+                        indirect && !|frame|::result_storage_address(table, out, func, operation.memory_offset as u64, operation.result_storage_bytes as u64, 0u8) ->
+                            false,
                         _ -> {
                             let address: u64 = match deferred {
                                 true -> 0u64,
                                 false -> callee.address
                             };
                             let forwards_result: bool8 = term.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && !term.high_result.present
-                                && term.condition_preg == op.destination_preg && term.condition_spill_slot == op.destination_spill_slot;
-                            transition op.outgoing_bytes == 0 && remaining == 1 && !op.high_result.present && !indirect && (forwards_result || (unit
-                                    && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
+                                && term.condition_preg == operation.destination_preg && term.condition_spill_slot == operation.destination_spill_slot;
+                            transition operation.outgoing_bytes == 0 && remaining == 1 && !operation.high_result.present && !indirect && (forwards_result
+                                    || (unit && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
                                 true -> {
-                                    |frame|::leave(t, out, func);
-                                    |tape|::byte(t, out, |tape|::JMP);
-                                    let patch_offset: u64 = t.length;
-                                    |tape|::word(t, out, address);
-                                    record_deferred_call_patch(t.writing, deferred, patch_offset, op, indirect, patches, patch_cursor)
+                                    |frame|::leave(table, out, func);
+                                    |tape|::byte(table, out, |tape|::JMP);
+                                    let patch_offset: u64 = table.length;
+                                    |tape|::word(table, out, address);
+                                    record_deferred_call_patch(table.writing, deferred, patch_offset, operation, indirect, patches, patch_cursor)
                                 },
                                 false -> {
-                                    match op.outgoing_bytes != 0 {
+                                    match operation.outgoing_bytes != 0 {
                                         true -> {
-                                            |tape|::immediate(t, out, 3, op.outgoing_bytes as u64);
-                                            |tape|::pair(t, out, |tape|::ADD, 1, 3);
+                                            |tape|::immediate(table, out, 3, operation.outgoing_bytes as u64);
+                                            |tape|::pair(table, out, |tape|::ADD, 1, 3);
                                         },
                                         false -> {}
                                     };
-                                    |tape|::byte(t, out, |tape|::CALL);
-                                    let patch_offset: u64 = t.length;
-                                    |tape|::word(t, out, address);
-                                    match t.const_tracking {
-                                        true -> |tape|::reset_const_cache(t),
+                                    |tape|::byte(table, out, |tape|::CALL);
+                                    let patch_offset: u64 = table.length;
+                                    |tape|::word(table, out, address);
+                                    match table.const_tracking {
+                                        true -> |tape|::reset_const_cache(table),
                                         false -> {}
                                     };
-                                    let patch_ok: bool8 = record_deferred_call_patch(t.writing, deferred, patch_offset, op, indirect, patches, patch_cursor);
-                                    match op.outgoing_bytes != 0 {
+                                    let patch_ok: bool8 = record_deferred_call_patch(
+                                        table.writing,
+                                        deferred,
+                                        patch_offset,
+                                        operation,
+                                        indirect,
+                                        patches,
+                                        patch_cursor
+                                    );
+                                    match operation.outgoing_bytes != 0 {
                                         true -> {
-                                            |tape|::immediate(t, out, 3, op.outgoing_bytes as u64);
-                                            |tape|::pair(t, out, |tape|::SUB, 1, 3);
+                                            |tape|::immediate(table, out, 3, operation.outgoing_bytes as u64);
+                                            |tape|::pair(table, out, |tape|::SUB, 1, 3);
                                         },
                                         false -> {}
                                     };
                                     let write_ok: bool8 = match {
                                         !patch_ok -> false,
                                         indirect ->
-                                            unit || (|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 7u8)
-                                                && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7u8)),
-                                        op.high_result.present ->
-                                            |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8) && |frame|::write_home(
-                                                t,
+                                            unit || (|frame|::result_storage_address(
+                                                table,
                                                 out,
                                                 func,
-                                                op.high_result.preg,
-                                                op.high_result.spill_slot,
+                                                operation.memory_offset as u64,
+                                                operation.result_storage_bytes as u64,
+                                                7u8
+                                            ) && |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 7u8)),
+                                        operation.high_result.present ->
+                                            |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 0u8)
+                                                && |frame|::write_home(
+                                                table,
+                                                out,
+                                                func,
+                                                operation.high_result.preg,
+                                                operation.high_result.spill_slot,
                                                 |frame|::RESULT_HIGH
                                             ),
-                                        _ -> unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
+                                        _ -> unit || |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 0u8)
                                     };
                                     transition write_ok {
                                         true ->
                                             instructions(
-                                                t,
+                                                table,
                                                 out,
                                                 program,
                                                 bf_functions,
@@ -2057,7 +2087,7 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64, labels: @mutable [u64], functions: @mutable [u64])
+    blocks (table: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64, labels: @mutable [u64], functions: @mutable [u64])
     -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
         && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -2071,9 +2101,9 @@ machine
         remaining == 0 -> true,
         index >= bf_blocks.length || index >= labels.length -> false,
         _ -> {
-            labels[index] = t.length;
-            match t.const_tracking {
-                true -> |tape|::reset_const_cache(t),
+            labels[index] = table.length;
+            match table.const_tracking {
+                true -> |tape|::reset_const_cache(table),
                 false -> {}
             };
             let block: |bound|::BoundBlockEntry = bf_blocks[index];
@@ -2082,7 +2112,7 @@ machine
                 false -> bf_blocks.length
             };
             transition instructions(
-                    t,
+                    table,
                     out,
                     program,
                     bf_functions,
@@ -2108,7 +2138,7 @@ machine
                 ) {
                 true ->
                     blocks (
-                        t,
+                        table,
                         out,
                         program,
                         bf_functions,
@@ -2137,7 +2167,7 @@ machine
 }
 
 machine functions(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -2172,19 +2202,19 @@ machine functions(
         literal_count > program.literals.bytes.length -> false,
         _ -> {
             match index == 0 {
-                true -> |tape|::place_literals(t, out, @program.literals.bytes[..literal_count]),
+                true -> |tape|::place_literals(table, out, @program.literals.bytes[..literal_count]),
                 false -> {}
             };
             let func: |bound|::BoundFunctionEntry = bf_functions[index];
-            functions[index] = t.length;
-            match t.const_tracking {
-                true -> |tape|::reset_const_cache(t),
+            functions[index] = table.length;
+            match table.const_tracking {
+                true -> |tape|::reset_const_cache(table),
                 false -> {}
             };
             transition {
                 func.blocks_start >= program.block_count || func.blocks_start >= bf_blocks.length || func.blocks_len == 0 || func.blocks_len > program.block_count - func.blocks_start ->
                     false,
-                !|frame|::enter(t, out, program, bf_functions, bf_parameter_moves, index) -> false,
+                !|frame|::enter(table, out, program, bf_functions, bf_parameter_moves, index) -> false,
                 _ -> {
                     let blocks_sorted: bool8 = match func.blocks_len > 1u64 && func.blocks_len <= bf_blocks.length - func.blocks_start {
                         true ->
@@ -2203,13 +2233,13 @@ machine functions(
                         false -> true
                     };
                     transition {
-                        bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false, labels) ->
+                        bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false, labels) ->
                             false,
-                        !blocks (t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len, labels, functions) ->
+                        !blocks (table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len, labels, functions) ->
                             false,
                         _ ->
                             functions(
-                                t,
+                                table,
                                 out,
                                 program,
                                 bf_functions,
@@ -2236,7 +2266,7 @@ machine functions(
 }
 
 machine generate(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     bf_functions: @[|bound|::BoundFunctionEntry],
@@ -2259,7 +2289,7 @@ machine generate(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let entry: u64 = target (
-        t,
+        table,
         program,
         bf_functions,
         bf_parameter_moves,
@@ -2277,14 +2307,14 @@ machine generate(
             let address: u64 = functions[entry];
             mutable no_patches: [AlphaCallPatch; 0];
             mutable patch_cursor: PatchCursor;
-            t.const_tracking = false;
-            t.r2_is_eight = false;
-            emit_entry_stub(t, out, address);
-            t.r2_is_eight = true;
-            t.const_tracking = true;
-            |tape|::reset_const_cache(t);
+            table.const_tracking = false;
+            table.r2_is_eight = false;
+            emit_entry_stub(table, out, address);
+            table.r2_is_eight = true;
+            table.const_tracking = true;
+            |tape|::reset_const_cache(table);
             let ok: bool8 = functions(
-                t,
+                table,
                 out,
                 program,
                 bf_functions,
@@ -2303,7 +2333,7 @@ machine generate(
                 labels,
                 functions
             );
-            t.const_tracking = false;
+            table.const_tracking = false;
             ok
         }
     }
@@ -2332,23 +2362,23 @@ public data IndirectDispatchTarget [copy] {
 
 machine targets_strictly_sorted_signed(
     targets: @[IndirectDispatchTarget],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= targets.length
-    terminates by targets.length - idx {
-    transition idx >= targets.length {
+    requires index <= targets.length
+    terminates by targets.length - index {
+    transition index >= targets.length {
         true -> true,
         false -> {
-            let cur: u64 = targets[idx].machine_id;
-            match cur > ALPHA_SIGNED_MAX_U64 {
+            let current: u64 = targets[index].machine_id;
+            match current > ALPHA_SIGNED_MAX_U64 {
                 true -> false,
                 false ->
-                    match idx == 0u64 {
-                        true -> targets_strictly_sorted_signed(targets, idx + 1u64),
+                    match index == 0u64 {
+                        true -> targets_strictly_sorted_signed(targets, index + 1u64),
                         false ->
-                            match targets[idx - 1u64].machine_id < cur {
+                            match targets[index - 1u64].machine_id < current {
                                 false -> false,
-                                true -> targets_strictly_sorted_signed(targets, idx + 1u64)
+                                true -> targets_strictly_sorted_signed(targets, index + 1u64)
                             }
                     }
             }
@@ -2359,28 +2389,28 @@ machine targets_strictly_sorted_signed(
 // Emits an indirect call site invoking `stub_address` with the target
 // `MachineId` already staged in `INDIRECT_DISPATCH_TARGET_REG` (`R5`).
 public machine emit_indirect_call_site(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     stub_address: u64,
     outgoing_bytes: u32
 ) {
     match outgoing_bytes != 0u32 {
         true -> {
-            |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
-            |tape|::pair(t, out, |tape|::ADD, 1u8, INDIRECT_DISPATCH_SCRATCH_REG);
+            |tape|::immediate(table, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
+            |tape|::pair(table, out, |tape|::ADD, 1u8, INDIRECT_DISPATCH_SCRATCH_REG);
         },
         false -> {}
     };
-    |tape|::byte(t, out, |tape|::CALL);
-    |tape|::word(t, out, stub_address);
-    match t.const_tracking {
-        true -> |tape|::reset_const_cache(t),
+    |tape|::byte(table, out, |tape|::CALL);
+    |tape|::word(table, out, stub_address);
+    match table.const_tracking {
+        true -> |tape|::reset_const_cache(table),
         false -> {}
     };
     match outgoing_bytes != 0u32 {
         true -> {
-            |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
-            |tape|::pair(t, out, |tape|::SUB, 1u8, INDIRECT_DISPATCH_SCRATCH_REG);
+            |tape|::immediate(table, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
+            |tape|::pair(table, out, |tape|::SUB, 1u8, INDIRECT_DISPATCH_SCRATCH_REG);
         },
         false -> {}
     };
@@ -2391,7 +2421,7 @@ public machine emit_indirect_call_site(
 // Alpha's signed `JLT` matches unsigned order). Compatible with 2-pass
 // sizing (`t.writing == false`) and writing (`t.writing == true`).
 public machine emit_indirect_dispatch_stub(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     targets: @[IndirectDispatchTarget]
 ) -> bool8 {
@@ -2411,42 +2441,42 @@ public machine emit_indirect_dispatch_stub(
                 true -> targets.length * 4u64 + 4u64,
                 false -> 16384u64
             };
-            step(t, out, targets, @mutable wk_kind[..], @mutable wk_a[..], @mutable wk_b[..], 1u64, budget)
+            step(table, out, targets, @mutable wk_kind[..], @mutable wk_a[..], @mutable wk_b[..], 1u64, budget)
         }
     }
 
     machine zero_u8_64(
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = 0u8;
-                zero_u8_64(buf, idx + 1u64)
+                buffer[index] = 0u8;
+                zero_u8_64(buffer, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine zero_u64_64(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = 0u64;
-                zero_u64_64(buf, idx + 1u64)
+                buffer[index] = 0u64;
+                zero_u64_64(buffer, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine step(
-        t: @mutable |tape|::Tape,
+        table: @mutable |tape|::Tape,
         out: @mutable [u8],
         targets: @[IndirectDispatchTarget],
         wk_kind: @mutable [u8],
@@ -2463,51 +2493,51 @@ public machine emit_indirect_dispatch_stub(
             _ -> {
                 let nsp: u64 = sp - 1u64;
                 let kind: u8 = wk_kind[nsp];
-                let a: u64 = wk_a[nsp];
-                let b: u64 = wk_b[nsp];
+                let left: u64 = wk_a[nsp];
+                let right: u64 = wk_b[nsp];
                 transition {
                     kind == DISPATCH_FRAME_RESOLVE -> {
-                        |tape|::resolve(t, out, a);
-                        step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                        |tape|::resolve(table, out, left);
+                        step(table, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
                     },
-                    a > b || b > targets.length -> false,
-                    b - a == 0u64 -> {
-                        |tape|::byte(t, out, |tape|::TRAP);
-                        step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                    left > right || right > targets.length -> false,
+                    right - left == 0u64 -> {
+                        |tape|::byte(table, out, |tape|::TRAP);
+                        step(table, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
                     },
-                    b - a == 1u64 && a < targets.length -> {
-                        let entry: IndirectDispatchTarget = targets[a];
-                        |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, entry.machine_id);
-                        |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
-                        |tape|::word(t, out, entry.address);
-                        |tape|::byte(t, out, |tape|::TRAP);
-                        step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                    right - left == 1u64 && left < targets.length -> {
+                        let entry: IndirectDispatchTarget = targets[left];
+                        |tape|::immediate(table, out, INDIRECT_DISPATCH_SCRATCH_REG, entry.machine_id);
+                        |tape|::pair(table, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                        |tape|::word(table, out, entry.address);
+                        |tape|::byte(table, out, |tape|::TRAP);
+                        step(table, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
                     },
-                    b - a == 1u64 -> false,
+                    right - left == 1u64 -> false,
                     _ -> {
-                        let len: u64 = b - a;
-                        let half: u64 = len / 2u64;
-                        let mid: u64 = a + half;
+                        let byte_length: u64 = right - left;
+                        let half: u64 = byte_length / 2u64;
+                        let mid: u64 = left + half;
                         transition mid >= targets.length || wk_kind.length < 3u64 || nsp > wk_kind.length - 3u64 {
                             true -> false,
                             false -> {
                                 let pivot: IndirectDispatchTarget = targets[mid];
-                                |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, pivot.machine_id);
-                                |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
-                                |tape|::word(t, out, pivot.address);
-                                |tape|::pair(t, out, |tape|::JLT, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
-                                let left_patch: u64 = |tape|::forward(t, out);
+                                |tape|::immediate(table, out, INDIRECT_DISPATCH_SCRATCH_REG, pivot.machine_id);
+                                |tape|::pair(table, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                |tape|::word(table, out, pivot.address);
+                                |tape|::pair(table, out, |tape|::JLT, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                let left_patch: u64 = |tape|::forward(table, out);
                                 // Push left subtree, resolve label, then right subtree (LIFO -> right emits first).
                                 wk_kind[nsp] = DISPATCH_FRAME_SUBTREE;
-                                wk_a[nsp] = a;
+                                wk_a[nsp] = left;
                                 wk_b[nsp] = mid;
                                 wk_kind[nsp + 1u64] = DISPATCH_FRAME_RESOLVE;
                                 wk_a[nsp + 1u64] = left_patch;
                                 wk_b[nsp + 1u64] = 0u64;
                                 wk_kind[nsp + 2u64] = DISPATCH_FRAME_SUBTREE;
                                 wk_a[nsp + 2u64] = mid + 1u64;
-                                wk_b[nsp + 2u64] = b;
-                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp + 3u64, budget - 1u64)
+                                wk_b[nsp + 2u64] = right;
+                                step(table, out, targets, wk_kind, wk_a, wk_b, nsp + 3u64, budget - 1u64)
                             }
                         }
                     }

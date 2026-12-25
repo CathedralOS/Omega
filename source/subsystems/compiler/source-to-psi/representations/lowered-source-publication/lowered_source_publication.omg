@@ -102,58 +102,58 @@ machine owner_key_eq(
 
 machine find_owner_insert_pos(
     rows: @[|corr|::SymbolOwnerKey],
-    len: u64,
+    byte_length: u64,
     target: |corr|::SymbolOwnerKey,
-    idx: u64
+    index: u64
 ) -> u64
-    requires len <= rows.length
-    requires idx <= len
-    ensures result <= len
-    terminates by len - idx {
-    match idx < len {
-        false -> len,
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
+        false -> byte_length,
         true ->
-            match owner_key_less(rows[idx], target) {
-                true -> find_owner_insert_pos(rows, len, target, idx + 1u64),
-                false -> idx
+            match owner_key_less(rows[index], target) {
+                true -> find_owner_insert_pos(rows, byte_length, target, index + 1u64),
+                false -> index
             }
     }
 }
 
 machine shift_owners_right(
     rows: @mutable [|corr|::SymbolOwnerKey],
-    pos: u64,
+    position: u64,
     cursor: u64
 )
-    requires pos <= cursor
+    requires position <= cursor
     requires cursor < rows.length
-    terminates by cursor - pos {
-    match cursor > pos {
+    terminates by cursor - position {
+    match cursor > position {
         false -> {},
         true -> {
             rows[cursor] = rows[cursor - 1u64];
-            shift_owners_right(rows, pos, cursor - 1u64)
+            shift_owners_right(rows, position, cursor - 1u64)
         }
     }
 }
 
 machine insert_unique_owner_sorted(
     out: @mutable [|corr|::SymbolOwnerKey],
-    len: u64,
+    byte_length: u64,
     key: |corr|::SymbolOwnerKey
 ) -> MathBodiesOutcome
-    requires len <= out.length
+    requires byte_length <= out.length
     ensures result.count <= out.length {
-    let pos: u64 = find_owner_insert_pos(@out[..], len, key, 0u64);
-    match pos < len && owner_key_eq(out[pos], key) {
-        true -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
+    let position: u64 = find_owner_insert_pos(@out[..], byte_length, key, 0u64);
+    match position < byte_length && owner_key_eq(out[position], key) {
+        true -> MathBodiesOutcome { status: MATH_BODIES_OK, count: byte_length },
         false ->
-            match len < out.length {
+            match byte_length < out.length {
                 false -> MathBodiesOutcome { status: MATH_BODIES_ERR_CAPACITY, count: 0u64 },
                 true -> {
-                    shift_owners_right(out, pos, len);
-                    out[pos] = key;
-                    MathBodiesOutcome { status: MATH_BODIES_OK, count: len + 1u64 }
+                    shift_owners_right(out, position, byte_length);
+                    out[position] = key;
+                    MathBodiesOutcome { status: MATH_BODIES_OK, count: byte_length + 1u64 }
                 }
             }
     }
@@ -161,25 +161,25 @@ machine insert_unique_owner_sorted(
 
 machine collect_math_functions_loop(
     functions: @[MathSignatureFunctionRow],
-    idx: u64,
+    index: u64,
     out: @mutable [|corr|::SymbolOwnerKey],
-    len: u64
+    byte_length: u64
 ) -> MathBodiesOutcome
-    requires idx <= functions.length
-    requires len <= out.length
+    requires index <= functions.length
+    requires byte_length <= out.length
     ensures result.count <= out.length
-    terminates by functions.length - idx {
-    transition idx < functions.length {
-        false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
+    terminates by functions.length - index {
+    transition index < functions.length {
+        false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: byte_length },
         true -> {
-            let row: MathSignatureFunctionRow = functions[idx];
+            let row: MathSignatureFunctionRow = functions[index];
             match row.is_function && row.has_body {
-                false -> collect_math_functions_loop(functions, idx + 1u64, out, len),
+                false -> collect_math_functions_loop(functions, index + 1u64, out, byte_length),
                 true -> {
-                    let ins: MathBodiesOutcome = insert_unique_owner_sorted(out, len, row.machine);
+                    let ins: MathBodiesOutcome = insert_unique_owner_sorted(out, byte_length, row.machine);
                     match ins.status != MATH_BODIES_OK {
                         true -> ins,
-                        false -> collect_math_functions_loop(functions, idx + 1u64, out, ins.count)
+                        false -> collect_math_functions_loop(functions, index + 1u64, out, ins.count)
                     }
                 }
             }
@@ -189,25 +189,25 @@ machine collect_math_functions_loop(
 
 machine collect_math_laws_loop(
     laws: @[MathSignatureLawRow],
-    idx: u64,
+    index: u64,
     out: @mutable [|corr|::SymbolOwnerKey],
-    len: u64
+    byte_length: u64
 ) -> MathBodiesOutcome
-    requires idx <= laws.length
-    requires len <= out.length
+    requires index <= laws.length
+    requires byte_length <= out.length
     ensures result.count <= out.length
-    terminates by laws.length - idx {
-    transition idx < laws.length {
-        false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
+    terminates by laws.length - index {
+    transition index < laws.length {
+        false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: byte_length },
         true -> {
-            let law: MathSignatureLawRow = laws[idx];
+            let law: MathSignatureLawRow = laws[index];
             match law.proof_kind == LAW_PROOF_ASSUMED {
-                true -> collect_math_laws_loop(laws, idx + 1u64, out, len),
+                true -> collect_math_laws_loop(laws, index + 1u64, out, byte_length),
                 false -> {
-                    let ins: MathBodiesOutcome = insert_unique_owner_sorted(out, len, law.machine);
+                    let ins: MathBodiesOutcome = insert_unique_owner_sorted(out, byte_length, law.machine);
                     match ins.status != MATH_BODIES_OK {
                         true -> ins,
-                        false -> collect_math_laws_loop(laws, idx + 1u64, out, ins.count)
+                        false -> collect_math_laws_loop(laws, index + 1u64, out, ins.count)
                     }
                 }
             }

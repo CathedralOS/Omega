@@ -75,28 +75,28 @@ machine fail_state(
 
 machine read_le_u32(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none {
-    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 machine read_le_u64(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u64
-    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
     reaches none {
     |cb|::u64_from_le_bytes(
-        bytes[off],
-        bytes[off + 1u64],
-        bytes[off + 2u64],
-        bytes[off + 3u64],
-        bytes[off + 4u64],
-        bytes[off + 5u64],
-        bytes[off + 6u64],
-        bytes[off + 7u64]
+        bytes[offset],
+        bytes[offset + 1u64],
+        bytes[offset + 2u64],
+        bytes[offset + 3u64],
+        bytes[offset + 4u64],
+        bytes[offset + 5u64],
+        bytes[offset + 6u64],
+        bytes[offset + 7u64]
     )
 }
 
@@ -105,30 +105,30 @@ machine bytes_eq_at(
     start_a: u64,
     buf_b: @[u8],
     start_b: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    match len <= buf_a.length && start_a <= buf_a.length - len && len <= buf_b.length && start_b <= buf_b.length - len {
+    match byte_length <= buf_a.length && start_a <= buf_a.length - byte_length && byte_length <= buf_b.length && start_b <= buf_b.length - byte_length {
         false -> false,
-        true -> cmp(buf_a, start_a, buf_b, start_b, len, 0u64)
+        true -> cmp(buf_a, start_a, buf_b, start_b, byte_length, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
+        left_slice: @[u8],
         sa: u64,
-        b: @[u8],
+        bytes: @[u8],
         sb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && sa <= a.length && sb <= b.length
+        requires index <= byte_length && sa <= left_slice.length && sb <= bytes.length
         reaches none
-        terminates by len - i {
-        transition i < len && sa < a.length && sb < b.length {
-            false -> (i >= len),
+        terminates by byte_length - index {
+        transition index < byte_length && sa < left_slice.length && sb < bytes.length {
+            false -> (index >= byte_length),
             true ->
-                match a[sa] == b[sb] {
-                    true -> cmp(a, sa + 1u64, b, sb + 1u64, len, i + 1u64),
+                match left_slice[sa] == bytes[sb] {
+                    true -> cmp(left_slice, sa + 1u64, bytes, sb + 1u64, byte_length, index + 1u64),
                     false -> false
                 }
         }
@@ -146,17 +146,17 @@ machine all_zero(
 
     machine loop(
         bytes: @[u8],
-        i: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end && end <= bytes.length
+        requires index <= end && end <= bytes.length
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             false -> true,
             true ->
-                match bytes[i] == 0u8 {
-                    true -> loop (bytes, i + 1u64, end),
+                match bytes[index] == 0u8 {
+                    true -> loop (bytes, index + 1u64, end),
                     false -> false
                 }
         }
@@ -174,18 +174,18 @@ machine contains_nul(
 
     machine loop(
         bytes: @[u8],
-        i: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end && end <= bytes.length
+        requires index <= end && end <= bytes.length
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             false -> false,
             true ->
-                match bytes[i] == 0u8 {
+                match bytes[index] == 0u8 {
                     true -> true,
-                    false -> loop (bytes, i + 1u64, end)
+                    false -> loop (bytes, index + 1u64, end)
                 }
         }
     }
@@ -205,14 +205,14 @@ machine align_checked(
         true -> AlignResult { ok: false, value: 0u64 },
         false -> {
             let mask: u64 = alignment - 1u64;
-            let rem: u64 = match (alignment & mask) == 0u64 {
+            let remaining: u64 = match (alignment & mask) == 0u64 {
                 true -> value & mask,
                 false -> value % alignment
             };
-            match rem == 0u64 {
+            match remaining == 0u64 {
                 true -> AlignResult { ok: true, value: value },
                 false -> {
-                    let add: u64 = alignment - rem;
+                    let add: u64 = alignment - remaining;
                     match value <= 18446744073709551615u64 - add {
                         true -> AlignResult { ok: true, value: value + add },
                         false -> AlignResult { ok: false, value: 0u64 }
@@ -421,7 +421,7 @@ public machine validate_macho_container_mapping(
     machine scan_cmds(
         bytes: @[u8],
         cmd_count: u64,
-        idx: u64,
+        index: u64,
         cursor: u64,
         cmds_end: u64,
         page_size: u64,
@@ -430,15 +430,15 @@ public machine validate_macho_container_mapping(
         stack_size: u64,
         st: ScanState
     ) -> ScanState
-        requires idx <= cmd_count
-            && st.dylib_count <= idx
+        requires index <= cmd_count
+            && st.dylib_count <= index
             && cursor <= cmds_end
             && cmds_end <= bytes.length
             && (page_size == 0x4000u64 || page_size == 0x1000u64)
             && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
         reaches none
-        terminates by cmd_count - idx {
-        transition idx < cmd_count {
+        terminates by cmd_count - index {
+        transition index < cmd_count {
             false ->
                 match cursor == cmds_end {
                     true -> st,
@@ -449,15 +449,15 @@ public machine validate_macho_container_mapping(
                     false -> fail_state(),
                     true -> {
                         let cmd: u32 = read_le_u32(bytes, cursor);
-                        let sz: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
-                        match sz < 8u64 || (sz & 7u64) != 0u64 || sz > cmds_end - cursor || sz > bytes.length || cursor > bytes.length - sz {
+                        let size: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
+                        match size < 8u64 || (size & 7u64) != 0u64 || size > cmds_end - cursor || size > bytes.length || cursor > bytes.length - size {
                             true -> fail_state(),
                             false -> {
-                                let next_cur: u64 = cursor + sz;
+                                let next_cur: u64 = cursor + size;
                                 let next_st: ScanState = match cmd {
-                                    0x19u32 -> handle_segment(bytes, cursor, sz, page_size, st),
+                                    0x19u32 -> handle_segment(bytes, cursor, size, page_size, st),
                                     0xcu32 ->
-                                        match sz < 32u64 || bytes.length < 25u64 || cursor > bytes.length - 25u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
+                                        match size < 32u64 || bytes.length < 25u64 || cursor > bytes.length - 25u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
                                                 || bytes[cursor + 24u64] == 0u8 || !contains_nul(bytes, cursor + 24u64, next_cur) {
                                             true -> fail_state(),
                                             false ->
@@ -473,17 +473,17 @@ public machine validate_macho_container_mapping(
                                                     entry_file_offset: st.entry_file_offset
                                                 }
                                         },
-                                    0xdu32 -> handle_id_dylib(bytes, cursor, sz, next_cur, is_dylib, expected_install_name, st),
-                                    0x80000033u32 -> handle_exports_trie(bytes, cursor, sz, is_dylib, st),
-                                    _ -> handle_singleton(bytes, cmd, cursor, sz, is_dylib, stack_size, st)
+                                    0xdu32 -> handle_id_dylib(bytes, cursor, size, next_cur, is_dylib, expected_install_name, st),
+                                    0x80000033u32 -> handle_exports_trie(bytes, cursor, size, is_dylib, st),
+                                    _ -> handle_singleton(bytes, cmd, cursor, size, is_dylib, stack_size, st)
                                 };
-                                match !next_st.ok || next_st.dylib_count > idx + 1u64 {
+                                match !next_st.ok || next_st.dylib_count > index + 1u64 {
                                     true -> next_st,
                                     false ->
                                         scan_cmds(
                                             bytes,
                                             cmd_count,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             next_cur,
                                             cmds_end,
                                             page_size,
@@ -502,20 +502,20 @@ public machine validate_macho_container_mapping(
         machine handle_id_dylib(
             bytes: @[u8],
             cursor: u64,
-            sz: u64,
+            size: u64,
             next_cur: u64,
             is_dylib: bool8,
             expected_install_name: @[u8],
             st: ScanState
         ) -> ScanState
-            requires sz <= bytes.length
-                && cursor <= bytes.length - sz
-                && next_cur == cursor + sz
+            requires size <= bytes.length
+                && cursor <= bytes.length - size
+                && next_cur == cursor + size
                 && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
             reaches none {
             let expected_size: u64 = |mplan|::macho_dylib_command_size(expected_install_name.length);
             let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), expected_install_name);
-            match !is_dylib || (st.singletons & 256u32) != 0u32 || sz != expected_size || sz < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
+            match !is_dylib || (st.singletons & 256u32) != 0u32 || size != expected_size || size < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
                 true -> fail_state(),
                 false -> {
                     let path_start: u64 = cursor + 24u64;
@@ -555,13 +555,13 @@ public machine validate_macho_container_mapping(
         machine handle_exports_trie(
             bytes: @[u8],
             cursor: u64,
-            sz: u64,
+            size: u64,
             is_dylib: bool8,
             st: ScanState
         ) -> ScanState
-            requires sz <= bytes.length && cursor <= bytes.length - sz
+            requires size <= bytes.length && cursor <= bytes.length - size
             reaches none {
-            match !is_dylib || sz != 16u64 || (st.singletons & 512u32) != 0u32 || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
+            match !is_dylib || size != 16u64 || (st.singletons & 512u32) != 0u32 || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
                 true -> fail_state(),
                 false -> {
                     let trie_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
@@ -588,18 +588,18 @@ public machine validate_macho_container_mapping(
         machine handle_segment(
             bytes: @[u8],
             cursor: u64,
-            sz: u64,
+            size: u64,
             page_size: u64,
             st: ScanState
         ) -> ScanState
-            requires sz >= 8u64
-                && sz <= bytes.length
-                && cursor <= bytes.length - sz
+            requires size >= 8u64
+                && size <= bytes.length
+                && cursor <= bytes.length - size
                 && bytes.length >= 8u64
                 && cursor <= bytes.length - 8u64
                 && (page_size == 0x4000u64 || page_size == 0x1000u64)
             reaches none {
-            match sz < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
+            match size < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
                 true -> fail_state(),
                 false -> {
                     let name_off: u64 = cursor + 8u64;
@@ -608,7 +608,7 @@ public machine validate_macho_container_mapping(
                             match bytes_eq_at(bytes, name_off, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 0u32, page_size);
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 0u32, page_size);
                                     match !seg.present || st.pagezero.present {
                                         true -> fail_state(),
                                         false ->
@@ -630,7 +630,7 @@ public machine validate_macho_container_mapping(
                             match bytes_eq_at(bytes, name_off, "__TEXT\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 5u32, page_size);
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 5u32, page_size);
                                     match !seg.present || st.text.present {
                                         true -> fail_state(),
                                         false ->
@@ -652,7 +652,7 @@ public machine validate_macho_container_mapping(
                             match bytes_eq_at(bytes, name_off, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 3u32, page_size);
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 3u32, page_size);
                                     match !seg.present || st.data_seg.present {
                                         true -> fail_state(),
                                         false ->
@@ -674,7 +674,7 @@ public machine validate_macho_container_mapping(
                             match bytes_eq_at(bytes, name_off, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 1u32, page_size);
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 1u32, page_size);
                                     match !seg.present || st.linkedit.present {
                                         true -> fail_state(),
                                         false ->
@@ -702,12 +702,12 @@ public machine validate_macho_container_mapping(
             bytes: @[u8],
             cmd: u32,
             cursor: u64,
-            sz: u64,
+            size: u64,
             is_dylib: bool8,
             stack_size: u64,
             st: ScanState
         ) -> ScanState
-            requires sz <= bytes.length && cursor <= bytes.length - sz
+            requires size <= bytes.length && cursor <= bytes.length - size
             reaches none {
             let mask: u32 = match cmd {
                 0xeu32 -> 1u32,
@@ -732,7 +732,7 @@ public machine validate_macho_container_mapping(
                 _ -> 0u64
             };
             let disallowed_for_dylib: bool8 = is_dylib && (cmd == 0xeu32 || cmd == 0x80000028u32);
-            match mask == 0u32 || disallowed_for_dylib || sz != exp_sz || (st.singletons & mask) != 0u32 {
+            match mask == 0u32 || disallowed_for_dylib || size != exp_sz || (st.singletons & mask) != 0u32 {
                 true -> fail_state(),
                 false -> {
                     let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();

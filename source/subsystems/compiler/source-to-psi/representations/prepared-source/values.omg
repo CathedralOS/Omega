@@ -66,23 +66,23 @@ public data ResolvedConstantsSummary [copy] {
 }
 
 public machine symbol_key_valid(
-    s: SymbolKey
+    state: SymbolKey
 ) -> bool8 {
-    s.generation != 0u32
+    state.generation != 0u32
 }
 
 public machine symbol_key_eq(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 public machine symbol_key_lt(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
 machine find_deferred_recipe(

@@ -614,12 +614,12 @@ machine sparse_hash(
 }
 
 machine sparse_next_bucket(
-    pos: u64,
+    position: u64,
     bucket_len: u64
 ) -> u64
     requires bucket_len > 0u64 {
-    match pos < bucket_len - 1u64 {
-        true -> pos + 1u64,
+    match position < bucket_len - 1u64 {
+        true -> position + 1u64,
         false -> 0u64
     }
 }
@@ -629,18 +629,18 @@ machine sparse_probe_find(
     keys: @[u32],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> u64
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> 0u64,
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> 0u64,
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
-                _ -> sparse_probe_find(buckets, keys, count, key, sparse_next_bucket(pos, buckets.length), remaining - 1u64)
+                _ -> sparse_probe_find(buckets, keys, count, key, sparse_next_bucket(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -668,21 +668,21 @@ machine sparse_probe_insert(
     entry_buckets: @mutable [u32],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> SparseInsert
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> SparseInsert { .. },
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> SparseInsert { .. },
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && pos <= 4294967295u64 {
+                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && position <= 4294967295u64 {
                         true -> {
                             keys[count] = key;
-                            entry_buckets[count] = pos as u32;
-                            buckets[pos] = (count + 1u64) as u32;
+                            entry_buckets[count] = position as u32;
+                            buckets[position] = (count + 1u64) as u32;
                             SparseInsert { entry_index: count, inserted: true, ok: true }
                         },
                         false -> SparseInsert { .. }
@@ -690,7 +690,7 @@ machine sparse_probe_insert(
                 },
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
                     SparseInsert { entry_index: raw - 1u64, inserted: false, ok: true },
-                _ -> sparse_probe_insert(buckets, keys, entry_buckets, count, key, sparse_next_bucket(pos, buckets.length), remaining - 1u64)
+                _ -> sparse_probe_insert(buckets, keys, entry_buckets, count, key, sparse_next_bucket(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -986,17 +986,17 @@ public machine set_index_minimum_length(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.index_minimum_length.buckets[..],
                 @mutable verdict.index_minimum_length.keys[..],
                 @mutable verdict.index_minimum_length.entry_buckets[..],
                 verdict.index_minimum_length.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.index_minimum_length.values.length {
+            match outcome.ok && outcome.entry_index < verdict.index_minimum_length.values.length {
                 true -> {
-                    verdict.index_minimum_length.values[res.entry_index] = value;
-                    match res.inserted && verdict.index_minimum_length.count < verdict.index_minimum_length.keys.length {
+                    verdict.index_minimum_length.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.index_minimum_length.count < verdict.index_minimum_length.keys.length {
                         true -> {
                             verdict.index_minimum_length.count = verdict.index_minimum_length.count + 1u64;
                         },
@@ -1039,17 +1039,17 @@ public machine set_guarded_index(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.guarded_index.buckets[..],
                 @mutable verdict.guarded_index.keys[..],
                 @mutable verdict.guarded_index.entry_buckets[..],
                 verdict.guarded_index.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.guarded_index.values.length {
+            match outcome.ok && outcome.entry_index < verdict.guarded_index.values.length {
                 true -> {
-                    verdict.guarded_index.values[res.entry_index] = value;
-                    match res.inserted && verdict.guarded_index.count < verdict.guarded_index.keys.length {
+                    verdict.guarded_index.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.guarded_index.count < verdict.guarded_index.keys.length {
                         true -> {
                             verdict.guarded_index.count = verdict.guarded_index.count + 1u64;
                         },
@@ -1092,17 +1092,17 @@ public machine set_window_origin(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.window_origin.buckets[..],
                 @mutable verdict.window_origin.keys[..],
                 @mutable verdict.window_origin.entry_buckets[..],
                 verdict.window_origin.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.window_origin.values.length {
+            match outcome.ok && outcome.entry_index < verdict.window_origin.values.length {
                 true -> {
-                    verdict.window_origin.values[res.entry_index] = value;
-                    match res.inserted && verdict.window_origin.count < verdict.window_origin.keys.length {
+                    verdict.window_origin.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.window_origin.count < verdict.window_origin.keys.length {
                         true -> {
                             verdict.window_origin.count = verdict.window_origin.count + 1u64;
                         },
@@ -1145,17 +1145,17 @@ public machine set_window_end(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.window_end.buckets[..],
                 @mutable verdict.window_end.keys[..],
                 @mutable verdict.window_end.entry_buckets[..],
                 verdict.window_end.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.window_end.values.length {
+            match outcome.ok && outcome.entry_index < verdict.window_end.values.length {
                 true -> {
-                    verdict.window_end.values[res.entry_index] = value;
-                    match res.inserted && verdict.window_end.count < verdict.window_end.keys.length {
+                    verdict.window_end.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.window_end.count < verdict.window_end.keys.length {
                         true -> {
                             verdict.window_end.count = verdict.window_end.count + 1u64;
                         },
@@ -1198,17 +1198,17 @@ public machine set_operand_order(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.operand_order.buckets[..],
                 @mutable verdict.operand_order.keys[..],
                 @mutable verdict.operand_order.entry_buckets[..],
                 verdict.operand_order.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.operand_order.values.length {
+            match outcome.ok && outcome.entry_index < verdict.operand_order.values.length {
                 true -> {
-                    verdict.operand_order.values[res.entry_index] = value;
-                    match res.inserted && verdict.operand_order.count < verdict.operand_order.keys.length {
+                    verdict.operand_order.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.operand_order.count < verdict.operand_order.keys.length {
                         true -> {
                             verdict.operand_order.count = verdict.operand_order.count + 1u64;
                         },
@@ -1251,17 +1251,17 @@ public machine set_bounded_sum(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.bounded_sum.buckets[..],
                 @mutable verdict.bounded_sum.keys[..],
                 @mutable verdict.bounded_sum.entry_buckets[..],
                 verdict.bounded_sum.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.bounded_sum.values.length {
+            match outcome.ok && outcome.entry_index < verdict.bounded_sum.values.length {
                 true -> {
-                    verdict.bounded_sum.values[res.entry_index] = value;
-                    match res.inserted && verdict.bounded_sum.count < verdict.bounded_sum.keys.length {
+                    verdict.bounded_sum.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.bounded_sum.count < verdict.bounded_sum.keys.length {
                         true -> {
                             verdict.bounded_sum.count = verdict.bounded_sum.count + 1u64;
                         },
@@ -1316,17 +1316,17 @@ public machine set_moved_into_argument(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.moved_into_argument.buckets[..],
                 @mutable verdict.moved_into_argument.keys[..],
                 @mutable verdict.moved_into_argument.entry_buckets[..],
                 verdict.moved_into_argument.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.moved_into_argument.values.length {
+            match outcome.ok && outcome.entry_index < verdict.moved_into_argument.values.length {
                 true -> {
-                    verdict.moved_into_argument.values[res.entry_index] = value;
-                    match res.inserted && verdict.moved_into_argument.count < verdict.moved_into_argument.keys.length {
+                    verdict.moved_into_argument.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.moved_into_argument.count < verdict.moved_into_argument.keys.length {
                         true -> {
                             verdict.moved_into_argument.count = verdict.moved_into_argument.count + 1u64;
                         },
@@ -1369,17 +1369,17 @@ public machine set_moved_into_local(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.moved_into_local.buckets[..],
                 @mutable verdict.moved_into_local.keys[..],
                 @mutable verdict.moved_into_local.entry_buckets[..],
                 verdict.moved_into_local.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.moved_into_local.values.length {
+            match outcome.ok && outcome.entry_index < verdict.moved_into_local.values.length {
                 true -> {
-                    verdict.moved_into_local.values[res.entry_index] = value;
-                    match res.inserted && verdict.moved_into_local.count < verdict.moved_into_local.keys.length {
+                    verdict.moved_into_local.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.moved_into_local.count < verdict.moved_into_local.keys.length {
                         true -> {
                             verdict.moved_into_local.count = verdict.moved_into_local.count + 1u64;
                         },
@@ -1422,17 +1422,17 @@ public machine set_payload_case(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.payload_case.buckets[..],
                 @mutable verdict.payload_case.keys[..],
                 @mutable verdict.payload_case.entry_buckets[..],
                 verdict.payload_case.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.payload_case.values.length {
+            match outcome.ok && outcome.entry_index < verdict.payload_case.values.length {
                 true -> {
-                    verdict.payload_case.values[res.entry_index] = value;
-                    match res.inserted && verdict.payload_case.count < verdict.payload_case.keys.length {
+                    verdict.payload_case.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.payload_case.count < verdict.payload_case.keys.length {
                         true -> {
                             verdict.payload_case.count = verdict.payload_case.count + 1u64;
                         },
@@ -1475,17 +1475,17 @@ public machine set_literal_domain(
             }
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.literal_domain.buckets[..],
                 @mutable verdict.literal_domain.keys[..],
                 @mutable verdict.literal_domain.entry_buckets[..],
                 verdict.literal_domain.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.literal_domain.values.length {
+            match outcome.ok && outcome.entry_index < verdict.literal_domain.values.length {
                 true -> {
-                    verdict.literal_domain.values[res.entry_index] = value;
-                    match res.inserted && verdict.literal_domain.count < verdict.literal_domain.keys.length {
+                    verdict.literal_domain.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.literal_domain.count < verdict.literal_domain.keys.length {
                         true -> {
                             verdict.literal_domain.count = verdict.literal_domain.count + 1u64;
                         },
@@ -1529,17 +1529,17 @@ public machine set_progress_call(
             true
         },
         false -> {
-            let res: SparseInsert = sparse_insert_entry(
+            let outcome: SparseInsert = sparse_insert_entry(
                 @mutable verdict.progress_calls.buckets[..],
                 @mutable verdict.progress_calls.keys[..],
                 @mutable verdict.progress_calls.entry_buckets[..],
                 verdict.progress_calls.count,
                 slot
             );
-            match res.ok && res.entry_index < verdict.progress_calls.values.length {
+            match outcome.ok && outcome.entry_index < verdict.progress_calls.values.length {
                 true -> {
-                    verdict.progress_calls.values[res.entry_index] = value;
-                    match res.inserted && verdict.progress_calls.count < verdict.progress_calls.keys.length {
+                    verdict.progress_calls.values[outcome.entry_index] = value;
+                    match outcome.inserted && verdict.progress_calls.count < verdict.progress_calls.keys.length {
                         true -> {
                             verdict.progress_calls.count = verdict.progress_calls.count + 1u64;
                         },
@@ -1690,20 +1690,20 @@ machine store_wide_range(
     range: Interval
 )
     requires slot < MAX_CHECKED_VALUES {
-    let res: SparseInsert = sparse_insert_entry(
+    let outcome: SparseInsert = sparse_insert_entry(
         @mutable verdict.wide_ranges.buckets[..],
         @mutable verdict.wide_ranges.keys[..],
         @mutable verdict.wide_ranges.entry_buckets[..],
         verdict.wide_ranges.count,
         slot
     );
-    match res.ok && res.entry_index < verdict.wide_ranges.values.length {
+    match outcome.ok && outcome.entry_index < verdict.wide_ranges.values.length {
         true -> {
-            verdict.wide_ranges.values[res.entry_index] = range;
+            verdict.wide_ranges.values[outcome.entry_index] = range;
             verdict.range_tag[slot] = RANGE_TAG_WIDE;
             verdict.range_lo[slot] = 0u32;
             verdict.range_hi[slot] = 0u32;
-            match res.inserted && verdict.wide_ranges.count < verdict.wide_ranges.keys.length {
+            match outcome.inserted && verdict.wide_ranges.count < verdict.wide_ranges.keys.length {
                 true -> {
                     verdict.wide_ranges.count = verdict.wide_ranges.count + 1u64;
                 },

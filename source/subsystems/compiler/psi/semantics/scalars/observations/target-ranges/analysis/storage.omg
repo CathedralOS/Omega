@@ -68,7 +68,7 @@ data ExpandWritesResult [copy] {
 machine expand_writes_loop(
     writes: @[StorageWriteRow],
     write_len: u64,
-    idx: u64,
+    index: u64,
     loc_id: u64,
     pending: @mutable [u64],
     pending_len: u64,
@@ -78,9 +78,9 @@ machine expand_writes_loop(
 ) -> ExpandWritesResult
     requires write_len <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
     ensures result.pending_len <= pending.length && result.out_len <= out_terms.length
-    requires idx <= write_len
-    terminates by write_len - idx {
-    transition (idx >= write_len) {
+    requires index <= write_len
+    terminates by write_len - index {
+    transition (index >= write_len) {
         true -> ExpandWritesResult {
                 ok: true,
                 pending_len: pending_len,
@@ -88,9 +88,9 @@ machine expand_writes_loop(
                 found_any: found_any
             },
         false -> {
-            let row: StorageWriteRow = writes[idx];
+            let row: StorageWriteRow = writes[index];
             transition (row.location_id != loc_id) {
-                true -> expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len, out_terms, out_len, found_any),
+                true -> expand_writes_loop(writes, write_len, index + 1u64, loc_id, pending, pending_len, out_terms, out_len, found_any),
                 false -> {
                     transition (row.is_copy) {
                         true -> {
@@ -103,7 +103,7 @@ machine expand_writes_loop(
                                     },
                                 false -> {
                                     pending[pending_len] = row.source_location_or_term;
-                                    expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len + 1u64, out_terms, out_len, true)
+                                    expand_writes_loop(writes, write_len, index + 1u64, loc_id, pending, pending_len + 1u64, out_terms, out_len, true)
                                 }
                             }
                         },
@@ -116,7 +116,7 @@ machine expand_writes_loop(
                                         out_len: pushed.out_len,
                                         found_any: true
                                     },
-                                false -> expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len, out_terms, pushed.out_len, true)
+                                false -> expand_writes_loop(writes, write_len, index + 1u64, loc_id, pending, pending_len, out_terms, pushed.out_len, true)
                             }
                         }
                     }
@@ -310,15 +310,15 @@ machine storage_next_slot(
 
 machine storage_zero_slots_loop(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index == slots.length {
         true -> {},
         false -> {
-            slots[idx] = 0u64;
-            storage_zero_slots_loop(slots, idx + 1u64)
+            slots[index] = 0u64;
+            storage_zero_slots_loop(slots, index + 1u64)
         }
     }
 }

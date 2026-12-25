@@ -15,8 +15,8 @@ machine discard_instruction(
     inst: @|selected_ir|::SelectedInstructionEntry,
     live: @[bool8]
 ) -> bool8 {
-    let dst: u64 = (inst.destination_vreg as u64);
-    inst.opcode == |selected_ir|::SEL_OP_NOP || (live.length > 0 && dst < live.length && |operands|::removable_row(inst) && !live[dst])
+    let destination: u64 = (inst.destination_vreg as u64);
+    inst.opcode == |selected_ir|::SEL_OP_NOP || (live.length > 0 && destination < live.length && |operands|::removable_row(inst) && !live[destination])
 }
 
 // Before tracing uses only explicit NOPs can go. Afterwards the same
@@ -272,8 +272,8 @@ machine block_may_read_incoming_flags(
     transition target_block < program.block_count && target_block < |selected_ir|::MAX_SELECTED_BLOCKS {
         false -> true,
         true -> {
-            let b: @|selected_ir|::SelectedBlockEntry = @si_blocks[target_block];
-            transition b.instructions_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && b.instructions_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - b.instructions_start {
+            let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[target_block];
+            transition block.instructions_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block.instructions_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block.instructions_start {
                 false -> true,
                 true ->
                     block_may_read_incoming_flags_loop(
@@ -285,8 +285,8 @@ machine block_may_read_incoming_flags(
                         si_trapping,
                         si_arg_vregs,
                         si_arg_param_bits,
-                        b.instructions_start,
-                        b.instructions_start + b.instructions_len,
+                        block.instructions_start,
+                        block.instructions_start + block.instructions_len,
                         si_terminators[target_block].terminator_kind
                     )
             }
@@ -561,14 +561,14 @@ machine eliminate_in_range(
 machine call_reads(
     arguments: @[u64],
     wanted: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= arguments.length
-    terminates by arguments.length - i {
+    requires index <= arguments.length
+    terminates by arguments.length - index {
     transition {
-        i >= arguments.length -> false,
-        arguments[i] == wanted -> true,
-        _ -> call_reads(arguments, wanted, i + 1)
+        index >= arguments.length -> false,
+        arguments[index] == wanted -> true,
+        _ -> call_reads(arguments, wanted, index + 1)
     }
 }
 
@@ -872,12 +872,12 @@ machine clear_use_counts(
         transition index < limit {
             false -> {},
             true -> {
-                let reg: u64 = dirty[index] as u64;
-                match reg < |ctrack|::MAX_REWRITE_VREGS {
+                let register: u64 = dirty[index] as u64;
+                match register < |ctrack|::MAX_REWRITE_VREGS {
                     true -> {
-                        insts[reg] = 0u8;
-                        terms[reg] = 0u8;
-                        marks[reg] = false;
+                        insts[register] = 0u8;
+                        terms[register] = 0u8;
+                        marks[register] = false;
                     },
                     false -> {}
                 };
@@ -893,39 +893,39 @@ machine note_use_vreg(
     uc_term: @mutable [u8],
     uc_dirty: @mutable [u16],
     uc_mark: @mutable [bool8],
-    reg: u64,
+    register: u64,
     is_term: bool8
 )
     requires uc_inst.length == |ctrack|::MAX_REWRITE_VREGS
         && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
         && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
         && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS {
-    match reg < |ctrack|::MAX_REWRITE_VREGS {
+    match register < |ctrack|::MAX_REWRITE_VREGS {
         false -> {
             counts.built = false;
         },
         true -> {
             let dlen: u64 = counts.dirty_len;
-            match !uc_mark[reg] && dlen < |ctrack|::MAX_REWRITE_VREGS {
+            match !uc_mark[register] && dlen < |ctrack|::MAX_REWRITE_VREGS {
                 true -> {
-                    uc_mark[reg] = true;
-                    uc_dirty[dlen] = reg as u16;
+                    uc_mark[register] = true;
+                    uc_dirty[dlen] = register as u16;
                     counts.dirty_len = dlen + 1u64;
                 },
                 false -> {}
             };
             match is_term {
                 true -> {
-                    let cur_term: u8 = uc_term[reg];
+                    let cur_term: u8 = uc_term[register];
                     match cur_term < 2u8 {
                         true -> {
-                            uc_term[reg] = cur_term + 1u8;
+                            uc_term[register] = cur_term + 1u8;
                         },
                         false -> {}
                     };
                 },
                 false -> {
-                    uc_inst[reg] = 1u8;
+                    uc_inst[register] = 1u8;
                 }
             };
         }
@@ -1041,16 +1041,16 @@ machine build_use_counts_for_range(
             false -> {},
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
-                let op: u8 = inst.opcode;
-                match |operands|::opcode_reads_left_operand(op) {
+                let operation: u8 = inst.opcode;
+                match |operands|::opcode_reads_left_operand(operation) {
                     true -> note_use_vreg(counts, uc_inst, uc_term, uc_dirty, uc_mark, (inst.source_left_vreg as u64), false),
                     false -> {}
                 };
-                match |operands|::opcode_reads_right_operand(op) {
+                match |operands|::opcode_reads_right_operand(operation) {
                     true -> note_use_vreg(counts, uc_inst, uc_term, uc_dirty, uc_mark, (inst.source_right_vreg as u64), false),
                     false -> {}
                 };
-                match op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                match operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                     true -> {
                         let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                         let arg_start: u64 = span.start as u64;
@@ -1539,7 +1539,7 @@ machine find_block_slot_by_id(
     }
 
     machine scan_slot(
-        src: @|selected_ir|::SelectedInstructionProgram,
+        source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
         si_instructions: @[|selected_ir|::SelectedInstructionEntry],
@@ -1567,7 +1567,7 @@ machine find_block_slot_by_id(
                     true -> cursor,
                     false ->
                         scan_slot(
-                            src,
+                            source,
                             si_functions,
                             si_blocks,
                             si_instructions,
@@ -1934,7 +1934,7 @@ machine insert_instruction_at_block_end(
         cursor: u64,
         limit: u64,
         owner_block: u64,
-        pos: u64
+        position: u64
     )
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
         requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -1948,7 +1948,7 @@ machine insert_instruction_at_block_end(
         transition cursor < limit {
             false -> {},
             true -> {
-                match cursor > owner_block && si_blocks[cursor].instructions_start >= pos {
+                match cursor > owner_block && si_blocks[cursor].instructions_start >= position {
                     true -> {
                         si_blocks[cursor].instructions_start = si_blocks[cursor].instructions_start +% 1u64;
                     },
@@ -1966,7 +1966,7 @@ machine insert_instruction_at_block_end(
                     cursor + 1u64,
                     limit,
                     owner_block,
-                    pos
+                    position
                 )
             }
         }
@@ -2111,23 +2111,23 @@ machine valid_function_ranges(
 
     machine claim_range(
         flags: @mutable [bool8],
-        i: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end && end <= flags.length
-        terminates by end - i {
+        requires index <= end && end <= flags.length
+        terminates by end - index {
         transition {
-            i == end -> true,
-            flags[i] -> false,
+            index == end -> true,
+            flags[index] -> false,
             _ -> {
-                flags[i] = true;
-                claim_range(flags, i + 1, end)
+                flags[index] = true;
+                claim_range(flags, index + 1, end)
             }
         }
     }
 
     machine check_functions(
-        src: @|selected_ir|::SelectedInstructionProgram,
+        source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
         si_instructions: @[|selected_ir|::SelectedInstructionEntry],
@@ -2155,15 +2155,15 @@ machine valid_function_ranges(
             true -> {
                 let row: @|selected_ir|::SelectedFunctionEntry = @si_functions[index];
                 let start: u64 = row.blocks_start;
-                let len: u64 = row.blocks_len;
+                let byte_length: u64 = row.blocks_len;
                 transition {
-                    len == 0 || len > remaining || start > flags.length || len > flags.length - start -> false,
-                    find_block_slot_by_id(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, start + len, row.entry_block_id) >= start + len ->
+                    byte_length == 0 || byte_length > remaining || start > flags.length || byte_length > flags.length - start -> false,
+                    find_block_slot_by_id(source, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, start + byte_length, row.entry_block_id) >= start + byte_length ->
                         false,
-                    !claim_range(flags, start, start + len) -> false,
+                    !claim_range(flags, start, start + byte_length) -> false,
                     _ ->
                         check_functions(
-                            src,
+                            source,
                             si_functions,
                             si_blocks,
                             si_instructions,
@@ -2174,7 +2174,7 @@ machine valid_function_ranges(
                             index + 1,
                             limit,
                             flags,
-                            remaining - len
+                            remaining - byte_length
                         )
                 }
             }

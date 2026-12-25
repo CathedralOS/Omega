@@ -123,16 +123,16 @@ public machine placement_bits(
 }
 
 public machine placement_eq(
-    a: LayoutPlacementReport,
-    b: LayoutPlacementReport
+    left: LayoutPlacementReport,
+    right: LayoutPlacementReport
 ) -> bool8 {
-    match a.kind == b.kind {
+    match left.kind == right.kind {
         true ->
-            match a.kind == PLACEMENT_AT {
-                true -> a.offset == b.offset,
+            match left.kind == PLACEMENT_AT {
+                true -> left.offset == right.offset,
                 false ->
-                    a.offset == b.offset && a.container_width == b.container_width && a.destination_lsb == b.destination_lsb && a.source_lsb == b.source_lsb
-                        && a.width == b.width
+                    left.offset == right.offset && left.container_width == right.container_width && left.destination_lsb == right.destination_lsb
+                        && left.source_lsb == right.source_lsb && left.width == right.width
             },
         false -> false
     }

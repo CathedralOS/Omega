@@ -63,17 +63,17 @@ machine publish_rows_loop(
     row_count: u64,
     has_typed_source: bool8,
     has_toolchain_sources: bool8,
-    idx: u64,
+    index: u64,
     toolchain_loaded: @mutable bool8,
     toolchain_lookups: @mutable u64,
     published: @mutable u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match (idx < row_count) && (idx < rows.length) {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match (index < row_count) && (index < rows.length) {
         false -> 0u64,
         true -> {
-            let row: ExternalProviderSpec = rows[idx];
+            let row: ExternalProviderSpec = rows[index];
             match (!row.has_required_row) || (!row.has_boundary_header) || (!row.has_checked_declaration) {
                 true -> 2u64,
                 false -> {
@@ -98,7 +98,7 @@ machine publish_rows_loop(
                                 row_count,
                                 has_typed_source,
                                 has_toolchain_sources,
-                                idx + 1u64,
+                                index + 1u64,
                                 toolchain_loaded,
                                 toolchain_lookups,
                                 published
@@ -138,7 +138,7 @@ public machine publish_external_providers(
                     mutable toolchain_loaded: bool8 = false;
                     mutable toolchain_lookups: u64 = 0u64;
                     mutable published: u64 = 0u64;
-                    let err: u64 = publish_rows_loop(
+                    let error: u64 = publish_rows_loop(
                         rows,
                         row_count,
                         has_typed_source,
@@ -149,7 +149,7 @@ public machine publish_external_providers(
                         @mutable published
                     );
                     PublishProvidersResult {
-                        error_code: err,
+                        error_code: error,
                         candidate_count: published,
                         identity_table_rebuilds: 2u64,
                         toolchain_source_lookups: toolchain_lookups

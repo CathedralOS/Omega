@@ -226,22 +226,22 @@ public machine verify_installation_admission_gates(
 machine interrupt_requests(
     proposals: @[|si|::InstalledInterruptProposal],
     requests: @mutable [|ce|::EntryRequest],
-    i: u64
+    index: u64
 )
-    requires i <= proposals.length && proposals.length <= requests.length
-    terminates by proposals.length - i {
-    transition i < proposals.length {
+    requires index <= proposals.length && proposals.length <= requests.length
+    terminates by proposals.length - index {
+    transition index < proposals.length {
         false -> {},
         true -> {
-            let proposal: |si|::InstalledInterruptProposal = proposals[i];
-            requests[i] = |ce|::EntryRequest {
+            let proposal: |si|::InstalledInterruptProposal = proposals[index];
+            requests[index] = |ce|::EntryRequest {
                 registrar_machine: proposal.machine_id,
                 terminal_operation: proposal.operation_id,
                 placement_index: proposal.placement_index,
                 callback_function: proposal.callback_thunk_identity,
                 purpose: |ce|::EntryUse::InstalledInterrupt
             };
-            interrupt_requests(proposals, requests, i + 1)
+            interrupt_requests(proposals, requests, index + 1)
         }
     }
 }

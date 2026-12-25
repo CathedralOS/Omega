@@ -235,10 +235,10 @@ machine digest32_zero(
 }
 
 public machine digest32_is_zero(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8 {
     let zero: [u8; 32] = digest32_zero();
-    |entry_contract|::digest32_eq(d, @zero)
+    |entry_contract|::digest32_eq(depth, @zero)
 }
 
 // Mirrors `ProviderExecutionBinding::from_execution_record`.
@@ -374,9 +374,9 @@ public machine float_carrier_bits(
 
 // Mirrors `IeeeFloatArithmeticOperation::ordinal` (append-only 0..=72).
 public machine ieee_float_op_ordinal(
-    op: IeeeFloatArithmeticOp
+    operation: IeeeFloatArithmeticOp
 ) -> u8 {
-    match op.kind {
+    match operation.kind {
         0u8 -> 0u8,
         1u8 -> 1u8,
         2u8 -> 2u8,
@@ -395,38 +395,38 @@ public machine ieee_float_op_ordinal(
         17u8 -> 59u8,
         18u8 -> 60u8,
         19u8 -> {
-            transition op.comparison <= 5u8 {
-                true -> 61u8 + op.comparison,
+            transition operation.comparison <= 5u8 {
+                true -> 61u8 + operation.comparison,
                 false -> 255u8
             }
         },
         20u8 -> {
-            transition op.binary_op <= 3u8 && op.rounding <= 2u8 {
-                true -> 45u8 + op.binary_op * 3u8 + op.rounding,
+            transition operation.binary_op <= 3u8 && operation.rounding <= 2u8 {
+                true -> 45u8 + operation.binary_op * 3u8 + operation.rounding,
                 false -> 255u8
             }
         },
         21u8 -> {
-            transition op.rounding <= 2u8 {
-                true -> 67u8 + op.rounding,
+            transition operation.rounding <= 2u8 {
+                true -> 67u8 + operation.rounding,
                 false -> 255u8
             }
         },
         22u8 -> {
-            transition op.rounding <= 2u8 {
-                true -> 70u8 + op.rounding,
+            transition operation.rounding <= 2u8 {
+                true -> 70u8 + operation.rounding,
                 false -> 255u8
             }
         },
         9u8 -> {
-            transition op.carrier == 7u8 {
+            transition operation.carrier == 7u8 {
                 true -> 33u8,
                 false -> {
-                    transition op.carrier < 3u8 {
-                        true -> 9u8 + op.carrier,
+                    transition operation.carrier < 3u8 {
+                        true -> 9u8 + operation.carrier,
                         false -> {
-                            transition op.carrier < 7u8 {
-                                true -> 15u8 + op.carrier,
+                            transition operation.carrier < 7u8 {
+                                true -> 15u8 + operation.carrier,
                                 false -> 255u8
                             }
                         }
@@ -435,19 +435,19 @@ public machine ieee_float_op_ordinal(
             }
         },
         10u8 -> {
-            transition op.carrier <= 7u8 {
+            transition operation.carrier <= 7u8 {
                 true -> {
-                    transition op.domain == FLOAT_TO_INT_TRAPPING {
-                        true -> 36u8 + op.carrier,
+                    transition operation.domain == FLOAT_TO_INT_TRAPPING {
+                        true -> 36u8 + operation.carrier,
                         false -> {
-                            transition op.domain <= 1u8 {
+                            transition operation.domain <= 1u8 {
                                 true -> {
-                                    transition op.carrier == 7u8 {
-                                        true -> 34u8 + op.domain,
+                                    transition operation.carrier == 7u8 {
+                                        true -> 34u8 + operation.domain,
                                         false -> {
-                                            transition op.carrier < 3u8 {
-                                                true -> 12u8 + op.carrier * 2u8 + op.domain,
-                                                false -> 22u8 + (op.carrier - 3u8) * 2u8 + op.domain
+                                            transition operation.carrier < 3u8 {
+                                                true -> 12u8 + operation.carrier * 2u8 + operation.domain,
+                                                false -> 22u8 + (operation.carrier - 3u8) * 2u8 + operation.domain
                                             }
                                         }
                                     }
@@ -569,8 +569,8 @@ public machine ieee_float_op_from_ordinal(
                 false -> {
                     transition ord <= 17u8 {
                         true -> {
-                            let rem: u8 = ord - 12u8;
-                            ieee_float_op_truncate(rem / 2u8, rem % 2u8)
+                            let remaining: u8 = ord - 12u8;
+                            ieee_float_op_truncate(remaining / 2u8, remaining % 2u8)
                         },
                         false -> {
                             transition ord <= 21u8 {
@@ -578,8 +578,8 @@ public machine ieee_float_op_from_ordinal(
                                 false -> {
                                     transition ord <= 29u8 {
                                         true -> {
-                                            let rem: u8 = ord - 22u8;
-                                            ieee_float_op_truncate(3u8 + rem / 2u8, rem % 2u8)
+                                            let remaining_count: u8 = ord - 22u8;
+                                            ieee_float_op_truncate(3u8 + remaining_count / 2u8, remaining_count % 2u8)
                                         },
                                         false -> from_ordinal_high(ord)
                                     }
@@ -593,9 +593,9 @@ public machine ieee_float_op_from_ordinal(
     }
 
     machine from_ordinal_high(
-        o: u8
+        offset: u8
     ) -> IeeeFloatArithmeticOp {
-        match o {
+        match offset {
             30u8 -> ieee_float_op_simple(FOP_MULTIPLY_THEN_ADD),
             31u8 -> ieee_float_op_simple(FOP_IS_NAN),
             32u8 -> ieee_float_op_simple(FOP_IS_INFINITE),
@@ -608,23 +608,23 @@ public machine ieee_float_op_from_ordinal(
             59u8 -> ieee_float_op_simple(FOP_IS_SUBNORMAL),
             60u8 -> ieee_float_op_simple(FOP_CLASSIFY),
             _ -> {
-                transition o >= 36u8 && o <= 43u8 {
-                    true -> ieee_float_op_truncate(o - 36u8, FLOAT_TO_INT_TRAPPING),
+                transition offset >= 36u8 && offset <= 43u8 {
+                    true -> ieee_float_op_truncate(offset - 36u8, FLOAT_TO_INT_TRAPPING),
                     false -> {
-                        transition o >= 45u8 && o <= 56u8 {
+                        transition offset >= 45u8 && offset <= 56u8 {
                             true -> {
-                                let rem: u8 = o - 45u8;
-                                ieee_float_op_directed_binary(rem / 3u8, rem % 3u8)
+                                let remaining: u8 = offset - 45u8;
+                                ieee_float_op_directed_binary(remaining / 3u8, remaining % 3u8)
                             },
                             false -> {
-                                transition o >= 61u8 && o <= 66u8 {
-                                    true -> ieee_float_op_compare(o - 61u8),
+                                transition offset >= 61u8 && offset <= 66u8 {
+                                    true -> ieee_float_op_compare(offset - 61u8),
                                     false -> {
-                                        transition o >= 67u8 && o <= 69u8 {
-                                            true -> ieee_float_op_directed_sqrt(o - 67u8),
+                                        transition offset >= 67u8 && offset <= 69u8 {
+                                            true -> ieee_float_op_directed_sqrt(offset - 67u8),
                                             false -> {
-                                                transition o >= 70u8 && o <= 72u8 {
-                                                    true -> ieee_float_op_directed_fma(o - 70u8),
+                                                transition offset >= 70u8 && offset <= 72u8 {
+                                                    true -> ieee_float_op_directed_fma(offset - 70u8),
                                                     false -> ieee_float_op_simple(255u8)
                                                 }
                                             }
@@ -642,19 +642,19 @@ public machine ieee_float_op_from_ordinal(
 
 // Mirrors `IeeeFloatArithmeticOperation::rounding_direction` (`ROUND_NONE` = None).
 public machine ieee_float_op_rounding_direction(
-    op: IeeeFloatArithmeticOp
+    operation: IeeeFloatArithmeticOp
 ) -> u8 {
-    match op.kind == FOP_DIRECTED_BINARY || op.kind == FOP_DIRECTED_SQUARE_ROOT || op.kind == FOP_DIRECTED_FUSED_MULTIPLY_ADD {
-        true -> op.rounding,
+    match operation.kind == FOP_DIRECTED_BINARY || operation.kind == FOP_DIRECTED_SQUARE_ROOT || operation.kind == FOP_DIRECTED_FUSED_MULTIPLY_ADD {
+        true -> operation.rounding,
         false -> ROUND_NONE
     }
 }
 
 // Mirrors `IeeeFloatArithmeticOperation::operand_count`.
 public machine ieee_float_op_operand_count(
-    op: IeeeFloatArithmeticOp
+    operation: IeeeFloatArithmeticOp
 ) -> u64 {
-    match op.kind {
+    match operation.kind {
         11u8 -> 3u64,
         12u8 -> 3u64,
         22u8 -> 3u64,
@@ -680,18 +680,18 @@ machine float_format_bits(
 }
 
 public machine scalar_type_eq(
-    a: ScalarTypeDesc,
-    b: ScalarTypeDesc
+    left: ScalarTypeDesc,
+    right: ScalarTypeDesc
 ) -> bool8 {
-    a.kind == b.kind && a.signed == b.signed && a.bits == b.bits
+    left.kind == right.kind && left.signed == right.signed && left.bits == right.bits
 }
 
 // Mirrors `IeeeFloatArithmeticOperation::operand_type`.
 public machine ieee_float_op_operand_type(
-    op: IeeeFloatArithmeticOp,
+    operation: IeeeFloatArithmeticOp,
     format: u8
 ) -> ScalarTypeDesc {
-    transition op.kind == FOP_CONVERT_FORMAT {
+    transition operation.kind == FOP_CONVERT_FORMAT {
         true -> {
             let other_bits: u16 = match format == FLOAT_FMT_BINARY32 {
                 true -> 64u16,
@@ -700,11 +700,12 @@ public machine ieee_float_op_operand_type(
             ScalarTypeDesc { kind: |ops|::SCALAR_FLOAT, signed: false, bits: other_bits }
         },
         false -> {
-            transition op.kind == FOP_FROM_INTEGER {
-                true -> ScalarTypeDesc {
+            transition operation.kind == FOP_FROM_INTEGER {
+                true ->
+                    ScalarTypeDesc {
                         kind: |ops|::SCALAR_INTEGER,
-                        signed: float_carrier_is_signed(op.carrier),
-                        bits: float_carrier_bits(op.carrier)
+                        signed: float_carrier_is_signed(operation.carrier),
+                        bits: float_carrier_bits(operation.carrier)
                     },
                 false -> ScalarTypeDesc {
                         kind: |ops|::SCALAR_FLOAT,
@@ -718,22 +719,22 @@ public machine ieee_float_op_operand_type(
 
 // Mirrors `IeeeFloatArithmeticOperation::result_type`.
 public machine ieee_float_op_result_type(
-    op: IeeeFloatArithmeticOp,
+    operation: IeeeFloatArithmeticOp,
     format: u8
 ) -> ScalarTypeDesc {
-    transition op.kind == FOP_IS_NAN || op.kind == FOP_IS_INFINITE || op.kind == FOP_IS_FINITE || op.kind == FOP_IS_NORMAL || op.kind == FOP_IS_SUBNORMAL
-            || op.kind == FOP_COMPARE {
+    transition operation.kind == FOP_IS_NAN || operation.kind == FOP_IS_INFINITE || operation.kind == FOP_IS_FINITE || operation.kind == FOP_IS_NORMAL
+            || operation.kind == FOP_IS_SUBNORMAL || operation.kind == FOP_COMPARE {
         true -> ScalarTypeDesc { kind: |ops|::SCALAR_BOOL, signed: false, bits: 1u16 },
         false -> {
-            transition op.kind == FOP_CLASSIFY {
+            transition operation.kind == FOP_CLASSIFY {
                 true -> ScalarTypeDesc { kind: |ops|::SCALAR_INTEGER, signed: false, bits: 64u16 },
                 false -> {
-                    transition op.kind == FOP_TRUNCATE_TO_INTEGER {
+                    transition operation.kind == FOP_TRUNCATE_TO_INTEGER {
                         true ->
                             ScalarTypeDesc {
                                 kind: |ops|::SCALAR_INTEGER,
-                                signed: float_carrier_is_signed(op.carrier),
-                                bits: float_carrier_bits(op.carrier)
+                                signed: float_carrier_is_signed(operation.carrier),
+                                bits: float_carrier_bits(operation.carrier)
                             },
                         false -> ScalarTypeDesc {
                                 kind: |ops|::SCALAR_FLOAT,
@@ -749,17 +750,17 @@ public machine ieee_float_op_result_type(
 
 // Mirrors `IeeeFloatArithmeticOperation::signature_matches`.
 public machine ieee_float_op_signature_matches(
-    op: IeeeFloatArithmeticOp,
+    operation: IeeeFloatArithmeticOp,
     format: u8,
     parameters: @[ScalarTypeDesc],
     result: ScalarTypeDesc
 ) -> bool8 {
-    transition ieee_float_op_ordinal(op) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
+    transition ieee_float_op_ordinal(operation) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
         true -> false,
         false -> {
-            let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(op, format);
-            let expected_res: ScalarTypeDesc = ieee_float_op_result_type(op, format);
-            transition parameters.length != ieee_float_op_operand_count(op) || !scalar_type_eq(result, expected_res) {
+            let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(operation, format);
+            let expected_res: ScalarTypeDesc = ieee_float_op_result_type(operation, format);
+            transition parameters.length != ieee_float_op_operand_count(operation) || !scalar_type_eq(result, expected_res) {
                 true -> false,
                 false -> all_match(parameters, expected_op, 0u64)
             }
@@ -769,14 +770,14 @@ public machine ieee_float_op_signature_matches(
     machine all_match(
         params: @[ScalarTypeDesc],
         expected: ScalarTypeDesc,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= params.length
-        terminates by params.length - i {
-        transition i < params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        transition index < params.length {
             true -> {
-                transition scalar_type_eq(params[i], expected) {
-                    true -> all_match(params, expected, i + 1u64),
+                transition scalar_type_eq(params[index], expected) {
+                    true -> all_match(params, expected, index + 1u64),
                     false -> false
                 }
             },
@@ -1177,22 +1178,22 @@ public machine foreign_call_operands_semantic_positions(
     }
 
     machine validate_private(
-        o: ForeignCallOperandsSummary,
+        offset: ForeignCallOperandsSummary,
         total_len: u64,
         priv_idx: @[u64],
-        i: u64,
+        index: u64,
         has_prev: bool8,
         prev: u64
     ) -> bool8
-        requires i <= priv_idx.length
-        terminates by priv_idx.length - i {
-        transition i < priv_idx.length {
+        requires index <= priv_idx.length
+        terminates by priv_idx.length - index {
+        transition index < priv_idx.length {
             true -> {
-                let idx: u64 = priv_idx[i];
-                let ord: OptU64 = foreign_call_operands_native_ordinal(o, idx);
-                transition (has_prev && prev >= idx) || idx >= total_len || !ord.some {
+                let entry_index: u64 = priv_idx[index];
+                let ord: OptU64 = foreign_call_operands_native_ordinal(offset, entry_index);
+                transition (has_prev && prev >= entry_index) || entry_index >= total_len || !ord.some {
                     true -> false,
-                    false -> validate_private(o, total_len, priv_idx, i + 1u64, true, idx)
+                    false -> validate_private(offset, total_len, priv_idx, index + 1u64, true, entry_index)
                 }
             },
             false -> true
@@ -1200,19 +1201,19 @@ public machine foreign_call_operands_semantic_positions(
     }
 
     machine fill_range(
-        dst: @mutable [u64],
-        cur: u64,
+        destination: @mutable [u64],
+        current: u64,
         end: u64,
         written: u64
     ) -> SemanticPositionsResult
-        requires cur <= end
-        terminates by end - cur {
-        transition cur < end {
+        requires current <= end
+        terminates by end - current {
+        transition current < end {
             true -> {
-                transition written < dst.length {
+                transition written < destination.length {
                     true -> {
-                        dst[written] = cur;
-                        fill_range(dst, cur + 1u64, end, written + 1u64)
+                        destination[written] = current;
+                        fill_range(destination, current + 1u64, end, written + 1u64)
                     },
                     false -> SemanticPositionsResult { valid: false, count: written }
                 }
@@ -1224,7 +1225,7 @@ public machine foreign_call_operands_semantic_positions(
     machine fill_positions(
         total_len: u64,
         priv_idx: @[u64],
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         pi: u64,
         cursor: u64,
         written: u64
@@ -1236,10 +1237,10 @@ public machine foreign_call_operands_semantic_positions(
                 let skip: u64 = priv_idx[pi];
                 transition cursor <= skip && skip < total_len {
                     true -> {
-                        let r: SemanticPositionsResult = fill_range(dst, cursor, skip, written);
-                        transition r.valid {
-                            true -> fill_positions(total_len, priv_idx, dst, pi + 1u64, skip + 1u64, r.count),
-                            false -> SemanticPositionsResult { valid: false, count: r.count }
+                        let range_value: SemanticPositionsResult = fill_range(destination, cursor, skip, written);
+                        transition range_value.valid {
+                            true -> fill_positions(total_len, priv_idx, destination, pi + 1u64, skip + 1u64, range_value.count),
+                            false -> SemanticPositionsResult { valid: false, count: range_value.count }
                         }
                     },
                     false -> SemanticPositionsResult { valid: false, count: written }
@@ -1247,7 +1248,7 @@ public machine foreign_call_operands_semantic_positions(
             },
             false -> {
                 transition cursor <= total_len {
-                    true -> fill_range(dst, cursor, total_len, written),
+                    true -> fill_range(destination, cursor, total_len, written),
                     false -> SemanticPositionsResult { valid: true, count: written }
                 }
             }

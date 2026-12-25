@@ -69,15 +69,15 @@ data Input [copy] {
 
 machine first_effect(
     rows: @[|ir|::SelectedInstructionEntry],
-    i: u64
+    index: u64
 ) -> Input
-    requires i <= rows.length
-    terminates by rows.length - i {
+    requires index <= rows.length
+    terminates by rows.length - index {
     transition {
-        i == rows.length -> Input::Forwarded,
-        row_reads(@rows[i]) -> Input::Read,
-        rows[i].writes_flags -> Input::Defined,
-        _ -> first_effect(rows, i + 1)
+        index == rows.length -> Input::Forwarded,
+        row_reads(@rows[index]) -> Input::Read,
+        rows[index].writes_flags -> Input::Defined,
+        _ -> first_effect(rows, index + 1)
     }
 }
 
@@ -128,11 +128,11 @@ machine seed(
         true -> {
             let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
             let first: u64 = block.instructions_start;
-            let len: u64 = block.instructions_len;
-            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            let byte_length: u64 = block.instructions_len;
+            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    let input: Input = first_effect(@si_instructions[first..first + len], 0);
+                    let input: Input = first_effect(@si_instructions[first..first + byte_length], 0);
                     let fused: bool8 = si_terminators[start + local].terminator_kind == |ir|::SEL_TERM_FUSED_CMP_BRANCH;
                     let forwarded: bool8 = input in Input::Forwarded;
                     f_blocks[local] = Block {
@@ -195,19 +195,19 @@ machine reverse_edges(
     f_prev: @mutable [u64],
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && i <= spans.length && spans.length <= BLOCKS
-    terminates by spans.length - i {
-    transition i < spans.length {
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && index <= spans.length && spans.length <= BLOCKS
+    terminates by spans.length - index {
+    transition index < spans.length {
         false -> true,
         true -> {
-            let arms: u32 = spans[i].successor_count;
+            let arms: u32 = spans[index].successor_count;
             transition {
                 arms > 2 -> false,
-                arms >= 1 && !link(f_blocks, f_prev, targets, spans.length, 2 * i) -> false,
-                arms == 2 && !link(f_blocks, f_prev, targets, spans.length, 2 * i + 1) -> false,
-                _ -> reverse_edges(f_blocks, f_prev, spans, targets, i + 1)
+                arms >= 1 && !link(f_blocks, f_prev, targets, spans.length, 2 * index) -> false,
+                arms == 2 && !link(f_blocks, f_prev, targets, spans.length, 2 * index + 1) -> false,
+                _ -> reverse_edges(f_blocks, f_prev, spans, targets, index + 1)
             }
         }
     }
@@ -305,10 +305,10 @@ machine sweep_blocks(
     si_arg_param_bits: @mutable [u16],
     start: u64,
     blocks: @[Block],
-    i: u64
+    index: u64
 ) -> bool8
     requires start <= BLOCKS &&
-    blocks.length <= BLOCKS - start && i <=
+    blocks.length <= BLOCKS - start && index <=
     blocks.length
     requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
@@ -318,17 +318,17 @@ machine sweep_blocks(
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by
-    blocks.length - i {
-    transition i < blocks.length && start + i < BLOCKS {
+    blocks.length - index {
+    transition index < blocks.length && start + index < BLOCKS {
         false -> true,
         true -> {
-            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + i];
+            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + index];
             let first: u64 = block.instructions_start;
-            let len: u64 = block.instructions_len;
-            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            let byte_length: u64 = block.instructions_len;
+            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    sweep(@mutable si_instructions[first..first + len], len, blocks[i].live_out);
+                    sweep(@mutable si_instructions[first..first + byte_length], byte_length, blocks[index].live_out);
                     sweep_blocks(
                         program,
                         si_functions,
@@ -340,7 +340,7 @@ machine sweep_blocks(
                         si_arg_param_bits,
                         start,
                         blocks,
-                        i + 1
+                        index + 1
                     )
                 }
             }

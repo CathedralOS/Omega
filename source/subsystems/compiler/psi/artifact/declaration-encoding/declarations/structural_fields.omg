@@ -28,12 +28,12 @@ public data CanonicalStructuralSegment [copy] {
 
 public machine encode_ieee_float_format(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     format: u8
 ) -> u8 {
     match format {
-        1u8 -> |w|::write_u8(writer, buf, 1u8),
-        2u8 -> |w|::write_u8(writer, buf, 2u8),
+        1u8 -> |w|::write_u8(writer, buffer, 1u8),
+        2u8 -> |w|::write_u8(writer, buffer, 2u8),
         _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -56,16 +56,16 @@ public machine decode_ieee_float_format(
 
 public machine encode_ieee_float_comparison_kind(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     kind: u8
 ) -> u8 {
     match kind {
-        1u8 -> |w|::write_u8(writer, buf, 1u8),
-        2u8 -> |w|::write_u8(writer, buf, 2u8),
-        3u8 -> |w|::write_u8(writer, buf, 3u8),
-        4u8 -> |w|::write_u8(writer, buf, 4u8),
-        5u8 -> |w|::write_u8(writer, buf, 5u8),
-        6u8 -> |w|::write_u8(writer, buf, 6u8),
+        1u8 -> |w|::write_u8(writer, buffer, 1u8),
+        2u8 -> |w|::write_u8(writer, buffer, 2u8),
+        3u8 -> |w|::write_u8(writer, buffer, 3u8),
+        4u8 -> |w|::write_u8(writer, buffer, 4u8),
+        5u8 -> |w|::write_u8(writer, buffer, 5u8),
+        6u8 -> |w|::write_u8(writer, buffer, 6u8),
         _ -> |err|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -104,21 +104,21 @@ public data ReadCanonicalSegmentResult [copy] {
 
 public machine encode_canonical_structural_segment(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     segment: CanonicalStructuralSegment
 ) -> u8 {
     let tag: u8 = segment.tag;
     let identity: bool8 = tag == SEG_FIELD || tag == SEG_CASE;
     transition {
-        tag == SEG_REFERENT -> |w|::write_u8(writer, buf, tag),
+        tag == SEG_REFERENT -> |w|::write_u8(writer, buffer, tag),
         !identity && tag != SEG_FIXED_INDEX -> |err|::CODEC_ERR_INVALID_TAG,
         identity && segment.value == 0 -> |err|::CODEC_ERR_ZERO_IDENTITY,
         _ -> {
-            let status: u8 = |w|::write_u8(writer, buf, tag);
+            let status: u8 = |w|::write_u8(writer, buffer, tag);
             transition {
                 status != |err|::CODEC_OK -> status,
-                identity -> |w|::write_id(writer, buf, segment.value),
-                _ -> |w|::write_u64(writer, buf, segment.value)
+                identity -> |w|::write_id(writer, buffer, segment.value),
+                _ -> |w|::write_u64(writer, buffer, segment.value)
             }
         }
     }
@@ -155,14 +155,14 @@ public machine decode_canonical_structural_segment(
 
 public machine encode_canonical_structural_field(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     root: u64,
     path: @[CanonicalStructuralSegment]
 ) -> u8 {
-    let status: u8 = |w|::write_id(writer, buf, root);
+    let status: u8 = |w|::write_id(writer, buffer, root);
     transition status == |err|::CODEC_OK {
         false -> status,
-        true -> encode_canonical_structural_path(writer, buf, path, path.length)
+        true -> encode_canonical_structural_path(writer, buffer, path, path.length)
     }
 }
 
@@ -193,20 +193,20 @@ public machine decode_canonical_structural_field(
 
 public machine encode_canonical_structural_path(
     writer: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     segments: @[CanonicalStructuralSegment],
     segment_count: u64
 ) -> u8
     requires segment_count <= segments.length {
-    let s0: u8 = |w|::write_len(writer, buf, segment_count);
+    let s0: u8 = |w|::write_len(writer, buffer, segment_count);
     match s0 != |err|::CODEC_OK {
         true -> s0,
-        _ -> write_segments(writer, buf, segments, segment_count, 0u64)
+        _ -> write_segments(writer, buffer, segments, segment_count, 0u64)
     }
 
     machine write_segments(
         writer: @mutable |w|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         segments: @[CanonicalStructuralSegment],
         segment_count: u64,
         segment_index: u64
@@ -215,10 +215,10 @@ public machine encode_canonical_structural_path(
         terminates by segment_count - segment_index {
         transition segment_index < segment_count {
             true -> {
-                let status: u8 = encode_canonical_structural_segment(writer, buf, segments[segment_index]);
+                let status: u8 = encode_canonical_structural_segment(writer, buffer, segments[segment_index]);
                 transition status == |err|::CODEC_OK {
                     false -> status,
-                    true -> write_segments(writer, buf, segments, segment_count, segment_index + 1u64)
+                    true -> write_segments(writer, buffer, segments, segment_count, segment_index + 1u64)
                 }
             },
             false -> |err|::CODEC_OK

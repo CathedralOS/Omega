@@ -55,23 +55,23 @@ data TypeLookup [copy] {
 machine find_unique_type_loop(
     decls: @[TypeDeclRow],
     target_id: u64,
-    idx: u64,
+    index: u64,
     found_idx: u64,
     count: u64
 ) -> TypeLookup
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    transition (idx >= decls.length) {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    transition (index >= decls.length) {
         true -> TypeLookup { count: count, idx: found_idx },
         false -> {
-            transition (decls[idx].type_id == target_id) {
+            transition (decls[index].type_id == target_id) {
                 true -> {
                     transition (count == 0u64) {
-                        true -> find_unique_type_loop(decls, target_id, idx + 1u64, idx, 1u64),
+                        true -> find_unique_type_loop(decls, target_id, index + 1u64, index, 1u64),
                         false -> TypeLookup { count: 2u64, idx: found_idx }
                     }
                 },
-                false -> find_unique_type_loop(decls, target_id, idx + 1u64, found_idx, count)
+                false -> find_unique_type_loop(decls, target_id, index + 1u64, found_idx, count)
             }
         }
     }
@@ -79,15 +79,15 @@ machine find_unique_type_loop(
 
 machine all_referent_projected_loop(
     proj: @[ProjectedQualRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= proj.length
-    terminates by proj.length - idx {
-    transition (idx >= proj.length) {
+    requires index <= proj.length
+    terminates by proj.length - index {
+    transition (index >= proj.length) {
         true -> true,
         false -> {
-            transition (proj[idx].starts_with_referent) {
-                true -> all_referent_projected_loop(proj, idx + 1u64),
+            transition (proj[index].starts_with_referent) {
+                true -> all_referent_projected_loop(proj, index + 1u64),
                 false -> false
             }
         }
@@ -96,15 +96,15 @@ machine all_referent_projected_loop(
 
 machine all_element_projected_loop(
     proj: @[ProjectedQualRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= proj.length
-    terminates by proj.length - idx {
-    transition (idx >= proj.length) {
+    requires index <= proj.length
+    terminates by proj.length - index {
+    transition (index >= proj.length) {
         true -> true,
         false -> {
-            transition (proj[idx].is_element_membership) {
-                true -> all_element_projected_loop(proj, idx + 1u64),
+            transition (proj[index].is_element_membership) {
+                true -> all_element_projected_loop(proj, index + 1u64),
                 false -> false
             }
         }
@@ -132,12 +132,14 @@ public machine validate_vacant_structural_local(
                             transition (lu.idx < decls.length) {
                                 false -> LocalCheckResult { ok: false, code: 1u64 },
                                 true -> {
-                                    let d: TypeDeclRow = decls[lu.idx];
-                                    let is_byte_view: bool8 = d.shape_kind == 5u64;
-                                    let is_record_like: bool8 = d.shape_kind == 0u64 || d.shape_kind == 1u64;
-                                    let declares_contents: bool8 = is_record_like || (d.shape_kind == 2u64 && all_referent_projected_loop(projected, 0u64))
-                                        || ((d.shape_kind == 3u64 || d.shape_kind == 4u64) && all_element_projected_loop(projected, 0u64)) || (d.shape_kind >= 5u64
-                                        && projected.length == 0u64);
+                                    let declaration: TypeDeclRow = decls[lu.idx];
+                                    let is_byte_view: bool8 = declaration.shape_kind == 5u64;
+                                    let is_record_like: bool8 = declaration.shape_kind == 0u64 || declaration.shape_kind == 1u64;
+                                    let declares_contents: bool8 = is_record_like || (declaration.shape_kind == 2u64 && all_referent_projected_loop(
+                                        projected,
+                                        0u64
+                                    )) || ((declaration.shape_kind == 3u64 || declaration.shape_kind == 4u64) && all_element_projected_loop(projected, 0u64))
+                                        || (declaration.shape_kind >= 5u64 && projected.length == 0u64);
                                     transition ((!declares_contents) || (whole_quals_non_empty && (!is_byte_view) && (!is_record_like))) {
                                         true -> LocalCheckResult { ok: false, code: 4u64 },
                                         false -> LocalCheckResult { ok: true, code: 0u64 }
@@ -155,16 +157,16 @@ public machine validate_vacant_structural_local(
 machine find_type_idx_loop(
     decls: @[TypeDeclRow],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> TypeLookup
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    transition (idx >= decls.length) {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    transition (index >= decls.length) {
         true -> TypeLookup { count: 0u64, idx: 0u64 },
         false -> {
-            transition (decls[idx].type_id == target_id) {
-                true -> TypeLookup { count: 1u64, idx: idx },
-                false -> find_type_idx_loop(decls, target_id, idx + 1u64)
+            transition (decls[index].type_id == target_id) {
+                true -> TypeLookup { count: 1u64, idx: index },
+                false -> find_type_idx_loop(decls, target_id, index + 1u64)
             }
         }
     }
@@ -177,16 +179,16 @@ data SumScheduleResult [copy] {
 
 machine clear_seen_loop(
     seen: @mutable [bool8],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 )
-    requires len <= seen.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= seen.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> {},
         false -> {
-            seen[idx] = false;
-            clear_seen_loop(seen, idx + 1u64, len)
+            seen[index] = false;
+            clear_seen_loop(seen, index + 1u64, byte_length)
         }
     }
 }
@@ -316,10 +318,10 @@ machine type_may_reach_sum_loop(
             transition slot < declarations.length {
                 false -> true,
                 true -> {
-                    let res: SumScheduleResult = schedule_sum_children(declarations, fields, declarations[slot], dense_prefix, seen, worklist, next_top);
-                    transition res.ok {
+                    let outcome: SumScheduleResult = schedule_sum_children(declarations, fields, declarations[slot], dense_prefix, seen, worklist, next_top);
+                    transition outcome.ok {
                         false -> true,
-                        true -> type_may_reach_sum_loop(declarations, fields, dense_prefix, seen, worklist, res.next_top, remaining - 1u64)
+                        true -> type_may_reach_sum_loop(declarations, fields, dense_prefix, seen, worklist, outcome.next_top, remaining - 1u64)
                     }
                 }
             }

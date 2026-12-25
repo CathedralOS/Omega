@@ -21,10 +21,10 @@ public machine vocabulary_marker_is_current(
 }
 
 public machine fingerprint_eq(
-    a: SemanticFingerprint,
-    b: SemanticFingerprint
+    first: SemanticFingerprint,
+    second: SemanticFingerprint
 ) -> bool8 {
-    loop_eq(@a.bytes[..], @b.bytes[..], 0u64)
+    loop_eq(@first.bytes[..], @second.bytes[..], 0u64)
 
     machine loop_eq(
         left: @[u8],
@@ -45,10 +45,10 @@ public machine fingerprint_eq(
 }
 
 public machine terminal_psi_identity_eq(
-    a: TerminalPsiIdentity,
-    b: TerminalPsiIdentity
+    left: TerminalPsiIdentity,
+    right: TerminalPsiIdentity
 ) -> bool8 {
-    a.vocabulary_marker == b.vocabulary_marker && fingerprint_eq(a.program_fingerprint, b.program_fingerprint)
+    left.vocabulary_marker == right.vocabulary_marker && fingerprint_eq(left.program_fingerprint, right.program_fingerprint)
 }
 
 // Formats all 32 fingerprint bytes into 64 lowercase ASCII hex digits.
@@ -68,12 +68,12 @@ public machine fingerprint_format_hex(
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
-                let b: u8 = bytes[byte_index];
-                let hi: u64 = ((b >> 4u8) & 15u8) as u64;
-                let lo: u64 = (b & 15u8) as u64;
-                let pos: u64 = byte_index * 2u64;
-                out[pos] = HEX_LOWER[hi];
-                out[pos + 1u64] = HEX_LOWER[lo];
+                let byte: u8 = bytes[byte_index];
+                let hi: u64 = ((byte >> 4u8) & 15u8) as u64;
+                let lo: u64 = (byte & 15u8) as u64;
+                let position: u64 = byte_index * 2u64;
+                out[position] = HEX_LOWER[hi];
+                out[position + 1u64] = HEX_LOWER[lo];
                 fill_hex(bytes, out, byte_index + 1u64)
             },
             false -> {}
