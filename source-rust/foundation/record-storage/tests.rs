@@ -1204,3 +1204,21 @@ fn map_and_set_containers_enforce_symmetric_depth_and_scratch_budgets() {
     assert!(scratch_elements.sequence(2).is_err());
     assert!(scratch_elements.sequence(1).is_ok());
 }
+
+#[test]
+fn boxed_path_matches_pathbuf_wire_encoding() {
+    use std::path::{Path, PathBuf};
+
+    let limits = RecordLimits::default();
+    let owned = PathBuf::from("packages/demo/src/main.omg");
+    let boxed: Box<Path> = owned.clone().into_boxed_path();
+
+    let owned_bytes = encode(&owned, limits).unwrap();
+    let boxed_bytes = encode(&boxed, limits).unwrap();
+    assert_eq!(owned_bytes, boxed_bytes);
+
+    let decoded_boxed: Box<Path> = decode(&owned_bytes, limits).unwrap();
+    let decoded_owned: PathBuf = decode(&boxed_bytes, limits).unwrap();
+    assert_eq!(decoded_boxed, boxed);
+    assert_eq!(decoded_owned, owned);
+}

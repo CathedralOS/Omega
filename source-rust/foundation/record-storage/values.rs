@@ -808,6 +808,15 @@ impl Record for std::path::PathBuf {
     }
 }
 
+impl Record for Box<std::path::Path> {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        write_os_str(self.as_os_str(), output)
+    }
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        std::path::PathBuf::read(input).map(std::path::PathBuf::into_boxed_path)
+    }
+}
+
 impl<T: Clone + Record> Record for Cow<'_, [T]> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.record(|output| {

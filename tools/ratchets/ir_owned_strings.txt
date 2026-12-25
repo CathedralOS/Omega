@@ -6,5 +6,4 @@
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/source-files/custody/src/lib.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs
-11 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs/source_inputs.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values.rs

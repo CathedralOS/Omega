@@ -469,7 +469,7 @@ impl SourceMap {
         for (requester, alias, target) in edges {
             self.product_dependencies
                 .get_or_default(requester)
-                .insert(alias.to_owned(), target);
+                .insert(Box::from(alias), target);
         }
     }
 
@@ -493,7 +493,7 @@ impl SourceMap {
         product: PackageKeyIdentity,
     ) {
         self.returned_product = Some(ReturnedBuildProduct {
-            root,
+            root: root.into_boxed_path(),
             build,
             product,
         });
@@ -504,7 +504,7 @@ impl SourceMap {
             self.source_is_selected(file.source_id)
                 && file.origin == SourceOrigin::User
                 && file.dependency_scope == DependencyScope::Build
-                && file.package_root == returned.root
+                && file.package_root.as_path() == returned.root.as_ref()
                 && file.package_identity == Some(returned.build)
         })
     }
@@ -526,7 +526,7 @@ impl SourceMap {
             self.source_is_selected(file.source_id)
                 && file.origin == SourceOrigin::User
                 && file.dependency_scope == DependencyScope::Product
-                && file.package_root == returned.root
+                && file.package_root.as_path() == returned.root.as_ref()
                 && file.package_identity == Some(returned.product)
         })
     }
@@ -597,11 +597,11 @@ impl SourceMap {
         }
         let mut edges = DependencyEdges::new();
         for (alias, target) in dependencies {
-            if edges.insert(alias, target).is_some() {
+            if edges.insert(alias.into_boxed_str(), target).is_some() {
                 return Err("Product query dependency alias is repeated".into());
             }
         }
-        self.query_dependencies = Some((root, edges));
+        self.query_dependencies = Some((root.into_boxed_path(), edges));
         Ok(())
     }
 
@@ -635,7 +635,8 @@ impl SourceMap {
             return self.product_dependencies.get(&owner);
         }
         let (root, dependencies) = self.query_dependencies.as_ref()?;
-        (file.origin == SourceOrigin::User && file.package_root == *root).then_some(dependencies)
+        (file.origin == SourceOrigin::User && file.package_root.as_path() == root.as_ref())
+            .then_some(dependencies)
     }
 
     pub fn add(&mut self, path: PathBuf, source: String) -> &SourceFile {
@@ -770,7 +771,7 @@ impl SourceMap {
     pub fn logical_filename(&self, source_id: SourceId) -> Option<Result<&str, &str>> {
         self.files
             .get(source_id.0)
-            .map(|entry| entry.logical_filename.as_deref().map_err(String::as_str))
+            .map(|entry| entry.logical_filename.as_deref().map_err(Box::as_ref))
     }
 
     /// Returns the recognized bundled core file for `source_id`, if any.
