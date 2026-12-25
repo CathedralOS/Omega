@@ -184,7 +184,7 @@ public machine inspect_artifact_manifest(
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
     transition {
-        artifact_bytes.length <= 32768u64 -> {
+        artifact_bytes.length <= 1048576u64 -> {
             let small: ManifestInspection = inspect_artifact_manifest_small(artifact_bytes, limits, workspace);
             transition manifest_needs_larger_ids(@small) {
                 false -> small,
@@ -197,7 +197,7 @@ public machine inspect_artifact_manifest(
                 }
             }
         },
-        artifact_bytes.length <= 524288u64 -> {
+        artifact_bytes.length <= 4194304u64 -> {
             let medium: ManifestInspection = inspect_artifact_manifest_medium(artifact_bytes, limits, workspace);
             transition manifest_needs_larger_ids(@medium) {
                 false -> medium,
@@ -289,7 +289,7 @@ public machine verify_psiart_v4_module(
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
     transition {
-        artifact_bytes.length <= 32768u64 -> {
+        artifact_bytes.length <= 1048576u64 -> {
             let small: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_small(artifact_bytes, policy, workspace);
             transition verify_needs_larger_ids(@small) {
                 false -> small,
@@ -302,7 +302,7 @@ public machine verify_psiart_v4_module(
                 }
             }
         },
-        artifact_bytes.length <= 524288u64 -> {
+        artifact_bytes.length <= 4194304u64 -> {
             let medium: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_medium(artifact_bytes, policy, workspace);
             transition verify_needs_larger_ids(@medium) {
                 false -> medium,
@@ -469,6 +469,7 @@ machine verify_decoded_module_in(
     callable_descriptors: @mutable [|callables|::MachineDescriptorRow],
     machine_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
     boundary_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callables|::MachineContractSummary],
     catalog_machines: @mutable [|catalog|::MachineEntryRow],
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
@@ -485,7 +486,7 @@ machine verify_decoded_module_in(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
-    match |module_inspection|::read_indexed(
+    match |module_inspection|::read_indexed_with_contracts(
             artifact_bytes,
             policy.limits,
             ids,
@@ -502,6 +503,7 @@ machine verify_decoded_module_in(
             callable_descriptors,
             machine_envelopes,
             boundary_envelopes,
+            declaration_contracts,
             catalog_machines,
             descriptor_edges,
             native_layouts,
@@ -570,19 +572,20 @@ machine verify_decoded_module_small(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 64];
-    mutable structural_types: [|structural_cat|::StructuralRow; 64];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 64];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 64];
-    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; 64];
-    mutable callable_contracts: [|callables|::CallableContractRow; 64];
-    mutable callable_descriptors: [|callables|::MachineDescriptorRow; 64];
-    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; 64];
-    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; 64];
-    mutable catalog_machines: [|catalog|::MachineEntryRow; 64];
-    mutable descriptor_edges: [u64; 1024];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
+    mutable structural_types: [|structural_cat|::StructuralRow; 128];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 128];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 128];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 128];
+    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; 128];
+    mutable callable_contracts: [|callables|::CallableContractRow; 128];
+    mutable callable_descriptors: [|callables|::MachineDescriptorRow; 128];
+    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; 128];
+    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; 128];
+    mutable declaration_contracts: [|callables|::MachineContractSummary; 128];
+    mutable catalog_machines: [|catalog|::MachineEntryRow; 128];
+    mutable descriptor_edges: [u64; 2048];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 128];
     verify_decoded_module_in(
         artifact_bytes,
         policy,
@@ -597,6 +600,7 @@ machine verify_decoded_module_small(
         @mutable callable_descriptors[..],
         @mutable machine_envelopes[..],
         @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
         @mutable catalog_machines[..],
         @mutable descriptor_edges[..],
         @mutable native_layouts[..],
@@ -642,6 +646,7 @@ machine verify_decoded_module_medium(
     mutable callable_descriptors: [|callables|::MachineDescriptorRow; 1024];
     mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; 1024];
     mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; 1024];
+    mutable declaration_contracts: [|callables|::MachineContractSummary; 1024];
     mutable catalog_machines: [|catalog|::MachineEntryRow; 1024];
     mutable descriptor_edges: [u64; 8192];
     mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
@@ -659,6 +664,7 @@ machine verify_decoded_module_medium(
         @mutable callable_descriptors[..],
         @mutable machine_envelopes[..],
         @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
         @mutable catalog_machines[..],
         @mutable descriptor_edges[..],
         @mutable native_layouts[..],
@@ -704,6 +710,7 @@ machine verify_decoded_module_large(
     mutable callable_descriptors: [|callables|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
     mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
     mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable declaration_contracts: [|callables|::MachineContractSummary; |catalog|::MAX_MACHINES];
     mutable catalog_machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
     mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
     mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
@@ -721,6 +728,7 @@ machine verify_decoded_module_large(
         @mutable callable_descriptors[..],
         @mutable machine_envelopes[..],
         @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
         @mutable catalog_machines[..],
         @mutable descriptor_edges[..],
         @mutable native_layouts[..],
@@ -757,7 +765,7 @@ machine verify_decoded_module(
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
     transition {
-        artifact_bytes.length <= 32768u64 -> {
+        artifact_bytes.length <= 1048576u64 -> {
             let small: |refusals|::ArtifactVerifyOutcome = verify_decoded_module_small(
                 artifact_bytes,
                 policy,
@@ -819,7 +827,7 @@ machine verify_decoded_module(
                 }
             }
         },
-        artifact_bytes.length <= 524288u64 -> {
+        artifact_bytes.length <= 4194304u64 -> {
             let medium: |refusals|::ArtifactVerifyOutcome = verify_decoded_module_medium(
                 artifact_bytes,
                 policy,
