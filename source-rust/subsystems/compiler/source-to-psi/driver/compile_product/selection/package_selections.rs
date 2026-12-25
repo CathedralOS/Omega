@@ -591,7 +591,7 @@ impl PackageHandoffDeclarations {
                     application,
                     source: formation.seal(package).map_err(invalid)?,
                     requirement,
-                    requirement_identity: selected.identity().to_owned(),
+                    requirement_identity: Box::from(selected.identity()),
                     service_declaration: selected.service.commitment(),
                     dependency_alias: None,
                 });

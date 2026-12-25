@@ -94,7 +94,7 @@ impl PackageBuildHandoff {
                 }
             };
             bindings.push(build_model::receipts::NativeBindingMaterialization {
-                requirement_identity: declaration.requirement_identity.clone(),
+                requirement_identity: declaration.requirement_identity.to_string(),
                 service_declaration: declaration.service_declaration,
                 target: target_name.to_owned(),
                 producer_identity: declaration.source.producer.callable_identity.to_string(),

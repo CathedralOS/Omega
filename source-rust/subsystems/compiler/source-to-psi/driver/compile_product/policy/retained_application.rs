@@ -147,7 +147,7 @@ pub(in super::super) fn capture_from_side_tables(
     Ok(RetainedProductApplication {
         graph,
         sources,
-        identity,
+        identity: identity.into_boxed_str(),
     })
 }
 
@@ -250,7 +250,7 @@ mod tests {
         let app_a = RetainedProductApplication {
             graph: graph_a,
             sources: sources_a,
-            identity: "Entry::run".to_owned(),
+            identity: "Entry::run".into(),
         };
 
         let mut graph_b = single_anchor_graph(SourceId(1), Span::new(8, 11));
@@ -258,7 +258,7 @@ mod tests {
         let app_b = RetainedProductApplication {
             graph: graph_b,
             sources: sources_b,
-            identity: "Entry::run".to_owned(),
+            identity: "Entry::run".into(),
         };
 
         assert_eq!(app_a, app_b);
@@ -293,12 +293,12 @@ mod tests {
             RetainedProductApplication {
                 graph: graph_orig,
                 sources: sources_orig,
-                identity: "Entry::run".to_owned(),
+                identity: "Entry::run".into(),
             },
             RetainedProductApplication {
                 graph: graph_edited,
                 sources: sources_edited,
-                identity: "Entry::run".to_owned(),
+                identity: "Entry::run".into(),
             }
         );
     }
@@ -360,7 +360,7 @@ mod tests {
         let graph = single_anchor_graph(SourceId(2), Span::new(8, 11));
         let retained = capture_from_side_tables(graph, &ambient, "Entry::run".to_owned())
             .expect("side-table capture succeeds");
-        assert_eq!(retained.identity, "Entry::run");
+        assert_eq!(retained.identity.as_ref(), "Entry::run");
         assert_eq!(
             retained.sources.get(SourceId(0)).unwrap().path,
             PathBuf::from("/pkg/entry.omg")

@@ -111,10 +111,10 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 } else {
                     None
                 };
-                (identity.as_str(), graph)
+                (identity.as_ref(), graph)
             }
             RetainedProviderSubject::OperatorFamily(family) => {
-                (family.canonical_path.as_str(), None)
+                (family.canonical_path.as_ref(), None)
             }
         };
         let provider_application_graph = if let Some(application) = &entry.provider_application {
@@ -132,7 +132,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
         };
         let rejoin = |declaration: &RetainedDeclaration,
                       path: &str,
-                      application: Option<String>,
+                      application: Option<Box<str>>,
                       application_graph: Option<
             Box<crate::declaration_selection::product_operands::ProductStaticOperandGraph>,
         >| {
@@ -159,7 +159,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 .then(|| super::record::SideTableProviderSelectionIdentity {
                     path: Box::from(path),
                     symbol,
-                    application: application.map(String::into_boxed_str),
+                    application,
                     application_graph,
                 })
         };
@@ -319,12 +319,12 @@ pub(crate) fn capture_provider_selection_from_side_tables_indexed(
     Ok(RetainedProviderSelection {
         subject: RetainedProviderSubject::Declaration {
             declaration: subject_anchor,
-            identity: selection.subject.path.to_string(),
+            identity: selection.subject.path.clone(),
             application: captured_subject_app,
         },
         provider: provider_anchor,
         record_constants: Vec::new(),
-        provider_identity: selection.provider.path.to_string(),
+        provider_identity: selection.provider.path.clone(),
         provider_application: captured_provider_app,
         target: selection.target,
         composition_mode,

@@ -172,7 +172,7 @@ pub fn read_retained_product_application<Context>(
         Ok(RetainedProductApplication {
             graph: ProductStaticOperandGraph::read(input)?,
             sources: Arc::<SourceMap>::read(input)?,
-            identity: String::read(input)?,
+            identity: Box::<str>::read(input)?,
         })
     })
 }
@@ -234,16 +234,16 @@ pub fn read_retained_provider_selection<Context>(
         let subject = match u8::read(input)? {
             0 => RetainedProviderSubject::Declaration {
                 declaration: read_retained_declaration(input)?,
-                identity: String::read(input)?,
+                identity: Box::<str>::read(input)?,
                 application: read_option_with(input, read_retained_product_application)?,
             },
             1 => {
-                let canonical_path = String::read(input)?;
+                let canonical_path = Box::<str>::read(input)?;
                 let coordinates = read_vec_with(input, |input| {
                     input.record(|input| {
                         Ok(RetainedOperatorCoordinate {
                             declaration: read_retained_declaration(input)?,
-                            requirement_identity: String::read(input)?,
+                            requirement_identity: Box::<str>::read(input)?,
                             static_parameter_count: usize::read(input)?,
                         })
                     })
@@ -259,7 +259,7 @@ pub fn read_retained_provider_selection<Context>(
             subject,
             provider: read_retained_declaration(input)?,
             record_constants: read_vec_with(input, read_retained_declaration)?,
-            provider_identity: String::read(input)?,
+            provider_identity: Box::<str>::read(input)?,
             provider_application: read_option_with(input, read_retained_product_application)?,
             target: Option::<ProductTarget>::read(input)?,
             composition_mode: CompositionMode::read(input)?,
@@ -342,9 +342,9 @@ fn read_captured_native_declaration<Context>(
             application: read_option_with(input, read_retained_product_application)?,
             source: read_native_binding_source(input)?,
             requirement: read_retained_declaration(input)?,
-            requirement_identity: String::read(input)?,
+            requirement_identity: Box::<str>::read(input)?,
             service_declaration: <[u8; 32]>::read(input)?,
-            dependency_alias: Option::<String>::read(input)?,
+            dependency_alias: Option::<Box<str>>::read(input)?,
         })
     })
 }
