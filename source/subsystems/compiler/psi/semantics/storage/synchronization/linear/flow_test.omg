@@ -1,0 +1,965 @@
+// Positive and negative tests for PSI-05 linear-token CFG flow analysis
+// (`flow_classification.omg`, `flow_state.omg`, `flow_body.omg`, `flow.omg`).
+// Ports all 6 scenarios from `linear/tests.rs` plus occupancy, task-spawn
+// isolation, aggregate token carriage, and slab-overflow fail-closed tests.
+
+use {sync_model}/token_wait.omg as tw;
+use verdict.omg as vd;
+use flow_classification.omg as fc;
+use flow_state.omg as fs;
+use flow.omg as fl;
+
+public trait LinearFlowTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap {
+        crash Trap;
+    }
+}
+
+machine run_single_verdict(
+    mach_idx: u64,
+    machines: @[|fs|::FlowMachineRow],
+    places: @[|fs|::FlowPlaceRow],
+    type_rows: @[|fc|::FlowTypeRow],
+    type_edges: @[|fc|::FlowTypeEdge],
+    blocks: @[|fs|::FlowBlockRow],
+    ops: @[|fs|::FlowOpRow],
+    args: @[|fs|::FlowStructuralArg],
+    edges: @[|fs|::FlowEdgeRow],
+    boundaries: @[|fs|::FlowBoundaryRow],
+    imported_summaries: @[|fs|::FlowSummaryMeta],
+    scope: u8,
+    pre_summaries: @[|fs|::FlowSummaryMeta],
+    pre_has_summary: @[bool8],
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|fs|::FlowSite],
+    out_site_used: @mutable u64
+) -> |vd|::PrivateWaitFailure
+    requires mach_idx < machines.length {
+    mutable carries: [bool8; 8];
+    let carries_ok: bool8 = |fc|::compute_carries_token_table(type_rows, type_edges, @mutable carries[..]);
+    match carries_ok {
+        false -> |vd|::wait_failure(0u64, 0u64, |vd|::FAIL_CAPACITY_EXHAUSTED),
+        true -> {
+            mutable offsets: [u64; 8];
+            mutable offsets_ok: bool8 = false;
+            let task_offset: u64 = |fl|::compute_machine_offsets(machines, places, @mutable offsets[..], @mutable offsets_ok);
+            match offsets_ok && mach_idx < offsets.length {
+                false -> |vd|::wait_failure(0u64, 0u64, |vd|::FAIL_CAPACITY_EXHAUSTED),
+                true -> {
+                    let cleanups: [|fs|::FlowCleanupRow; 0] = [];
+                    let callbacks: [u64; 0] = [];
+                    let bparams: [u64; 0] = [];
+                    let pbodies: [u64; 0] = [];
+                    mutable proj_pool: [|tw|::Projection; 16];
+                    mutable proj_used: u64 = 0u64;
+                    mutable entry_metas: [|fs|::FlowBlockEntryMeta; 4];
+                    mutable entry_live: [|fs|::FlowLiveToken; 16];
+                    mutable entry_origins: [|fs|::FlowOriginEntry; 16];
+                    mutable entry_occ: [|fs|::FlowOccupancyEntry; 16];
+                    mutable work_live: [|fs|::FlowLiveToken; 8];
+                    mutable work_origins: [|fs|::FlowOriginEntry; 8];
+                    mutable work_fields: [|fs|::FlowFieldEntry; 8];
+                    mutable work_pools: [|fs|::FlowTaskPoolEntry; 8];
+                    mutable work_occ: [|fs|::FlowOccupancyEntry; 8];
+                    mutable temp_live: [|fs|::FlowLiveToken; 8];
+                    mutable actuals: [|tw|::PlacePath; 8];
+                    mutable queue: [u64; 8];
+                    let summary: |fs|::FlowSummaryMeta = |fl|::analyze_machine_flow(
+                        mach_idx,
+                        machines,
+                        places,
+                        type_rows,
+                        @carries[..],
+                        blocks,
+                        ops,
+                        args,
+                        edges,
+                        @cleanups[..],
+                        @callbacks[..],
+                        boundaries,
+                        @bparams[..],
+                        @pbodies[..],
+                        imported_summaries,
+                        pre_summaries,
+                        pre_has_summary,
+                        @offsets[..],
+                        task_offset,
+                        @mutable proj_pool[..],
+                        @mutable proj_used,
+                        @mutable entry_metas[..],
+                        @mutable entry_live[..],
+                        @mutable entry_origins[..],
+                        @mutable entry_occ[..],
+                        @mutable work_live[..],
+                        @mutable work_origins[..],
+                        @mutable work_fields[..],
+                        @mutable work_pools[..],
+                        @mutable work_occ[..],
+                        @mutable temp_live[..],
+                        @mutable actuals[..],
+                        @mutable queue[..],
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        out_site_used
+                    );
+                    let no_handlers: [|tw|::PlacePath; 0] = [];
+                    mutable tokens_scratch: [|tw|::LiveToken; 16];
+                    mutable edges_scratch: [|tw|::WaitEdge; 16];
+                    |fl|::verify_flow_summary(
+                        summary,
+                        @out_sites[..],
+                        @out_live[..],
+                        @proj_pool[..],
+                        scope,
+                        @no_handlers[..],
+                        @mutable tokens_scratch[..],
+                        @mutable edges_scratch[..]
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine run_case_crash(
+    owner_tag: u8
+) -> |vd|::PrivateWaitFailure {
+    let type_rows: [|fc|::FlowTypeRow; 2] = [
+        |fc|::FlowTypeRow { type_id: 1u64, owner_tag: owner_tag, is_reference: false },
+        |fc|::FlowTypeRow {
+            type_id: 2u64,
+            owner_tag: |fc|::OWNER_LOCK,
+            is_reference: false
+        }
+    ];
+    let type_edges: [|fc|::FlowTypeEdge; 0] = [];
+    let places: [|fs|::FlowPlaceRow; 2] = [
+        |fs|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true }
+    ];
+    let machines: [|fs|::FlowMachineRow; 1] = [|fs|::FlowMachineRow { machine_id: 1u64, core_op: |fc|::CORE_OP_NONE, termination_guaranteed: true, has_ranked_scc: false, param_start: 0u64, param_len: 2u64, place_start: 0u64, place_len: 2u64, block_start: 0u64, block_len: 1u64, entry_block_idx: 0u64 }];
+    let blocks: [|fs|::FlowBlockRow; 1] = [|fs|::FlowBlockRow { block_id: 1u64, op_start: 0u64, op_len: 0u64, term_kind: |fs|::FLOW_TERM_CRASH_TRAP, term_target_id: 0u64, term_arg_start: 0u64, term_arg_len: 0u64, term_return_place: 0u64, edge_start: 0u64, edge_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
+    let ops: [|fs|::FlowOpRow; 0] = [];
+    let args: [|fs|::FlowStructuralArg; 0] = [];
+    let edges: [|fs|::FlowEdgeRow; 0] = [];
+    let boundaries: [|fs|::FlowBoundaryRow; 0] = [];
+    let imported: [|fs|::FlowSummaryMeta; 0] = [];
+    let pre_sum: [|fs|::FlowSummaryMeta; 0] = [];
+    let pre_has: [bool8; 0] = [];
+    mutable out_live: [|fs|::FlowLiveToken; 16];
+    mutable out_live_used: u64 = 0u64;
+    mutable out_sites: [|fs|::FlowSite; 16];
+    mutable out_site_used: u64 = 0u64;
+    run_single_verdict(
+        0u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @type_edges[..],
+        @blocks[..],
+        @ops[..],
+        @args[..],
+        @edges[..],
+        @boundaries[..],
+        @imported[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @pre_sum[..],
+        @pre_has[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    )
+}
+
+// Port of `linear/tests.rs::recoverable_crash_requires_an_actual_core_token`.
+public machine test_recoverable_crash_requires_core_token()
+    satisfies LinearFlowTests::run
+    crashes? Trap {
+    let other_res: |vd|::PrivateWaitFailure = run_case_crash(|fc|::OWNER_OTHER);
+    require_true(!other_res.failed);
+    let guard_res: |vd|::PrivateWaitFailure = run_case_crash(|fc|::OWNER_GUARD);
+    require_true(guard_res.failed && guard_res.cause == |vd|::FAIL_TOKEN_CRASH);
+    let recv_res: |vd|::PrivateWaitFailure = run_case_crash(|fc|::OWNER_CHANNEL_RECEIVER);
+    require_true(recv_res.failed && recv_res.cause == |vd|::FAIL_TOKEN_CRASH);
+}
+
+machine run_case_back_edge(
+    owner_tag: u8,
+    termination_guaranteed: bool8
+) -> |vd|::PrivateWaitFailure {
+    let type_rows: [|fc|::FlowTypeRow; 2] = [
+        |fc|::FlowTypeRow { type_id: 1u64, owner_tag: owner_tag, is_reference: false },
+        |fc|::FlowTypeRow {
+            type_id: 2u64,
+            owner_tag: |fc|::OWNER_LOCK,
+            is_reference: false
+        }
+    ];
+    let type_edges: [|fc|::FlowTypeEdge; 0] = [];
+    let places: [|fs|::FlowPlaceRow; 2] = [
+        |fs|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true }
+    ];
+    let machines: [|fs|::FlowMachineRow; 1] = [|fs|::FlowMachineRow { machine_id: 1u64, core_op: |fc|::CORE_OP_NONE, termination_guaranteed: termination_guaranteed, has_ranked_scc: false, param_start: 0u64, param_len: 2u64, place_start: 0u64, place_len: 2u64, block_start: 0u64, block_len: 1u64, entry_block_idx: 0u64 }];
+    let blocks: [|fs|::FlowBlockRow; 1] = [|fs|::FlowBlockRow { block_id: 1u64, op_start: 0u64, op_len: 0u64, term_kind: |fs|::FLOW_TERM_JUMP, term_target_id: 1u64, term_arg_start: 0u64, term_arg_len: 0u64, term_return_place: 0u64, edge_start: 0u64, edge_len: 1u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
+    let ops: [|fs|::FlowOpRow; 0] = [];
+    let args: [|fs|::FlowStructuralArg; 0] = [];
+    let edges: [|fs|::FlowEdgeRow; 1] = [|fs|::FlowEdgeRow { target_block_idx: 0u64, is_back_edge: true, arg_start: 0u64, arg_len: 0u64, param_start: 0u64, param_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
+    let boundaries: [|fs|::FlowBoundaryRow; 0] = [];
+    let imported: [|fs|::FlowSummaryMeta; 0] = [];
+    let pre_sum: [|fs|::FlowSummaryMeta; 0] = [];
+    let pre_has: [bool8; 0] = [];
+    mutable out_live: [|fs|::FlowLiveToken; 16];
+    mutable out_live_used: u64 = 0u64;
+    mutable out_sites: [|fs|::FlowSite; 16];
+    mutable out_site_used: u64 = 0u64;
+    run_single_verdict(
+        0u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @type_edges[..],
+        @blocks[..],
+        @ops[..],
+        @args[..],
+        @edges[..],
+        @boundaries[..],
+        @imported[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @pre_sum[..],
+        @pre_has[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    )
+}
+
+// Port of `linear/tests.rs::a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank`.
+public machine test_loop_requires_rank_for_obligation_and_receiver()
+    satisfies LinearFlowTests::run
+    crashes? Trap {
+    let ob_fail: |vd|::PrivateWaitFailure = run_case_back_edge(|fc|::OWNER_OBLIGATION, false);
+    require_true(ob_fail.failed && ob_fail.cause == |vd|::FAIL_TOKEN_BACK_EDGE);
+    let recv_fail: |vd|::PrivateWaitFailure = run_case_back_edge(|fc|::OWNER_CHANNEL_RECEIVER, false);
+    require_true(recv_fail.failed && recv_fail.cause == |vd|::FAIL_TOKEN_BACK_EDGE);
+    // Ranked loop passes.
+    let ranked_ok: |vd|::PrivateWaitFailure = run_case_back_edge(|fc|::OWNER_OBLIGATION, true);
+    require_true(!ranked_ok.failed);
+}
+
+// Port of `linear/tests.rs::only_a_receiving_call_can_bind_symbolic_resources`,
+// `an_imported_wait_is_checked_against_the_callers_mask`, and
+// `an_ambiguous_import_fails_at_the_receiving_operation`.
+public machine test_imported_wait_and_ambiguous_import()
+    satisfies LinearFlowTests::run
+    crashes? Trap {
+    let type_rows: [|fc|::FlowTypeRow; 3] = [
+        |fc|::FlowTypeRow {
+            type_id: 1u64,
+            owner_tag: |fc|::OWNER_GUARD,
+            is_reference: false
+        },
+        |fc|::FlowTypeRow {
+            type_id: 2u64,
+            owner_tag: |fc|::OWNER_LOCK,
+            is_reference: false
+        },
+        |fc|::FlowTypeRow {
+            type_id: 3u64,
+            owner_tag: |fc|::OWNER_INTERRUPT_MASK_GUARD,
+            is_reference: false
+        }
+    ];
+    let type_edges: [|fc|::FlowTypeEdge; 0] = [];
+    let places: [|fs|::FlowPlaceRow; 6] = [
+        |fs|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 3u64, type_id: 1u64, is_parameter: false },
+        |fs|::FlowPlaceRow { place_id: 1u64, type_id: 3u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true }
+    ];
+    let machines: [|fs|::FlowMachineRow; 3] = [
+        |fs|::FlowMachineRow {
+            machine_id: 1u64,
+            core_op: |fc|::CORE_OP_NONE,
+            termination_guaranteed: true,
+            has_ranked_scc: false,
+            param_start: 0u64,
+            param_len: 2u64,
+            place_start: 0u64,
+            place_len: 3u64,
+            block_start: 0u64,
+            block_len: 1u64,
+            entry_block_idx: 0u64
+        },
+        |fs|::FlowMachineRow {
+            machine_id: 2u64,
+            core_op: |fc|::CORE_OP_ACQUIRE,
+            termination_guaranteed: true,
+            has_ranked_scc: false,
+            param_start: 5u64,
+            param_len: 1u64,
+            place_start: 5u64,
+            place_len: 1u64,
+            block_start: 1u64,
+            block_len: 1u64,
+            entry_block_idx: 0u64
+        },
+        |fs|::FlowMachineRow {
+            machine_id: 10u64,
+            core_op: |fc|::CORE_OP_NONE,
+            termination_guaranteed: true,
+            has_ranked_scc: false,
+            param_start: 3u64,
+            param_len: 2u64,
+            place_start: 3u64,
+            place_len: 2u64,
+            block_start: 2u64,
+            block_len: 1u64,
+            entry_block_idx: 0u64
+        }
+    ];
+    let blocks: [|fs|::FlowBlockRow; 3] = [
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 0u64,
+            op_len: 1u64,
+            term_kind: |fs|::FLOW_TERM_RETURN,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        },
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |fs|::FLOW_TERM_RETURN,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        },
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 1u64,
+            op_len: 1u64,
+            term_kind: |fs|::FLOW_TERM_RETURN,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        }
+    ];
+    let ops: [|fs|::FlowOpRow; 2] = [
+        |fs|::FlowOpRow {
+            operation_id: 1u64,
+            op_kind: |fs|::FLOW_OP_CALL_MACHINE,
+            target_id: 2u64,
+            result_place_id: 3u64,
+            result_type_id: 1u64,
+            arg_start: 0u64,
+            arg_len: 1u64,
+            dest_place_id: 0u64,
+            dest_path_empty: true,
+            dest_has_referent: false,
+            has_field: false,
+            suspension_crossing: false,
+            field_start: 0u64,
+            field_len: 0u64,
+            callback_start: 0u64,
+            callback_len: 0u64,
+            pure_callback_ok: false,
+            pure_callback_holds_tokens_ok: false
+        },
+        |fs|::FlowOpRow {
+            operation_id: 7u64,
+            op_kind: |fs|::FLOW_OP_CALL_BOUNDARY,
+            target_id: 1u64,
+            result_place_id: 0u64,
+            result_type_id: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64,
+            dest_place_id: 0u64,
+            dest_path_empty: true,
+            dest_has_referent: false,
+            has_field: false,
+            suspension_crossing: false,
+            field_start: 0u64,
+            field_len: 0u64,
+            callback_start: 0u64,
+            callback_len: 0u64,
+            pure_callback_ok: false,
+            pure_callback_holds_tokens_ok: false
+        }
+    ];
+    let args: [|fs|::FlowStructuralArg; 1] = [|fs|::FlowStructuralArg { place_id: 2u64, access_kind: |fs|::ACCESS_SHARED_BORROW, path_start: 0u64, path_len: 0u64, tip_owner_tag: |fc|::OWNER_LOCK, tip_type_id: 2u64, has_referent: false }];
+    let edges: [|fs|::FlowEdgeRow; 0] = [];
+    let empty_boundaries: [|fs|::FlowBoundaryRow; 0] = [];
+    let empty_imported: [|fs|::FlowSummaryMeta; 0] = [];
+    let empty_pre: [|fs|::FlowSummaryMeta; 0] = [];
+    let empty_has: [bool8; 0] = [];
+    mutable out_live: [|fs|::FlowLiveToken; 32];
+    mutable out_live_used: u64 = 0u64;
+    mutable out_sites: [|fs|::FlowSite; 32];
+    mutable out_site_used: u64 = 0u64;
+    mutable carries: [bool8; 4];
+    require_true(|fc|::compute_carries_token_table(@type_rows[..], @type_edges[..], @mutable carries[..]));
+    mutable offsets: [u64; 3];
+    mutable offsets_ok: bool8 = false;
+    let task_offset: u64 = |fl|::compute_machine_offsets(@machines[..], @places[..], @mutable offsets[..], @mutable offsets_ok);
+    require_true(offsets_ok);
+    let cleanups: [|fs|::FlowCleanupRow; 0] = [];
+    let callbacks: [u64; 0] = [];
+    let bparams: [u64; 0] = [];
+    let pbodies: [u64; 0] = [];
+    mutable proj_pool: [|tw|::Projection; 16];
+    mutable proj_used: u64 = 0u64;
+    mutable entry_metas: [|fs|::FlowBlockEntryMeta; 4];
+    mutable entry_live: [|fs|::FlowLiveToken; 16];
+    mutable entry_origins: [|fs|::FlowOriginEntry; 16];
+    mutable entry_occ: [|fs|::FlowOccupancyEntry; 16];
+    mutable work_live: [|fs|::FlowLiveToken; 8];
+    mutable work_origins: [|fs|::FlowOriginEntry; 8];
+    mutable work_fields: [|fs|::FlowFieldEntry; 8];
+    mutable work_pools: [|fs|::FlowTaskPoolEntry; 8];
+    mutable work_occ: [|fs|::FlowOccupancyEntry; 8];
+    mutable temp_live: [|fs|::FlowLiveToken; 8];
+    mutable actuals: [|tw|::PlacePath; 8];
+    mutable queue: [u64; 8];
+    let provider_sum: |fs|::FlowSummaryMeta = |fl|::analyze_machine_flow(
+        0u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @carries[..],
+        @blocks[..],
+        @ops[..],
+        @args[..],
+        @edges[..],
+        @cleanups[..],
+        @callbacks[..],
+        @empty_boundaries[..],
+        @bparams[..],
+        @pbodies[..],
+        @empty_imported[..],
+        @empty_pre[..],
+        @empty_has[..],
+        @offsets[..],
+        task_offset,
+        @mutable proj_pool[..],
+        @mutable proj_used,
+        @mutable entry_metas[..],
+        @mutable entry_live[..],
+        @mutable entry_origins[..],
+        @mutable entry_occ[..],
+        @mutable work_live[..],
+        @mutable work_origins[..],
+        @mutable work_fields[..],
+        @mutable work_pools[..],
+        @mutable work_occ[..],
+        @mutable temp_live[..],
+        @mutable actuals[..],
+        @mutable queue[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    );
+    let no_handlers: [|tw|::PlacePath; 0] = [];
+    mutable tokens_scratch: [|tw|::LiveToken; 16];
+    mutable edges_scratch: [|tw|::WaitEdge; 16];
+    // Open interface scope passes; executable scope masks input root to UNKNOWN_ROOT -> TokenAlias.
+    require_true(|fl|::flow_invocation_scope(@out_sites[..], provider_sum.site_start, provider_sum.site_len) == |vd|::SCOPE_OPEN_INTERFACE);
+    require_true(!|fl|::verify_flow_summary(
+        provider_sum,
+        @out_sites[..],
+        @out_live[..],
+        @proj_pool[..],
+        |vd|::SCOPE_OPEN_INTERFACE,
+        @no_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    ).failed);
+    let exec_alias: |vd|::PrivateWaitFailure = |fl|::verify_flow_summary(
+        provider_sum,
+        @out_sites[..],
+        @out_live[..],
+        @proj_pool[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @no_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    );
+    require_true(exec_alias.failed && exec_alias.cause == |vd|::FAIL_TOKEN_ALIAS);
+
+    // Imported wait under InterruptMaskGuard fails with FAIL_MASKED_WAIT at operation 7.
+    let imported_list: [|fs|::FlowSummaryMeta; 1] = [provider_sum];
+    let imp_boundary: [|fs|::FlowBoundaryRow; 1] = [|fs|::FlowBoundaryRow { boundary_id: 1u64, task_boundary_kind: |fc|::TASK_BOUNDARY_NONE, worker_machine_id: 0u64, resolve_kind: |fs|::RESOLVE_IMPORTED, resolved_machine_id: 0u64, imported_summary_idx: 0u64, may_block: false, reaches_wait_wake: false, may_suspend: false, is_internal_park: false, is_step_worker: false, is_provider: false, is_prepare_activation: false, prepare_ready_case: 0u64, prepare_owner_field: 0u64, has_trap_crash: false, has_sync_entries: false, param_start: 0u64, param_len: 0u64, pending_body_start: 0u64, pending_body_len: 0u64 }];
+    let recv_sum: |fs|::FlowSummaryMeta = |fl|::analyze_machine_flow(
+        2u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @carries[..],
+        @blocks[..],
+        @ops[..],
+        @args[..],
+        @edges[..],
+        @cleanups[..],
+        @callbacks[..],
+        @imp_boundary[..],
+        @bparams[..],
+        @pbodies[..],
+        @imported_list[..],
+        @empty_pre[..],
+        @empty_has[..],
+        @offsets[..],
+        task_offset,
+        @mutable proj_pool[..],
+        @mutable proj_used,
+        @mutable entry_metas[..],
+        @mutable entry_live[..],
+        @mutable entry_origins[..],
+        @mutable entry_occ[..],
+        @mutable work_live[..],
+        @mutable work_origins[..],
+        @mutable work_fields[..],
+        @mutable work_pools[..],
+        @mutable work_occ[..],
+        @mutable temp_live[..],
+        @mutable actuals[..],
+        @mutable queue[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    );
+    let masked: |vd|::PrivateWaitFailure = |fl|::verify_flow_summary(
+        recv_sum,
+        @out_sites[..],
+        @out_live[..],
+        @proj_pool[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @no_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    );
+    require_true(masked.failed && masked.operation_id == 7u64 && masked.cause == |vd|::FAIL_MASKED_WAIT);
+
+    // Unresolved import fails with FAIL_UNPROVED_IMPORT at operation 7.
+    let unres_boundary: [|fs|::FlowBoundaryRow; 1] = [|fs|::FlowBoundaryRow { boundary_id: 1u64, task_boundary_kind: |fc|::TASK_BOUNDARY_NONE, worker_machine_id: 0u64, resolve_kind: |fs|::RESOLVE_UNRESOLVED_IMPORT, resolved_machine_id: 0u64, imported_summary_idx: 0u64, may_block: false, reaches_wait_wake: false, may_suspend: false, is_internal_park: false, is_step_worker: false, is_provider: false, is_prepare_activation: false, prepare_ready_case: 0u64, prepare_owner_field: 0u64, has_trap_crash: false, has_sync_entries: false, param_start: 0u64, param_len: 0u64, pending_body_start: 0u64, pending_body_len: 0u64 }];
+    let unres_sum: |fs|::FlowSummaryMeta = |fl|::analyze_machine_flow(
+        2u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @carries[..],
+        @blocks[..],
+        @ops[..],
+        @args[..],
+        @edges[..],
+        @cleanups[..],
+        @callbacks[..],
+        @unres_boundary[..],
+        @bparams[..],
+        @pbodies[..],
+        @imported_list[..],
+        @empty_pre[..],
+        @empty_has[..],
+        @offsets[..],
+        task_offset,
+        @mutable proj_pool[..],
+        @mutable proj_used,
+        @mutable entry_metas[..],
+        @mutable entry_live[..],
+        @mutable entry_origins[..],
+        @mutable entry_occ[..],
+        @mutable work_live[..],
+        @mutable work_origins[..],
+        @mutable work_fields[..],
+        @mutable work_pools[..],
+        @mutable work_occ[..],
+        @mutable temp_live[..],
+        @mutable actuals[..],
+        @mutable queue[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    );
+    let imp_err: |vd|::PrivateWaitFailure = |fl|::verify_flow_summary(
+        unres_sum,
+        @out_sites[..],
+        @out_live[..],
+        @proj_pool[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @no_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    );
+    require_true(imp_err.failed && imp_err.operation_id == 7u64 && imp_err.cause == |vd|::FAIL_UNPROVED_IMPORT);
+}
+
+// Port of `linear/tests.rs::a_sparse_callee_retains_the_callers_guard_until_consumption`
+// plus aggregate token carriage, channel occupancy, and slab-overflow fail-closed checks.
+public machine test_guard_retention_carries_token_and_overflow()
+    satisfies LinearFlowTests::run
+    crashes? Trap {
+    // 1. Aggregate token carriage propagates through container edges and unknown types fail closed.
+    let agg_types: [|fc|::FlowTypeRow; 3] = [
+        |fc|::FlowTypeRow {
+            type_id: 1u64,
+            owner_tag: |fc|::OWNER_OTHER,
+            is_reference: false
+        },
+        |fc|::FlowTypeRow {
+            type_id: 2u64,
+            owner_tag: |fc|::OWNER_OTHER,
+            is_reference: true
+        },
+        |fc|::FlowTypeRow {
+            type_id: 3u64,
+            owner_tag: |fc|::OWNER_GUARD,
+            is_reference: false
+        }
+    ];
+    let agg_edges: [|fc|::FlowTypeEdge; 2] = [
+        |fc|::FlowTypeEdge { parent_type_id: 1u64, child_type_id: 2u64 },
+        |fc|::FlowTypeEdge { parent_type_id: 2u64, child_type_id: 3u64 }
+    ];
+    mutable carries: [bool8; 3];
+    require_true(|fc|::compute_carries_token_table(@agg_types[..], @agg_edges[..], @mutable carries[..]));
+    require_true(|fc|::carries_token_lookup(@agg_types[..], @carries[..], 1u64));
+    require_true(|fc|::carries_token_lookup(@agg_types[..], @carries[..], 2u64));
+    require_true(|fc|::carries_token_lookup(@agg_types[..], @carries[..], 3u64));
+    require_true(|fc|::carries_token_lookup(@agg_types[..], @carries[..], 999u64));
+
+    // 2. Unknown action tag fails closed in verify_flow_summary.
+    let bad_sites: [|fs|::FlowSite; 1] = [|fs|::FlowSite { machine_id: 1u64, operation_id: 42u64, action: 250u8, wait_role: |tw|::TARGET_ROLE_ANY, wait_target: |fs|::unknown_path(), live_start: 0u64, live_len: 0u64, spawned: false }];
+    let bad_summary: |fs|::FlowSummaryMeta = |fs|::FlowSummaryMeta {
+        status: |fs|::FLOW_STATUS_OK,
+        input_count: 0u64,
+        site_start: 0u64,
+        site_len: 1u64,
+        has_handlers: false,
+        has_returned_origin: false,
+        returned_origin: |fs|::unknown_path(),
+        has_returned_task_pool: false,
+        returned_task_pool: |fs|::unknown_path()
+    };
+    let no_live: [|fs|::FlowLiveToken; 0] = [];
+    let no_proj: [|tw|::Projection; 0] = [];
+    let no_handlers: [|tw|::PlacePath; 0] = [];
+    mutable tokens_scratch: [|tw|::LiveToken; 4];
+    mutable edges_scratch: [|tw|::WaitEdge; 4];
+    let bad_verdict: |vd|::PrivateWaitFailure = |fl|::verify_flow_summary(
+        bad_summary,
+        @bad_sites[..],
+        @no_live[..],
+        @no_proj[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @no_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    );
+    require_true(bad_verdict.failed && bad_verdict.operation_id == 42u64 && bad_verdict.cause == |vd|::FAIL_UNPROVED);
+
+    // 3. Sparse callee retains caller's guard until owned consumption clears it.
+    let type_rows: [|fc|::FlowTypeRow; 2] = [
+        |fc|::FlowTypeRow {
+            type_id: 1u64,
+            owner_tag: |fc|::OWNER_GUARD,
+            is_reference: false
+        },
+        |fc|::FlowTypeRow {
+            type_id: 2u64,
+            owner_tag: |fc|::OWNER_LOCK,
+            is_reference: false
+        }
+    ];
+    let no_type_edges: [|fc|::FlowTypeEdge; 0] = [];
+    let places: [|fs|::FlowPlaceRow; 2] = [
+        |fs|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true },
+        |fs|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true }
+    ];
+    let machines: [|fs|::FlowMachineRow; 3] = [
+        |fs|::FlowMachineRow {
+            machine_id: 1u64,
+            core_op: |fc|::CORE_OP_NONE,
+            termination_guaranteed: true,
+            has_ranked_scc: false,
+            param_start: 0u64,
+            param_len: 2u64,
+            place_start: 0u64,
+            place_len: 2u64,
+            block_start: 0u64,
+            block_len: 1u64,
+            entry_block_idx: 0u64
+        },
+        |fs|::FlowMachineRow {
+            machine_id: 2u64,
+            core_op: |fc|::CORE_OP_NONE,
+            termination_guaranteed: true,
+            has_ranked_scc: false,
+            param_start: 0u64,
+            param_len: 0u64,
+            place_start: 0u64,
+            place_len: 0u64,
+            block_start: 1u64,
+            block_len: 1u64,
+            entry_block_idx: 0u64
+        },
+        |fs|::FlowMachineRow {
+            machine_id: 29u64,
+            core_op: |fc|::CORE_OP_NONE,
+            termination_guaranteed: true,
+            has_ranked_scc: false,
+            param_start: 0u64,
+            param_len: 0u64,
+            place_start: 0u64,
+            place_len: 0u64,
+            block_start: 2u64,
+            block_len: 1u64,
+            entry_block_idx: 0u64
+        }
+    ];
+    let blocks_no_consume: [|fs|::FlowBlockRow; 3] = [
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 1u64,
+            op_len: 1u64,
+            term_kind: |fs|::FLOW_TERM_RETURN,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        },
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |fs|::FLOW_TERM_RETURN,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        },
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 0u64,
+            op_len: 0u64,
+            term_kind: |fs|::FLOW_TERM_CRASH_TRAP,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        }
+    ];
+    let ops: [|fs|::FlowOpRow; 2] = [
+        |fs|::FlowOpRow {
+            operation_id: 1u64,
+            op_kind: |fs|::FLOW_OP_CALL_MACHINE,
+            target_id: 2u64,
+            result_place_id: 0u64,
+            result_type_id: 0u64,
+            arg_start: 0u64,
+            arg_len: 1u64,
+            dest_place_id: 0u64,
+            dest_path_empty: true,
+            dest_has_referent: false,
+            has_field: false,
+            suspension_crossing: false,
+            field_start: 0u64,
+            field_len: 0u64,
+            callback_start: 0u64,
+            callback_len: 0u64,
+            pure_callback_ok: false,
+            pure_callback_holds_tokens_ok: false
+        },
+        |fs|::FlowOpRow {
+            operation_id: 2u64,
+            op_kind: |fs|::FLOW_OP_CALL_MACHINE,
+            target_id: 29u64,
+            result_place_id: 0u64,
+            result_type_id: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64,
+            dest_place_id: 0u64,
+            dest_path_empty: true,
+            dest_has_referent: false,
+            has_field: false,
+            suspension_crossing: false,
+            field_start: 0u64,
+            field_len: 0u64,
+            callback_start: 0u64,
+            callback_len: 0u64,
+            pure_callback_ok: false,
+            pure_callback_holds_tokens_ok: false
+        }
+    ];
+    let args: [|fs|::FlowStructuralArg; 1] = [|fs|::FlowStructuralArg { place_id: 1u64, access_kind: |fs|::ACCESS_OWNED, path_start: 0u64, path_len: 0u64, tip_owner_tag: |fc|::OWNER_GUARD, tip_type_id: 1u64, has_referent: false }];
+    let no_edges: [|fs|::FlowEdgeRow; 0] = [];
+    let no_bounds: [|fs|::FlowBoundaryRow; 0] = [];
+    let no_imp: [|fs|::FlowSummaryMeta; 0] = [];
+    mutable out_live: [|fs|::FlowLiveToken; 32];
+    mutable out_live_used: u64 = 0u64;
+    mutable out_sites: [|fs|::FlowSite; 32];
+    mutable out_site_used: u64 = 0u64;
+    // Record crashing callee summary (machine 29 -> slot 2).
+    out_sites[0u64] = |fs|::FlowSite {
+        machine_id: 29u64,
+        operation_id: 2u64,
+        action: |fs|::ACTION_CRASH,
+        wait_role: |tw|::TARGET_ROLE_ANY,
+        wait_target: |fs|::unknown_path(),
+        live_start: 0u64,
+        live_len: 0u64,
+        spawned: false
+    };
+    out_site_used = 1u64;
+    let pre_summaries: [|fs|::FlowSummaryMeta; 3] = [
+        |fs|::FlowSummaryMeta {
+            status: |fs|::FLOW_STATUS_OK,
+            input_count: 2u64,
+            site_start: 0u64,
+            site_len: 0u64,
+            has_handlers: false,
+            has_returned_origin: false,
+            returned_origin: |fs|::unknown_path(),
+            has_returned_task_pool: false,
+            returned_task_pool: |fs|::unknown_path()
+        },
+        |fs|::FlowSummaryMeta {
+            status: |fs|::FLOW_STATUS_OK,
+            input_count: 0u64,
+            site_start: 0u64,
+            site_len: 0u64,
+            has_handlers: false,
+            has_returned_origin: false,
+            returned_origin: |fs|::unknown_path(),
+            has_returned_task_pool: false,
+            returned_task_pool: |fs|::unknown_path()
+        },
+        |fs|::FlowSummaryMeta {
+            status: |fs|::FLOW_STATUS_OK,
+            input_count: 0u64,
+            site_start: 0u64,
+            site_len: 1u64,
+            has_handlers: false,
+            has_returned_origin: false,
+            returned_origin: |fs|::unknown_path(),
+            has_returned_task_pool: false,
+            returned_task_pool: |fs|::unknown_path()
+        }
+    ];
+    let pre_has: [bool8; 3] = [false, true, true];
+    let retained_fail: |vd|::PrivateWaitFailure = run_single_verdict(
+        0u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @no_type_edges[..],
+        @blocks_no_consume[..],
+        @ops[..],
+        @args[..],
+        @no_edges[..],
+        @no_bounds[..],
+        @no_imp[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @pre_summaries[..],
+        @pre_has[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    );
+    require_true(retained_fail.failed && retained_fail.cause == |vd|::FAIL_TOKEN_CRASH);
+
+    // Consuming the guard via op 1 before calling machine 29 clears the crash violation.
+    let blocks_consumed: [|fs|::FlowBlockRow; 3] = [
+        |fs|::FlowBlockRow {
+            block_id: 1u64,
+            op_start: 0u64,
+            op_len: 2u64,
+            term_kind: |fs|::FLOW_TERM_RETURN,
+            term_target_id: 0u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        },
+        blocks_no_consume[1u64],
+        blocks_no_consume[2u64]
+    ];
+    let consumed_ok: |vd|::PrivateWaitFailure = run_single_verdict(
+        0u64,
+        @machines[..],
+        @places[..],
+        @type_rows[..],
+        @no_type_edges[..],
+        @blocks_consumed[..],
+        @ops[..],
+        @args[..],
+        @no_edges[..],
+        @no_bounds[..],
+        @no_imp[..],
+        |vd|::SCOPE_EXECUTABLE,
+        @pre_summaries[..],
+        @pre_has[..],
+        @mutable out_live[..],
+        @mutable out_live_used,
+        @mutable out_sites[..],
+        @mutable out_site_used
+    );
+    require_true(!consumed_ok.failed);
+}

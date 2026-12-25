@@ -220,24 +220,43 @@ public machine shape_is_borrowed_descriptor(
         && carrier_is_borrowed(decl.carrier))
 }
 
+public machine field_type_atomic(
+    scalar_tag: u32
+) -> StructuralFieldType {
+    StructuralFieldType {
+        kind: FIELD_ATOMIC,
+        scalar_tag: scalar_tag,
+        structural_id: 0u64,
+        carrier: carrier_none(),
+        byte_predicates: 0u64
+    }
+}
+
+public machine field_type_atomic_bounded_int(
+    scalar_tag: u32
+) -> StructuralFieldType {
+    StructuralFieldType {
+        kind: FIELD_ATOMIC_BOUNDED_INT,
+        scalar_tag: scalar_tag,
+        structural_id: 0u64,
+        carrier: carrier_none(),
+        byte_predicates: 0u64
+    }
+}
+
 public machine field_declares_leaf(
     ft: StructuralFieldType,
     decl: StructuralTypeDecl
 ) -> bool8 {
-    match ft.kind == FIELD_STRUCTURAL {
-        true -> ft.structural_id == decl.id,
-        false ->
-            match ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR {
-                true -> decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && decl.has_scalar_restriction,
-                false ->
-                    match ft.kind == FIELD_BYTE_SEQUENCE {
-                        true -> decl.shape_kind == SHAPE_BYTE_SEQUENCE && carrier_eq(decl.carrier, ft.carrier) && !decl.has_scalar_restriction,
-                        false ->
-                            match ft.kind == FIELD_SCALAR || ft.kind == FIELD_IEEE_FLOAT {
-                                true -> decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
-                                false -> false
-                            }
-                    }
-            }
+    match {
+        ft.kind == FIELD_STRUCTURAL -> ft.structural_id == decl.id,
+        ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR ->
+            decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && decl.has_scalar_restriction,
+        ft.kind == FIELD_BYTE_SEQUENCE -> decl.shape_kind == SHAPE_BYTE_SEQUENCE && carrier_eq(decl.carrier, ft.carrier) && !decl.has_scalar_restriction,
+        ft.kind == FIELD_ATOMIC || ft.kind == FIELD_ATOMIC_BOUNDED_INT ->
+            decl.shape_kind == SHAPE_ATOMIC_CELL && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
+        ft.kind == FIELD_SCALAR || ft.kind == FIELD_IEEE_FLOAT ->
+            decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
+        _ -> false
     }
 }

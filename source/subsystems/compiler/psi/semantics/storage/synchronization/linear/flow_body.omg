@@ -1,0 +1,1553 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/linear/flow_body.rs`.
+// Implements core synchronization primitive summaries, CFG worklist traversal,
+// state joins, channel occupancy tracking, task spawns, callbacks, cleanups,
+// and inter-procedural call site propagation over caller-owned slices.
+
+use {sync_model}/token_wait.omg as tw;
+use flow_classification.omg as fc;
+use flow_state.omg as fs;
+
+// Builds the primitive summary for a bundled `concurrency/synchronization.omg`
+// core operation (`flow_body.rs:25-70`).
+public machine build_core_op_summary(
+    mach: |fs|::FlowMachineRow,
+    places: @[|fs|::FlowPlaceRow],
+    type_rows: @[|fc|::FlowTypeRow],
+    carries_table: @[bool8],
+    blocks: @[|fs|::FlowBlockRow],
+    ops: @[|fs|::FlowOpRow],
+    out_sites: @mutable [|fs|::FlowSite],
+    out_site_used: @mutable u64,
+    status: @mutable u8
+) -> |fs|::FlowSummaryMeta {
+    let payload_carries: bool8 = params_tail_carry_token(mach, places, type_rows, carries_table);
+    let wait_role: u64 = match {
+        mach.core_op == |fc|::CORE_OP_ACQUIRE -> |tw|::TARGET_ROLE_LOCK,
+        mach.core_op == |fc|::CORE_OP_ACQUIRE_PERMIT -> |tw|::TARGET_ROLE_PERMIT,
+        mach.core_op == |fc|::CORE_OP_WAIT -> |tw|::TARGET_ROLE_OBLIGATION,
+        mach.core_op == |fc|::CORE_OP_RECEIVE -> |tw|::TARGET_ROLE_CHANNEL_SENDER,
+        mach.core_op == |fc|::CORE_OP_SEND && !payload_carries -> |tw|::TARGET_ROLE_CHANNEL_RECEIVER,
+        _ -> |tw|::TARGET_ROLE_ANY
+    };
+    let action: u8 = match {
+        wait_role != |tw|::TARGET_ROLE_ANY -> |fs|::ACTION_WAIT,
+        payload_carries && (mach.core_op == |fc|::CORE_OP_SEND || mach.core_op == |fc|::CORE_OP_FULFILL || mach.core_op == |fc|::CORE_OP_TRY_SEND) ->
+            |fs|::ACTION_STORE,
+        _ -> |fs|::ACTION_LOCAL
+    };
+    let target: |tw|::PlacePath = match wait_role != |tw|::TARGET_ROLE_ANY {
+        true -> |fs|::root_path(0u64),
+        false -> |fs|::unknown_path()
+    };
+    match $out_site_used < out_sites.length {
+        false -> {
+            $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+            |fs|::FlowSummaryMeta {
+                status: |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED,
+                input_count: mach.param_len,
+                site_start: 0u64,
+                site_len: 0u64,
+                has_handlers: false,
+                has_returned_origin: false,
+                returned_origin: |fs|::unknown_path(),
+                has_returned_task_pool: false,
+                returned_task_pool: |fs|::unknown_path()
+            }
+        },
+        true -> {
+            let start: u64 = $out_site_used;
+            out_sites[start] = |fs|::FlowSite {
+                machine_id: mach.machine_id,
+                operation_id: |fs|::first_operation_id(mach, blocks, ops),
+                action: action,
+                wait_role: wait_role,
+                wait_target: target,
+                live_start: 0u64,
+                live_len: 0u64,
+                spawned: false
+            };
+            $out_site_used = start + 1u64;
+            |fs|::FlowSummaryMeta {
+                status: |fs|::FLOW_STATUS_OK,
+                input_count: mach.param_len,
+                site_start: start,
+                site_len: 1u64,
+                has_handlers: false,
+                has_returned_origin: false,
+                returned_origin: |fs|::unknown_path(),
+                has_returned_task_pool: false,
+                returned_task_pool: |fs|::unknown_path()
+            }
+        }
+    }
+
+    machine params_tail_carry_token(
+        mach: |fs|::FlowMachineRow,
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8]
+    ) -> bool8 {
+        match mach.param_len > 1u64 && mach.param_start < places.length && mach.param_len <= places.length - mach.param_start {
+            false -> false,
+            true -> {
+                let tail_start: u64 = mach.param_start + 1u64;
+                let tail_end: u64 = mach.param_start + mach.param_len;
+                match tail_start <= tail_end && tail_end <= places.length {
+                    true -> scan_tail(places, type_rows, carries_table, tail_start, tail_end),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine scan_tail(
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= places.length
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> false,
+            false ->
+                match |fc|::carries_token_lookup(type_rows, carries_table, places[cursor].type_id) {
+                    true -> true,
+                    false -> scan_tail(places, type_rows, carries_table, cursor + 1u64, limit)
+                }
+        }
+    }
+}
+
+public machine resolve_place_origin(
+    origins: @[|fs|::FlowOriginEntry],
+    origin_len: u64,
+    machine_offset: u64,
+    place_id: u64
+) -> |tw|::PlacePath {
+    match origin_len <= origins.length {
+        false -> |fs|::unknown_path(),
+        true -> {
+            let idx: u64 = |fs|::find_origin_index(origins, 0u64, origin_len, place_id, 0u64);
+            match idx < origin_len {
+                true -> origins[idx].origin,
+                false ->
+                    match place_id <= 18446744073709551615u64 - machine_offset {
+                        true -> |fs|::root_path(machine_offset + place_id),
+                        false -> |fs|::unknown_path()
+                    }
+            }
+        }
+    }
+}
+
+public machine project_arg_origin(
+    origins: @[|fs|::FlowOriginEntry],
+    origin_len: u64,
+    fields: @[|fs|::FlowFieldEntry],
+    field_len: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    machine_offset: u64,
+    arg: |fs|::FlowStructuralArg,
+    status: @mutable u8
+) -> |tw|::PlacePath {
+    match origin_len <= origins.length && field_len <= fields.length {
+        false -> {
+            $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+            |fs|::unknown_path()
+        },
+        true -> {
+            let idx: u64 = |fs|::find_origin_index(origins, 0u64, origin_len, arg.place_id, 0u64);
+            let has_bound: bool8 = idx < origin_len;
+            let base: |tw|::PlacePath = match has_bound {
+                true -> origins[idx].origin,
+                false ->
+                    match arg.place_id <= 18446744073709551615u64 - machine_offset {
+                        true -> |fs|::root_path(machine_offset + arg.place_id),
+                        false -> |fs|::unknown_path()
+                    }
+            };
+            let projected: |tw|::PlacePath = match arg.path_len == 0u64 {
+                true -> base,
+                false ->
+                    match arg.tip_owner_tag == |fc|::OWNER_COMPLETION || arg.tip_owner_tag == |fc|::OWNER_CHANNEL {
+                        true -> base,
+                        false ->
+                            match arg.has_referent && !has_bound {
+                                true -> |fs|::unknown_path(),
+                                false -> |fs|::append_path_segments(proj_pool, proj_used, base, arg.path_start, arg.path_len, status)
+                            }
+                    }
+            };
+            |fs|::resolve_field_binding(fields, field_len, proj_pool, proj_used, projected, field_len, 18446744073709551615u64, status)
+        }
+    }
+}
+
+public machine lookup_task_pool(
+    task_pools: @[|fs|::FlowTaskPoolEntry],
+    pool_len: u64,
+    task_path: |tw|::PlacePath,
+    projections: @[|tw|::Projection]
+) -> |tw|::PlacePath {
+    match pool_len <= task_pools.length {
+        false -> |fs|::unknown_path(),
+        true -> {
+            let idx: u64 = |fs|::find_task_pool_index(task_pools, 0u64, pool_len, task_path, projections, 0u64);
+            match idx < pool_len {
+                true -> task_pools[idx].pool_path,
+                false -> |fs|::unknown_path()
+            }
+        }
+    }
+}
+
+machine resolve_capacity_target(
+    task_pools: @[|fs|::FlowTaskPoolEntry],
+    pool_len: u64,
+    caller_inputs: u64,
+    task_offset: u64,
+    mapped: |tw|::PlacePath,
+    projections: @[|tw|::Projection]
+) -> |tw|::PlacePath {
+    match pool_len <= task_pools.length {
+        false -> |fs|::unknown_path(),
+        true -> {
+            let idx: u64 = |fs|::find_task_pool_index(task_pools, 0u64, pool_len, mapped, projections, 0u64);
+            match {
+                idx < pool_len -> task_pools[idx].pool_path,
+                mapped.root != |tw|::UNKNOWN_ROOT && mapped.root < caller_inputs -> mapped,
+                mapped.root != |tw|::UNKNOWN_ROOT && mapped.root >= task_offset -> |fs|::unknown_path(),
+                _ -> mapped
+            }
+        }
+    }
+}
+
+public machine emit_snapshot_site(
+    machine_id: u64,
+    operation_id: u64,
+    action: u8,
+    wait_role: u64,
+    wait_target: |tw|::PlacePath,
+    live: @[|fs|::FlowLiveToken],
+    live_len: u64,
+    spawned: bool8,
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|fs|::FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let snap_range: |fs|::FlowRange = |fs|::push_live_snapshot(out_live, out_live_used, live, live_len, status);
+    let candidate: |fs|::FlowSite = |fs|::FlowSite {
+        machine_id: machine_id,
+        operation_id: operation_id,
+        action: action,
+        wait_role: wait_role,
+        wait_target: wait_target,
+        live_start: snap_range.start,
+        live_len: snap_range.len,
+        spawned: spawned
+    };
+    |fs|::push_site_dedup(out_sites, site_start, site_len, candidate, @out_live[..], projections, status);
+}
+
+machine copy_summary_sites_mapped(
+    callee_summary: |fs|::FlowSummaryMeta,
+    imported: bool8,
+    separate_activation: bool8,
+    is_spawn: bool8,
+    caller_machine_id: u64,
+    caller_op_id: u64,
+    caller_inputs: u64,
+    task_offset: u64,
+    actuals: @[|tw|::PlacePath],
+    task_completion_root: |tw|::PlacePath,
+    task_pool_root: |tw|::PlacePath,
+    caller_live: @[|fs|::FlowLiveToken],
+    caller_live_len: u64,
+    task_pools: @[|fs|::FlowTaskPoolEntry],
+    pool_len: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    temp_live: @mutable [|fs|::FlowLiveToken],
+    out_sites: @mutable [|fs|::FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    status: @mutable u8,
+    site_count: u64,
+    offset: u64
+)
+    requires offset <= site_count
+    terminates by site_count - offset {
+    transition offset >= site_count || $status != |fs|::FLOW_STATUS_OK {
+        true -> {},
+        false ->
+            match callee_summary.site_start <= out_sites.length && offset < out_sites.length - callee_summary.site_start {
+                false -> {
+                    $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                },
+                true -> {
+                    let src_site: |fs|::FlowSite = out_sites[callee_summary.site_start + offset];
+                    let mapped_target: |tw|::PlacePath = match src_site.action == |fs|::ACTION_WAIT || src_site.action == |fs|::ACTION_CALLBACK {
+                        false -> src_site.wait_target,
+                        true -> {
+                            let sub: |tw|::PlacePath = |fs|::substitute_flow_path(
+                                proj_pool,
+                                proj_used,
+                                callee_summary.input_count,
+                                actuals,
+                                imported,
+                                src_site.wait_target,
+                                status
+                            );
+                            match src_site.wait_role == |tw|::TARGET_ROLE_WORKER_CAPACITY {
+                                true -> resolve_capacity_target(task_pools, pool_len, caller_inputs, task_offset, sub, @proj_pool[..]),
+                                false -> sub
+                            }
+                        }
+                    };
+                    mutable temp_len: u64 = 0u64;
+                    map_live_tokens(
+                        out_live,
+                        src_site.live_start,
+                        src_site.live_len,
+                        callee_summary.input_count,
+                        actuals,
+                        imported,
+                        proj_pool,
+                        proj_used,
+                        temp_live,
+                        @mutable temp_len,
+                        status,
+                        0u64
+                    );
+                    match is_spawn {
+                        true ->
+                            match !src_site.spawned {
+                                true -> {
+                                    |fs|::append_live_unique(
+                                        temp_live,
+                                        0u64,
+                                        @mutable temp_len,
+                                        temp_live.length,
+                                        |fs|::FlowLiveToken {
+                                            place_id: 0u64,
+                                            kind: |tw|::TASK_COMPLETION,
+                                            resource: task_completion_root
+                                        },
+                                        @proj_pool[..],
+                                        status
+                                    );
+                                    |fs|::append_live_unique(
+                                        temp_live,
+                                        0u64,
+                                        @mutable temp_len,
+                                        temp_live.length,
+                                        |fs|::FlowLiveToken {
+                                            place_id: 0u64,
+                                            kind: |tw|::WORKER_CAPACITY,
+                                            resource: task_pool_root
+                                        },
+                                        @proj_pool[..],
+                                        status
+                                    );
+                                },
+                                false -> {}
+                            },
+                        false -> {
+                            // Spawned tasks and stepped workers never inherit the caller's stack tokens.
+                            let merge_caller: bool8 = !src_site.spawned && !(separate_activation && src_site.action == |fs|::ACTION_INTERNAL_PARK);
+                            match merge_caller {
+                                true ->
+                                    match caller_live_len <= caller_live.length {
+                                        true -> merge_caller_live(caller_live, caller_live_len, temp_live, @mutable temp_len, @proj_pool[..], status, 0u64),
+                                        false -> {
+                                            $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                        }
+                                    },
+                                false -> {}
+                            };
+                        }
+                    };
+                    let site_machine: u64 = match imported {
+                        true -> caller_machine_id,
+                        false -> src_site.machine_id
+                    };
+                    let site_op: u64 = match imported {
+                        true -> caller_op_id,
+                        false -> src_site.operation_id
+                    };
+                    let site_spawned: bool8 = is_spawn || src_site.spawned;
+                    emit_snapshot_site(
+                        site_machine,
+                        site_op,
+                        src_site.action,
+                        src_site.wait_role,
+                        mapped_target,
+                        @temp_live[..],
+                        temp_len,
+                        site_spawned,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        @proj_pool[..],
+                        status
+                    );
+                    copy_summary_sites_mapped(
+                        callee_summary,
+                        imported,
+                        separate_activation,
+                        is_spawn,
+                        caller_machine_id,
+                        caller_op_id,
+                        caller_inputs,
+                        task_offset,
+                        actuals,
+                        task_completion_root,
+                        task_pool_root,
+                        caller_live,
+                        caller_live_len,
+                        task_pools,
+                        pool_len,
+                        proj_pool,
+                        proj_used,
+                        out_live,
+                        out_live_used,
+                        temp_live,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        status,
+                        site_count,
+                        offset + 1u64
+                    )
+                }
+            }
+    }
+
+    machine map_live_tokens(
+        out_live: @[|fs|::FlowLiveToken],
+        src_start: u64,
+        src_len: u64,
+        summary_inputs: u64,
+        actuals: @[|tw|::PlacePath],
+        imported: bool8,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        temp_len: @mutable u64,
+        status: @mutable u8,
+        idx: u64
+    )
+        requires idx <= src_len
+        terminates by src_len - idx {
+        transition idx >= src_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false ->
+                match src_start <= out_live.length && idx < out_live.length - src_start {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    },
+                    true -> {
+                        let tok: |fs|::FlowLiveToken = out_live[src_start + idx];
+                        let mapped_res: |tw|::PlacePath = |fs|::substitute_flow_path(
+                            proj_pool,
+                            proj_used,
+                            summary_inputs,
+                            actuals,
+                            imported,
+                            tok.resource,
+                            status
+                        );
+                        |fs|::append_live_unique(
+                            temp_live,
+                            0u64,
+                            temp_len,
+                            temp_live.length,
+                            |fs|::FlowLiveToken { place_id: tok.place_id, kind: tok.kind, resource: mapped_res },
+                            @proj_pool[..],
+                            status
+                        );
+                        map_live_tokens(
+                            out_live,
+                            src_start,
+                            src_len,
+                            summary_inputs,
+                            actuals,
+                            imported,
+                            proj_pool,
+                            proj_used,
+                            temp_live,
+                            temp_len,
+                            status,
+                            idx + 1u64
+                        )
+                    }
+                }
+        }
+    }
+
+    machine merge_caller_live(
+        caller_live: @[|fs|::FlowLiveToken],
+        caller_live_len: u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        temp_len: @mutable u64,
+        projections: @[|tw|::Projection],
+        status: @mutable u8,
+        idx: u64
+    )
+        requires caller_live_len <= caller_live.length && idx <= caller_live_len
+        terminates by caller_live_len - idx {
+        transition idx >= caller_live_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                |fs|::append_live_unique(temp_live, 0u64, temp_len, temp_live.length, caller_live[idx], projections, status);
+                merge_caller_live(caller_live, caller_live_len, temp_live, temp_len, projections, status, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine emit_machine_call(
+    callee_machine_id: u64,
+    machines: @[|fs|::FlowMachineRow],
+    summaries: @[|fs|::FlowSummaryMeta],
+    has_summary: @[bool8],
+    separate_activation: bool8,
+    caller_machine_id: u64,
+    caller_op_id: u64,
+    caller_inputs: u64,
+    task_offset: u64,
+    actuals: @[|tw|::PlacePath],
+    caller_live: @[|fs|::FlowLiveToken],
+    caller_live_len: u64,
+    task_pools: @[|fs|::FlowTaskPoolEntry],
+    pool_len: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    temp_live: @mutable [|fs|::FlowLiveToken],
+    out_sites: @mutable [|fs|::FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    has_handlers: @mutable bool8,
+    status: @mutable u8
+) {
+    let slot: u64 = |fs|::find_machine_slot(machines, callee_machine_id, 0u64);
+    match slot < machines.length && slot < summaries.length && slot < has_summary.length && has_summary[slot] {
+        true -> {
+            let callee_sum: |fs|::FlowSummaryMeta = summaries[slot];
+            copy_summary_sites_mapped(
+                callee_sum,
+                false,
+                separate_activation,
+                false,
+                caller_machine_id,
+                caller_op_id,
+                caller_inputs,
+                task_offset,
+                actuals,
+                |fs|::unknown_path(),
+                |fs|::unknown_path(),
+                caller_live,
+                caller_live_len,
+                task_pools,
+                pool_len,
+                proj_pool,
+                proj_used,
+                out_live,
+                out_live_used,
+                temp_live,
+                out_sites,
+                site_start,
+                site_len,
+                status,
+                callee_sum.site_len,
+                0u64
+            );
+            match callee_sum.has_handlers {
+                true -> {
+                    $has_handlers = true;
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            let action: u8 = match slot < machines.length {
+                false -> |fs|::ACTION_UNKNOWN,
+                true ->
+                    match machines[slot].termination_guaranteed || machines[slot].has_ranked_scc {
+                        true -> |fs|::ACTION_RANKED,
+                        false -> |fs|::ACTION_BACK_EDGE
+                    }
+            };
+            emit_snapshot_site(
+                caller_machine_id,
+                caller_op_id,
+                action,
+                |tw|::TARGET_ROLE_ANY,
+                |fs|::unknown_path(),
+                caller_live,
+                caller_live_len,
+                false,
+                out_live,
+                out_live_used,
+                out_sites,
+                site_start,
+                site_len,
+                @proj_pool[..],
+                status
+            );
+        }
+    }
+}
+
+public machine emit_spawn_task(
+    worker_machine_id: u64,
+    machines: @[|fs|::FlowMachineRow],
+    summaries: @[|fs|::FlowSummaryMeta],
+    has_summary: @[bool8],
+    caller_machine_id: u64,
+    caller_op_id: u64,
+    caller_inputs: u64,
+    task_offset: u64,
+    worker_actuals: @[|tw|::PlacePath],
+    completion_root: |tw|::PlacePath,
+    pool_root: |tw|::PlacePath,
+    caller_live: @[|fs|::FlowLiveToken],
+    caller_live_len: u64,
+    task_pools: @[|fs|::FlowTaskPoolEntry],
+    pool_len: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    temp_live: @mutable [|fs|::FlowLiveToken],
+    out_sites: @mutable [|fs|::FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    has_handlers: @mutable bool8,
+    status: @mutable u8
+) {
+    let slot: u64 = |fs|::find_machine_slot(machines, worker_machine_id, 0u64);
+    match slot < machines.length && slot < summaries.length && slot < has_summary.length && has_summary[slot] {
+        true -> {
+            let worker_sum: |fs|::FlowSummaryMeta = summaries[slot];
+            copy_summary_sites_mapped(
+                worker_sum,
+                false,
+                true,
+                true,
+                caller_machine_id,
+                caller_op_id,
+                caller_inputs,
+                task_offset,
+                worker_actuals,
+                completion_root,
+                pool_root,
+                caller_live,
+                caller_live_len,
+                task_pools,
+                pool_len,
+                proj_pool,
+                proj_used,
+                out_live,
+                out_live_used,
+                temp_live,
+                out_sites,
+                site_start,
+                site_len,
+                status,
+                worker_sum.site_len,
+                0u64
+            );
+            match worker_sum.has_handlers {
+                true -> {
+                    $has_handlers = true;
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            let action: u8 = match slot < machines.length {
+                false -> |fs|::ACTION_UNKNOWN,
+                true ->
+                    match machines[slot].termination_guaranteed || machines[slot].has_ranked_scc {
+                        true -> |fs|::ACTION_RANKED,
+                        false -> |fs|::ACTION_BACK_EDGE
+                    }
+            };
+            mutable task_len: u64 = 0u64;
+            |fs|::append_live_unique(
+                temp_live,
+                0u64,
+                @mutable task_len,
+                temp_live.length,
+                |fs|::FlowLiveToken {
+                    place_id: 0u64,
+                    kind: |tw|::TASK_COMPLETION,
+                    resource: completion_root
+                },
+                @proj_pool[..],
+                status
+            );
+            |fs|::append_live_unique(
+                temp_live,
+                0u64,
+                @mutable task_len,
+                temp_live.length,
+                |fs|::FlowLiveToken {
+                    place_id: 0u64,
+                    kind: |tw|::WORKER_CAPACITY,
+                    resource: pool_root
+                },
+                @proj_pool[..],
+                status
+            );
+            emit_snapshot_site(
+                caller_machine_id,
+                caller_op_id,
+                action,
+                |tw|::TARGET_ROLE_ANY,
+                |fs|::unknown_path(),
+                @temp_live[..],
+                task_len,
+                true,
+                out_live,
+                out_live_used,
+                out_sites,
+                site_start,
+                site_len,
+                @proj_pool[..],
+                status
+            );
+        }
+    }
+}
+
+public machine emit_boundary_call(
+    boundary_id: u64,
+    boundaries: @[|fs|::FlowBoundaryRow],
+    boundary_params: @[u64],
+    pending_bodies: @[u64],
+    imported_summaries: @[|fs|::FlowSummaryMeta],
+    type_rows: @[|fc|::FlowTypeRow],
+    carries_table: @[bool8],
+    machines: @[|fs|::FlowMachineRow],
+    summaries: @[|fs|::FlowSummaryMeta],
+    has_summary: @[bool8],
+    caller_machine_id: u64,
+    caller_op_id: u64,
+    caller_inputs: u64,
+    task_offset: u64,
+    actuals: @[|tw|::PlacePath],
+    caller_live: @[|fs|::FlowLiveToken],
+    caller_live_len: u64,
+    task_pools: @[|fs|::FlowTaskPoolEntry],
+    pool_len: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    temp_live: @mutable [|fs|::FlowLiveToken],
+    out_sites: @mutable [|fs|::FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    has_handlers: @mutable bool8,
+    status: @mutable u8
+) {
+    let b_slot: u64 = |fs|::find_boundary_slot(boundaries, boundary_id, 0u64);
+    match b_slot >= boundaries.length {
+        true ->
+            emit_snapshot_site(
+                caller_machine_id,
+                caller_op_id,
+                |fs|::ACTION_MISSING_IMPORT,
+                |tw|::TARGET_ROLE_ANY,
+                |fs|::unknown_path(),
+                caller_live,
+                caller_live_len,
+                false,
+                out_live,
+                out_live_used,
+                out_sites,
+                site_start,
+                site_len,
+                @proj_pool[..],
+                status
+            ),
+        false -> {
+            let b: |fs|::FlowBoundaryRow = boundaries[b_slot];
+            match {
+                b.resolve_kind == |fs|::RESOLVE_LOCAL ->
+                    emit_machine_call(
+                        b.resolved_machine_id,
+                        machines,
+                        summaries,
+                        has_summary,
+                        false,
+                        caller_machine_id,
+                        caller_op_id,
+                        caller_inputs,
+                        task_offset,
+                        actuals,
+                        caller_live,
+                        caller_live_len,
+                        task_pools,
+                        pool_len,
+                        proj_pool,
+                        proj_used,
+                        out_live,
+                        out_live_used,
+                        temp_live,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        has_handlers,
+                        status
+                    ),
+                b.resolve_kind == |fs|::RESOLVE_UNRESOLVED_IMPORT ->
+                    emit_snapshot_site(
+                        caller_machine_id,
+                        caller_op_id,
+                        |fs|::ACTION_MISSING_IMPORT,
+                        |tw|::TARGET_ROLE_ANY,
+                        |fs|::unknown_path(),
+                        caller_live,
+                        caller_live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        @proj_pool[..],
+                        status
+                    ),
+                b.resolve_kind == |fs|::RESOLVE_IMPORTED ->
+                    match b.imported_summary_idx < imported_summaries.length {
+                        false ->
+                            emit_snapshot_site(
+                                caller_machine_id,
+                                caller_op_id,
+                                |fs|::ACTION_MISSING_IMPORT,
+                                |tw|::TARGET_ROLE_ANY,
+                                |fs|::unknown_path(),
+                                caller_live,
+                                caller_live_len,
+                                false,
+                                out_live,
+                                out_live_used,
+                                out_sites,
+                                site_start,
+                                site_len,
+                                @proj_pool[..],
+                                status
+                            ),
+                        true -> {
+                            let imp: |fs|::FlowSummaryMeta = imported_summaries[b.imported_summary_idx];
+                            copy_summary_sites_mapped(
+                                imp,
+                                true,
+                                false,
+                                false,
+                                caller_machine_id,
+                                caller_op_id,
+                                caller_inputs,
+                                task_offset,
+                                actuals,
+                                |fs|::unknown_path(),
+                                |fs|::unknown_path(),
+                                caller_live,
+                                caller_live_len,
+                                task_pools,
+                                pool_len,
+                                proj_pool,
+                                proj_used,
+                                out_live,
+                                out_live_used,
+                                temp_live,
+                                out_sites,
+                                site_start,
+                                site_len,
+                                status,
+                                imp.site_len,
+                                0u64
+                            );
+                            match imp.has_handlers {
+                                true -> {
+                                    $has_handlers = true;
+                                },
+                                false -> {}
+                            };
+                        }
+                    },
+                _ ->
+                    emit_pending_boundary_effects(
+                        b,
+                        boundary_params,
+                        pending_bodies,
+                        type_rows,
+                        carries_table,
+                        machines,
+                        summaries,
+                        has_summary,
+                        caller_machine_id,
+                        caller_op_id,
+                        caller_inputs,
+                        task_offset,
+                        actuals,
+                        caller_live,
+                        caller_live_len,
+                        task_pools,
+                        pool_len,
+                        proj_pool,
+                        proj_used,
+                        out_live,
+                        out_live_used,
+                        temp_live,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        has_handlers,
+                        status
+                    )
+            }
+        }
+    }
+
+    machine emit_pending_boundary_effects(
+        b: |fs|::FlowBoundaryRow,
+        boundary_params: @[u64],
+        pending_bodies: @[u64],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        machines: @[|fs|::FlowMachineRow],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        caller_machine_id: u64,
+        caller_op_id: u64,
+        caller_inputs: u64,
+        task_offset: u64,
+        actuals: @[|tw|::PlacePath],
+        caller_live: @[|fs|::FlowLiveToken],
+        caller_live_len: u64,
+        task_pools: @[|fs|::FlowTaskPoolEntry],
+        pool_len: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        status: @mutable u8
+    ) {
+        match b.may_block {
+            true -> {
+                let blk_action: u8 = match b.reaches_wait_wake {
+                    true -> |fs|::ACTION_INTERNAL_WAIT_WAKE,
+                    false -> |fs|::ACTION_BLOCK
+                };
+                emit_snapshot_site(
+                    caller_machine_id,
+                    caller_op_id,
+                    blk_action,
+                    |tw|::TARGET_ROLE_ANY,
+                    |fs|::unknown_path(),
+                    caller_live,
+                    caller_live_len,
+                    false,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    @proj_pool[..],
+                    status
+                );
+            },
+            false -> {}
+        };
+        match b.is_internal_park {
+            true ->
+                emit_snapshot_site(
+                    caller_machine_id,
+                    caller_op_id,
+                    |fs|::ACTION_INTERNAL_PARK,
+                    |tw|::TARGET_ROLE_ANY,
+                    |fs|::unknown_path(),
+                    caller_live,
+                    caller_live_len,
+                    false,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    @proj_pool[..],
+                    status
+                ),
+            false ->
+                match b.may_suspend {
+                    true ->
+                        emit_snapshot_site(
+                            caller_machine_id,
+                            caller_op_id,
+                            |fs|::ACTION_SUSPEND,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            caller_live,
+                            caller_live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    false -> {}
+                }
+        };
+        match b.has_trap_crash {
+            true ->
+                emit_snapshot_site(
+                    caller_machine_id,
+                    caller_op_id,
+                    |fs|::ACTION_CRASH,
+                    |tw|::TARGET_ROLE_ANY,
+                    |fs|::unknown_path(),
+                    caller_live,
+                    caller_live_len,
+                    false,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    @proj_pool[..],
+                    status
+                ),
+            false -> {}
+        };
+        match b.pending_body_len > 0u64 {
+            true ->
+                emit_pending_bodies(
+                    b,
+                    pending_bodies,
+                    machines,
+                    summaries,
+                    has_summary,
+                    caller_machine_id,
+                    caller_op_id,
+                    caller_inputs,
+                    task_offset,
+                    actuals,
+                    caller_live,
+                    caller_live_len,
+                    task_pools,
+                    pool_len,
+                    proj_pool,
+                    proj_used,
+                    out_live,
+                    out_live_used,
+                    temp_live,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    has_handlers,
+                    status,
+                    0u64
+                ),
+            false -> {
+                let leaks_foreign: bool8 = b.resolve_kind == |fs|::RESOLVE_NONE && b.task_boundary_kind == |fc|::TASK_BOUNDARY_NONE && boundary_leaks_foreign_token(
+                    b,
+                    boundary_params,
+                    type_rows,
+                    carries_table
+                );
+                match leaks_foreign {
+                    true ->
+                        emit_snapshot_site(
+                            caller_machine_id,
+                            caller_op_id,
+                            |fs|::ACTION_FOREIGN,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            caller_live,
+                            caller_live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    false -> {}
+                };
+                match b.has_sync_entries && caller_live_len > 0u64 {
+                    true ->
+                        emit_snapshot_site(
+                            caller_machine_id,
+                            caller_op_id,
+                            |fs|::ACTION_UNKNOWN,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            caller_live,
+                            caller_live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    false -> {}
+                };
+            }
+        };
+    }
+
+    machine emit_pending_bodies(
+        b: |fs|::FlowBoundaryRow,
+        pending_bodies: @[u64],
+        machines: @[|fs|::FlowMachineRow],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        caller_machine_id: u64,
+        caller_op_id: u64,
+        caller_inputs: u64,
+        task_offset: u64,
+        actuals: @[|tw|::PlacePath],
+        caller_live: @[|fs|::FlowLiveToken],
+        caller_live_len: u64,
+        task_pools: @[|fs|::FlowTaskPoolEntry],
+        pool_len: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        status: @mutable u8,
+        offset: u64
+    )
+        requires offset <= b.pending_body_len
+        terminates by b.pending_body_len - offset {
+        transition offset >= b.pending_body_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false ->
+                match b.pending_body_start <= pending_bodies.length && offset < pending_bodies.length - b.pending_body_start {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    },
+                    true -> {
+                        emit_machine_call(
+                            pending_bodies[b.pending_body_start + offset],
+                            machines,
+                            summaries,
+                            has_summary,
+                            b.is_step_worker,
+                            caller_machine_id,
+                            caller_op_id,
+                            caller_inputs,
+                            task_offset,
+                            actuals,
+                            caller_live,
+                            caller_live_len,
+                            task_pools,
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status
+                        );
+                        emit_pending_bodies(
+                            b,
+                            pending_bodies,
+                            machines,
+                            summaries,
+                            has_summary,
+                            caller_machine_id,
+                            caller_op_id,
+                            caller_inputs,
+                            task_offset,
+                            actuals,
+                            caller_live,
+                            caller_live_len,
+                            task_pools,
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status,
+                            offset + 1u64
+                        )
+                    }
+                }
+        }
+    }
+
+    machine boundary_leaks_foreign_token(
+        b: |fs|::FlowBoundaryRow,
+        boundary_params: @[u64],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8]
+    ) -> bool8 {
+        match b.param_start <= boundary_params.length && b.param_len <= boundary_params.length - b.param_start {
+            false -> false,
+            true -> scan_bparams(b.is_provider, boundary_params, type_rows, carries_table, b.param_start, b.param_start + b.param_len)
+        }
+    }
+
+    machine scan_bparams(
+        is_provider: bool8,
+        boundary_params: @[u64],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= boundary_params.length
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> false,
+            false -> {
+                let type_id: u64 = boundary_params[cursor];
+                let is_mask_on_provider: bool8 = is_provider && |fc|::owner_for_type(type_rows, type_id) == |fc|::OWNER_INTERRUPT_MASK_GUARD;
+                match |fc|::carries_token_lookup(type_rows, carries_table, type_id) && !is_mask_on_provider {
+                    true -> true,
+                    false -> scan_bparams(is_provider, boundary_params, type_rows, carries_table, cursor + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Rewrites `ACTION_WAIT` sites emitted by a callback body into `ACTION_CALLBACK`.
+public machine promote_waits_to_callbacks(
+    out_sites: @mutable [|fs|::FlowSite],
+    start: u64,
+    end_idx: u64
+) {
+    match start <= end_idx && end_idx <= out_sites.length {
+        false -> {},
+        true -> scan(out_sites, start, end_idx)
+    }
+
+    machine scan(
+        out_sites: @mutable [|fs|::FlowSite],
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= out_sites.length
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> {},
+            false -> {
+                match out_sites[cursor].action == |fs|::ACTION_WAIT {
+                    true -> {
+                        out_sites[cursor].action = |fs|::ACTION_CALLBACK;
+                    },
+                    false -> {}
+                };
+                scan(out_sites, cursor + 1u64, limit)
+            }
+        }
+    }
+}
+
+// Applies `core_operation` wait/occupancy semantics when calling a bundled primitive
+// directly inside a machine body (`flow_body.rs:182-324`).
+public machine apply_core_op_call(
+    core_op: u8,
+    payload_carries: bool8,
+    first_actual: |tw|::PlacePath,
+    machine_id: u64,
+    operation_id: u64,
+    live: @[|fs|::FlowLiveToken],
+    live_len: u64,
+    occupancy: @mutable [|fs|::FlowOccupancyEntry],
+    occ_len: @mutable u64,
+    proj_pool: @[|tw|::Projection],
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|fs|::FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    status: @mutable u8
+) {
+    match {
+        core_op == |fc|::CORE_OP_CHANNEL -> |fs|::bind_occupancy(occupancy, occ_len, first_actual, |fs|::OCC_KNOWN_EMPTY, proj_pool, status),
+        core_op == |fc|::CORE_OP_SEND -> {
+            match payload_carries {
+                true ->
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_STORE,
+                        |tw|::TARGET_ROLE_ANY,
+                        |fs|::unknown_path(),
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    ),
+                false -> {}
+            };
+            match |fs|::get_occupancy(@occupancy[..], $occ_len, first_actual, proj_pool) == |fs|::OCC_KNOWN_EMPTY {
+                true -> {
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_BLOCK,
+                        |tw|::TARGET_ROLE_ANY,
+                        |fs|::unknown_path(),
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    );
+                    |fs|::bind_occupancy(occupancy, occ_len, first_actual, |fs|::OCC_KNOWN_FULL, proj_pool, status);
+                },
+                false -> {
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_WAIT,
+                        |tw|::TARGET_ROLE_CHANNEL_RECEIVER,
+                        first_actual,
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    );
+                    |fs|::degrade_occupancy_for(occupancy, $occ_len, first_actual);
+                }
+            };
+        },
+        core_op == |fc|::CORE_OP_RECEIVE ->
+            match |fs|::get_occupancy(@occupancy[..], $occ_len, first_actual, proj_pool) == |fs|::OCC_KNOWN_FULL {
+                true -> {
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_BLOCK,
+                        |tw|::TARGET_ROLE_ANY,
+                        |fs|::unknown_path(),
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    );
+                    |fs|::bind_occupancy(occupancy, occ_len, first_actual, |fs|::OCC_KNOWN_EMPTY, proj_pool, status);
+                },
+                false -> {
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_WAIT,
+                        |tw|::TARGET_ROLE_CHANNEL_SENDER,
+                        first_actual,
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    );
+                    |fs|::degrade_occupancy_for(occupancy, $occ_len, first_actual);
+                }
+            },
+        core_op == |fc|::CORE_OP_TRY_SEND -> {
+            match payload_carries {
+                true ->
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_STORE,
+                        |tw|::TARGET_ROLE_ANY,
+                        |fs|::unknown_path(),
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    ),
+                false -> {}
+            };
+            |fs|::degrade_occupancy_for(occupancy, $occ_len, first_actual);
+        },
+        core_op == |fc|::CORE_OP_TRY_RECEIVE || core_op == |fc|::CORE_OP_CLOSE || core_op == |fc|::CORE_OP_CLOSE_RECEIVER ->
+            |fs|::degrade_occupancy_for(occupancy, $occ_len, first_actual),
+        core_op == |fc|::CORE_OP_ACQUIRE ->
+            emit_snapshot_site(
+                machine_id,
+                operation_id,
+                |fs|::ACTION_WAIT,
+                |tw|::TARGET_ROLE_LOCK,
+                first_actual,
+                live,
+                live_len,
+                false,
+                out_live,
+                out_live_used,
+                out_sites,
+                site_start,
+                site_len,
+                proj_pool,
+                status
+            ),
+        core_op == |fc|::CORE_OP_ACQUIRE_PERMIT ->
+            emit_snapshot_site(
+                machine_id,
+                operation_id,
+                |fs|::ACTION_WAIT,
+                |tw|::TARGET_ROLE_PERMIT,
+                first_actual,
+                live,
+                live_len,
+                false,
+                out_live,
+                out_live_used,
+                out_sites,
+                site_start,
+                site_len,
+                proj_pool,
+                status
+            ),
+        core_op == |fc|::CORE_OP_WAIT ->
+            emit_snapshot_site(
+                machine_id,
+                operation_id,
+                |fs|::ACTION_WAIT,
+                |tw|::TARGET_ROLE_OBLIGATION,
+                first_actual,
+                live,
+                live_len,
+                false,
+                out_live,
+                out_live_used,
+                out_sites,
+                site_start,
+                site_len,
+                proj_pool,
+                status
+            ),
+        core_op == |fc|::CORE_OP_FULFILL ->
+            match payload_carries {
+                true ->
+                    emit_snapshot_site(
+                        machine_id,
+                        operation_id,
+                        |fs|::ACTION_STORE,
+                        |tw|::TARGET_ROLE_ANY,
+                        |fs|::unknown_path(),
+                        live,
+                        live_len,
+                        false,
+                        out_live,
+                        out_live_used,
+                        out_sites,
+                        site_start,
+                        site_len,
+                        proj_pool,
+                        status
+                    ),
+                false -> {}
+            },
+        core_op == |fc|::CORE_OP_NONE || core_op == |fc|::CORE_OP_RELEASE || core_op == |fc|::CORE_OP_RELEASE_PERMIT || core_op == |fc|::CORE_OP_ONESHOT || core_op == |fc|::CORE_OP_CHANNEL -> {},
+        _ -> {
+            $status = |fs|::FLOW_STATUS_INVALID_CFG;
+        }
+    }
+}
+
+public machine consume_arg_tokens(
+    live: @mutable [|fs|::FlowLiveToken],
+    live_len: @mutable u64,
+    arg: |fs|::FlowStructuralArg,
+    type_rows: @[|fc|::FlowTypeRow]
+) {
+    match arg.access_kind == |fs|::ACCESS_OWNED && $live_len > 0u64 {
+        false -> {},
+        true ->
+            match arg.path_len == 0u64 {
+                true -> |fs|::retain_live_drop_place(live, live_len, arg.place_id, true, |fc|::empty_token_kinds()),
+                false -> {
+                    let moved: |fc|::TokenKindList = |fc|::token_kinds_for_type(type_rows, arg.tip_type_id);
+                    match moved.count > 0u8 {
+                        true -> |fs|::retain_live_drop_place(live, live_len, arg.place_id, false, moved),
+                        false -> {}
+                    };
+                }
+            }
+    }
+}

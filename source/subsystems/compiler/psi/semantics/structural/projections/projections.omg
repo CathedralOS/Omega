@@ -34,6 +34,12 @@ public machine proj_canonical_primitive_read_type_from_fields(
     |place|::canonical_primitive_read_type_from_fields(container_is_record_or_case, fields, target_field_id, child_is_primitive_scalar, child_scalar_type_id)
 }
 
+public machine proj_borrowed_storage_field_type(
+    field: |place|::BorrowedStorageField
+) -> |place|::BorrowedStorageFieldResult {
+    |place|::borrowed_storage_field_type(field)
+}
+
 // 3. record_field_and_storage.omg
 public machine proj_byte_carrier_geometry_matches(
     field: |rfs|::ByteCarrierSpec,

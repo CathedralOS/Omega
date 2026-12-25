@@ -1,0 +1,549 @@
+// Positive and negative tests for PSI-10 table validation in
+// `closed_module.omg` and `synchronization.omg`, mirroring
+// `synchronization/transfers.rs:110-135, 185-193, 356-434`.
+use publication/closed_module.omg as cm;
+use publication/synchronization.omg as sync;
+
+public trait TransferTablesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap {
+        crash Trap;
+    }
+}
+
+public machine test_closed_module_descriptors_and_candidates()
+    satisfies TransferTablesTests::run
+    crashes? Trap {
+    let machines: [|cm|::DirectGraphMachineRow; 2] = [
+        |cm|::DirectGraphMachineRow {
+            machine_id: 1u64,
+            published_may_suspend: true,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            has_external_completion: false,
+            op_start: 0u64,
+            op_len: 1u64
+        },
+        |cm|::DirectGraphMachineRow {
+            machine_id: 2u64,
+            published_may_suspend: true,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            has_external_completion: false,
+            op_start: 1u64,
+            op_len: 0u64
+        }
+    ];
+    let ops: [|cm|::DirectGraphOpRow; 1] = [|cm|::DirectGraphOpRow { operation_id: 10u64, row_kind: |cm|::SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC, direct_or_boundary_id: 2u64, has_suspension_crossing: true, suspension_crossing_id: 20u64, boundary_result_is_unit: false, boundary_is_provider: false }];
+    let plans: [|cm|::SuspensionPlanRow; 1] = [|cm|::SuspensionPlanRow { operation_id: 10u64, crossing_id: 20u64, target_kind: |cm|::SUSP_TARGET_MACHINE, target_id: 2u64 }];
+    let sites: [|cm|::SuspensionPlanRow; 1] = [plans[0u64]];
+    let empty_waits: [|cm|::BuildCallSite; 0] = [];
+    let descriptors: [u64; 1] = [2u64];
+    let candidates: [|cm|::DirectGraphProviderCandidateRow; 1] = [|cm|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 2u64 }];
+    let boundary_ids: [u64; 1] = [77u64];
+    mutable covered: [bool8; 1] = [false];
+
+    // Valid descriptors and provider candidates pass when frontier checks succeed.
+    let globals_ok: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+        suspension_call_plan_count: 1u64,
+        task_activation_demand_count: 0u64,
+        callable_descriptor_count: 1u64,
+        provider_candidate_count: 1u64,
+        callback_application_count: 0u64,
+        installed_interrupt_count: 0u64
+    };
+    assert_true(|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_ok,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @candidates[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+
+    // Negative: frontier check failure fails closed when descriptors/candidates exist.
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_ok,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @candidates[..],
+        @boundary_ids[..],
+        false,
+        @mutable covered[..]
+    ));
+
+    // Negative: legacy wrapper still fails closed when counts are nonzero without tables.
+    assert_true(!|cm|::direct_suspension_graph_admits_waits(globals_ok, @machines[..], @ops[..], @plans[..], @sites[..], @empty_waits[..], @mutable covered[..]));
+
+    // Negative: missing descriptor machine, missing candidate machine, missing candidate boundary.
+    let bad_descriptor: [u64; 1] = [99u64];
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_ok,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @bad_descriptor[..],
+        @candidates[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+    let bad_cand_machine: [|cm|::DirectGraphProviderCandidateRow; 1] = [|cm|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 99u64 }];
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_ok,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @bad_cand_machine[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+    let bad_cand_boundary: [|cm|::DirectGraphProviderCandidateRow; 1] = [|cm|::DirectGraphProviderCandidateRow { boundary_id: 88u64, candidate_machine_id: 2u64 }];
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_ok,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @bad_cand_boundary[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+
+    // Negative: provider candidates reject non-empty waits.
+    let waits: [|cm|::BuildCallSite; 1] = [|cm|::BuildCallSite { machine_id: 1u64, operation_id: 10u64, boundary_id: 77u64 }];
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_ok,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @waits[..],
+        @descriptors[..],
+        @candidates[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+
+    // Negative: direct mode still rejects task activation demands, callbacks, and interrupts.
+    let globals_demand: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+        suspension_call_plan_count: 1u64,
+        task_activation_demand_count: 1u64,
+        callable_descriptor_count: 1u64,
+        provider_candidate_count: 1u64,
+        callback_application_count: 0u64,
+        installed_interrupt_count: 0u64
+    };
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_demand,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @candidates[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+    let globals_cb: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+        suspension_call_plan_count: 1u64,
+        task_activation_demand_count: 0u64,
+        callable_descriptor_count: 1u64,
+        provider_candidate_count: 1u64,
+        callback_application_count: 1u64,
+        installed_interrupt_count: 0u64
+    };
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_cb,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @candidates[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+    let globals_irq: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+        suspension_call_plan_count: 1u64,
+        task_activation_demand_count: 0u64,
+        callable_descriptor_count: 1u64,
+        provider_candidate_count: 1u64,
+        callback_application_count: 0u64,
+        installed_interrupt_count: 1u64
+    };
+    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+        globals_irq,
+        @machines[..],
+        @ops[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @descriptors[..],
+        @candidates[..],
+        @boundary_ids[..],
+        true,
+        @mutable covered[..]
+    ));
+}
+
+public machine test_sync_direct_and_portable_transfer_tables()
+    satisfies TransferTablesTests::run
+    crashes? Trap {
+    let machines: [|sync|::SyncMachineRow; 2] = [
+        |sync|::SyncMachineRow {
+            machine_id: 1u64,
+            block_start: 0u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        },
+        |sync|::SyncMachineRow {
+            machine_id: 2u64,
+            block_start: 1u64,
+            block_count: 0u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        }
+    ];
+    let boundaries: [|sync|::TransferBoundaryRow; 2] = [
+        |sync|::TransferBoundaryRow {
+            boundary_id: 1u64,
+            result_is_unit: true,
+            is_provider_execution: true
+        },
+        |sync|::TransferBoundaryRow {
+            boundary_id: 2u64,
+            result_is_unit: true,
+            is_provider_execution: false
+        }
+    ];
+    let blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 2u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let ops: [|sync|::TransferOperationRow; 2] = [
+        |sync|::TransferOperationRow {
+            operation_id: 10u64,
+            row: |sync|::SynchronizationRow {
+                kind: |sync|::SYNC_ROW_BOUNDARY_CALL,
+                tag: |sync|::TAG_BOUNDARY_OR_EXIT,
+                boundary_id: 1u64
+            },
+            has_suspension_crossing: true,
+            crossing_id: 100u64,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        },
+        |sync|::TransferOperationRow {
+            operation_id: 11u64,
+            row: |sync|::SynchronizationRow {
+                kind: |sync|::SYNC_ROW_BOUNDARY_CALL,
+                tag: |sync|::TAG_BOUNDARY_OR_EXIT,
+                boundary_id: 2u64
+            },
+            has_suspension_crossing: false,
+            crossing_id: 0u64,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    let op_checks: [|sync|::PortableTransferOpCheck; 2] = [
+        |sync|::PortableTransferOpCheck {
+            may_suspend_known: true,
+            call_may_suspend: true,
+            frontier_plan_matches: true,
+            frontier_site_matches: true
+        },
+        |sync|::PortableTransferOpCheck {
+            may_suspend_known: false,
+            call_may_suspend: false,
+            frontier_plan_matches: false,
+            frontier_site_matches: false
+        }
+    ];
+    let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 10u64, crossing_id: 100u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 1u64 }];
+    let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 10u64, crossing_id: 100u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 1u64 }];
+    let descriptors: [u64; 1] = [2u64];
+    let candidates: [|sync|::ProviderCandidateEdge; 1] = [|sync|::ProviderCandidateEdge { boundary_id: 1u64, candidate_machine_id: 2u64 }];
+    let act_boundaries: [|sync|::OwnedActivationBoundaryRow; 1] = [|sync|::OwnedActivationBoundaryRow { boundary_id: 2u64, has_activation_op: true, is_prepare_shape: true, selected_origin_id: 50u64, storage_is_fixed: true, step_preparation_ok: false }];
+    let demands_ok: [|sync|::FixedActivationDemandRow; 1] = [|sync|::FixedActivationDemandRow { origin_selected_id: 50u64, boundary_id: 2u64, storage_is_fixed: true, has_activation_op: true, may_block: false, may_suspend: false, cancellation_required: false, crossings_len: 0u64, any_frame_may_suspend_or_unresolved: false, caller_demand_matches: true }];
+    mutable demand_covered: [bool8; 1] = [false];
+    mutable covered: [bool8; 1] = [false];
+
+    // Portable mode admits descriptors, provider candidates, and fixed task activation demands,
+    // and skips the non-provider owned-activation boundary op when it has no suspension crossing.
+    let tables_portable: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: true,
+        has_callable_descriptors: true,
+        has_provider_candidates: true,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: true
+    };
+    assert_true(|sync|::portable_provider_calls_valid_with_tables(
+        @tables_portable,
+        @machines[..],
+        @boundaries[..],
+        @blocks[..],
+        @ops[..],
+        @op_checks[..],
+        @plans[..],
+        @sites[..],
+        @descriptors[..],
+        @candidates[..],
+        @act_boundaries[..],
+        @demands_ok[..],
+        @mutable demand_covered[..],
+        @mutable covered[..]
+    ));
+
+    // Negative: portable mode rejects demands with may_suspend, cancellation_required, non-fixed storage, or uncovered demand.
+    let demands_susp: [|sync|::FixedActivationDemandRow; 1] = [|sync|::FixedActivationDemandRow { origin_selected_id: 50u64, boundary_id: 2u64, storage_is_fixed: true, has_activation_op: true, may_block: false, may_suspend: true, cancellation_required: false, crossings_len: 0u64, any_frame_may_suspend_or_unresolved: false, caller_demand_matches: true }];
+    assert_true(!|sync|::portable_provider_calls_valid_with_tables(
+        @tables_portable,
+        @machines[..],
+        @boundaries[..],
+        @blocks[..],
+        @ops[..],
+        @op_checks[..],
+        @plans[..],
+        @sites[..],
+        @descriptors[..],
+        @candidates[..],
+        @act_boundaries[..],
+        @demands_susp[..],
+        @mutable demand_covered[..],
+        @mutable covered[..]
+    ));
+    let demands_non_fixed: [|sync|::FixedActivationDemandRow; 1] = [|sync|::FixedActivationDemandRow { origin_selected_id: 50u64, boundary_id: 2u64, storage_is_fixed: false, has_activation_op: true, may_block: false, may_suspend: false, cancellation_required: false, crossings_len: 0u64, any_frame_may_suspend_or_unresolved: false, caller_demand_matches: true }];
+    assert_true(!|sync|::portable_provider_calls_valid_with_tables(
+        @tables_portable,
+        @machines[..],
+        @boundaries[..],
+        @blocks[..],
+        @ops[..],
+        @op_checks[..],
+        @plans[..],
+        @sites[..],
+        @descriptors[..],
+        @candidates[..],
+        @act_boundaries[..],
+        @demands_non_fixed[..],
+        @mutable demand_covered[..],
+        @mutable covered[..]
+    ));
+
+    // Negative: portable mode rejects owned-activation boundary call with a suspension crossing.
+    let ops_bad_act: [|sync|::TransferOperationRow; 2] = [
+        ops[0u64],
+        |sync|::TransferOperationRow {
+            operation_id: 11u64,
+            row: |sync|::SynchronizationRow {
+                kind: |sync|::SYNC_ROW_BOUNDARY_CALL,
+                tag: |sync|::TAG_BOUNDARY_OR_EXIT,
+                boundary_id: 2u64
+            },
+            has_suspension_crossing: true,
+            crossing_id: 101u64,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    assert_true(!|sync|::portable_provider_calls_valid_with_tables(
+        @tables_portable,
+        @machines[..],
+        @boundaries[..],
+        @blocks[..],
+        @ops_bad_act[..],
+        @op_checks[..],
+        @plans[..],
+        @sites[..],
+        @descriptors[..],
+        @candidates[..],
+        @act_boundaries[..],
+        @demands_ok[..],
+        @mutable demand_covered[..],
+        @mutable covered[..]
+    ));
+
+    // Negative: callbacks and interrupts remain strictly rejected in portable mode.
+    let tables_cb: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: true,
+        has_callable_descriptors: true,
+        has_provider_candidates: true,
+        has_callback_applications: true,
+        has_installed_interrupts: false,
+        has_invocation_scope: true
+    };
+    assert_true(!|sync|::portable_provider_calls_valid_with_tables(
+        @tables_cb,
+        @machines[..],
+        @boundaries[..],
+        @blocks[..],
+        @ops[..],
+        @op_checks[..],
+        @plans[..],
+        @sites[..],
+        @descriptors[..],
+        @candidates[..],
+        @act_boundaries[..],
+        @demands_ok[..],
+        @mutable demand_covered[..],
+        @mutable covered[..]
+    ));
+    let tables_irq: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: true,
+        has_callable_descriptors: true,
+        has_provider_candidates: true,
+        has_callback_applications: false,
+        has_installed_interrupts: true,
+        has_invocation_scope: true
+    };
+    assert_true(!|sync|::portable_provider_calls_valid_with_tables(
+        @tables_irq,
+        @machines[..],
+        @boundaries[..],
+        @blocks[..],
+        @ops[..],
+        @op_checks[..],
+        @plans[..],
+        @sites[..],
+        @descriptors[..],
+        @candidates[..],
+        @act_boundaries[..],
+        @demands_ok[..],
+        @mutable demand_covered[..],
+        @mutable covered[..]
+    ));
+
+    // Direct mode accepts descriptors & candidates with empty waits and frontier_checks_ok == true,
+    // and rejects task activation demands.
+    let empty_waits: [|sync|::BuildCallSite; 0] = [];
+    let direct_ops: [|sync|::TransferOperationRow; 1] = [|sync|::TransferOperationRow { operation_id: 10u64, row: |sync|::SynchronizationRow { kind: |sync|::SYNC_ROW_OTHER, tag: |sync|::TAG_ORDINARY, boundary_id: 0u64 }, has_suspension_crossing: true, crossing_id: 100u64, has_direct_callee: true, direct_callee_id: 2u64 }];
+    let direct_blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let direct_plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 10u64, crossing_id: 100u64, target_kind: |sync|::SUSP_TARGET_MACHINE, target_id: 2u64 }];
+    let direct_sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 10u64, crossing_id: 100u64, target_kind: |sync|::SUSP_TARGET_MACHINE, target_id: 2u64 }];
+    let tables_direct: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: false,
+        has_callable_descriptors: true,
+        has_provider_candidates: true,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: true
+    };
+    assert_true(|sync|::direct_suspension_graph_valid_with_tables(
+        @tables_direct,
+        @machines[..],
+        @boundaries[..],
+        @direct_blocks[..],
+        @direct_ops[..],
+        @empty_waits[..],
+        @direct_plans[..],
+        @direct_sites[..],
+        @descriptors[..],
+        @candidates[..],
+        true,
+        @mutable covered[..]
+    ));
+    assert_true(!|sync|::direct_suspension_graph_valid_with_tables(
+        @tables_direct,
+        @machines[..],
+        @boundaries[..],
+        @direct_blocks[..],
+        @direct_ops[..],
+        @empty_waits[..],
+        @direct_plans[..],
+        @direct_sites[..],
+        @descriptors[..],
+        @candidates[..],
+        false,
+        @mutable covered[..]
+    ));
+    let tables_direct_demand: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 1u64,
+        has_task_activation_demands: true,
+        has_callable_descriptors: true,
+        has_provider_candidates: true,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: true
+    };
+    assert_true(!|sync|::direct_suspension_graph_valid_with_tables(
+        @tables_direct_demand,
+        @machines[..],
+        @boundaries[..],
+        @direct_blocks[..],
+        @direct_ops[..],
+        @empty_waits[..],
+        @direct_plans[..],
+        @direct_sites[..],
+        @descriptors[..],
+        @candidates[..],
+        true,
+        @mutable covered[..]
+    ));
+
+    // Negative: mismatch between `has_callable_descriptors` flag and slice fails closed.
+    let empty_desc: [u64; 0] = [];
+    assert_true(!|sync|::direct_suspension_graph_valid_with_tables(
+        @tables_direct,
+        @machines[..],
+        @boundaries[..],
+        @direct_blocks[..],
+        @direct_ops[..],
+        @empty_waits[..],
+        @direct_plans[..],
+        @direct_sites[..],
+        @empty_desc[..],
+        @candidates[..],
+        true,
+        @mutable covered[..]
+    ));
+}

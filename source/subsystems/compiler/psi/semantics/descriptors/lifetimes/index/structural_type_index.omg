@@ -353,3 +353,53 @@ public machine view_element_descriptor_prefix(
         }
     }
 }
+
+// Shape tags matching `psi/types/structural/queries/fields.omg` and
+// `locations.rs:328-334` (`StructuralTypeIndex::leaf_indices`).
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_ATOMIC_CELL: u8 = 11u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 12u8;
+
+public machine shape_is_leaf_declaration(
+    shape_kind: u8
+) -> bool8 {
+    match {
+        shape_kind == SHAPE_PRIMITIVE_SCALAR || shape_kind == SHAPE_BYTE_SEQUENCE || shape_kind == SHAPE_ATOMIC_CELL -> true,
+        _ -> false
+    }
+}
+
+// Mirrors `StructuralTypeIndex::leaf_indices` (`locations.rs:322-338`).
+// Writes declaration indices whose shape is `PrimitiveScalar`, `ByteSequence`,
+// or `AtomicCell` into `out_indices` and returns the count written.
+public machine collect_leaf_indices(
+    shape_kinds: @[u8],
+    out_indices: @mutable [u64]
+) -> u64
+    requires shape_kinds.length <= out_indices.length
+    ensures result <= shape_kinds.length {
+    scan(shape_kinds, out_indices, 0u64, 0u64)
+
+    machine scan(
+        shape_kinds: @[u8],
+        out_indices: @mutable [u64],
+        position: u64,
+        written: u64
+    ) -> u64
+        requires shape_kinds.length <= out_indices.length
+        requires written <= position && position <= shape_kinds.length
+        ensures result <= shape_kinds.length
+        terminates by shape_kinds.length - position {
+        transition position == shape_kinds.length {
+            true -> written,
+            false ->
+                match shape_is_leaf_declaration(shape_kinds[position]) {
+                    true -> {
+                        out_indices[written] = position;
+                        scan(shape_kinds, out_indices, position + 1u64, written + 1u64)
+                    },
+                    false -> scan(shape_kinds, out_indices, position + 1u64, written)
+                }
+        }
+    }
+}

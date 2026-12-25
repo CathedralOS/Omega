@@ -384,3 +384,29 @@ public machine test_wired_all_descriptor_lifetimes_index_entrypoints()
     assert_true(!|ep|::valid_fixed_element_interval(3u64, 1u64, 4u64));
     assert_true(|ep|::slot_inventory_cell_index(2u64, 3u64) == 19u64);
 }
+
+public machine test_leaf_indices_include_atomic_cells()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap {
+    assert_true(|ep|::shape_is_leaf_declaration(|sti|::SHAPE_PRIMITIVE_SCALAR));
+    assert_true(|ep|::shape_is_leaf_declaration(|sti|::SHAPE_ATOMIC_CELL));
+    assert_true(|ep|::shape_is_leaf_declaration(|sti|::SHAPE_BYTE_SEQUENCE));
+    assert_true(!|ep|::shape_is_leaf_declaration(2u8));
+    assert_true(!|ep|::shape_is_leaf_declaration(3u8));
+    assert_true(!|ep|::shape_is_leaf_declaration(4u8));
+    assert_true(!|ep|::shape_is_leaf_declaration(99u8));
+
+    let shapes: [u8; 7] = [
+        |sti|::SHAPE_PRIMITIVE_SCALAR,
+        2u8,
+        |sti|::SHAPE_ATOMIC_CELL,
+        3u8,
+        |sti|::SHAPE_BYTE_SEQUENCE,
+        4u8,
+        99u8
+    ];
+    mutable indices: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let count: u64 = |ep|::collect_leaf_indices(@shapes[..], @mutable indices[..]);
+    assert_true(count == 3u64);
+    assert_true(indices[0u64] == 0u64 && indices[1u64] == 2u64 && indices[2u64] == 4u64);
+}

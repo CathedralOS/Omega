@@ -405,12 +405,29 @@ public machine atomic_outcomes_and_field_carriers_test()
     mutable scalar_decl: |f|::StructuralTypeDecl = empty_decl(9u64, |f|::SHAPE_PRIMITIVE_SCALAR);
     scalar_decl.scalar_tag = 7u32;
 
+    mutable atomic_decl: |f|::StructuralTypeDecl = empty_decl(10u64, |f|::SHAPE_ATOMIC_CELL);
+    atomic_decl.scalar_tag = 7u32;
+    mutable restricted_atomic_decl: |f|::StructuralTypeDecl = atomic_decl;
+    restricted_atomic_decl.has_scalar_restriction = true;
+
+    let atomic_ok: bool8 = |f|::field_declares_leaf(|f|::field_type_atomic(7u32), atomic_decl) && |f|::field_declares_leaf(
+        |f|::field_type_atomic_bounded_int(7u32),
+        atomic_decl
+    );
+    let atomic_bad: bool8 = !|f|::field_declares_leaf(|f|::field_type_atomic(7u32), scalar_decl) && !|f|::field_declares_leaf(
+        |f|::field_type_atomic(8u32),
+        atomic_decl
+    ) && !|f|::field_declares_leaf(|f|::field_type_atomic(7u32), restricted_atomic_decl) && !|f|::field_declares_leaf(
+        |f|::field_type_atomic_bounded_int(7u32),
+        scalar_decl
+    );
+
     require_true(ok_initial && bad_linear && bad_requires && |ao|::atomic_once_result_is_plain(res_plain, custody) && |f|::carrier_is_borrowed(c_shared)
         && |f|::carrier_is_shared_readable_view(c_shared) && !|f|::carrier_is_shared_readable_view(c_mut) && |f|::carrier_is_owned_or_shared(c_owned)
         && !|f|::carrier_is_borrowed(c_owned) && |f|::field_declares_leaf(|f|::field_type_scalar(7u32), scalar_decl) && !|f|::field_declares_leaf(
         |f|::field_type_scalar(8u32),
         scalar_decl
-    ));
+    ) && atomic_ok && atomic_bad);
 }
 
 machine fill_plain_fields_step(

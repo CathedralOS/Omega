@@ -187,3 +187,18 @@ public machine view_element_descriptor_prefix(
 ) -> |sti|::ViewPrefixResult {
     |sti|::view_element_descriptor_prefix(path, allow_chained_captures)
 }
+
+public machine shape_is_leaf_declaration(
+    shape_kind: u8
+) -> bool8 {
+    |sti|::shape_is_leaf_declaration(shape_kind)
+}
+
+public machine collect_leaf_indices(
+    shape_kinds: @[u8],
+    out_indices: @mutable [u64]
+) -> u64
+    requires shape_kinds.length <= out_indices.length
+    ensures result <= shape_kinds.length {
+    |sti|::collect_leaf_indices(shape_kinds, out_indices)
+}
