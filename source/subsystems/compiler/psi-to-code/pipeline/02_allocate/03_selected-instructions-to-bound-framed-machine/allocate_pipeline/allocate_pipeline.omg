@@ -7625,19 +7625,21 @@ machine allocate_with_scratch_full(
     // Domains have already been bound. Distinct address definitions
     // get disjoint, word-aligned slots above spills and outgoing storage.
     machine bind_local(
+        target_arch: u8,
         inst: @|selected_ir|::SelectedInstructionEntry,
         state: @mutable VregAllocationState,
         displacement: @mutable u32
     ) -> bool8 {
         let first: u64 = state.spill_slot_count;
-        let count: u64 = ((inst.local_storage_bytes as u64) + 7) >> 3;
+        let count: u64 = ((inst.local_storage_bytes as u64) + 7u64) >> 3u64;
+        let max_slots: u64 = |bound_ir|::max_frame_slots_for_arch(target_arch);
         transition {
-            inst.opcode != |selected_ir|::SEL_OP_FRAME_ADDRESS -> count == 0,
-            count == 0 || first > |bound_ir|::MAX_FRAME_SLOTS || count > |bound_ir|::MAX_FRAME_SLOTS - first || (inst.destination_vreg as u64) == 0 || (inst.source_left_vreg as u64) != 0 || (inst.source_right_vreg as u64) != 0 ->
+            inst.opcode != |selected_ir|::SEL_OP_FRAME_ADDRESS -> count == 0u64,
+            count == 0u64 || first > max_slots || count > max_slots - first || (inst.destination_vreg as u64) == 0u64 || (inst.source_left_vreg as u64) != 0u64 || (inst.source_right_vreg as u64) != 0u64 ->
                 false,
             _ -> {
                 state.spill_slot_count = first + count;
-                $displacement = (first * 8) as u32;
+                $displacement = (first * 8u64) as u32;
                 true
             }
         }
@@ -8264,6 +8266,7 @@ machine allocate_with_scratch_full(
                                                 @b_parameters[..],
                                                 high
                                             ) || invalid_pair || invalid_storage || (inst.opcode == |selected_ir|::SEL_OP_FRAME_ADDRESS && !bind_local(
+                                                source.target_arch,
                                                 inst,
                                                 state,
                                                 @mutable displacement
@@ -9248,7 +9251,7 @@ machine allocate_with_scratch_full(
                                                 ;
                                                 let raw_frame: u64 = spill_bytes +| callee_save_bytes +| link_save_bytes;
                                                 let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(raw_frame, FRAME_ALIGN_BYTES);
-                                                transition !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
+                                                transition !aligned_res.ok || aligned_res.value > |bound_ir|::max_frame_bytes_for_arch(source.target_arch) {
                                                     true -> AllocStepResult {
                                                             status: |bound_ir|::ALLOC_REFUSAL_FRAME_ALIGNMENT,
                                                             site: func_index

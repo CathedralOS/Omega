@@ -141,7 +141,7 @@ machine check_callee_ops(
             let use_r: bool8 = op_uses_right(inst.opcode);
             let has_dst: bool8 = op_writes_dst(inst.opcode);
             transition {
-                !is_pure_leaf_op(inst.opcode) || inst.high_result_vreg != 0u16 || inst.result_storage_bytes != 0u16 || inst.local_storage_bytes != 0u16 || inst.trapping_index != 0u16 ->
+                !is_pure_leaf_op(inst.opcode) || inst.high_result_vreg != 0u16 || inst.result_storage_bytes != 0u16 || inst.local_storage_bytes != 0u32 || inst.trapping_index != 0u16 ->
                     false,
                 use_l && (lhs == 0u64 || lhs >= defined.length || !defined[lhs]) -> false,
                 use_r && (rhs == 0u64 || rhs >= defined.length || !defined[rhs]) -> false,

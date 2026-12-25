@@ -138,7 +138,7 @@ machine is_overwritable_row(
     inst: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
     |operands|::removable_row(inst) && !inst.reads_flags && !inst.writes_flags && inst.high_result_vreg == 0u16 && inst.result_storage_bytes == 0u16
-        && inst.local_storage_bytes == 0u16
+        && inst.local_storage_bytes == 0u32
 }
 
 machine is_memory_or_call_barrier(

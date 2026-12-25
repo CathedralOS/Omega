@@ -1,5 +1,6 @@
 use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SourceFile = |multi_file|::MultiFileEntry;
@@ -17,7 +18,8 @@ public data WorkspaceOutcome {
     case Failed;
 }
 
-public machine allocate_workspace() -> WorkspaceOutcome
+public machine allocate_workspace(
+) -> WorkspaceOutcome
     reaches |vm|::OsPageMemory {
     transition |multi_file|::multi_file_compile_workspace_create() {
         |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Failed -> WorkspaceOutcome::Failed,
@@ -38,6 +40,7 @@ public machine release_workspace(
     let { frontend, backend as _ } = move workspace;
     |multi_file|::multi_file_compile_workspace_release(move frontend);
 }
+
 public data Outcome [copy] {
     case SyntaxRefused;
     case CheckRefused;
@@ -58,22 +61,32 @@ public machine compile(
 ) -> Outcome
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    // Only the published prefix crosses into the backend. Nothing escapes this call.
-    mutable artifact: [u8; ARTIFACT_CAPACITY];
-    let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
-        source,
-        files,
-        keys,
-        edges,
-        entry,
-        @mutable workspace.frontend,
-        @mutable artifact[..]
-    );
-    transition {
-        publication.status == |multi_file|::MULTI_FILE_ERR_PARSE -> Outcome::SyntaxRefused,
-        publication.status == |multi_file|::MULTI_FILE_ERR_IMPORT || publication.status == |multi_file|::MULTI_FILE_ERR_CHECK -> Outcome::CheckRefused,
-        publication.status != |multi_file|::MULTI_FILE_OK -> Outcome::Incomplete,
-        _ -> emit_from_artifact(@artifact[..], publication.written, @mutable workspace.backend, output)
+    // Only the published prefix crosses into the backend. Back the envelope with
+    // demand-zeroed OS pages so ARTIFACT_CAPACITY (~138 MiB) never sits on stack.
+    match |dyn|::allocate_zeroed::<u8>(ARTIFACT_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> Outcome::Incomplete,
+        |dyn|::CreateOutcome::Ok { buffer as raw_artifact } -> {
+            mutable artifact_buf: |dyn|::DynamicBuffer<u8> = move raw_artifact;
+            let artifact_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable artifact_buf);
+            let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
+                source,
+                files,
+                keys,
+                edges,
+                entry,
+                @mutable workspace.frontend,
+                artifact_slice
+            );
+            let outcome: Outcome = match publication.status {
+                |multi_file|::MULTI_FILE_ERR_PARSE -> Outcome::SyntaxRefused,
+                |multi_file|::MULTI_FILE_ERR_IMPORT -> Outcome::CheckRefused,
+                |multi_file|::MULTI_FILE_ERR_CHECK -> Outcome::CheckRefused,
+                |multi_file|::MULTI_FILE_OK -> emit_from_artifact(@artifact_slice[..], publication.written, @mutable workspace.backend, output),
+                _ -> Outcome::Incomplete
+            };
+            |dyn|::release::<u8>(move artifact_buf);
+            outcome
+        }
     }
 }
 
@@ -83,7 +96,7 @@ public machine emit_from_artifact(
     backend: @mutable Backend,
     output: @mutable [u8]
 ) -> Outcome
-    reaches none
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition written == 0u64 || written > ARTIFACT_CAPACITY || written > artifact.length {
         true -> Outcome::InvalidPublication,
@@ -98,7 +111,7 @@ public machine emit(
     backend: @mutable Backend,
     output: @mutable [u8]
 ) -> Outcome
-    reaches none
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let native: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, output);
     transition {

@@ -19,6 +19,31 @@ public const SPILL_SLOT_NONE: u16 = 0u16;
 // AArch64 word load or store. The last slot starts at byte 32760.
 public const MAX_FRAME_SLOTS: u64 = 4096;
 public const MAX_FRAME_BYTES: u64 = MAX_FRAME_SLOTS * 8u64;
+// Alpha computes every frame displacement with a 64-bit immediate against R1,
+// without AArch64's imm12 ceiling. Keep the frame within 2 GiB so u32 local
+// byte offsets stay representable without wrap.
+public const MAX_ALPHA_FRAME_SLOTS: u64 = 0x1000_0000u64;
+public const MAX_ALPHA_FRAME_BYTES: u64 = MAX_ALPHA_FRAME_SLOTS * 8u64;
+
+public machine max_frame_slots_for_arch(
+    arch: u8
+) -> u64
+    ensures result <= MAX_ALPHA_FRAME_SLOTS {
+    match arch == BOUND_ARCH_ALPHA {
+        true -> MAX_ALPHA_FRAME_SLOTS,
+        false -> MAX_FRAME_SLOTS
+    }
+}
+
+public machine max_frame_bytes_for_arch(
+    arch: u8
+) -> u64
+    ensures result <= MAX_ALPHA_FRAME_BYTES {
+    match arch == BOUND_ARCH_ALPHA {
+        true -> MAX_ALPHA_FRAME_BYTES,
+        false -> MAX_FRAME_BYTES
+    }
+}
 
 // When a function needs stack homes, reserve reload registers before
 // choosing physical homes. Fixed integer forms need a distinct destination

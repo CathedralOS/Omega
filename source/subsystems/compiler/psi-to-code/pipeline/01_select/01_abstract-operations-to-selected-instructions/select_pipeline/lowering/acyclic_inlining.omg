@@ -339,7 +339,7 @@ machine scan_callee_ops(
             let reg_ok: bool8 = op.register_class <= 3u8;
             let vregs_ok: bool8 = op.result_value_id < max_tracked_vregs && op.left_value_id < max_tracked_vregs && op.right_value_id < max_tracked_vregs
                 && (op.result_field_count != 2u32 || (max_tracked_vregs > 1u64 && op.result_value_id < max_tracked_vregs - 1u64));
-            let frame_ok: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || (op.local_storage_bytes > 0u16 && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+            let frame_ok: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || (op.local_storage_bytes > 0u32 && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
             let field_count_ok: bool8 = op.result_field_count <= 1u32 || (op.result_field_count == 2u32 && op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
             transition op_ok && reg_ok && vregs_ok && frame_ok && field_count_ok {
                 false -> max_tracked_vregs,

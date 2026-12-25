@@ -1217,7 +1217,7 @@ public machine emit_published(
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
-    reaches none
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let outcome: |compiler|::Outcome = |compiler|::emit_from_artifact(artifact, written, @mutable workspace.backend, response_output);
     dispatch_compilation(outcome, response_output)

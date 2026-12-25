@@ -10367,7 +10367,7 @@ machine append_frame_address(
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
     destination: u64,
-    local_bytes: u16
+    local_bytes: u32
 ) -> bool8
     requires destination < MAX_TRACKED_VREGS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS

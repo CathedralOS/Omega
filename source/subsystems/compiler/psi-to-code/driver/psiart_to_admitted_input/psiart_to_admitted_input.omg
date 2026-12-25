@@ -1457,6 +1457,7 @@ machine value_return(
 }
 
 machine lower_block_exit(
+    target_arch: u8,
     table: @|scalar_body|::ScalarBlocks,
     block_rows: @[|scalar_body|::ScalarBlock],
     block_params: @[|scalar_body|::ScalarValue],
@@ -1499,8 +1500,13 @@ machine lower_block_exit(
         |scalar_body|::ScalarExit::ExternalCompletion { edge as _, boundary as _, value } -> {
             let at: u64 = $cursor;
             let arg_slot: u64 = operands.count;
-            transition external_imports.has_process_exit && external_imports.process_exit_import_index < external_imports.count && at < operations.length
-                    && arg_slot < ad_args.length && value != 0u64 && value <= 0xffffffffu64 {
+            let alpha_exit: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
+            let exit_target_ok: bool8 = alpha_exit || (external_imports.has_process_exit && external_imports.process_exit_import_index < external_imports.count);
+            let exit_target_id: u64 = match alpha_exit {
+                true -> |alpha|::ALPHA_SERVICE_PROCESS_EXIT,
+                false -> external_imports.process_exit_import_index
+            };
+            transition exit_target_ok && at < operations.length && arg_slot < ad_args.length && value != 0u64 && value <= 0xffffffffu64 {
                 false -> refused,
                 true -> {
                     ad_args[arg_slot] = value as u32;
@@ -1510,7 +1516,7 @@ machine lower_block_exit(
                         result_value_id: 0u64,
                         result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        call_target_id: external_imports.process_exit_import_index,
+                        call_target_id: exit_target_id,
                         arguments: |abstract_ir|::CallArgumentSpan { start: arg_slot as u32, count: 1u32 },
                         ..
                     };
@@ -1839,6 +1845,7 @@ machine translate_blocks(
                                 _ -> {
                                     mutable post_op_cursor: u64 = ops_out.next_dest;
                                     mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
+                                        out_input.target_arch,
                                         blocks_table,
                                         block_rows,
                                         block_params,

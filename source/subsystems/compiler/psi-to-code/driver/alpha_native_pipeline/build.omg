@@ -39,5 +39,5 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" }),
         @system_allowed[..]
     );
-    _ = builder.tests.group::<|tests|::AlphaDriverTests::run>();
+    _ = builder.tests.group::<|tests|::AlphaDriverTests::run, |tests|::with_alpha_driver_bufs>();
 }
