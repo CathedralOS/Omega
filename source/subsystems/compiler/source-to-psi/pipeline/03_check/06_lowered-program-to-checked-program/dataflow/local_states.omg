@@ -10,6 +10,63 @@ use engine/check_workspace.omg;
 use bounds/scalar_facts.omg;
 use engine/block_arguments.omg;
 
+machine apply_param_domain_bounds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    states: @mutable |check_workspace|::LocalStateTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    slot: u64,
+    width: u32,
+    param_sym: u32,
+    param_slot: u64
+)
+    requires slot < |lpir|::MAX_LOWERED_LOCALS && param_slot < |lowered_types|::MAX_SYMBOLS {
+    let dom_sym: u32 = |lowered_types|::binding_domain_at(facts, param_slot);
+    match dom_sym > 0u32 {
+        false -> {},
+        true -> {
+            let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
+            let ty: u32 = program.locals[slot].type_id as u32;
+            let is_bool_dom: bool8 = |lowered_types|::is_boolean_type(@facts.pool, ty);
+            let carrier: |cverdict|::Interval = match is_bool_dom {
+                true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
+                false -> |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty))
+            };
+            match dom.carrier == ty && carrier.known {
+                false -> {},
+                true ->
+                    match dom.interval {
+                        |lpir|::EntryRange::Unrestricted -> {},
+                        |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                            let dom_range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
+                            match |integer_bounds|::within(dom_range, carrier.minimum, carrier.maximum) {
+                                false -> {},
+                                true -> {
+                                    let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, slot);
+                                    let lo: i128 = match prior.known && prior.minimum > minimum {
+                                        true -> prior.minimum,
+                                        false -> minimum
+                                    };
+                                    let hi: i128 = match prior.known && prior.maximum < maximum {
+                                        true -> prior.maximum,
+                                        false -> maximum
+                                    };
+                                    match lo <= hi {
+                                        true -> {
+                                            |check_workspace|::set_state_range(states, slot, |cverdict|::Interval { known: true, minimum: lo, maximum: hi });
+                                        },
+                                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, param_sym)
+                                    };
+                                }
+                            };
+                        }
+                    }
+            };
+        }
+    };
+}
+
 machine init_local_states(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -72,63 +129,7 @@ machine init_local_states(
             let param_sym: u32 = program.locals[slot].sym_id;
             let param_slot: u64 = (param_sym as u64) -| 1u64;
             match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < |lowered_types|::MAX_SYMBOLS {
-                true -> {
-                    let dom_sym: u32 = |lowered_types|::binding_domain_at(facts, param_slot);
-                    match dom_sym > 0u32 {
-                        true -> {
-                            let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
-                            let ty: u32 = program.locals[slot].type_id as u32;
-                            let is_bool_dom: bool8 = |lowered_types|::is_boolean_type(@facts.pool, ty);
-                            let carrier: |cverdict|::Interval = match is_bool_dom {
-                                true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
-                                false -> |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty))
-                            };
-                            match dom.carrier == ty && carrier.known {
-                                true ->
-                                    match dom.interval {
-                                        |lpir|::EntryRange::Unrestricted -> {},
-                                        |lpir|::EntryRange::Bounded { minimum, maximum } -> {
-                                            let dom_range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
-                                            match |integer_bounds|::within(dom_range, carrier.minimum, carrier.maximum) {
-                                                false -> {},
-                                                true -> {
-                                                    let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, slot);
-                                                    let lo: i128 = match prior.known && prior.minimum > minimum {
-                                                        true -> prior.minimum,
-                                                        false -> minimum
-                                                    };
-                                                    let hi: i128 = match prior.known && prior.maximum < maximum {
-                                                        true -> prior.maximum,
-                                                        false -> maximum
-                                                    };
-                                                    match lo <= hi {
-                                                        true -> {
-                                                            |check_workspace|::set_state_range(
-                                                                states,
-                                                                slot,
-                                                                |cverdict|::Interval { known: true, minimum: lo, maximum: hi }
-                                                            );
-                                                        },
-                                                        false ->
-                                                            |cverdict|::record_refusal(
-                                                                verdict,
-                                                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
-                                                                machine_idx,
-                                                                0,
-                                                                0,
-                                                                param_sym
-                                                            )
-                                                    };
-                                                }
-                                            };
-                                        }
-                                    },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                },
+                true -> apply_param_domain_bounds(program, facts, states, verdict, machine_idx, slot, width, param_sym, param_slot),
                 false -> {}
             };
             let multiple: u64 = |lpir|::local_entry_multiple_at(program, slot);

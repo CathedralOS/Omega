@@ -188,63 +188,74 @@ public machine checking_header(
                                 appended_count: 0u64
                             }
                         },
-                        false ->
-                            match spec.is_machine_impl {
-                                // Validate captured inputs BEFORE cloning the required header!
-                                false ->
-                                    CheckingHeaderResult {
-                                        status: 1u64,
-                                        cloned_header: false,
-                                        kept_memberships: 0u64,
-                                        final_scalar_count: 0u64,
-                                        appended_ids: zero_ids,
-                                        appended_count: 0u64
-                                    },
-                                true -> {
-                                    let ordinary: u64 = spec.required_scalar_count;
-                                    let expected_selected: u64 = ordinary + spec.captured_count;
-                                    let tail_ok: bool8 = (spec.machine_value_param_count == spec.captured_count) && (spec.selected_scalar_count == expected_selected)
-                                        && verify_selected_tail_loop(spec, ordinary, 0u64);
-                                    match tail_ok {
-                                        false ->
-                                            CheckingHeaderResult {
-                                                status: 2u64,
-                                                cloned_header: false,
-                                                kept_memberships: 0u64,
-                                                final_scalar_count: 0u64,
-                                                appended_ids: zero_ids,
-                                                appended_count: 0u64
-                                            },
-                                        true -> {
-                                            mutable minted: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-                                            let mint_st: u64 = mint_captured_ids_loop(spec.captured_count, spec.max_existing_id, 0u64, @mutable minted[..]);
-                                            match mint_st != 0u64 {
-                                                true ->
-                                                    CheckingHeaderResult {
-                                                        status: mint_st,
-                                                        cloned_header: true,
-                                                        kept_memberships: 0u64,
-                                                        final_scalar_count: 0u64,
-                                                        appended_ids: zero_ids,
-                                                        appended_count: 0u64
-                                                    },
-                                                false -> {
-                                                    let kept: u64 = count_kept_memberships_loop(spec, has_established, 0u64, 0u64);
-                                                    CheckingHeaderResult {
-                                                        status: 0u64,
-                                                        cloned_header: true,
-                                                        kept_memberships: kept,
-                                                        final_scalar_count: expected_selected,
-                                                        appended_ids: minted,
-                                                        appended_count: spec.captured_count
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        false -> build_captured_machine_header(spec, has_established, zero_ids)
                     }
+            }
+        }
+    }
+}
+
+machine build_captured_machine_header(
+    spec: @CapturedHeaderSpec,
+    has_established: bool8,
+    zero_ids: [u64; 4]
+) -> CheckingHeaderResult
+    requires spec.required_scalar_count <= 4u64
+    requires spec.captured_count <= 4u64
+    requires spec.selected_scalar_count <= 8u64
+    requires spec.membership_count <= 4u64 {
+    match spec.is_machine_impl {
+        // Validate captured inputs BEFORE cloning the required header!
+        false ->
+            CheckingHeaderResult {
+                status: 1u64,
+                cloned_header: false,
+                kept_memberships: 0u64,
+                final_scalar_count: 0u64,
+                appended_ids: zero_ids,
+                appended_count: 0u64
+            },
+        true -> {
+            let ordinary: u64 = spec.required_scalar_count;
+            let expected_selected: u64 = ordinary + spec.captured_count;
+            let tail_ok: bool8 = (spec.machine_value_param_count == spec.captured_count) && (spec.selected_scalar_count == expected_selected)
+                && verify_selected_tail_loop(spec, ordinary, 0u64);
+            match tail_ok {
+                false ->
+                    CheckingHeaderResult {
+                        status: 2u64,
+                        cloned_header: false,
+                        kept_memberships: 0u64,
+                        final_scalar_count: 0u64,
+                        appended_ids: zero_ids,
+                        appended_count: 0u64
+                    },
+                true -> {
+                    mutable minted: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                    let mint_st: u64 = mint_captured_ids_loop(spec.captured_count, spec.max_existing_id, 0u64, @mutable minted[..]);
+                    match mint_st != 0u64 {
+                        true ->
+                            CheckingHeaderResult {
+                                status: mint_st,
+                                cloned_header: true,
+                                kept_memberships: 0u64,
+                                final_scalar_count: 0u64,
+                                appended_ids: zero_ids,
+                                appended_count: 0u64
+                            },
+                        false -> {
+                            let kept: u64 = count_kept_memberships_loop(spec, has_established, 0u64, 0u64);
+                            CheckingHeaderResult {
+                                status: 0u64,
+                                cloned_header: true,
+                                kept_memberships: kept,
+                                final_scalar_count: expected_selected,
+                                appended_ids: minted,
+                                appended_count: spec.captured_count
+                            }
+                        }
+                    }
+                }
             }
         }
     }
