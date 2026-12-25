@@ -1,7 +1,7 @@
 // File operations for a single rechecked root. The command owns the planned
 // bytes. This module verifies the source and owns the final rename.
 // Compare source-rust/subsystems/source/rewrite/transaction.rs.
-use commands/rewrite/stage.omg;
+use staged_file.omg as stage;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_rewrite}/transaction.omg;
@@ -357,24 +357,18 @@ machine publish(
         true -> blocks? write_journal(root, path, permissions, original),
         false -> verified
     };
-    let result: u8 = match {
-        journaled != |transaction|::TXN_OK -> journaled,
-        |bytes|::no_nul(staged) ->
-            match blocks? |filesystem|::Filesystem::rename(staged as + |paths|::Path, path as + |paths|::Path) {
-                |filesystem|::UnitResult::Ok -> |transaction|::TXN_OK,
-                |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED
-            },
-        _ -> |transaction|::TXN_ERR_INVALID_TARGET_PATH
-    };
-    match journaled == |transaction|::TXN_OK {
-        true -> blocks? cleanup_journal(root),
-        false -> {}
-    };
-    match result == |transaction|::TXN_OK {
-        true -> result,
+    transition journaled == |transaction|::TXN_OK {
         false -> {
             blocks? |stage|::discard(staged);
-            result
+            journaled
+        },
+        true -> {
+            let result: |filesystem|::UnitResult = blocks? |stage|::publish(staged, path);
+            blocks? cleanup_journal(root);
+            match result {
+                |filesystem|::UnitResult::Ok -> |transaction|::TXN_OK,
+                |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED
+            }
         }
     }
 }

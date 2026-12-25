@@ -1396,7 +1396,7 @@ fn transaction_rejects_fifos_without_blocking_and_retries_past_staging_symlinks(
     let updated = "machine main() -> u64 { 1 }\n";
     std::fs::write(&target, original).unwrap();
     let pid = std::process::id();
-    let next_seq = super::transaction::TEMP_FILE_COUNTER.load(Ordering::Relaxed);
+    let next_seq = crate::atomic_file::TEMP_FILE_COUNTER.load(Ordering::Relaxed);
     for offset in 0..8u64 {
         let colliding = root.join(format!(".omega-rewrite-tmp-{pid}-{}", next_seq + offset));
         if offset % 2 == 0 {

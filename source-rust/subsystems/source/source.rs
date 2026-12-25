@@ -23,6 +23,7 @@ pub mod analysis;
 #[cfg(feature = "complexity")]
 #[path = "complexity/complexity.rs"]
 pub mod complexity;
+mod atomic_file;
 #[path = "format/format.rs"]
 pub mod format;
 #[cfg(any(feature = "analysis", feature = "complexity"))]

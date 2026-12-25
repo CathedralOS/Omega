@@ -243,7 +243,9 @@ root declarations. It never resolves imports or runs the Build.
 or paths before the [formatter](commands/format.omg) starts. Both routes use
 [the same reader storage](read_file.omg) and syntax checks. The formatter reuses
 one parser workspace across files and parses changed text before reporting or
-writing it. With `--stdin`, it writes the result to standard output. With
+writing it. Format and rewrite [stage a synced sibling](staged_file.omg) before
+renaming it into place. Directory formatting includes source directories named
+`build` and `target`. With `--stdin`, it writes the result to standard output. With
 `--check`, it reports changes on standard error and leaves the input untouched.
 
 Saved compilation and inspection use [snapshot](saved_program/input.omg).

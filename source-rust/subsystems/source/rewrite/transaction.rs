@@ -1,19 +1,17 @@
 // Durable multi-file rewrite commit journal with concurrent-edit detection and rollback recovery.
 
+use crate::atomic_file::{split_parent_and_normal_file_name, write_and_sync_atomic};
 use platform_custody::capability::{
     ambient_authority,
     fs::{Dir as CapabilityDir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
 };
-use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECOVERY_DIR_NAME: &str = ".omega-rewrite-recovery";
 const MANIFEST_NAME: &str = "manifest.txt";
 const MAX_STACK_BACKUP_INDEX: usize = 999_999;
-pub(super) static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Format `backup_000000.orig`..`backup_999999.orig` on the stack to avoid per-file heap
 // formatting in the common case; callers fall back to a reusable `String` above 999,999.
@@ -28,34 +26,6 @@ fn format_backup_name_stack(backup_index: usize) -> Option<[u8; 18]> {
         value /= 10;
     }
     Some(name)
-}
-
-fn split_parent_and_normal_file_name<'a>(
-    path: &'a Path,
-    description: &str,
-) -> std::io::Result<(&'a Path, &'a OsStr)> {
-    let raw_text = path.to_str().unwrap_or("");
-    if raw_text == "."
-        || raw_text.ends_with(['/', '\\'])
-        || raw_text.ends_with("/.")
-        || raw_text.ends_with("\\.")
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{description} must end in a normal file name"),
-        ));
-    }
-    let Some(Component::Normal(file_name)) = path.components().next_back() else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{description} must end in a normal file name"),
-        ));
-    };
-    let parent = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    Ok((parent, file_name))
 }
 
 // Open `path` only if it is a regular non-symlink file, anchoring on the parent
@@ -612,112 +582,5 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
             journal_dir.display()
         )
     })?;
-    Ok(())
-}
-
-// Write to a unique sibling temp file via an open parent directory handle, fsync
-// it, preserve existing permissions, and atomically rename into place so crashes
-// never leave truncated manifests or targets and symlink races cannot redirect writes.
-fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let (parent, file_name) = split_parent_and_normal_file_name(path, "rewrite target path")
-        .map_err(|error| {
-            format!(
-                "cannot inspect rewrite target path {}: {error}",
-                path.display()
-            )
-        })?;
-    let parent_dir =
-        CapabilityDir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
-            format!(
-                "cannot open parent directory for rewrite target path {}: {error}",
-                path.display()
-            )
-        })?;
-    let existing_permissions = match parent_dir.symlink_metadata(file_name) {
-        Ok(meta) => {
-            if meta.is_symlink() || !meta.is_file() {
-                return Err(format!(
-                    "rewrite target path {} must be a regular file and not a symbolic link",
-                    path.display()
-                ));
-            }
-            Some(meta.permissions())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(format!(
-                "cannot inspect rewrite target path {}: {error}",
-                path.display()
-            ));
-        }
-    };
-    let pid = std::process::id();
-    let mut create_options = CapabilityOpenOptions::new();
-    create_options
-        .write(true)
-        .create_new(true)
-        .follow(FollowSymlinks::No);
-
-    let mut temp_name = String::new();
-    let mut temp_file = None;
-    for _ in 0..64 {
-        let sequence = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        temp_name = format!(".omega-rewrite-tmp-{pid}-{sequence}");
-        match parent_dir.open_with(&temp_name, &create_options) {
-            Ok(file) => {
-                temp_file = Some(file);
-                break;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(format!(
-                    "cannot create staging file for {}: {error}",
-                    path.display()
-                ));
-            }
-        }
-    }
-    let mut file = temp_file
-        .ok_or_else(|| format!("cannot allocate unique staging file for {}", path.display()))?;
-
-    let write_result = (|| -> Result<(), String> {
-        file.write_all(bytes)
-            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-        file.sync_all()
-            .map_err(|error| format!("cannot sync {}: {error}", path.display()))?;
-        if let Some(permissions) = existing_permissions {
-            file.set_permissions(permissions).map_err(|error| {
-                format!("cannot preserve permissions on {}: {error}", path.display())
-            })?;
-        }
-        Ok(())
-    })();
-
-    drop(file);
-    if let Err(error) = write_result {
-        let _ = parent_dir.remove_file(&temp_name);
-        return Err(error);
-    }
-
-    if let Err(error) = parent_dir.rename(&temp_name, &parent_dir, file_name) {
-        #[cfg(windows)]
-        #[allow(clippy::permissions_set_readonly_false)]
-        if let Ok(mut permissions) = parent_dir
-            .symlink_metadata(&temp_name)
-            .map(|metadata| metadata.permissions())
-            && permissions.readonly()
-        {
-            permissions.set_readonly(false);
-            let _ = parent_dir.set_permissions(&temp_name, permissions);
-        }
-        let _ = parent_dir.remove_file(&temp_name);
-        return Err(format!(
-            "cannot atomically replace {}: {error}",
-            path.display()
-        ));
-    }
-
-    let _ = parent_dir.sync_all();
-
     Ok(())
 }
