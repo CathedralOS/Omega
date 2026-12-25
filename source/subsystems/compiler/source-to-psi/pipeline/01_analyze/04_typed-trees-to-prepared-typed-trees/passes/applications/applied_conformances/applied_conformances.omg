@@ -1,4 +1,6 @@
 use {compiler_checked_output}/counts.omg as output;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Stage 04 applied generic conformance root discovery, eligibility filtering,
 // and realizing-member copy deduplication mirroring
 // `passes/specialization/conformances/applied_conformances.rs`.
@@ -407,14 +409,171 @@ machine scan_default_conflict_outer_loop(
     }
 }
 
+const DEFAULT_FLAG_OCCUPIED: u8 = 1u8;
+const DEFAULT_FLAG_DIFF_PARENT: u8 = 2u8;
+const DEFAULT_FLAG_DIFF_IMPL: u8 = 4u8;
+const DEFAULT_HASH_THRESHOLD: u64 = 16u64;
+
+data DefaultMethodSlot [copy] {
+    method_name_id: u64;
+    first_parent: u64;
+    first_impl: u64;
+    flags: u8;
+}
+
+machine mix_default_method_id(
+    value: u64
+) -> u64 {
+    let left: u64 = (value ^ (value >>% 30u64)) *% 13787848793156543929u64;
+    let right: u64 = (left ^ (left >>% 27u64)) *% 10723151780598845931u64;
+    right ^ (right >>% 31u64)
+}
+
+machine next_pow2_buckets(
+    needed: u64,
+    current: u64,
+    shifts_left: u64
+) -> u64
+    requires current > 0u64
+    terminates by shifts_left {
+    transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
+        true -> current,
+        false -> next_pow2_buckets(needed, current + current, shifts_left - 1u64)
+    }
+}
+
+machine probe_default_method(
+    slots: @mutable [DefaultMethodSlot],
+    candidate: InheritedDefaultCandidate,
+    mask: u64,
+    slot_index: u64,
+    probes_remaining: u64
+) -> u8
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by probes_remaining {
+    transition probes_remaining == 0u64 {
+        true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
+        false -> {
+            let entry: DefaultMethodSlot = slots[slot_index];
+            transition (entry.flags & DEFAULT_FLAG_OCCUPIED) == 0u8 {
+                true -> {
+                    slots[slot_index] = DefaultMethodSlot {
+                        method_name_id: candidate.method_name_id,
+                        first_parent: candidate.parent_trait_id,
+                        first_impl: candidate.implementation_id,
+                        flags: DEFAULT_FLAG_OCCUPIED
+                    };
+                    DEFAULT_CONFLICT_OK
+                },
+                false -> {
+                    transition entry.method_name_id == candidate.method_name_id {
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            probe_default_method(slots, candidate, mask, next_slot, probes_remaining - 1u64)
+                        },
+                        true -> {
+                            let diff_parent: bool8 = candidate.parent_trait_id != entry.first_parent;
+                            let diff_impl: bool8 = candidate.implementation_id != entry.first_impl;
+                            transition diff_parent && diff_impl {
+                                true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
+                                false -> {
+                                    let extra: u8 = match diff_parent {
+                                        true -> DEFAULT_FLAG_DIFF_PARENT,
+                                        false ->
+                                            match diff_impl {
+                                                true -> DEFAULT_FLAG_DIFF_IMPL,
+                                                false -> 0u8
+                                            }
+                                    };
+                                    let next_flags: u8 = entry.flags | extra;
+                                    transition (next_flags & (DEFAULT_FLAG_DIFF_PARENT | DEFAULT_FLAG_DIFF_IMPL)) == (DEFAULT_FLAG_DIFF_PARENT | DEFAULT_FLAG_DIFF_IMPL) {
+                                        true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
+                                        false -> {
+                                            slots[slot_index] = DefaultMethodSlot {
+                                                method_name_id: entry.method_name_id,
+                                                first_parent: entry.first_parent,
+                                                first_impl: entry.first_impl,
+                                                flags: next_flags
+                                            };
+                                            DEFAULT_CONFLICT_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_default_conflicts_hashed(
+    candidates: @[InheritedDefaultCandidate],
+    candidate_count: u64,
+    slots: @mutable [DefaultMethodSlot],
+    mask: u64,
+    candidate_index: u64
+) -> u8
+    requires candidate_count <= candidates.length && candidate_index <= candidate_count && slots.length > 0u64
+    terminates by candidate_count - candidate_index {
+    transition candidate_index == candidate_count {
+        true -> DEFAULT_CONFLICT_OK,
+        false -> {
+            let candidate: InheritedDefaultCandidate = candidates[candidate_index];
+            let bucket: u64 = mix_default_method_id(candidate.method_name_id) & mask;
+            transition bucket >= slots.length {
+                true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
+                false -> {
+                    let status: u8 = probe_default_method(slots, candidate, mask, bucket, slots.length);
+                    transition status != DEFAULT_CONFLICT_OK {
+                        true -> status,
+                        false -> scan_default_conflicts_hashed(candidates, candidate_count, slots, mask, candidate_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `#23864`: conflicting inherited default methods from distinct parent
 // traits are refused, while diamond inheritance of the same implementation is valid.
+// For `candidate_count > 16`, uses an O(N) open-addressed table keyed by
+// `method_name_id` with the exact 2-bit invariant: a method is conflict-free
+// iff all candidates share `first_parent` or all share `first_impl`.
 public machine detect_inherited_default_conflict(
     candidates: @[InheritedDefaultCandidate],
     candidate_count: u64
 ) -> u8
-    requires candidate_count <= candidates.length {
-    scan_default_conflict_outer_loop(candidates, candidate_count, 0u64)
+    requires candidate_count <= candidates.length
+    reaches |vm|::OsPageMemory {
+    transition candidate_count <= DEFAULT_HASH_THRESHOLD {
+        true -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
+        false -> {
+            transition candidate_count > 9223372036854775807u64 {
+                true -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
+                false -> {
+                    let bucket_count: u64 = next_pow2_buckets(candidate_count + candidate_count, 64u64, 57u64);
+                    match |dyn|::allocate_zeroed::<DefaultMethodSlot>(bucket_count) {
+                        |dyn|::CreateOutcome::Failed -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable table: |dyn|::DynamicBuffer<DefaultMethodSlot> = move buffer;
+                            let slots: @mutable [DefaultMethodSlot] = |dyn|::as_mut_slice::<DefaultMethodSlot>(@mutable table);
+                            let status: u8 = match slots.length == bucket_count && bucket_count > 0u64 {
+                                true -> scan_default_conflicts_hashed(candidates, candidate_count, slots, bucket_count - 1u64, 0u64),
+                                false -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64)
+                            };
+                            |dyn|::release::<DefaultMethodSlot>(move table);
+                            status
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Mirrors `#23864` `ExpressionNode::RequirementBinding`: reject rebinding
