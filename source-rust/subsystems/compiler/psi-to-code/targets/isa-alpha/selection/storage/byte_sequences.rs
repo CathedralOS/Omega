@@ -584,6 +584,9 @@ impl Selector<'_> {
         let left_len = left.length();
         let right_len = right.length();
         let same_len = self.label();
+        let word_loop = self.label();
+        let next_word = self.label();
+        let tail_init = self.label();
         let loop_label = self.label();
         let next_byte = self.label();
         let equal = self.label();
@@ -597,7 +600,20 @@ impl Selector<'_> {
         self.emit_byte_sequence_operand_backing_ptr(left, TEMP1)?;
         self.emit_byte_sequence_operand_backing_ptr(right, TEMP2)?;
         self.code.extend([
+            Instruction::JumpEqual(TEMP1, TEMP2, equal),
             Instruction::Mov(TEMP3, Value(left_len)),
+            Instruction::Label(word_loop),
+            Instruction::JumpLess(TEMP3, STRIDE, tail_init),
+            Instruction::Load(RIGHT_SCRATCH, TEMP1),
+            Instruction::Load(AUXILIARY, TEMP2),
+            Instruction::JumpEqual(RIGHT_SCRATCH, AUXILIARY, next_word),
+            Instruction::Jump(not_equal),
+            Instruction::Label(next_word),
+            Instruction::Add(TEMP1, STRIDE),
+            Instruction::Add(TEMP2, STRIDE),
+            Instruction::Sub(TEMP3, STRIDE),
+            Instruction::Jump(word_loop),
+            Instruction::Label(tail_init),
             Instruction::Imm(TEMP4, 1),
             Instruction::Label(loop_label),
             Instruction::JumpZero(TEMP3, equal),
