@@ -5,6 +5,7 @@ use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 
 public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
+public const CHILD_PAGE_CAPACITY: u64 = 128u64;
 public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
 public const PRODUCT_PAGE_CAPACITY: u64 = 2432u64;
 public const MAX_PAGE_CAPACITY: u64 = |sources|::SRC_MAX_FILES;

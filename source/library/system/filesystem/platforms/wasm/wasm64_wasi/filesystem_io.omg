@@ -1,0 +1,187 @@
+use calling/calling.omg as abi;
+use calling/platforms/wasm/wasm64_wasi/calling.omg as wasm64_abi;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+// WASI Preview 1 (`wasi_snapshot_preview1`) filesystem imports for `wasm64_wasi`.
+public boundary trait Wasm64WasiFsIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
+    machine path_open(
+        dirfd: i32,
+        dirflags: u32,
+        path: u32,
+        path_len: u32,
+        oflags: u32,
+        fs_rights_base: u64,
+        fs_rights_inheriting: u64,
+        fdflags: u32,
+        opened_fd: u32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine fd_read(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        nread: u32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead
+        blocks?;
+
+    machine fd_write(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        nwritten: u32
+    ) -> i32
+        reaches |authority|::FilesystemContentWrite
+        blocks?;
+
+    machine fd_pread(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        offset: i64,
+        nread: u32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead
+        blocks?;
+
+    machine fd_pwrite(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        offset: i64,
+        nwritten: u32
+    ) -> i32
+        reaches |authority|::FilesystemContentWrite
+        blocks?;
+
+    machine fd_close(
+        fd: i32
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine fd_sync(
+        fd: i32
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine fd_datasync(
+        fd: i32
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine fd_filestat_get(
+        fd: i32,
+        buf: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine fd_filestat_set_size(
+        fd: i32,
+        size: u64
+    ) -> i32
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+        blocks?;
+
+    machine fd_filestat_set_times(
+        fd: i32,
+        atim: u64,
+        mtim: u64,
+        fst_flags: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+        blocks?;
+
+    machine fd_readdir(
+        fd: i32,
+        buf: u32,
+        buf_len: u32,
+        cookie: u64,
+        bufused: u32
+    ) -> i32
+        reaches |authority|::DirectoryEnumeration
+        blocks?;
+
+    machine path_filestat_get(
+        fd: i32,
+        flags: u32,
+        path: u32,
+        path_len: u32,
+        buf: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine path_create_directory(
+        fd: i32,
+        path: u32,
+        path_len: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine path_unlink_file(
+        fd: i32,
+        path: u32,
+        path_len: u32
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine path_remove_directory(
+        fd: i32,
+        path: u32,
+        path_len: u32
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine path_rename(
+        fd: i32,
+        old_path: u32,
+        old_len: u32,
+        new_fd: i32,
+        new_path: u32,
+        new_len: u32
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine path_symlink(
+        old_path: u32,
+        old_len: u32,
+        fd: i32,
+        new_path: u32,
+        new_len: u32
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine path_readlink(
+        fd: i32,
+        path: u32,
+        path_len: u32,
+        buf: u32,
+        buf_len: u32,
+        bufused: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine path_link(
+        old_fd: i32,
+        old_flags: u32,
+        old_path: u32,
+        old_len: u32,
+        new_fd: i32,
+        new_path: u32,
+        new_len: u32
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+}

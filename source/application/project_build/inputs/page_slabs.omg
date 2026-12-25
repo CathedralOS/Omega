@@ -511,7 +511,7 @@ machine allocate_project_with_root(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate(|views|::DEFAULT_PAGE_CAPACITY) {
+    transition allocate(|views|::CHILD_PAGE_CAPACITY) {
         Allocation::Failed -> {
             release(move root);
             ProjectAllocation::Failed

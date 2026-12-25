@@ -1,3 +1,5 @@
+use filesystem/platforms/wasm/wasm64_wasi/filesystem_io.omg as wasm64_wasi_fs_io;
+use filesystem/platforms/wasm/wasm32_wasi/filesystem_io.omg as wasm32_wasi_fs_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use filesystem/filesystem.omg;
 use filesystem/platforms/wasm/wasm32_wasi/filesystem_impl.omg as wasm32_wasi_filesystem_impl;
@@ -7,70 +9,70 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|filesystem|::Filesystem, |wasm32_wasi_filesystem_impl|::Wasm32WasiFilesystem>(builder, wasm32_wasi);
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_open>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_open>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_open" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_read>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_read>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_read" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_write>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_write>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_pread>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_pread>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pread" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_pwrite>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_pwrite>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pwrite" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_close>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_close>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_close" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_sync>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_sync>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_sync" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_datasync>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_datasync>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_datasync" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_filestat_get>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_filestat_get>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_get" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_filestat_set_size>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_filestat_set_size>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -80,7 +82,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_filestat_set_times>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_filestat_set_times>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -90,21 +92,21 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_readdir>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::fd_readdir>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_readdir" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_filestat_get>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_filestat_get>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_filestat_get" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_create_directory>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_create_directory>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -114,14 +116,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_unlink_file>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_unlink_file>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_unlink_file" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_remove_directory>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_remove_directory>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -131,28 +133,28 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_rename>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_rename>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_rename" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_symlink>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_symlink>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_symlink" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_readlink>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_readlink>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_readlink" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_link>(
+    Build::bind_native::<|wasm32_wasi_fs_io|::Wasm32WasiFsIo::path_link>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -160,70 +162,70 @@ machine configure(
         }
     );
     Build::select_provider::<|filesystem|::Filesystem, |wasm64_wasi_filesystem_impl|::Wasm64WasiFilesystem>(builder, wasm64_wasi);
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_open>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_open>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_open" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_read>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_read>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_read" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_write>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_write>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_pread>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_pread>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pread" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_pwrite>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_pwrite>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pwrite" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_close>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_close>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_close" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_sync>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_sync>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_sync" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_datasync>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_datasync>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_datasync" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_filestat_get>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_filestat_get>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_get" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_filestat_set_size>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_filestat_set_size>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -233,7 +235,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_filestat_set_times>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_filestat_set_times>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -243,21 +245,21 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_readdir>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_readdir>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_readdir" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_filestat_get>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_filestat_get>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_filestat_get" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_create_directory>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_create_directory>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -267,14 +269,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_unlink_file>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_unlink_file>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_unlink_file" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_remove_directory>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_remove_directory>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -284,28 +286,28 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_rename>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_rename>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_rename" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_symlink>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_symlink>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_symlink" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_readlink>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_readlink>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_readlink" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_link>(
+    Build::bind_native::<|wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_link>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {

@@ -882,7 +882,7 @@ public machine test_index_captured_library_and_directory_range(
 )
     satisfies BundledBuildStoreTests::run
     crashes? Trap {
-    let bytes: @[u8] = "buildbuild/build.omgpackages.tsvsystemsystem/a.omgsystem/subsystem/sub/b.omgsystem\tsystem\nhello";
+    let bytes: @[u8] = "buildbuild/build.omgpackages.tsvsystemsystem/main.omgsystem/subsystem/sub/b.omgsystem\tsystem\nhello";
     mutable rows: [|member|::Entry; 7];
     rows[0] = |member|::Entry {
         start: 0,
@@ -905,8 +905,8 @@ public machine test_index_captured_library_and_directory_range(
         end: 32,
         directory: false,
         executable: false,
-        body: 76,
-        limit: 90
+        body: 79,
+        limit: 93
     };
     rows[3] = |member|::Entry {
         start: 32,
@@ -918,38 +918,83 @@ public machine test_index_captured_library_and_directory_range(
     };
     rows[4] = |member|::Entry {
         start: 38,
-        end: 50,
+        end: 53,
         directory: false,
         executable: false,
-        body: 90,
-        limit: 95
+        body: 93,
+        limit: 98
     };
     rows[5] = |member|::Entry {
-        start: 50,
-        end: 60,
+        start: 53,
+        end: 63,
         directory: true,
         executable: false,
         body: 0,
         limit: 0
     };
     rows[6] = |member|::Entry {
-        start: 60,
-        end: 76,
+        start: 63,
+        end: 79,
         directory: false,
         executable: false,
         body: 0,
         limit: 0
     };
+    // Compute exact full-tree TreeIdentity over every entry's real bytes
+    // and assert index_captured_library yields the bit-exact same bundled
+    // package_key as full verify_library (regression for empty-body owner drift).
+    mutable full_tree: |tree|::TreeIdentity;
+    |tree|::begin(@mutable full_tree, 7u64);
+    |tree|::add_directory(@mutable full_tree, "build");
+    |tree|::add_file(@mutable full_tree, "build/build.omg", false, "");
+    |tree|::add_file(@mutable full_tree, "packages.tsv", false, "system\tsystem\n");
+    |tree|::add_directory(@mutable full_tree, "system");
+    |tree|::add_file(@mutable full_tree, "system/main.omg", false, "hello");
+    |tree|::add_directory(@mutable full_tree, "system/sub");
+    |tree|::add_file(@mutable full_tree, "system/sub/b.omg", false, "");
+    let full_digest: [u8; 32] = |tree|::finish(@full_tree);
+    mutable empty_tree: |tree|::TreeIdentity;
+    |tree|::begin(@mutable empty_tree, 7u64);
+    |tree|::add_directory(@mutable empty_tree, "build");
+    |tree|::add_file(@mutable empty_tree, "build/build.omg", false, "");
+    |tree|::add_file(@mutable empty_tree, "packages.tsv", false, "system\tsystem\n");
+    |tree|::add_directory(@mutable empty_tree, "system");
+    |tree|::add_file(@mutable empty_tree, "system/main.omg", false, "");
+    |tree|::add_directory(@mutable empty_tree, "system/sub");
+    |tree|::add_file(@mutable empty_tree, "system/sub/b.omg", false, "");
+    let empty_digest: [u8; 32] = |tree|::finish(@empty_tree);
+    require_true(!digests_equal_32(@full_digest, @empty_digest, 0));
     mutable catalog_rows: [|catalog|::Entry; 4];
-    match |member|::index_captured_library(@bufs.key, bytes, @rows[..], @mutable catalog_rows[..]) {
+    let indexed: |member|::VerifiedLibrary = |member|::index_captured_library(@full_digest, bytes, @rows[..], @mutable catalog_rows[..]);
+    match indexed {
         |member|::VerifiedLibrary::Verified { digest, catalog_slot, catalog_count } -> {
-            require_true(digests_equal_32(@digest, @bufs.key, 0));
+            require_true(digests_equal_32(@digest, @full_digest, 0));
             require_true(catalog_slot == 2u64 && catalog_count == 1u64);
         },
         _ -> {
             crash Trap;
         }
     };
+    mutable verify_catalog: [|catalog|::Entry; 4];
+    let verified: |member|::VerifiedLibrary = |member|::verify_library(@full_digest, bytes, @rows[..], @mutable verify_catalog[..]);
+    require_true(verified in |member|::VerifiedLibrary::Verified);
+    require_true(|member|::verify_library(@empty_digest, bytes, @rows[..], @mutable verify_catalog[..]) in |member|::VerifiedLibrary::InvalidLibrary);
+    let limits: |member|::Limits = |member|::Limits { entries: 16u64, bytes: 1024u64, depth: 8u64 };
+    mutable out_indexed: [|member|::Entry; 8];
+    mutable out_verified: [|member|::Entry; 8];
+    let key_indexed: [u8; 32] = match |member|::acquire_verified(@indexed, bytes, @rows[..], @catalog_rows[..], "system", limits, @mutable out_indexed[..]) {
+        |member|::Result::Acquired { package_key,.. } -> package_key,
+        _ -> {
+            crash Trap;
+        }
+    };
+    let key_verified: [u8; 32] = match |member|::acquire_verified(@verified, bytes, @rows[..], @verify_catalog[..], "system", limits, @mutable out_verified[..]) {
+        |member|::Result::Acquired { package_key,.. } -> package_key,
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(digests_equal_32(@key_indexed, @key_verified, 0));
     let sys_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "system");
     require_true(sys_range.valid && sys_range.directory_slot == 3u64 && sys_range.first == 4u64 && sys_range.end == 7u64);
     let bld_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "build");

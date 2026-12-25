@@ -616,7 +616,7 @@ machine installed_pages(
                         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
                         !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: name.start, length: name.len }, path) -> false,
                         !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: body.start, length: body.len }, bytes) -> false,
-                        !append(work, path, bytes, kind, absent) -> false,
+                        !append_mode(work, path, bytes, kind, absent, false) -> false,
                         _ -> installed_pages(files, pool, units, work, slot + 1)
                     }
                 }
@@ -642,7 +642,7 @@ public machine finish(
     transition {
         !active || count > work.rows.length || length > work.segments.length || used > work.names.length -> Seed::Invalid,
         work.toolchain_files < |prelude|::PRELUDE_UNIT_COUNT || count != 2 +| work.toolchain_files +| work.build_files +| work.product_files -> Seed::Invalid,
-        !pinned(snapshot, members, work, 0) -> Seed::Invalid,
+        !finalize_sorted_rows(work) || !pinned(snapshot, members, work, 0) -> Seed::Invalid,
         _ -> {
             // The pinned name was copied first. Only its offset changes.
             mutable entry: |entries|::PackageBuildEntryRow = original;
@@ -761,7 +761,7 @@ public machine begin(
                 files[0].source.start != 0 || size < entry.span_end as u64 -> Start::Invalid,
                 size > pool.length -> Start::Invalid,
                 !matches_entry(entry, @pool[..size]) -> Start::Invalid,
-                !append(work, @snapshot[start..start + length], @pool[..size], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) -> Start::Invalid,
+                !append_mode(work, @snapshot[start..start + length], @pool[..size], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) -> Start::Invalid,
                 _ -> {
                     transition |member|::file(snapshot, members, "main.omg") {
                         |member|::FileLookup::Missing -> Start::Pending,
@@ -770,7 +770,7 @@ public machine begin(
                             transition {
                                 file.directory || file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length ->
                                     Start::Invalid,
-                                !append(work, @snapshot[file.start..file.end], @snapshot[file.body..file.limit], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) ->
+                                !append_mode(work, @snapshot[file.start..file.end], @snapshot[file.body..file.limit], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) ->
                                     Start::Invalid,
                                 _ -> {
                                     work.toolchain_files = |prelude|::PRELUDE_UNIT_COUNT;
@@ -783,7 +783,7 @@ public machine begin(
                                             @mutable seen[..],
                                             |prelude|::LOCAL_BASE,
                                             |prelude|::PRELUDE_UNIT_COUNT
-                                        ) && installed_pages(files, pool, units, work, 0) {
+                                        ) && installed_pages(files, pool, units, work, 0) && finalize_sorted_rows(work) {
                                         false -> Start::Invalid,
                                         true -> {
                                             work.entry = entry;
@@ -970,7 +970,7 @@ machine merge_authored(
         index == work.count -> {
             let slot: u64 = work.length;
             transition {
-                slot >= seen.length || !append(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) -> false,
+                slot >= seen.length || !append_mode(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) -> false,
                 _ -> {
                     seen[slot] = true;
                     true
@@ -1132,7 +1132,7 @@ machine retain_core(
     transition {
         slot >= work.additional.length -> false,
         slot < |prelude|::PRELUDE_UNIT_COUNT || work.additional[slot] -> true,
-        !append(work, |imports|::unit_path(slot), |imports|::unit_source(slot), |sp|::UNIT_KIND_TOOLCHAIN_OWNED, absent) -> false,
+        !append_mode(work, |imports|::unit_path(slot), |imports|::unit_source(slot), |sp|::UNIT_KIND_TOOLCHAIN_OWNED, absent, false) -> false,
         _ -> {
             work.additional[slot] = true;
             work.toolchain_files = work.toolchain_files +| 1;

@@ -1,0 +1,221 @@
+use calling/calling.omg as abi;
+use calling/platforms/wasm/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+// WASI Preview 2 (`wasm32_wasi_p2`) filesystem boundary imports.
+public boundary trait Wasm32WasiP2FsIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
+    machine get_directories(
+        retptr: u32
+    )
+        reaches none;
+
+    machine drop_descriptor(
+        desc: u32
+    )
+        reaches none;
+
+    machine drop_dir_stream(
+        stream: u32
+    )
+        reaches none;
+
+    machine open_at(
+        dir_desc: u32,
+        path_flags: i32,
+        path_ptr: u32,
+        path_len: u32,
+        open_flags: i32,
+        desc_flags: i32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine open_at_query(
+        dir_desc: u32,
+        path_flags: i32,
+        path_ptr: u32,
+        path_len: u32,
+        open_flags: i32,
+        desc_flags: i32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine read_desc(
+        desc: u32,
+        len: u64,
+        offset: u64,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemContentRead
+        blocks?;
+
+    machine write_desc(
+        desc: u32,
+        buf_ptr: u32,
+        buf_len: u32,
+        offset: u64,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemContentWrite
+        blocks?;
+
+    machine sync_desc(
+        desc: u32,
+        retptr: u32
+    )
+        reaches none
+        blocks?;
+
+    machine sync_data_desc(
+        desc: u32,
+        retptr: u32
+    )
+        reaches none
+        blocks?;
+
+    machine set_size_desc(
+        desc: u32,
+        size: u64,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+        blocks?;
+
+    machine stat_desc(
+        desc: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine stat_desc_for_write(
+        desc: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemContentWrite
+        blocks?;
+
+    machine stat_at(
+        dir_desc: u32,
+        path_flags: i32,
+        path_ptr: u32,
+        path_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine create_directory_at(
+        dir_desc: u32,
+        path_ptr: u32,
+        path_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine unlink_file_at(
+        dir_desc: u32,
+        path_ptr: u32,
+        path_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine remove_directory_at(
+        dir_desc: u32,
+        path_ptr: u32,
+        path_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine rename_at(
+        old_dir: u32,
+        old_ptr: u32,
+        old_len: u32,
+        new_dir: u32,
+        new_ptr: u32,
+        new_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine symlink_at(
+        dir_desc: u32,
+        old_ptr: u32,
+        old_len: u32,
+        new_ptr: u32,
+        new_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine link_at(
+        old_dir: u32,
+        old_flags: i32,
+        old_ptr: u32,
+        old_len: u32,
+        new_dir: u32,
+        new_ptr: u32,
+        new_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
+    machine readlink_at(
+        dir_desc: u32,
+        path_ptr: u32,
+        path_len: u32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+
+    machine set_times_desc(
+        desc: u32,
+        acc_tag: i32,
+        acc_sec: u64,
+        acc_nsec: i32,
+        mod_tag: i32,
+        mod_sec: u64,
+        mod_nsec: i32,
+        retptr: u32
+    )
+        reaches |authority|::FilesystemMetadataMutation
+        blocks?;
+
+    machine read_directory(
+        desc: u32,
+        retptr: u32
+    )
+        reaches |authority|::DirectoryEnumeration
+        blocks?;
+
+    machine read_directory_entry(
+        stream: u32,
+        retptr: u32
+    )
+        reaches |authority|::DirectoryEnumeration
+        blocks?;
+
+    machine read_u32(
+        addr: u32
+    ) -> u32
+        reaches none;
+
+    machine copy_bytes(
+        dst: u32,
+        src: u32,
+        len: u32
+    )
+        reaches none;
+}

@@ -1,3 +1,4 @@
+use console_process/platforms/windows/console_process_io.omg as windows_console_process_io;
 use console_process/platforms/windows/pipes.omg;
 // Native Win32 (`kernel32.dll`) implementation of `WindowsConsoleProcessHost`
 // shared by `windows_x86_64` and `windows_arm64`.
@@ -35,178 +36,6 @@ const FILE_SHARE_RW: u32 = 3;
 const OPEN_EXISTING: u32 = 3;
 const FILE_ATTRIBUTE_NORMAL: u32 = 128;
 
-boundary trait WindowsConsoleProcessIo {
-    machine get_last_error(
-    ) -> u32
-        reaches none;
-
-    machine get_std_handle(
-        std_id: u32
-    ) -> u64
-        reaches none;
-
-    machine open_nul_device(
-        path: @[u16; 4],
-        desired_access: u32,
-        share_mode: u32,
-        security_attrs: @[u64; 3],
-        creation_disposition: u32,
-        flags_and_attributes: u32,
-        template: u64
-    ) -> u64
-        requires template == 0
-        reaches none
-        blocks?;
-
-    machine create_process_inherit<const CmdCap: u64>(
-        app_name: u64,
-        cmd_line: @mutable [u16; CmdCap],
-        proc_attrs: u64,
-        thread_attrs: u64,
-        inherit_handles: i32,
-        creation_flags: u32,
-        environment: u64,
-        current_dir: u64,
-        startup_info: @[u64; 13],
-        process_info: @mutable [u64; 3]
-    ) -> i32
-        requires CmdCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && environment == 0 && current_dir == 0
-        reaches |authority|::ProgramLaunch
-        blocks?;
-
-    machine create_process_cwd<const CmdCap: u64, const CwdCap: u64>(
-        app_name: u64,
-        cmd_line: @mutable [u16; CmdCap],
-        proc_attrs: u64,
-        thread_attrs: u64,
-        inherit_handles: i32,
-        creation_flags: u32,
-        environment: u64,
-        current_dir: @[u16; CwdCap],
-        startup_info: @[u64; 13],
-        process_info: @mutable [u64; 3]
-    ) -> i32
-        requires CmdCap > 0 && CwdCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && environment == 0
-        reaches |authority|::ProgramLaunch
-        blocks?;
-
-    machine create_process_env<const CmdCap: u64, const EnvCap: u64>(
-        app_name: u64,
-        cmd_line: @mutable [u16; CmdCap],
-        proc_attrs: u64,
-        thread_attrs: u64,
-        inherit_handles: i32,
-        creation_flags: u32,
-        environment: @[u16; EnvCap],
-        current_dir: u64,
-        startup_info: @[u64; 13],
-        process_info: @mutable [u64; 3]
-    ) -> i32
-        requires CmdCap > 0 && EnvCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0 && current_dir == 0
-        reaches |authority|::ProgramLaunch
-        blocks?;
-
-    machine create_process_env_cwd<const CmdCap: u64, const EnvCap: u64, const CwdCap: u64>(
-        app_name: u64,
-        cmd_line: @mutable [u16; CmdCap],
-        proc_attrs: u64,
-        thread_attrs: u64,
-        inherit_handles: i32,
-        creation_flags: u32,
-        environment: @[u16; EnvCap],
-        current_dir: @[u16; CwdCap],
-        startup_info: @[u64; 13],
-        process_info: @mutable [u64; 3]
-    ) -> i32
-        requires CmdCap > 0 && EnvCap > 0 && CwdCap > 0 && app_name == 0 && proc_attrs == 0 && thread_attrs == 0
-        reaches |authority|::ProgramLaunch
-        blocks?;
-
-    machine wait_for_single_object(
-        handle: u64,
-        timeout_ms: u32
-    ) -> u32
-        reaches none
-        blocks?;
-
-    machine wait_for_single_object_poll(
-        handle: u64,
-        timeout_ms: u32
-    ) -> u32
-        requires timeout_ms == 0
-        reaches none;
-
-    machine get_exit_code_process(
-        handle: u64,
-        exit_code: @mutable u32
-    ) -> i32
-        reaches none;
-
-    machine terminate_process(
-        handle: u64,
-        exit_code: u32
-    ) -> i32
-        reaches none;
-
-    machine peek_named_pipe(
-        handle: u64,
-        buffer: u64,
-        buffer_size: u32,
-        bytes_read: u64,
-        available: @mutable u32,
-        message_remaining: u64
-    ) -> i32
-        requires buffer == 0 && buffer_size == 0 && bytes_read == 0 && message_remaining == 0
-        reaches none
-        blocks?;
-
-    machine close_handle(
-        handle: u64
-    ) -> i32
-        reaches none;
-
-    machine get_environment_variable<const ValCap: u64>(
-        name: @[u16; 32],
-        buffer: @mutable [u16; ValCap],
-        size: u32
-    ) -> u32
-        requires ValCap > 0 && (size as u64) == ValCap
-        reaches none;
-
-    machine create_job_object(
-        security_attrs: u64,
-        name: u64
-    ) -> u64
-        requires security_attrs == 0 && name == 0
-        reaches none;
-
-    machine set_information_job_object(
-        job: u64,
-        info_class: i32,
-        info: @[u64; 18],
-        info_len: u32
-    ) -> i32
-        requires info_class == 9 && info_len == 144
-        reaches none;
-
-    machine assign_process_to_job_object(
-        job: u64,
-        process: u64
-    ) -> i32
-        reaches none;
-
-    machine terminate_job_object(
-        job: u64,
-        exit_code: u32
-    ) -> i32
-        reaches none;
-
-    machine resume_thread(
-        thread: u64
-    ) -> u32
-        reaches none;
-}
-
 machine clamp_u64(
     value: u64,
     hi: u64
@@ -225,7 +54,7 @@ machine close_if_valid(
     reaches none {
     match handle != 0 && handle != INVALID_HANDLE_VALUE {
         true -> {
-            _ = WindowsConsoleProcessIo::close_handle(handle);
+            _ = |windows_console_process_io|::WindowsConsoleProcessIo::close_handle(handle);
         },
         false -> {}
     };
@@ -716,7 +545,7 @@ machine append_inherited_env_var_small(
     mutable name_w: [u16; 32];
     copy_ascii_key_to_u16_32(key, @mutable name_w);
     mutable val_w: [u16; 1024];
-    let val_len_u32: u32 = WindowsConsoleProcessIo::get_environment_variable::<1024>(@name_w, @mutable val_w, 1024);
+    let val_len_u32: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_environment_variable::<1024>(@name_w, @mutable val_w, 1024);
     let val_len: u64 = val_len_u32 as u64;
     transition {
         val_len == 0 -> start_o,
@@ -735,7 +564,7 @@ machine append_inherited_env_var_large(
     reaches none
     ensures result < destination.length {
     mutable val_w: [u16; 4096];
-    let val_len_u32: u32 = WindowsConsoleProcessIo::get_environment_variable::<4096>(name_w, @mutable val_w, 4096);
+    let val_len_u32: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_environment_variable::<4096>(name_w, @mutable val_w, 4096);
     let val_len: u64 = val_len_u32 as u64;
     transition val_len > 0 && val_len < 4096 {
         true -> write_inherited_env_if_fits(key, @val_w[0..val_len], val_len, destination, start_o),
@@ -980,7 +809,7 @@ machine setup_stream(
         0 ->
             |pipes|::StreamPair {
                 ok: true,
-                child_handle: WindowsConsoleProcessIo::get_std_handle(std_id),
+                child_handle: |windows_console_process_io|::WindowsConsoleProcessIo::get_std_handle(std_id),
                 parent_handle: 0,
                 close_child: false,
                 error_code: 0
@@ -1007,7 +836,7 @@ machine setup_stream(
             true -> GENERIC_READ,
             false -> GENERIC_WRITE
         };
-        let handle: u64 = blocks? WindowsConsoleProcessIo::open_nul_device(
+        let handle: u64 = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::open_nul_device(
             @nul_path,
             access,
             FILE_SHARE_RW,
@@ -1030,7 +859,7 @@ machine setup_stream(
                     child_handle: 0,
                     parent_handle: 0,
                     close_child: false,
-                    error_code: WindowsConsoleProcessIo::get_last_error()
+                    error_code: |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error()
                 }
         }
     }
@@ -1075,7 +904,7 @@ machine terminate_job_only(
     reaches none {
     match job != 0 && job != INVALID_HANDLE_VALUE {
         true -> {
-            _ = WindowsConsoleProcessIo::terminate_job_object(job, 1);
+            _ = |windows_console_process_io|::WindowsConsoleProcessIo::terminate_job_object(job, 1);
         },
         false -> {}
     };
@@ -1087,7 +916,7 @@ machine terminate_process_only(
     reaches none {
     match proc_handle != 0 && proc_handle != INVALID_HANDLE_VALUE {
         true -> {
-            _ = WindowsConsoleProcessIo::terminate_process(proc_handle, 1);
+            _ = |windows_console_process_io|::WindowsConsoleProcessIo::terminate_process(proc_handle, 1);
         },
         false -> {}
     };
@@ -1100,7 +929,7 @@ machine terminate_and_close_job(
     match job != 0 && job != INVALID_HANDLE_VALUE {
         true -> {
             terminate_job_only(job);
-            _ = WindowsConsoleProcessIo::close_handle(job);
+            _ = |windows_console_process_io|::WindowsConsoleProcessIo::close_handle(job);
         },
         false -> {}
     };
@@ -1129,7 +958,12 @@ machine configure_kill_on_close_job(
         true -> JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         false -> JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_TIME
     };
-    let info_ok: i32 = WindowsConsoleProcessIo::set_information_job_object(job, JOB_OBJECT_EXTENDED_LIMIT_INFO_CLASS, @limits, JOB_OBJECT_EXTENDED_LIMIT_SIZE);
+    let info_ok: i32 = |windows_console_process_io|::WindowsConsoleProcessIo::set_information_job_object(
+        job,
+        JOB_OBJECT_EXTENDED_LIMIT_INFO_CLASS,
+        @limits,
+        JOB_OBJECT_EXTENDED_LIMIT_SIZE
+    );
     info_ok != 0
 }
 
@@ -1147,7 +981,7 @@ machine resume_thread_fully(
         terminates by remaining {
         transition remaining > 0 {
             true -> {
-                let prev: u32 = WindowsConsoleProcessIo::resume_thread(thread);
+                let prev: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::resume_thread(thread);
                 match {
                     prev == 1 -> true,
                     prev == 0 || prev == RESUME_THREAD_FAILED -> false,
@@ -1163,7 +997,7 @@ machine create_kill_on_close_job(
     cpu_seconds: u32
 ) -> u64
     reaches none {
-    let job: u64 = WindowsConsoleProcessIo::create_job_object(0, 0);
+    let job: u64 = |windows_console_process_io|::WindowsConsoleProcessIo::create_job_object(0, 0);
     transition job != 0 && job != INVALID_HANDLE_VALUE {
         false -> 0,
         true -> {
@@ -1188,7 +1022,7 @@ machine abort_suspended_process(
     reaches none {
     terminate_job_only(job);
     terminate_process_only(proc_handle);
-    _ = blocks? WindowsConsoleProcessIo::wait_for_single_object(proc_handle, INFINITE);
+    _ = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::wait_for_single_object(proc_handle, INFINITE);
     close_if_valid(thread_handle);
     cleanup_process_and_job(proc_handle, job);
     error
@@ -1201,10 +1035,10 @@ machine assign_and_resume_job(
 ) -> u32
     blocks?
     reaches none {
-    let assigned: i32 = WindowsConsoleProcessIo::assign_process_to_job_object(job, proc_handle);
+    let assigned: i32 = |windows_console_process_io|::WindowsConsoleProcessIo::assign_process_to_job_object(job, proc_handle);
     transition assigned != 0 {
         false -> {
-            let raw_err: u32 = WindowsConsoleProcessIo::get_last_error();
+            let raw_err: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
             let error: u32 = match raw_err != 0 {
                 true -> raw_err,
                 false -> |raw_cp|::WIN_ERR_ACCESS_DENIED
@@ -1215,7 +1049,7 @@ machine assign_and_resume_job(
             let resumed: bool8 = resume_thread_fully(thread_handle);
             transition resumed {
                 false -> {
-                    let raw_err: u32 = WindowsConsoleProcessIo::get_last_error();
+                    let raw_err: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                     let failure: u32 = match raw_err != 0 {
                         true -> raw_err,
                         false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
@@ -1256,7 +1090,7 @@ machine write_bytes(
     transition ok != 0 {
         true -> written as i64,
         false -> {
-            let entry: u32 = WindowsConsoleProcessIo::get_last_error();
+            let entry: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
             0 - (entry as i64)
         }
     }
@@ -1343,7 +1177,7 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
         let job: u64 = create_kill_on_close_job(cpu_seconds);
         transition job != 0 {
             false -> {
-                let error: u32 = WindowsConsoleProcessIo::get_last_error();
+                let error: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 cleanup_stream_pair(s_err, true);
                 cleanup_stream_pair(s_out, true);
                 cleanup_stream_pair(s_in, true);
@@ -1418,7 +1252,7 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
         reaches none {
         transition ok != 0 {
             true -> 0,
-            false -> WindowsConsoleProcessIo::get_last_error()
+            false -> |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error()
         }
     }
 
@@ -1520,7 +1354,8 @@ machine win_dispatch_no_env<const CmdCap: u64>(
                 true -> blocks? win_dispatch_no_env_cwd_small::<CmdCap>(cmd, working_directory, inherit_flag, flags, si, pi),
                 false -> blocks? win_dispatch_no_env_cwd_large::<CmdCap>(cmd, working_directory, inherit_flag, flags, si, pi)
             },
-        false -> blocks? WindowsConsoleProcessIo::create_process_inherit::<CmdCap>(0, cmd, 0, 0, inherit_flag, flags, 0, 0, si, pi)
+        false ->
+            blocks? |windows_console_process_io|::WindowsConsoleProcessIo::create_process_inherit::<CmdCap>(0, cmd, 0, 0, inherit_flag, flags, 0, 0, si, pi)
     }
 }
 
@@ -1537,7 +1372,7 @@ machine win_dispatch_no_env_cwd_small<const CmdCap: u64>(
     reaches |authority|::ProgramLaunch {
     mutable cwd_w: [u16; 1024];
     match |utf8|::to_terminated_utf16(working_directory, @mutable cwd_w[..]) > 0 {
-        true -> blocks? WindowsConsoleProcessIo::create_process_cwd::<CmdCap,
+        true -> blocks? |windows_console_process_io|::WindowsConsoleProcessIo::create_process_cwd::<CmdCap,
         1024>(0, cmd, 0, 0, inherit_flag, flags, 0, @cwd_w, si, pi), false -> 0
     }
 }
@@ -1555,7 +1390,7 @@ machine win_dispatch_no_env_cwd_large<const CmdCap: u64>(
     reaches |authority|::ProgramLaunch {
     mutable cwd_w: [u16; 4096];
     match |utf8|::to_terminated_utf16(working_directory, @mutable cwd_w[..]) > 0 {
-        true -> blocks? WindowsConsoleProcessIo::create_process_cwd::<CmdCap,
+        true -> blocks? |windows_console_process_io|::WindowsConsoleProcessIo::create_process_cwd::<CmdCap,
         4096>(0, cmd, 0, 0, inherit_flag, flags, 0, @cwd_w, si, pi), false -> 0
     }
 }
@@ -1623,7 +1458,7 @@ machine win_dispatch_env_ready<const CmdCap: u64, const EnvCap: u64>(
                 EnvCap>(cmd, env_w, working_directory, inherit_flag, flags, si, pi), false -> blocks? win_dispatch_env_cwd_large::<CmdCap,
                 EnvCap>(cmd, env_w, working_directory, inherit_flag, flags, si, pi)
             },
-        false -> blocks? WindowsConsoleProcessIo::create_process_env::<CmdCap,
+        false -> blocks? |windows_console_process_io|::WindowsConsoleProcessIo::create_process_env::<CmdCap,
         EnvCap>(0, cmd, 0, 0, inherit_flag, flags, env_w, 0, si, pi)
     }
 }
@@ -1642,7 +1477,7 @@ machine win_dispatch_env_cwd_small<const CmdCap: u64, const EnvCap: u64>(
     reaches |authority|::ProgramLaunch {
     mutable cwd_w: [u16; 1024];
     match |utf8|::to_terminated_utf16(working_directory, @mutable cwd_w[..]) > 0 {
-        true -> blocks? WindowsConsoleProcessIo::create_process_env_cwd::<CmdCap,
+        true -> blocks? |windows_console_process_io|::WindowsConsoleProcessIo::create_process_env_cwd::<CmdCap,
         EnvCap, 1024>(0, cmd, 0, 0, inherit_flag, flags, env_w, @cwd_w, si, pi), false -> 0
     }
 }
@@ -1661,7 +1496,7 @@ machine win_dispatch_env_cwd_large<const CmdCap: u64, const EnvCap: u64>(
     reaches |authority|::ProgramLaunch {
     mutable cwd_w: [u16; 4096];
     match |utf8|::to_terminated_utf16(working_directory, @mutable cwd_w[..]) > 0 {
-        true -> blocks? WindowsConsoleProcessIo::create_process_env_cwd::<CmdCap,
+        true -> blocks? |windows_console_process_io|::WindowsConsoleProcessIo::create_process_env_cwd::<CmdCap,
         EnvCap, 4096>(0, cmd, 0, 0, inherit_flag, flags, env_w, @cwd_w, si, pi), false -> 0
     }
 }
@@ -1704,12 +1539,12 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         job_handle: u64
     ) -> |raw_cp|::WindowsWaitRaw
         reaches none {
-        let wr: u32 = WindowsConsoleProcessIo::wait_for_single_object_poll(process_handle, 0);
+        let wr: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::wait_for_single_object_poll(process_handle, 0);
         transition wr {
             258 -> |raw_cp|::WindowsWaitRaw { state: 0, exit_code: 0, error_code: 0 },
             0 -> finish_exited(process_handle, job_handle),
             _ -> {
-                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
                 |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
             }
@@ -1722,11 +1557,11 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     ) -> |raw_cp|::WindowsWaitRaw
         blocks?
         reaches none {
-        let wr: u32 = blocks? WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
+        let wr: u32 = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
         transition wr == WAIT_OBJECT_0 {
             true -> finish_exited(process_handle, job_handle),
             false -> {
-                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
                 |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
             }
@@ -1741,11 +1576,11 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         reaches none {
         terminate_job_only(job_handle);
         terminate_process_only(process_handle);
-        let wr: u32 = blocks? WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
+        let wr: u32 = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
         transition wr == WAIT_OBJECT_0 {
             true -> finish_exited(process_handle, job_handle),
             false -> {
-                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
                 |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
             }
@@ -1768,7 +1603,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         let ok: i32 = |pipes|::set_mode(handle, 1);
         transition ok != 0 {
             true -> 0,
-            false -> neg_win_err_i32(WindowsConsoleProcessIo::get_last_error())
+            false -> neg_win_err_i32(|windows_console_process_io|::WindowsConsoleProcessIo::get_last_error())
         }
     }
 
@@ -1807,7 +1642,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
                 safe_got as i64
             },
             false -> {
-                let entry: u32 = WindowsConsoleProcessIo::get_last_error();
+                let entry: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 // Win32 reports anonymous pipe EOF as ERROR_BROKEN_PIPE (109).
                 match entry == |raw_cp|::WIN_ERR_BROKEN_PIPE {
                     true -> 0,
@@ -1821,10 +1656,10 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         handle: u64
     ) -> i32
         reaches none {
-        let ok: i32 = WindowsConsoleProcessIo::close_handle(handle);
+        let ok: i32 = |windows_console_process_io|::WindowsConsoleProcessIo::close_handle(handle);
         transition ok != 0 {
             true -> 0,
-            false -> neg_win_err_i32(WindowsConsoleProcessIo::get_last_error())
+            false -> neg_win_err_i32(|windows_console_process_io|::WindowsConsoleProcessIo::get_last_error())
         }
     }
 }
@@ -1835,10 +1670,10 @@ machine finish_exited(
 ) -> |raw_cp|::WindowsWaitRaw
     reaches none {
     mutable code: u32 = 0;
-    let ok: i32 = WindowsConsoleProcessIo::get_exit_code_process(handle, @mutable code);
+    let ok: i32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_exit_code_process(handle, @mutable code);
     let entry: u32 = match ok != 0 {
         true -> 0,
-        false -> WindowsConsoleProcessIo::get_last_error()
+        false -> |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error()
     };
     cleanup_process_and_job(handle, job);
     transition ok != 0 {
@@ -1891,11 +1726,11 @@ public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
             true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
             false -> {
                 mutable count: u32 = 0;
-                let ok: i32 = blocks? WindowsConsoleProcessIo::peek_named_pipe(pipe.handle, 0, 0, 0, @mutable count, 0);
+                let ok: i32 = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::peek_named_pipe(pipe.handle, 0, 0, 0, @mutable count, 0);
                 transition ok != 0 {
                     true -> |cp|::PipeTransferOutcome::Ok { count: count as u64 },
                     false -> {
-                        let kind: |cp|::ProcessErrorKind = |raw_cp|::windows_process_error_to_kind(WindowsConsoleProcessIo::get_last_error());
+                        let kind: |cp|::ProcessErrorKind = |raw_cp|::windows_process_error_to_kind(|windows_console_process_io|::WindowsConsoleProcessIo::get_last_error());
                         match kind {
                             |cp|::ProcessErrorKind::BrokenPipe -> |cp|::PipeTransferOutcome::Ok { count: 0 },
                             _ -> |cp|::PipeTransferOutcome::Error { kind: kind }
