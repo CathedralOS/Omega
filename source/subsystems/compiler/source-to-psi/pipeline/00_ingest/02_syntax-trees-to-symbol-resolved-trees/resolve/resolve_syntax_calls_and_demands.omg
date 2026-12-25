@@ -606,6 +606,7 @@ public machine resolve_tests_facet(
                 |exprs|::ExpressionNode::SavedSubject -> {},
                 |exprs|::ExpressionNode::Block -> {},
                 |exprs|::ExpressionNode::Float -> {},
+                |exprs|::ExpressionNode::UndeterminedNaN -> {},
                 |exprs|::ExpressionNode::Integer -> {},
                 |exprs|::ExpressionNode::String -> {},
                 |exprs|::ExpressionNode::Name -> {},
@@ -615,6 +616,7 @@ public machine resolve_tests_facet(
                 |exprs|::ExpressionNode::ArrayLiteral -> {},
                 |exprs|::ExpressionNode::Indexed -> {},
                 |exprs|::ExpressionNode::Range -> {},
+                |exprs|::ExpressionNode::RequirementBinding -> {},
                 |exprs|::ExpressionNode::Membership -> {},
                 |exprs|::ExpressionNode::Cast -> {},
                 |exprs|::ExpressionNode::Borrow -> {},
@@ -767,7 +769,10 @@ public machine resolve_requirement_call(
                             }
                         };
                         let t_slot: u64 = trait_sym as u64;
-                        match t_slot > 0 && t_slot <= |primitives|::MAX_SYMBOLS && t_slot <= (resolved.symbol_count as u64) && |rside|::symbol_kind_get(resolved, t_slot - 1) == |rside|::KIND_TRAIT {
+                        match t_slot > 0 && t_slot <= |primitives|::MAX_SYMBOLS && t_slot <= (resolved.symbol_count as u64) && |rside|::symbol_kind_get(
+                                resolved,
+                                t_slot - 1
+                            ) == |rside|::KIND_TRAIT {
                             true -> trait_sym,
                             false -> |primitives|::SYMBOL_NONE
                         }
@@ -933,7 +938,10 @@ machine is_generic_callable_symbol(
                 false -> false,
                 true -> {
                     let parent_kind: u8 = |rside|::symbol_kind_get(resolved, parent - 1u64);
-                    parent_kind == |rside|::KIND_MACHINE || parent_kind == |rside|::KIND_STATE || (parent_kind == |rside|::KIND_TRAIT && |rside|::symbol_is_boundary_trait_get(resolved, parent - 1u64))
+                    parent_kind == |rside|::KIND_MACHINE || parent_kind == |rside|::KIND_STATE || (parent_kind == |rside|::KIND_TRAIT && |rside|::symbol_is_boundary_trait_get(
+                        resolved,
+                        parent - 1u64
+                    ))
                 }
             }
         },
@@ -948,8 +956,10 @@ machine has_plain_call_types(
     let id: u64 = symbol as u64;
     transition id > 0 && id <= |primitives|::MAX_SYMBOLS {
         true ->
-            is_generic_callable_symbol(resolved, id) && |rside|::type_parameters_get(resolved, id - 1).count > 0 && |rside|::generic_binders_get(resolved, id - 1).plain_types
-                && !|rside|::overloaded(resolved, symbol),
+            is_generic_callable_symbol(resolved, id) && |rside|::type_parameters_get(resolved, id - 1).count > 0 && |rside|::generic_binders_get(
+                resolved,
+                id - 1
+            ).plain_types && !|rside|::overloaded(resolved, symbol),
         false -> false
     }
 }
@@ -961,8 +971,10 @@ machine has_non_plain_call_args(
     let id: u64 = symbol as u64;
     transition id > 0 && id <= |primitives|::MAX_SYMBOLS {
         true ->
-            is_generic_callable_symbol(resolved, id) && |rside|::type_parameters_get(resolved, id - 1).count > 0 && !|rside|::generic_binders_get(resolved, id - 1).plain_types
-                && !|rside|::overloaded(resolved, symbol),
+            is_generic_callable_symbol(resolved, id) && |rside|::type_parameters_get(resolved, id - 1).count > 0 && !|rside|::generic_binders_get(
+                resolved,
+                id - 1
+            ).plain_types && !|rside|::overloaded(resolved, symbol),
         false -> false
     }
 }
@@ -1344,7 +1356,10 @@ public machine resolve_named_width(
                                 true ->
                                     match |exprs|::expr_nodes_get(@tables.expressions, slot - 1) {
                                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                                            (int_slot as u64) < tables.expressions.integer_expressions.length && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing,
+                                            (int_slot as u64) < tables.expressions.integer_expressions.length && |exprs|::expr_integer_expressions_get(
+                                                @tables.expressions,
+                                                int_slot as u64
+                                            ).value.has_landing,
                                         |exprs|::ExpressionNode::Binary { .. } -> true,
                                         _ -> false
                                     }

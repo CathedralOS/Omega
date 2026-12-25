@@ -557,10 +557,24 @@ machine expand_expression(
                             );
                         },
                         |exprs|::ExpressionNode::Match { value } -> |work|::push_match_children(tables, value, expected, stack, typed),
+                        |exprs|::ExpressionNode::RequirementBinding { slot as binding_slot } ->
+                            match (binding_slot as u64) < tables.expressions.requirement_bindings.length {
+                                true ->
+                                    |work|::push_expr_work(
+                                        stack,
+                                        |work|::WORK_EXPR_EXPAND,
+                                        |exprs|::expr_requirement_bindings_get(@tables.expressions, binding_slot as u64).machine_expr,
+                                        0u32,
+                                        0u32,
+                                        typed
+                                    ),
+                                false -> {}
+                            },
                         |exprs|::ExpressionNode::ZeroValue -> {},
                         |exprs|::ExpressionNode::TypeExpression -> {},
                         |exprs|::ExpressionNode::SavedSubject -> {},
                         |exprs|::ExpressionNode::Float -> {},
+                        |exprs|::ExpressionNode::UndeterminedNaN -> {},
                         |exprs|::ExpressionNode::Integer -> {},
                         |exprs|::ExpressionNode::String -> {},
                         |exprs|::ExpressionNode::Boolean -> {}

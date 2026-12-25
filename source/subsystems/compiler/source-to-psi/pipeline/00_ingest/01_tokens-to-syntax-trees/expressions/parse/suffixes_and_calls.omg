@@ -223,8 +223,7 @@ public machine chain_operand(
                         |st|::Frame::SimpleCall { callee, value_base } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                !|st|::push_value_in_place(stack, right) ->
-                                    |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                !|st|::push_value_in_place(stack, right) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 _ -> {
                                     let after: |input|::ParserCursor = |st|::after_comma(stream, rest);
                                     transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
@@ -253,8 +252,7 @@ public machine chain_operand(
                                     let call_frame: |st|::CallFrame = cfs[depth - 1];
                                     transition {
                                         code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                        !|st|::push_value_in_place(stack, right) ->
-                                            |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        !|st|::push_value_in_place(stack, right) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                         _ -> {
                                             let after: |input|::ParserCursor = |st|::after_comma(stream, rest);
                                             transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
@@ -285,7 +283,8 @@ public machine chain_operand(
                                     let literal_frame: |constructors|::StructLiteralFrame = sfs[depth - 1];
                                     transition {
                                         code == |input|::PUNCT_COLON_COLON -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                        !|constructors|::finish_field(literal_frame, table, right) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        !|constructors|::finish_field(literal_frame, table, right) ->
+                                            |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                         _ ->
                                             |prim|::constructor_fields(
                                                 source,
@@ -326,6 +325,12 @@ public machine chain_operand(
                                         result: |st|::ExpressionResult::Parsed { handle: right, rest: |input|::cursor_advance(stream, rest) },
                                         depth: depth - 1
                                     },
+                                |input|::at_contextual(source, stream, rest, "satisfies") ->
+                                    |st|::Step::RequirementBinding {
+                                        machine_expr: right,
+                                        cursor: |input|::cursor_advance(stream, rest),
+                                        depth: depth - 1
+                                    },
                                 |st|::delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_IDENTIFIER ->
                                     |st|::Step::Stop {
                                         result: |st|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
@@ -363,7 +368,10 @@ public machine chain_operand(
         },
         _ -> {
             let index: u64 = right.arena_index as u64;
-            let extra_member: bool8 = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (|values|::expr_nodes_get(table, index - 1) in |values|::ExpressionNode::Member);
+            let extra_member: bool8 = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (|values|::expr_nodes_get(
+                table,
+                index - 1
+            ) in |values|::ExpressionNode::Member);
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool8 = |prim|::before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
@@ -458,6 +466,83 @@ public machine finish_zero_value(
                     |st|::Step::Value {
                         result: |st|::insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
                         depth: depth
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finish_requirement_binding(
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    types: @|types|::TypeReferenceTable,
+    machine_expr: |rel|::PageHandle,
+    depth: u64,
+    trait_reference: |rel|::PageHandle,
+    cursor: |input|::ParserCursor
+) -> |st|::Step {
+    let trait_slot: u64 = trait_reference.arena_index as u64;
+    let machine_slot: u64 = machine_expr.arena_index as u64;
+    transition trait_slot > 0u64 && trait_slot <= types.count && trait_slot <= types.nodes.length {
+        false -> |st|::refuse(|st|::ExpressionError::RequirementBindingSyntax, cursor),
+        true -> {
+            let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(types, trait_slot - 1u64);
+            let trait_name_info: |types|::StaticName = match node {
+                |types|::TypeReferenceNode::Named { name } -> name,
+                |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
+                _ -> |types|::StaticName { .. }
+            };
+            let lifetime_args: |rel|::PageHandleSpan = match node {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments,
+                _ -> |rel|::PageHandleSpan { .. }
+            };
+            let type_args: |rel|::PageHandleSpan = match node {
+                |types|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
+                _ -> |rel|::PageHandleSpan { .. }
+            };
+            let name_slot: u64 = trait_name_info.path.start.arena_index as u64;
+            let valid_trait_name: bool8 = trait_name_info.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && trait_name_info.path.count == 1u32
+                && name_slot > 0u64 && name_slot <= types.used && name_slot <= types.names.length;
+            transition {
+                !valid_trait_name -> |st|::refuse(|st|::ExpressionError::RequirementBindingSyntax, cursor),
+                |input|::cursor_code(stream, cursor) != |input|::PUNCT_COLON_COLON -> |st|::refuse(|st|::ExpressionError::RequirementBindingSyntax, cursor),
+                _ -> {
+                    let after_sep: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                    transition |input|::take_identifier(stream, after_sep, trait_reference.generation) {
+                        |input|::IdentifierResult::Refused { .. } ->
+                            |st|::Step::Stop {
+                                result: |st|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: after_sep }
+                            },
+                        |input|::IdentifierResult::Taken { member as requirement, rest as after_req } -> {
+                            transition |input|::cursor_code(stream, after_req) == |input|::PUNCT_RIGHT_PAREN {
+                                false -> |st|::Step::Stop {
+                                        result: |st|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: after_req }
+                                    },
+                                true -> {
+                                    let binding: |values|::TableRequirementBinding = |values|::TableRequirementBinding {
+                                        machine_expr: machine_expr,
+                                        trait_name: |types|::tref_names_get(types, name_slot - 1u64),
+                                        trait_lifetime_arguments: lifetime_args,
+                                        trait_arguments: type_args,
+                                        requirement: requirement
+                                    };
+                                    let start_span: |rel|::SyntaxSourceSpan = match machine_slot > 0u64 && machine_slot <= table.spans.length {
+                                        true -> |values|::expr_spans_get(table, machine_slot - 1u64),
+                                        false -> requirement.source_span
+                                    };
+                                    let handle: |rel|::PageHandle = |values|::insert_requirement_binding(table, trait_reference.generation, start_span, binding);
+                                    let result: |st|::ExpressionResult = match handle.arena_index == 0u32 {
+                                        true -> |st|::ExpressionResult::Incomplete,
+                                        false -> |st|::ExpressionResult::Parsed {
+                                                handle: handle,
+                                                rest: |input|::cursor_advance(stream, after_req)
+                                            }
+                                    };
+                                    |st|::Step::Value { result: result, depth: depth }
+                                }
+                            }
+                        }
                     }
                 }
             }

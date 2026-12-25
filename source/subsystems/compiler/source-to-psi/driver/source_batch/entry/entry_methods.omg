@@ -13,14 +13,213 @@ use driver/source_batch/entry/entry_calling.omg as calling;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/declarations.omg as decl;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {psi_tokens}/keywords.omg;
 
 // Fixed 4-slot physical entry ABI arity (argc, argv, envp, apple).
 public const HOSTED_ENTRY_ABI_ARITY: u64 = 4;
+
+// Mirrors terminal_psi::StructuralAccess tags for physical arrival carriers.
+public const ARRIVAL_ACCESS_OWNED: u8 = 0u8;
+public const ARRIVAL_ACCESS_SHARED: u8 = 1u8;
+public const ARRIVAL_ACCESS_MUTABLE: u8 = 2u8;
+public const ARRIVAL_ACCESS_WRITE_ONLY: u8 = 3u8;
+
+// Mirrors Rust `side_table_lowering::PhysicalArrivalStorage` (commit 8bf13bcf).
+public data PhysicalArrivalStorage [copy] {
+    case Scalar(type_id: u32);
+    case TransparentScalar(type_id: u32);
+    case ThinReference(access: u8);
+    case Unsupported;
+}
+
+public data ArrivalCarrierResult [copy] {
+    case Supported(type_id: u32, access: u8);
+    case Unsupported;
+}
+
+public machine is_supported_physical_scalar(
+    type_id: u32
+) -> bool8 {
+    type_id == |typed|::TYPE_ADDRESS || type_id == |typed|::TYPE_I32 || type_id == |typed|::TYPE_I64 || type_id == |typed|::TYPE_U32 || type_id == |typed|::TYPE_U64
+}
+
+public machine formats_as_named_scalar(
+    storage: PhysicalArrivalStorage
+) -> bool8 {
+    match storage {
+        PhysicalArrivalStorage::Scalar { type_id } -> is_supported_physical_scalar(type_id),
+        PhysicalArrivalStorage::TransparentScalar { .. } -> false,
+        PhysicalArrivalStorage::ThinReference { .. } -> false,
+        PhysicalArrivalStorage::Unsupported -> false
+    }
+}
+
+public machine arrival_storage_carrier(
+    storage: PhysicalArrivalStorage,
+    address_type: u32
+) -> ArrivalCarrierResult {
+    match storage {
+        PhysicalArrivalStorage::Scalar { type_id } ->
+            match is_supported_physical_scalar(type_id) {
+                true -> ArrivalCarrierResult::Supported { type_id: type_id, access: ARRIVAL_ACCESS_OWNED },
+                false -> ArrivalCarrierResult::Unsupported
+            },
+        PhysicalArrivalStorage::TransparentScalar { type_id } ->
+            match is_supported_physical_scalar(type_id) {
+                true -> ArrivalCarrierResult::Supported { type_id: type_id, access: ARRIVAL_ACCESS_OWNED },
+                false -> ArrivalCarrierResult::Unsupported
+            },
+        PhysicalArrivalStorage::ThinReference { access } ->
+            match access == ARRIVAL_ACCESS_SHARED || access == ARRIVAL_ACCESS_MUTABLE || access == ARRIVAL_ACCESS_WRITE_ONLY {
+                true -> ArrivalCarrierResult::Supported { type_id: address_type, access: access },
+                false -> ArrivalCarrierResult::Unsupported
+            },
+        PhysicalArrivalStorage::Unsupported -> ArrivalCarrierResult::Unsupported
+    }
+}
+
+public machine classify_physical_arrival_storage(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    types: @|typed|::TypedSyntaxSideTable,
+    type_id: u32
+) -> PhysicalArrivalStorage {
+    transition is_supported_physical_scalar(type_id) {
+        true -> PhysicalArrivalStorage::Scalar { type_id: type_id },
+        false -> {
+            let kind: u8 = |typed|::type_kind(@types.pool, type_id);
+            match kind == |typed|::TY_KIND_REFERENCE {
+                true -> classify_thin_reference(@types.pool, type_id),
+                false -> unwrap_transparent_scalar(roots, table, types, type_id, 4u64)
+            }
+        }
+    }
+
+    machine classify_thin_reference(
+        pool: @|typed|::TypePool,
+        type_id: u32
+    ) -> PhysicalArrivalStorage {
+        let referee: u32 = |typed|::type_data_a(pool, type_id);
+        let access: u32 = |typed|::type_data_b(pool, type_id);
+        transition referee == |typed|::TYPE_NONE || |typed|::type_kind(pool, referee) == |typed|::TY_KIND_SLICE {
+            true -> PhysicalArrivalStorage::Unsupported,
+            false ->
+                match access {
+                    |typed|::REF_ACCESS_SHARED -> PhysicalArrivalStorage::ThinReference { access: ARRIVAL_ACCESS_SHARED },
+                    |typed|::REF_ACCESS_MUTABLE -> PhysicalArrivalStorage::ThinReference { access: ARRIVAL_ACCESS_MUTABLE },
+                    |typed|::REF_ACCESS_WRITE_ONLY -> PhysicalArrivalStorage::ThinReference { access: ARRIVAL_ACCESS_WRITE_ONLY },
+                    _ -> PhysicalArrivalStorage::Unsupported
+                }
+        }
+    }
+
+    machine sole_runtime_field_ref(
+        tables: @|parser|::ParsedRootItems,
+        span: |rel|::PageHandleSpan
+    ) -> |rel|::PageHandle {
+        let first: u64 = span.start.arena_index as u64;
+        let count: u64 = span.count as u64;
+        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.tables.data_members.length || count > tables.tables.data_members.length - (first - 1u64)
+                || first - 1u64 + count > tables.tables.data_member_count {
+            true -> |rel|::PageHandle { .. },
+            false -> scan_members(tables, first - 1u64, count, 0u64, |rel|::PageHandle { .. })
+        }
+
+        machine scan_members(
+            tables: @|parser|::ParsedRootItems,
+            base: u64,
+            total: u64,
+            offset: u64,
+            found: |rel|::PageHandle
+        ) -> |rel|::PageHandle
+            requires base <= tables.tables.data_members.length && total <= tables.tables.data_members.length - base && offset <= total
+            terminates by total - offset {
+            transition offset >= total {
+                true -> found,
+                false -> {
+                    let member: |decl|::DataMember = |trees|::tables_data_members_get(@tables.tables, base + offset);
+                    match member {
+                        |decl|::DataMember::Field { value } ->
+                            match value.is_erased {
+                                true -> scan_members(tables, base, total, offset + 1u64, found),
+                                false ->
+                                    match found.arena_index != 0u32 {
+                                        true -> |rel|::PageHandle { .. },
+                                        false -> scan_members(tables, base, total, offset + 1u64, value.type_reference)
+                                    }
+                            },
+                        |decl|::DataMember::Variant { .. } -> |rel|::PageHandle { .. }
+                    }
+                }
+            }
+        }
+    }
+
+    machine unwrap_data_field_type(
+        roots: @|parser|::ParsedRootItems,
+        types: @|typed|::TypedSyntaxSideTable,
+        item: |records|::DataItem
+    ) -> u32 {
+        match item {
+            |records|::DataItem::Definition { definition } ->
+                match definition.generics.type_parameters.count == 0u32 {
+                    false -> |typed|::TYPE_NONE,
+                    true -> {
+                        let field_ref: |rel|::PageHandle = sole_runtime_field_ref(roots, definition.members);
+                        let field_slot: u64 = (field_ref.arena_index -| 1u32) as u64;
+                        match field_ref.arena_index != 0u32 && field_slot < types.type_ref_types.length {
+                            true -> |typed|::type_ref_types_get(types, field_slot),
+                            false -> |typed|::TYPE_NONE
+                        }
+                    }
+                },
+            |records|::DataItem::Alias { .. } -> |typed|::TYPE_NONE
+        }
+    }
+
+    machine unwrap_transparent_scalar(
+        roots: @|parser|::ParsedRootItems,
+        table: @|symbols|::ResolvedSyntaxSideTable,
+        types: @|typed|::TypedSyntaxSideTable,
+        current: u32,
+        remaining_hops: u64
+    ) -> PhysicalArrivalStorage
+        terminates by remaining_hops {
+        let data_sym: u64 = |typed|::type_data_a(@types.pool, current) as u64;
+        transition {
+            remaining_hops == 0u64 || |typed|::type_kind(@types.pool, current) != |typed|::TY_KIND_DATA -> PhysicalArrivalStorage::Unsupported,
+            data_sym == 0u64 || data_sym > table.symbol_count as u64 || data_sym > table.symbol_kind.length || data_sym > table.symbol_decl_index.length || |symbols|::symbol_kind_get(table, data_sym - 1u64) != |symbols|::KIND_DATA ->
+                PhysicalArrivalStorage::Unsupported,
+            _ -> {
+                let root_index: u64 = |symbols|::symbol_decl_index_get(table, data_sym - 1u64) as u64;
+                transition root_index >= roots.count || root_index >= roots.items.length {
+                    true -> PhysicalArrivalStorage::Unsupported,
+                    false -> {
+                        let root_item: |parser|::Root = roots.items[root_index];
+                        match root_item {
+                            |parser|::Root::Data { item } -> {
+                                let field_ty: u32 = unwrap_data_field_type(roots, types, item);
+                                match {
+                                    field_ty == |typed|::TYPE_NONE -> PhysicalArrivalStorage::Unsupported,
+                                    is_supported_physical_scalar(field_ty) -> PhysicalArrivalStorage::TransparentScalar { type_id: field_ty },
+                                    _ -> unwrap_transparent_scalar(roots, table, types, field_ty, remaining_hops - 1u64)
+                                }
+                            },
+                            _ -> PhysicalArrivalStorage::Unsupported
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 public data Method {
     closed: bool8;
@@ -64,9 +263,9 @@ public machine collect(
             let prefix: @[u8] = @path[..end];
             let complete: bool8 = match {
                 surface.requirement_count < 1 || surface.requirement_count > 2 -> false,
-                !project(source, prefix, generation, roots, table, surface.requirements[0], @surface.types.pool, @mutable entries.items[0]) -> false,
+                !project(source, prefix, generation, roots, table, surface.requirements[0], @surface.types, @mutable entries.items[0]) -> false,
                 surface.requirement_count == 2 && storage.generation == 0 ->
-                    project(source, prefix, generation, roots, table, surface.requirements[1], @surface.types.pool, @mutable entries.items[1]),
+                    project(source, prefix, generation, roots, table, surface.requirements[1], @surface.types, @mutable entries.items[1]),
                 surface.requirement_count == 1 && storage.generation == generation && storage.surface.requirement_count == 1 ->
                     project(
                         core,
@@ -75,7 +274,7 @@ public machine collect(
                         @storage.parsed.roots,
                         @storage.symbols,
                         storage.surface.requirements[0],
-                        @storage.surface.types.pool,
+                        @storage.surface.types,
                         @mutable entries.items[1]
                     ),
                 _ -> false
@@ -98,7 +297,7 @@ machine project(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
     row: |projection|::Requirement,
-    pool: @|typed|::TypePool,
+    types: @|typed|::TypedSyntaxSideTable,
     method: @mutable Method
 ) -> bool8 {
     let symbol: u64 = row.declaring_trait as u64;
@@ -130,8 +329,9 @@ machine project(
                         source,
                         generation,
                         roots,
+                        table,
                         signature,
-                        pool,
+                        types,
                         row.machine_type,
                         method
                     )
@@ -146,15 +346,19 @@ machine encode(
     source: @[u8],
     generation: u32,
     roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
     signature: |machines|::Machine,
-    pool: @|typed|::TypePool,
+    types: @|typed|::TypedSyntaxSideTable,
     machine_type: u32,
     method: @mutable Method
 ) -> bool8 {
+    let pool: @|typed|::TypePool = @types.pool;
     let count: u64 = signature.parameters.count as u64;
     let argument: u64 = |typed|::type_data_a(pool, machine_type) as u64;
     let start: u64 = signature.parameters.start.arena_index as u64;
     let result: u32 = |typed|::type_data_c(pool, machine_type);
+    let result_storage: PhysicalArrivalStorage = classify_physical_arrival_storage(roots, table, types, result);
+    let result_allowed: bool8 = signature.return_type.arena_index == 0 || (result_storage in PhysicalArrivalStorage::Scalar) || (result_storage in PhysicalArrivalStorage::TransparentScalar);
     method.terminates = signature.terminates_guarantee == true;
     method.same_stack_bytes = signature.admitted_same_stack_bytes;
     method.closed = closed_entry(signature, generation, @roots.clauses);
@@ -168,8 +372,8 @@ machine encode(
         |typed|::type_kind(pool, machine_type) != |typed|::TY_KIND_MACHINE || count != |typed|::type_data_b(pool, machine_type) as u64 -> false,
         count > HOSTED_ENTRY_ABI_ARITY || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
         from_storage && (count != 0 || signature.return_type.arena_index != 0) -> false,
-        signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 && result != |typed|::TYPE_U32 -> false,
-        count > 0 && !parameters(from_storage, source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans[..], 0, count) ->
+        !result_allowed -> false,
+        count > 0 && !parameters(from_storage, source, generation, roots, table, types, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans[..], 0, count) ->
             false,
         _ -> {
             mutable output: |text|::Text;
@@ -181,11 +385,14 @@ machine encode(
                 },
                 false ->
                     normalize(
+                        from_storage,
                         source,
                         generation,
+                        roots,
+                        table,
                         @roots.tables.type_references,
                         signature.return_type,
-                        pool,
+                        types,
                         result,
                         @mutable method.result,
                         @mutable output,
@@ -257,7 +464,8 @@ machine parameters(
     source: @[u8],
     generation: u32,
     roots: @|parser|::ParsedRootItems,
-    pool: @|typed|::TypePool,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    types: @|typed|::TypedSyntaxSideTable,
     start: u64,
     argument: u64,
     method: @mutable Method,
@@ -269,6 +477,7 @@ machine parameters(
 ) -> bool8
     requires index <= count && count <= HOSTED_ENTRY_ABI_ARITY && count <= spans.length
     terminates by count - index {
+    let pool: @|typed|::TypePool = @types.pool;
     let position: u64 = start +| index;
     let argument_index: u64 = argument +| index;
     transition {
@@ -278,11 +487,17 @@ machine parameters(
         _ -> {
             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, position);
             let offset: u64 = declared.writer.length;
+            let param_ty: u32 = |typed|::pool_args_get(pool, argument_index);
+            let is_data: bool8 = |typed|::type_kind(pool, param_ty) == |typed|::TY_KIND_DATA;
+            let data_allowed: bool8 = match from_storage {
+                true -> is_data,
+                false -> !is_data || (classify_physical_arrival_storage(roots, table, types, param_ty) in PhysicalArrivalStorage::TransparentScalar)
+            };
             |text|::start(@mutable method.parameters[index], "");
             transition {
                 parameter.is_mutable || parameter.is_const || parameter.is_erased -> false,
-                from_storage != (|typed|::type_kind(pool, |typed|::pool_args_get(pool, argument_index)) == |typed|::TY_KIND_DATA) -> false,
-                !normalize(source, generation, @roots.tables.type_references, parameter.type_reference, pool, |typed|::pool_args_get(pool, argument_index), @mutable method.parameters[index], declared, 0) ->
+                !data_allowed -> false,
+                !normalize(from_storage, source, generation, roots, table, @roots.tables.type_references, parameter.type_reference, types, param_ty, @mutable method.parameters[index], declared, 0) ->
                     false,
                 !method.parameters[index].writer.ok || !declared.writer.ok || offset >= declared.writer.length -> false,
                 _ -> {
@@ -294,19 +509,115 @@ machine parameters(
                     |text|::append(params, "parameter(mutable(no),const(no),");
                     |text|::append(params, |text|::text(@method.parameters[index]));
                     |text|::append(params, ")");
-                    parameters(from_storage, source, generation, roots, pool, start, argument, method, params, declared, spans, index + 1, count)
+                    parameters(from_storage, source, generation, roots, table, types, start, argument, method, params, declared, spans, index + 1, count)
                 }
             }
         }
     }
 }
 
+machine normalize_named_type(
+    from_storage: bool8,
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|types|::TypeReferenceTable,
+    name: |types|::StaticName,
+    types: @|typed|::TypedSyntaxSideTable,
+    value: u32,
+    operand: @mutable |text|::Text,
+    declared: @mutable |text|::Text,
+    depth: u64
+) -> bool8 {
+    let scalar: @[u8] = match value {
+        |typed|::TYPE_ADDRESS -> "address",
+        |typed|::TYPE_U64 -> "u64",
+        |typed|::TYPE_I64 -> "i64",
+        |typed|::TYPE_I32 -> "i32",
+        |typed|::TYPE_U32 -> "u32",
+        |typed|::TYPE_U8 -> "u8",
+        _ -> ""
+    };
+    transition scalar.length != 0 {
+        true -> {
+            mutable builtin: |text|::Text;
+            |text|::start(@mutable builtin, "compiler-type(");
+            |text|::atom(@mutable builtin, "atom", scalar);
+            |text|::append(@mutable builtin, ")");
+            named(operand, scalar);
+            named(declared, |text|::text(@builtin));
+            close_slices(operand, declared, depth);
+            builtin.writer.ok && matches(source, table, name, scalar)
+        },
+        false ->
+            match !from_storage && depth == 0 && (classify_physical_arrival_storage(roots, resolved, types, value) in PhysicalArrivalStorage::TransparentScalar) {
+                true -> append_nominal_type(source, table, name, operand, declared),
+                false -> false
+            }
+    }
+}
+
+machine append_nominal_type(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    name: |types|::StaticName,
+    operand: @mutable |text|::Text,
+    declared: @mutable |text|::Text
+) -> bool8 {
+    let index: u64 = name.path.start.arena_index as u64;
+    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
+        false -> false,
+        true -> {
+            let leaf: @[u8] = |calling|::text(source, |types|::tref_names_get(table, index - 1));
+            mutable owner: |text|::Text;
+            |text|::nominal(@mutable owner, leaf);
+            named(operand, |text|::text(@owner));
+            named(declared, |text|::text(@owner));
+            leaf.length > 0 && owner.writer.ok
+        }
+    }
+}
+
+machine normalize_thin_reference(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    referee_node: |types|::TypeReferenceNode,
+    access: u8,
+    operand: @mutable |text|::Text,
+    declared: @mutable |text|::Text
+) -> bool8 {
+    let prefix: @[u8] = match access {
+        ARRIVAL_ACCESS_SHARED -> "ref(",
+        ARRIVAL_ACCESS_MUTABLE -> "ref-mut(",
+        ARRIVAL_ACCESS_WRITE_ONLY -> "ref-write(",
+        _ -> ""
+    };
+    transition prefix.length == 0 {
+        true -> false,
+        false ->
+            match referee_node {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    |text|::append(operand, prefix);
+                    |text|::append(declared, prefix);
+                    let ok: bool8 = append_nominal_type(source, table, name, operand, declared);
+                    |text|::append(operand, ")");
+                    |text|::append(declared, ")");
+                    ok
+                },
+                _ -> false
+            }
+    }
+}
+
 machine normalize(
+    from_storage: bool8,
     source: @[u8],
     generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     table: @|types|::TypeReferenceTable,
     reference: |rel|::PageHandle,
-    pool: @|typed|::TypePool,
+    types: @|typed|::TypedSyntaxSideTable,
     value: u32,
     operand: @mutable |text|::Text,
     declared: @mutable |text|::Text,
@@ -314,49 +625,56 @@ machine normalize(
 ) -> bool8
     requires depth <= 2
     terminates by 2 - depth {
+    let pool: @|typed|::TypePool = @types.pool;
     let index: u64 = reference.arena_index as u64;
     transition reference.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
             let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, index - 1);
             match node {
-                |types|::TypeReferenceNode::Named { name } -> {
-                    let scalar: @[u8] = match value {
-                        |typed|::TYPE_ADDRESS -> "address",
-                        |typed|::TYPE_U64 -> "u64",
-                        |typed|::TYPE_I32 -> "i32",
-                        |typed|::TYPE_U32 -> "u32",
-                        |typed|::TYPE_U8 -> "u8",
-                        _ -> ""
-                    };
-                    mutable builtin: |text|::Text;
-                    |text|::start(@mutable builtin, "compiler-type(");
-                    |text|::atom(@mutable builtin, "atom", scalar);
-                    |text|::append(@mutable builtin, ")");
-                    named(operand, scalar);
-                    named(declared, |text|::text(@builtin));
-                    close_slices(operand, declared, depth);
-                    scalar.length != 0 && builtin.writer.ok && matches(source, table, name, scalar)
-                },
+                |types|::TypeReferenceNode::Named { name } ->
+                    normalize_named_type(from_storage, source, roots, resolved, table, name, types, value, operand, declared, depth),
                 |types|::TypeReferenceNode::Reference { referee, lifetime,.. } -> {
                     let slot: u64 = referee.arena_index as u64;
-                    let slice: u32 = |typed|::type_data_a(pool, value);
+                    let inner: u32 = |typed|::type_data_a(pool, value);
                     transition {
                         depth == 2 || lifetime.kind != |ids|::IDENT_KIND_MISSING || referee.generation != generation -> false,
-                        |typed|::type_kind(pool, value) != |typed|::TY_KIND_REFERENCE || |typed|::type_data_b(pool, value) != |typed|::REF_ACCESS_SHARED ->
-                            false,
-                        slot == 0 || slot > table.count || slot > table.nodes.length || |typed|::type_kind(pool, slice) != |typed|::TY_KIND_SLICE -> false,
-                        _ -> {
-                            let child: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, slot - 1);
-                            match child {
-                                |types|::TypeReferenceNode::Slice { element_type } -> {
-                                    |text|::append(operand, "ref(slice(");
-                                    |text|::append(declared, "ref(slice(");
-                                    normalize(source, generation, table, element_type, pool, |typed|::type_data_a(pool, slice), operand, declared, depth + 1)
-                                },
-                                _ -> false
-                            }
-                        }
+                        |typed|::type_kind(pool, value) != |typed|::TY_KIND_REFERENCE || slot == 0 || slot > table.count || slot > table.nodes.length -> false,
+                        |typed|::type_kind(pool, inner) == |typed|::TY_KIND_SLICE ->
+                            match |typed|::type_data_b(pool, value) == |typed|::REF_ACCESS_SHARED {
+                                false -> false,
+                                true ->
+                                    match |types|::tref_nodes_get(table, slot - 1) {
+                                        |types|::TypeReferenceNode::Slice { element_type } -> {
+                                            |text|::append(operand, "ref(slice(");
+                                            |text|::append(declared, "ref(slice(");
+                                            normalize(
+                                                from_storage,
+                                                source,
+                                                generation,
+                                                roots,
+                                                resolved,
+                                                table,
+                                                element_type,
+                                                types,
+                                                |typed|::type_data_a(pool, inner),
+                                                operand,
+                                                declared,
+                                                depth + 1
+                                            )
+                                        },
+                                        _ -> false
+                                    }
+                            },
+                        !from_storage && depth == 0 ->
+                            match classify_physical_arrival_storage(roots, resolved, types, value) {
+                                PhysicalArrivalStorage::ThinReference { access } ->
+                                    normalize_thin_reference(source, table, |types|::tref_nodes_get(table, slot - 1), access, operand, declared),
+                                PhysicalArrivalStorage::Scalar { .. } -> false,
+                                PhysicalArrivalStorage::TransparentScalar { .. } -> false,
+                                PhysicalArrivalStorage::Unsupported -> false
+                            },
+                        _ -> false
                     }
                 },
                 |types|::TypeReferenceNode::Constrained { base_type, constraints } ->

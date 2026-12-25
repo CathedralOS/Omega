@@ -7025,3 +7025,179 @@ public machine test_sibling_nested_machines_preserve_work_stack_twins()
         }
     };
 }
+
+public machine test_requirement_binding_and_undetermined_nan_resolution_twins()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    // 0..1: "f"  2..7: "Trait"  8..11: "req"  12..16: "Item"
+    let source: @[u8] = "f Trait req Item";
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            match |machines|::machine_page_create() {
+                |machines|::MachinePageCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |machines|::MachinePageCreateOutcome::Ok { value as signatures_init } -> {
+                    mutable signatures: |machines|::MachinePage = move signatures_init;
+                    match |machines|::parameter_page_create() {
+                        |machines|::ParameterPageCreateOutcome::Failed -> {
+                            |machines|::machine_page_release(move signatures);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
+                            mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            match |rside|::resolved_syntax_side_table_create() {
+                                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                                    |machines|::parameter_page_release(move parameters);
+                                    |machines|::machine_page_release(move signatures);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    crash Trap;
+                                },
+                                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                                    mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                                    |rside|::init_side_table(@mutable resolved);
+
+                                    let f_name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+                                    let trait_name_id: u32 = |rside|::intern_name(@mutable resolved.names, "Trait");
+                                    let item_name_id: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+                                    let f_sym: u32 = |rside|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |rside|::KIND_MACHINE,
+                                        |rside|::ROOT_SYMBOL,
+                                        f_name,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    let trait_sym: u32 = |rside|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |rside|::KIND_TRAIT,
+                                        |rside|::ROOT_SYMBOL,
+                                        trait_name_id,
+                                        true,
+                                        0u32,
+                                        2u64,
+                                        7u64
+                                    );
+                                    let item_sym: u32 = |rside|::insert_symbol_raw(
+                                        @mutable resolved,
+                                        |rside|::KIND_DATA,
+                                        |rside|::ROOT_SYMBOL,
+                                        item_name_id,
+                                        true,
+                                        0u32,
+                                        12u64,
+                                        16u64
+                                    );
+                                    require_ok(f_sym != 0u32 && trait_sym != 0u32 && item_sym != 0u32);
+
+                                    // Expr 0: UndeterminedNaN(f32)
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::UndeterminedNaN { format: 0u8 });
+                                    // Expr 1: Name("f")
+                                    |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, make_ident(0, 1));
+                                    tables.expressions.path_count = 1u32;
+                                    |exprs|::expr_nodes_set(
+                                        @mutable tables.expressions,
+                                        1u64,
+                                        |exprs|::ExpressionNode::Name { members: make_span(0, 1), extra: 0u32 }
+                                    );
+                                    // Expr 2: RequirementBinding(f satisfies Trait::req)
+                                    |exprs|::expr_requirement_bindings_set(
+                                        @mutable tables.expressions,
+                                        0u64,
+                                        |exprs|::TableRequirementBinding {
+                                            machine_expr: make_handle(1),
+                                            trait_name: make_ident(2, 7),
+                                            trait_lifetime_arguments: |rel|::PageHandleSpan { .. },
+                                            trait_arguments: |rel|::PageHandleSpan { .. },
+                                            requirement: make_ident(8, 11)
+                                        }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::RequirementBinding { slot: 0u32 });
+                                    // Expr 3: RequirementBinding targeting KIND_DATA Item (must not bind expr_syms[3])
+                                    |exprs|::expr_requirement_bindings_set(
+                                        @mutable tables.expressions,
+                                        1u64,
+                                        |exprs|::TableRequirementBinding {
+                                            machine_expr: make_handle(1),
+                                            trait_name: make_ident(12, 16),
+                                            trait_lifetime_arguments: |rel|::PageHandleSpan { .. },
+                                            trait_arguments: |rel|::PageHandleSpan { .. },
+                                            requirement: make_ident(8, 11)
+                                        }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::RequirementBinding { slot: 1u32 });
+                                    // Expr 4: RequirementBinding with invalid out-of-range slot (must record REFUSAL_INVALID_HANDLE)
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::RequirementBinding { slot: 99u32 });
+                                    tables.expressions.requirement_binding_count = 2u32;
+                                    tables.expressions.count = 5u64;
+
+                                    // Positive 1: UndeterminedNaN resolves cleanly without refusal.
+                                    _ = |resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @parameters,
+                                        make_handle(0),
+                                        |rside|::ROOT_SYMBOL,
+                                        @mutable resolved
+                                    );
+                                    require_ok(|resolver|::is_ok(@resolved));
+
+                                    // Positive 2: RequirementBinding resolves both machine_expr and trait_name.
+                                    let bound_sym: u32 = |resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @parameters,
+                                        make_handle(2),
+                                        |rside|::ROOT_SYMBOL,
+                                        @mutable resolved
+                                    );
+                                    require_ok(|resolver|::is_ok(@resolved) && bound_sym == trait_sym && |rside|::expr_syms_get(@resolved, 1u64) == f_sym);
+
+                                    // Negative 1: non-trait target leaves expr_syms unbound.
+                                    let non_trait: u32 = |resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @parameters,
+                                        make_handle(3),
+                                        |rside|::ROOT_SYMBOL,
+                                        @mutable resolved
+                                    );
+                                    require_ok(non_trait == |rside|::SYMBOL_NONE && |rside|::expr_syms_get(@resolved, 3u64) == |rside|::SYMBOL_NONE);
+
+                                    // Negative 2: out-of-range binding slot records REFUSAL_INVALID_HANDLE.
+                                    _ = |resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @parameters,
+                                        make_handle(4),
+                                        |rside|::ROOT_SYMBOL,
+                                        @mutable resolved
+                                    );
+                                    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |machines|::parameter_page_release(move parameters);
+                                    |machines|::machine_page_release(move signatures);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

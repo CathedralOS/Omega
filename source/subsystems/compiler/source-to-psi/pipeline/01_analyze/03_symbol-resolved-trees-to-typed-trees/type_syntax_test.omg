@@ -14773,3 +14773,170 @@ public machine test_dependent_value_param_equality_and_generic_literal_inference
         }
     };
 }
+
+public trait RequirementBindingAndNanTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_undetermined_nan_and_requirement_binding_typing_twins()
+    satisfies RequirementBindingAndNanTests::run
+    crashes? Trap {
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            |rside|::init_side_table(@mutable resolved);
+            let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "owner");
+            let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "worker");
+            let trait_name: u32 = |rside|::intern_name(@mutable resolved.names, "Trait");
+            let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+            let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, owner_name, true, 0u32, 0u64, 5u64);
+            let worker: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 6u64, 12u64);
+            let trait_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, trait_name, true, 0u32, 13u64, 18u64);
+            let item_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, data_name, true, 0u32, 19u64, 23u64);
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::UndeterminedNaN { format: 0u8 });
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::UndeterminedNaN { format: 1u8 });
+                    |exprs|::expr_nodes_set(
+                        @mutable tables.expressions,
+                        2u64,
+                        |exprs|::ExpressionNode::Name { members: |rel|::PageHandleSpan { .. }, extra: 0u32 }
+                    );
+                    |rside|::expr_syms_set(@mutable resolved, 2u64, worker);
+                    |exprs|::expr_requirement_bindings_set(
+                        @mutable tables.expressions,
+                        0u64,
+                        |exprs|::TableRequirementBinding {
+                            machine_expr: make_handle(2),
+                            trait_name: |ids|::ident_missing(),
+                            trait_lifetime_arguments: |rel|::PageHandleSpan { .. },
+                            trait_arguments: |rel|::PageHandleSpan { .. },
+                            requirement: |ids|::ident_missing()
+                        }
+                    );
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::RequirementBinding { slot: 0u32 });
+                    |rside|::expr_syms_set(@mutable resolved, 3u64, trait_sym);
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::UndeterminedNaN { format: 9u8 });
+                    |exprs|::expr_nodes_set(
+                        @mutable tables.expressions,
+                        5u64,
+                        |exprs|::ExpressionNode::Name { members: |rel|::PageHandleSpan { .. }, extra: 0u32 }
+                    );
+                    |rside|::expr_syms_set(@mutable resolved, 5u64, item_sym);
+                    |exprs|::expr_requirement_bindings_set(
+                        @mutable tables.expressions,
+                        1u64,
+                        |exprs|::TableRequirementBinding {
+                            machine_expr: make_handle(5),
+                            trait_name: |ids|::ident_missing(),
+                            trait_lifetime_arguments: |rel|::PageHandleSpan { .. },
+                            trait_arguments: |rel|::PageHandleSpan { .. },
+                            requirement: |ids|::ident_missing()
+                        }
+                    );
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 6u64, |exprs|::ExpressionNode::RequirementBinding { slot: 1u32 });
+                    tables.expressions.requirement_binding_count = 2u32;
+                    tables.expressions.count = 7u64;
+
+                    |flow|::stmt_statements_set(@mutable tables.statements, 0u64, |flow|::StatementNode::Expression { expression: make_handle(0) });
+                    |flow|::stmt_statements_set(@mutable tables.statements, 1u64, |flow|::StatementNode::Expression { expression: make_handle(1) });
+                    |flow|::stmt_statements_set(@mutable tables.statements, 2u64, |flow|::StatementNode::Expression { expression: make_handle(3) });
+                    tables.statements.count = 3u32;
+                    |flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0));
+                    |flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1));
+                    |flow|::stmt_handles_set(@mutable tables.statements, 2u64, make_handle(2));
+
+                    match |tside|::typed_syntax_side_table_create() {
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                            match |machines|::parameter_page_create() {
+                                |machines|::ParameterPageCreateOutcome::Failed -> {
+                                    |tside|::typed_syntax_side_table_release(move typed);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    crash Trap;
+                                },
+                                |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                    mutable parameters: |machines|::ParameterPage = move params_init;
+                                    match |machines|::clause_page_create() {
+                                        |machines|::ClausePageCreateOutcome::Failed -> {
+                                            |machines|::parameter_page_release(move parameters);
+                                            |tside|::typed_syntax_side_table_release(move typed);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                            crash Trap;
+                                        },
+                                        |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                            mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                            let worker_ty: u32 = |tside|::intern_type(
+                                                @mutable typed.pool,
+                                                |tside|::TY_KIND_MACHINE,
+                                                0u32,
+                                                0u32,
+                                                |tside|::TYPE_UNIT
+                                            );
+                                            |type_declarations|::set_sym_type(@mutable typed, worker, worker_ty);
+                                            let decl_ok: |machines|::Machine = |machines|::Machine { statements: make_span(0, 3), .. };
+                                            |fixtures|::prepare(@mutable tables.spellings, "owner");
+                                            |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, decl_ok, owner, @mutable typed);
+                                            require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NONE);
+                                            require_ok(|tside|::expr_types_get(@typed, 0u64) == |tside|::TYPE_F32 && |tside|::expr_types_get(@typed, 1u64) == |tside|::TYPE_F64
+                                                && |tside|::expr_types_get(@typed, 3u64) == worker_ty);
+
+                                            // Negative 1: invalid UndeterminedNaN format fails closed with TYPE_REFUSAL_INVALID_HANDLE.
+                                            |flow|::stmt_statements_set(
+                                                @mutable tables.statements,
+                                                0u64,
+                                                |flow|::StatementNode::Expression { expression: make_handle(4) }
+                                            );
+                                            |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                            |type_declarations|::set_sym_type(@mutable typed, worker, worker_ty);
+                                            let decl_bad_nan: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+                                            |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, decl_bad_nan, owner, @mutable typed);
+                                            require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+                                            // Negative 2: RequirementBinding over non-machine symbol fails closed with TYPE_REFUSAL_CONTRACT_MISMATCH.
+                                            |flow|::stmt_statements_set(
+                                                @mutable tables.statements,
+                                                0u64,
+                                                |flow|::StatementNode::Expression { expression: make_handle(6) }
+                                            );
+                                            |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                            let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, item_sym, 0u32, 0u32);
+                                            |type_declarations|::set_sym_type(@mutable typed, item_sym, item_ty);
+                                            |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, decl_bad_nan, owner, @mutable typed);
+                                            require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+                                            |machines|::clause_page_release(move clauses);
+                                            |machines|::parameter_page_release(move parameters);
+                                            |tside|::typed_syntax_side_table_release(move typed);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

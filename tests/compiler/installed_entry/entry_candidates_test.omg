@@ -19,6 +19,10 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use {compiler_facade_installed_entry}/entry_candidates.omg as installed;
 use {compiler_source_to_psi}/driver/source_batch/support/import_path.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_inputs_package_selection_and_generated}/installed_contracts.omg as embedded;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_calling.omg as calling;
@@ -1432,4 +1436,389 @@ public machine test_selected_sources_share_installed_pages(
     imports.count = 1;
     require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 47);
     require_true(|selected_sources|::count(true, 0, 1, @imports, @entries) == 84);
+}
+
+public trait PhysicalArrivalStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_physical_arrival_storage_classification_twins()
+    satisfies PhysicalArrivalStorageTests::run
+    crashes? Trap {
+    // Scalar predicate & carrier helpers.
+    require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_ADDRESS));
+    require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_I32));
+    require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_I64));
+    require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_U32));
+    require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_U64));
+    require_true(!|methods|::is_supported_physical_scalar(|typed|::TYPE_U8));
+    require_true(!|methods|::is_supported_physical_scalar(|typed|::TYPE_BOOL));
+    require_true(!|methods|::is_supported_physical_scalar(|typed|::TYPE_F32));
+    require_true(!|methods|::is_supported_physical_scalar(|typed|::TYPE_UNIT));
+    require_true(!|methods|::is_supported_physical_scalar(|typed|::TYPE_NONE));
+
+    let scalar_u64: |methods|::PhysicalArrivalStorage = |methods|::PhysicalArrivalStorage::Scalar { type_id: |typed|::TYPE_U64 };
+    let wrapped_u64: |methods|::PhysicalArrivalStorage = |methods|::PhysicalArrivalStorage::TransparentScalar { type_id: |typed|::TYPE_U64 };
+    let thin_shared: |methods|::PhysicalArrivalStorage = |methods|::PhysicalArrivalStorage::ThinReference { access: |methods|::ARRIVAL_ACCESS_SHARED };
+    let thin_invalid: |methods|::PhysicalArrivalStorage = |methods|::PhysicalArrivalStorage::ThinReference { access: 9u8 };
+    let unsupported: |methods|::PhysicalArrivalStorage = |methods|::PhysicalArrivalStorage::Unsupported;
+
+    require_true(|methods|::formats_as_named_scalar(scalar_u64));
+    require_true(!|methods|::formats_as_named_scalar(wrapped_u64));
+    require_true(!|methods|::formats_as_named_scalar(thin_shared));
+    require_true(!|methods|::formats_as_named_scalar(unsupported));
+
+    match |methods|::arrival_storage_carrier(scalar_u64, |typed|::TYPE_ADDRESS) {
+        |methods|::ArrivalCarrierResult::Supported { type_id, access } ->
+            require_true(type_id == |typed|::TYPE_U64 && access == |methods|::ARRIVAL_ACCESS_OWNED),
+        |methods|::ArrivalCarrierResult::Unsupported -> {
+            crash Trap;
+        }
+    };
+    match |methods|::arrival_storage_carrier(wrapped_u64, |typed|::TYPE_ADDRESS) {
+        |methods|::ArrivalCarrierResult::Supported { type_id, access } ->
+            require_true(type_id == |typed|::TYPE_U64 && access == |methods|::ARRIVAL_ACCESS_OWNED),
+        |methods|::ArrivalCarrierResult::Unsupported -> {
+            crash Trap;
+        }
+    };
+    match |methods|::arrival_storage_carrier(thin_shared, |typed|::TYPE_ADDRESS) {
+        |methods|::ArrivalCarrierResult::Supported { type_id, access } ->
+            require_true(type_id == |typed|::TYPE_ADDRESS && access == |methods|::ARRIVAL_ACCESS_SHARED),
+        |methods|::ArrivalCarrierResult::Unsupported -> {
+            crash Trap;
+        }
+    };
+    require_true(|methods|::arrival_storage_carrier(thin_invalid, |typed|::TYPE_ADDRESS) in |methods|::ArrivalCarrierResult::Unsupported);
+    require_true(|methods|::arrival_storage_carrier(unsupported, |typed|::TYPE_ADDRESS) in |methods|::ArrivalCarrierResult::Unsupported);
+
+    // Build synthetic syntax/symbol/typed tables for transparent wrapper & thin-ref classification.
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as root_tables_init } -> {
+            match |parser|::parsed_root_items_create(move root_tables_init) {
+                |parser|::ParsedRootItemsCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |parser|::ParsedRootItemsCreateOutcome::Ok { roots as roots_init } -> {
+                    mutable roots: |parser|::ParsedRootItems = move roots_init;
+                    match |symbols|::resolved_syntax_side_table_create() {
+                        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            |parser|::parsed_root_items_release(move roots);
+                            crash Trap;
+                        },
+                        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table_init } -> {
+                            mutable table: |symbols|::ResolvedSyntaxSideTable = move table_init;
+                            |symbols|::init_side_table(@mutable table);
+                            match |typed|::typed_syntax_side_table_create() {
+                                |typed|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                                    |symbols|::resolved_syntax_side_table_release(move table);
+                                    |parser|::parsed_root_items_release(move roots);
+                                    crash Trap;
+                                },
+                                |typed|::TypedSyntaxSideTableCreateOutcome::Ok { typed as types_init } -> {
+                                    mutable types: |typed|::TypedSyntaxSideTable = move types_init;
+                                    |typed|::init_typed_side_table(@mutable types);
+
+                                    // Type ref slot 0 -> u64, slot 1 -> i32, slot 2 -> u8 (erased), slot 3 -> Handle (2-hop).
+                                    |typed|::type_ref_types_set(@mutable types, 0u64, |typed|::TYPE_U64);
+                                    |typed|::type_ref_types_set(@mutable types, 1u64, |typed|::TYPE_I32);
+                                    |typed|::type_ref_types_set(@mutable types, 2u64, |typed|::TYPE_U8);
+
+                                    // Root 0: EfiImageHandle { raw: u64 }
+                                    let handle_sym: u32 = |symbols|::insert_symbol_raw(
+                                        @mutable table,
+                                        |symbols|::KIND_DATA,
+                                        |symbols|::ROOT_SYMBOL,
+                                        1u32,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    |symbols|::symbol_decl_index_set(@mutable table, (handle_sym - 1u32) as u64, 0u32);
+                                    let handle_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, handle_sym, 0u32, 0u32);
+                                    |trees|::tables_data_members_set(
+                                        @mutable roots.tables,
+                                        0u64,
+                                        |decl|::DataMember::Field {
+                                            value: |decl|::DataField {
+                                                type_reference: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                is_erased: false,
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    roots.items[0] = |parser|::Root::Data {
+                                        item: |records|::DataItem::Definition {
+                                            definition: |decl|::DataDefinition {
+                                                members: |rel|::PageHandleSpan {
+                                                    start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                    count: 1u32
+                                                },
+                                                ..
+                                            }
+                                        }
+                                    };
+
+                                    // Root 1: EfiStatus { erased_tag: u8, code: i32 } (one erased + one runtime scalar)
+                                    let status_sym: u32 = |symbols|::insert_symbol_raw(
+                                        @mutable table,
+                                        |symbols|::KIND_DATA,
+                                        |symbols|::ROOT_SYMBOL,
+                                        2u32,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    |symbols|::symbol_decl_index_set(@mutable table, (status_sym - 1u32) as u64, 1u32);
+                                    let status_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, status_sym, 0u32, 0u32);
+                                    |trees|::tables_data_members_set(
+                                        @mutable roots.tables,
+                                        1u64,
+                                        |decl|::DataMember::Field {
+                                            value: |decl|::DataField {
+                                                type_reference: |rel|::PageHandle { arena_index: 3u32, generation: 1u32 },
+                                                is_erased: true,
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    |trees|::tables_data_members_set(
+                                        @mutable roots.tables,
+                                        2u64,
+                                        |decl|::DataMember::Field {
+                                            value: |decl|::DataField {
+                                                type_reference: |rel|::PageHandle { arena_index: 2u32, generation: 1u32 },
+                                                is_erased: false,
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    roots.items[1] = |parser|::Root::Data {
+                                        item: |records|::DataItem::Definition {
+                                            definition: |decl|::DataDefinition {
+                                                members: |rel|::PageHandleSpan {
+                                                    start: |rel|::PageHandle { arena_index: 2u32, generation: 1u32 },
+                                                    count: 2u32
+                                                },
+                                                ..
+                                            }
+                                        }
+                                    };
+
+                                    // Root 2: OuterHandle { inner: EfiImageHandle } (2-hop wrapper)
+                                    |typed|::type_ref_types_set(@mutable types, 3u64, handle_ty);
+                                    let outer_sym: u32 = |symbols|::insert_symbol_raw(
+                                        @mutable table,
+                                        |symbols|::KIND_DATA,
+                                        |symbols|::ROOT_SYMBOL,
+                                        3u32,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    |symbols|::symbol_decl_index_set(@mutable table, (outer_sym - 1u32) as u64, 2u32);
+                                    let outer_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
+                                    |trees|::tables_data_members_set(
+                                        @mutable roots.tables,
+                                        3u64,
+                                        |decl|::DataMember::Field {
+                                            value: |decl|::DataField {
+                                                type_reference: |rel|::PageHandle { arena_index: 4u32, generation: 1u32 },
+                                                is_erased: false,
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    roots.items[2] = |parser|::Root::Data {
+                                        item: |records|::DataItem::Definition {
+                                            definition: |decl|::DataDefinition {
+                                                members: |rel|::PageHandleSpan {
+                                                    start: |rel|::PageHandle { arena_index: 4u32, generation: 1u32 },
+                                                    count: 1u32
+                                                },
+                                                ..
+                                            }
+                                        }
+                                    };
+
+                                    // Root 3: MultiField { a: u64, b: i32 } (negative)
+                                    let multi_sym: u32 = |symbols|::insert_symbol_raw(
+                                        @mutable table,
+                                        |symbols|::KIND_DATA,
+                                        |symbols|::ROOT_SYMBOL,
+                                        4u32,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    |symbols|::symbol_decl_index_set(@mutable table, (multi_sym - 1u32) as u64, 3u32);
+                                    let multi_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, multi_sym, 0u32, 0u32);
+                                    |trees|::tables_data_members_set(
+                                        @mutable roots.tables,
+                                        4u64,
+                                        |decl|::DataMember::Field {
+                                            value: |decl|::DataField {
+                                                type_reference: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                is_erased: false,
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    |trees|::tables_data_members_set(
+                                        @mutable roots.tables,
+                                        5u64,
+                                        |decl|::DataMember::Field {
+                                            value: |decl|::DataField {
+                                                type_reference: |rel|::PageHandle { arena_index: 2u32, generation: 1u32 },
+                                                is_erased: false,
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    roots.items[3] = |parser|::Root::Data {
+                                        item: |records|::DataItem::Definition {
+                                            definition: |decl|::DataDefinition {
+                                                members: |rel|::PageHandleSpan {
+                                                    start: |rel|::PageHandle { arena_index: 5u32, generation: 1u32 },
+                                                    count: 2u32
+                                                },
+                                                ..
+                                            }
+                                        }
+                                    };
+
+                                    // Root 4: GenericWrap<T> { raw: u64 } (negative)
+                                    let generic_sym: u32 = |symbols|::insert_symbol_raw(
+                                        @mutable table,
+                                        |symbols|::KIND_DATA,
+                                        |symbols|::ROOT_SYMBOL,
+                                        5u32,
+                                        true,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    |symbols|::symbol_decl_index_set(@mutable table, (generic_sym - 1u32) as u64, 4u32);
+                                    let generic_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_DATA, generic_sym, 0u32, 0u32);
+                                    roots.items[4] = |parser|::Root::Data {
+                                        item: |records|::DataItem::Definition {
+                                            definition: |decl|::DataDefinition {
+                                                generics: |decl|::GenericParameters {
+                                                    type_parameters: |rel|::PageHandleSpan {
+                                                        start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                        count: 1u32
+                                                    },
+                                                    ..
+                                                },
+                                                members: |rel|::PageHandleSpan {
+                                                    start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                                                    count: 1u32
+                                                },
+                                                ..
+                                            }
+                                        }
+                                    };
+                                    roots.tables.data_member_count = 6u64;
+                                    roots.count = 5u64;
+
+                                    let shared_ref_ty: u32 = |typed|::intern_type(
+                                        @mutable types.pool,
+                                        |typed|::TY_KIND_REFERENCE,
+                                        handle_ty,
+                                        |typed|::REF_ACCESS_SHARED,
+                                        0u32
+                                    );
+                                    let mut_ref_ty: u32 = |typed|::intern_type(
+                                        @mutable types.pool,
+                                        |typed|::TY_KIND_REFERENCE,
+                                        handle_ty,
+                                        |typed|::REF_ACCESS_MUTABLE,
+                                        0u32
+                                    );
+                                    let write_ref_ty: u32 = |typed|::intern_type(
+                                        @mutable types.pool,
+                                        |typed|::TY_KIND_REFERENCE,
+                                        handle_ty,
+                                        |typed|::REF_ACCESS_WRITE_ONLY,
+                                        0u32
+                                    );
+                                    let slice_ty: u32 = |typed|::intern_type(@mutable types.pool, |typed|::TY_KIND_SLICE, |typed|::TYPE_U8, 0u32, 0u32);
+                                    let slice_ref_ty: u32 = |typed|::intern_type(
+                                        @mutable types.pool,
+                                        |typed|::TY_KIND_REFERENCE,
+                                        slice_ty,
+                                        |typed|::REF_ACCESS_SHARED,
+                                        0u32
+                                    );
+
+                                    // Positive classifications.
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, |typed|::TYPE_I64) {
+                                        |methods|::PhysicalArrivalStorage::Scalar { type_id } -> require_true(type_id == |typed|::TYPE_I64),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, handle_ty) {
+                                        |methods|::PhysicalArrivalStorage::TransparentScalar { type_id } -> require_true(type_id == |typed|::TYPE_U64),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, status_ty) {
+                                        |methods|::PhysicalArrivalStorage::TransparentScalar { type_id } -> require_true(type_id == |typed|::TYPE_I32),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, outer_ty) {
+                                        |methods|::PhysicalArrivalStorage::TransparentScalar { type_id } -> require_true(type_id == |typed|::TYPE_U64),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, shared_ref_ty) {
+                                        |methods|::PhysicalArrivalStorage::ThinReference { access } -> require_true(access == |methods|::ARRIVAL_ACCESS_SHARED),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, mut_ref_ty) {
+                                        |methods|::PhysicalArrivalStorage::ThinReference { access } -> require_true(access == |methods|::ARRIVAL_ACCESS_MUTABLE),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |methods|::classify_physical_arrival_storage(@roots, @table, @types, write_ref_ty) {
+                                        |methods|::PhysicalArrivalStorage::ThinReference { access } ->
+                                            require_true(access == |methods|::ARRIVAL_ACCESS_WRITE_ONLY),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+
+                                    // Negative classifications must fail closed as Unsupported.
+                                    require_true(|methods|::classify_physical_arrival_storage(@roots, @table, @types, slice_ref_ty) in |methods|::PhysicalArrivalStorage::Unsupported);
+                                    require_true(|methods|::classify_physical_arrival_storage(@roots, @table, @types, multi_ty) in |methods|::PhysicalArrivalStorage::Unsupported);
+                                    require_true(|methods|::classify_physical_arrival_storage(@roots, @table, @types, generic_ty) in |methods|::PhysicalArrivalStorage::Unsupported);
+                                    require_true(|methods|::classify_physical_arrival_storage(@roots, @table, @types, |typed|::TYPE_BOOL) in |methods|::PhysicalArrivalStorage::Unsupported);
+
+                                    |typed|::typed_syntax_side_table_release(move types);
+                                    |symbols|::resolved_syntax_side_table_release(move table);
+                                    |parser|::parsed_root_items_release(move roots);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

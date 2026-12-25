@@ -66,13 +66,18 @@ machine is_address_bound_symbol(
 ) -> bool8 {
     let slot: u64 = (sym -| 1u32) as u64;
     transition {
-        sym == |rside|::SYMBOL_NONE || slot >= resolved.symbol_kind.length || |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MATHEMATICAL_DEFINITION -> false,
+        sym == |rside|::SYMBOL_NONE || slot >= resolved.symbol_kind.length || |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
+            false,
         !|rside|::name_equals(@resolved.names, |rside|::symbol_name_get(resolved, slot), "Bound") -> false,
         _ -> {
             let parent: u32 = |rside|::symbol_parent_get(resolved, slot);
             let pslot: u64 = (parent -| 1u32) as u64;
             parent != |rside|::SYMBOL_NONE && pslot < resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, pslot) == |rside|::KIND_BUILTIN_TYPE
-                && |rside|::symbol_parent_get(resolved, pslot) == |rside|::ROOT_SYMBOL && |rside|::name_equals(@resolved.names, |rside|::symbol_name_get(resolved, pslot), "address")
+                && |rside|::symbol_parent_get(resolved, pslot) == |rside|::ROOT_SYMBOL && |rside|::name_equals(
+                @resolved.names,
+                |rside|::symbol_name_get(resolved, pslot),
+                "address"
+            )
         }
     }
 }
@@ -115,10 +120,14 @@ machine record_expression_result(
         },
         |exprs|::ExpressionNode::SavedSubject { value } -> {
             |tside|::expr_meaning_kinds_set(typed, slot, |local_ty|::SITE_FLAG_NONE as u8);
-            |tside|::expr_result_routes_set(typed, slot, match value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
-                true -> |tq_res|::ROUTE_UNWRAP_SAVED_SUBJECT as u8,
-                false -> |tq_res|::ROUTE_NONE as u8
-            });
+            |tside|::expr_result_routes_set(
+                typed,
+                slot,
+                match value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
+                    true -> |tq_res|::ROUTE_UNWRAP_SAVED_SUBJECT as u8,
+                    false -> |tq_res|::ROUTE_NONE as u8
+                }
+            );
         },
         |exprs|::ExpressionNode::Borrow { .. } -> {
             |tside|::expr_meaning_kinds_set(typed, slot, |local_ty|::SITE_FLAG_NONE as u8);
@@ -176,7 +185,11 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::Float { slot as float_slot } ->
                             match (float_slot as u64) < tables.expressions.float_spellings.length {
                                 true ->
-                                    match |floats|::pooled_landing(@|exprs|::expr_float_spellings_slice(@tables.expressions)[float_slot as u64], @tables.text, source) {
+                                    match |floats|::pooled_landing(
+                                            @|exprs|::expr_float_spellings_slice(@tables.expressions)[float_slot as u64],
+                                            @tables.text,
+                                            source
+                                        ) {
                                         |floats|::FloatLanding::F32 -> |tside|::TYPE_F32,
                                         |floats|::FloatLanding::F64 -> |tside|::TYPE_F64,
                                         |floats|::FloatLanding::Anonymous -> |tside|::TYPE_UNTYPED_FLOAT,
@@ -190,6 +203,49 @@ machine finish_expression_type(
                                     |tside|::TYPE_NONE
                                 }
                             },
+                        |exprs|::ExpressionNode::UndeterminedNaN { format } ->
+                            match format {
+                                |floats|::FLOAT_FMT_F32 -> |tside|::TYPE_F32,
+                                |floats|::FLOAT_FMT_F64 -> |tside|::TYPE_F64,
+                                _ -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32, 0u32);
+                                    |tside|::TYPE_NONE
+                                }
+                            },
+                        |exprs|::ExpressionNode::RequirementBinding { slot as binding_slot } -> {
+                            let binding_idx: u64 = binding_slot as u64;
+                            match binding_idx < (tables.expressions.requirement_binding_count as u64) && binding_idx < tables.expressions.requirement_bindings.length {
+                                false -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32, 0u32);
+                                    |tside|::TYPE_NONE
+                                },
+                                true -> {
+                                    let binding: |exprs|::TableRequirementBinding = |exprs|::expr_requirement_bindings_get(@tables.expressions, binding_idx);
+                                    let machine_idx: u64 = binding.machine_expr.arena_index as u64;
+                                    match machine_idx > 0u64 && machine_idx <= tables.expressions.count && (machine_idx - 1u64) < typed.expr_types.length
+                                            && (machine_idx - 1u64) < resolved.expr_syms.length {
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, 0u32);
+                                            |tside|::TYPE_NONE
+                                        },
+                                        true -> {
+                                            let machine_sym: u32 = |rside|::expr_syms_get(resolved, machine_idx - 1u64);
+                                            let machine_kind: u8 = match machine_sym != |rside|::SYMBOL_NONE {
+                                                true -> |type_declarations|::lookup_symbol_kind(resolved, machine_sym),
+                                                false -> 0u8
+                                            };
+                                            match machine_kind == |rside|::KIND_MACHINE {
+                                                true -> |tside|::expr_types_get(typed, machine_idx - 1u64),
+                                                false -> {
+                                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, 0u32, 0u32);
+                                                    |tside|::TYPE_NONE
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         |exprs|::ExpressionNode::ZeroValue { type_reference } ->
                             |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
                         |exprs|::ExpressionNode::TypeExpression { type_reference } ->
@@ -610,8 +666,10 @@ machine finish_expression_type(
                                     };
                                     let val_idx: u64 = expression.value.arena_index as u64;
                                     let policy_value_cast: bool8 = kind == |tside|::TY_KIND_POLICY_INTEGER && expression.form.tag == |semantics|::CAST_FORM_VALUE
-                                        && val_idx > 0u64 && val_idx <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, val_idx - 1u64) in |exprs|::ExpressionNode::Name
-                                        || |exprs|::expr_nodes_get(@tables.expressions, val_idx - 1u64) in |exprs|::ExpressionNode::Cast);
+                                        && val_idx > 0u64 && val_idx <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(
+                                        @tables.expressions,
+                                        val_idx - 1u64
+                                    ) in |exprs|::ExpressionNode::Name || |exprs|::expr_nodes_get(@tables.expressions, val_idx - 1u64) in |exprs|::ExpressionNode::Cast);
                                     match {
                                         src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || policy_value_cast || invalid_proof || (recast && !|compatibility|::view_recast_admitted(@typed.pool, expression, src_ty, dst_ty)) -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
@@ -774,7 +832,12 @@ machine finish_expression_type(
                                             let is_reflect_decl: bool8 = value.arguments.count == 1u32 && parameter_count == 1u32 && |members|::is_reflection_declaration_primitive(
                                                 resolved,
                                                 effective_callee_sym
-                                            ) && (parameter_start as u64) < typed.pool.args.length && |tside|::pool_args_get(@typed.pool, parameter_start as u64) == |tside|::TYPE_UNIT;
+                                            ) && (parameter_start as u64) < typed.pool.args.length && |tside|::pool_args_get(
+                                                @typed.pool,
+                                                parameter_start as u64
+                                            ) == |tside|::TYPE_UNIT;
+                                            let target_mismatch: bool8 = !is_reflect_decl && (value.machine_arguments.count == 0 || slot >= typed.call_targets.length
+                                                || |tside|::call_targets_get(typed, slot) != effective_callee_sym);
                                             match is_reflect_decl {
                                                 true -> {},
                                                 false ->
@@ -782,7 +845,7 @@ machine finish_expression_type(
                                                         tables,
                                                         resolved,
                                                         effective_callee_sym,
-                                                        value.machine_arguments.count == 0 || slot >= typed.call_targets.length || |tside|::call_targets_get(typed, slot) != effective_callee_sym,
+                                                        target_mismatch,
                                                         value.arguments,
                                                         parameter_start,
                                                         parameter_count,
@@ -1018,7 +1081,14 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Range { .. } -> |tside|::TYPE_UNIT,
                         |exprs|::ExpressionNode::SavedSubject { value } ->
-                            |saved_subjects|::subject_type(@tables.expressions, resolved, value, handle.generation, |exprs|::expr_spans_get(@tables.expressions, slot).span, typed)
+                            |saved_subjects|::subject_type(
+                                @tables.expressions,
+                                resolved,
+                                value,
+                                handle.generation,
+                                |exprs|::expr_spans_get(@tables.expressions, slot).span,
+                                typed
+                            )
                     };
                     record_expression_result(typed, slot, |exprs|::expr_nodes_get(@tables.expressions, slot), computed);
                 }
@@ -1038,7 +1108,10 @@ machine check_runtime_invoke_use(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let callee_is_name: bool8 = callee.arena_index > 0u32 && callee_slot < tables.expressions.nodes.length && match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) {
+    let callee_is_name: bool8 = callee.arena_index > 0u32 && callee_slot < tables.expressions.nodes.length && match |exprs|::expr_nodes_get(
+            @tables.expressions,
+            callee_slot
+        ) {
         |exprs|::ExpressionNode::Name { .. } -> true,
         _ -> false
     };
@@ -1286,6 +1359,7 @@ machine unwrap_transparent_expr(
                 |exprs|::ExpressionNode::Match { .. } -> expression,
                 |exprs|::ExpressionNode::SavedSubject { .. } -> expression,
                 |exprs|::ExpressionNode::Float { .. } -> expression,
+                |exprs|::ExpressionNode::UndeterminedNaN { .. } -> expression,
                 |exprs|::ExpressionNode::Integer { .. } -> expression,
                 |exprs|::ExpressionNode::String { .. } -> expression,
                 |exprs|::ExpressionNode::Name { .. } -> expression,
@@ -1296,6 +1370,7 @@ machine unwrap_transparent_expr(
                 |exprs|::ExpressionNode::ArrayLiteral { .. } -> expression,
                 |exprs|::ExpressionNode::Indexed { .. } -> expression,
                 |exprs|::ExpressionNode::Range { .. } -> expression,
+                |exprs|::ExpressionNode::RequirementBinding { .. } -> expression,
                 |exprs|::ExpressionNode::Membership { .. } -> expression,
                 |exprs|::ExpressionNode::Cast { .. } -> expression,
                 |exprs|::ExpressionNode::Borrow { .. } -> expression,
@@ -2108,9 +2183,19 @@ machine collect_expression_carried_lifetimes(
                     true -> push_call_return_lifetimes(source, tables, parameters, sig, call.arguments, on_outer_reference, pending, len),
                     false -> {
                         let sym_slot: u64 = (sig.symbol -| 1u32) as u64;
-                        match sig.found && sig.symbol != |rside|::SYMBOL_NONE && sym_slot < typed.result_lifetime_deps.length && |tside|::result_lifetime_deps_get(typed, sym_slot).has_binder {
+                        match sig.found && sig.symbol != |rside|::SYMBOL_NONE && sym_slot < typed.result_lifetime_deps.length && |tside|::result_lifetime_deps_get(
+                                typed,
+                                sym_slot
+                            ).has_binder {
                             true ->
-                                push_mask_call_args(tables, call.arguments, |tside|::result_lifetime_deps_get(typed, sym_slot).param_mask, on_outer_reference, pending, len),
+                                push_mask_call_args(
+                                    tables,
+                                    call.arguments,
+                                    |tside|::result_lifetime_deps_get(typed, sym_slot).param_mask,
+                                    on_outer_reference,
+                                    pending,
+                                    len
+                                ),
                             false -> len
                         }
                     }
@@ -2284,7 +2369,13 @@ machine collect_expression_carried_lifetimes(
                                 ),
                             |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
                                 match (lit_slot as u64) < tables.expressions.struct_literals.length {
-                                    true -> push_struct_fields(tables, |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields, pending, popped_len),
+                                    true ->
+                                        push_struct_fields(
+                                            tables,
+                                            |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields,
+                                            pending,
+                                            popped_len
+                                        ),
                                     false -> popped_len
                                 },
                             |exprs|::ExpressionNode::Member { slot as mem_slot } ->
@@ -2292,7 +2383,13 @@ machine collect_expression_carried_lifetimes(
                                     true -> popped_len,
                                     false ->
                                         match (mem_slot as u64) < tables.expressions.member_expressions.length {
-                                            true -> push_pending(pending, popped_len, |exprs|::expr_member_expressions_get(@tables.expressions, mem_slot as u64).receiver, false),
+                                            true ->
+                                                push_pending(
+                                                    pending,
+                                                    popped_len,
+                                                    |exprs|::expr_member_expressions_get(@tables.expressions, mem_slot as u64).receiver,
+                                                    false
+                                                ),
                                             false -> popped_len
                                         }
                                 },
@@ -2303,11 +2400,13 @@ machine collect_expression_carried_lifetimes(
                             |exprs|::ExpressionNode::Borrow { .. } -> popped_len,
                             |exprs|::ExpressionNode::Cast { .. } -> popped_len,
                             |exprs|::ExpressionNode::Float { .. } -> popped_len,
+                            |exprs|::ExpressionNode::UndeterminedNaN { .. } -> popped_len,
                             |exprs|::ExpressionNode::Indexed { .. } -> popped_len,
                             |exprs|::ExpressionNode::Integer { .. } -> popped_len,
                             |exprs|::ExpressionNode::Match { .. } -> popped_len,
                             |exprs|::ExpressionNode::Membership { .. } -> popped_len,
                             |exprs|::ExpressionNode::Range { .. } -> popped_len,
+                            |exprs|::ExpressionNode::RequirementBinding { .. } -> popped_len,
                             |exprs|::ExpressionNode::SavedSubject { .. } -> popped_len,
                             |exprs|::ExpressionNode::String { .. } -> popped_len,
                             |exprs|::ExpressionNode::TypeExpression { .. } -> popped_len,

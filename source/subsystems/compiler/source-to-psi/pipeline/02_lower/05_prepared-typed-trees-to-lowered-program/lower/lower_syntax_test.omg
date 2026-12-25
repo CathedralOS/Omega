@@ -16786,3 +16786,238 @@ public machine test_boundary_let_assumption_elaboration_and_closure_twins()
         }
     };
 }
+
+public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
+    satisfies CallbackAndMathBindingTests::run
+    crashes? Trap {
+    let source: @[u8] = "fn";
+    let decoded: @[u8] = "fn";
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            match |rside|::resolved_syntax_side_table_create() {
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                    mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                    |rside|::init_side_table(@mutable resolved);
+                    match |tside|::typed_syntax_side_table_create() {
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                            mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                            |tside|::init_typed_side_table(@mutable typed);
+                            match |pside|::prepared_syntax_side_table_create() {
+                                |pside|::PreparedCreateOutcome::Failed -> {
+                                    |tside|::typed_syntax_side_table_release(move typed);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    crash Trap;
+                                },
+                                |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                                    mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                                    |pside|::init_prepared_side_table(@mutable prepared);
+                                    match |machines|::parameter_page_create() {
+                                        |machines|::ParameterPageCreateOutcome::Failed -> {
+                                            |pside|::prepared_syntax_side_table_release(move prepared);
+                                            |tside|::typed_syntax_side_table_release(move typed);
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            crash Trap;
+                                        },
+                                        |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                            mutable params: |machines|::ParameterPage = move params_init;
+                                            match |machines|::clause_page_create() {
+                                                |machines|::ClausePageCreateOutcome::Failed -> {
+                                                    |machines|::parameter_page_release(move params);
+                                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                                    |tside|::typed_syntax_side_table_release(move typed);
+                                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                                    |trees|::syntax_tree_tables_release(move tables);
+                                                    crash Trap;
+                                                },
+                                                |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                                    mutable clauses: |machines|::ClausePage = move clauses_init;
+                                                    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "fn");
+                                                    let fn_sym: u32 = |rside|::insert_symbol_raw(
+                                                        @mutable resolved,
+                                                        |rside|::KIND_MACHINE,
+                                                        |rside|::ROOT_SYMBOL,
+                                                        fn_name,
+                                                        true,
+                                                        0u32,
+                                                        0u64,
+                                                        2u64
+                                                    );
+                                                    let fn_ty: u32 = |tside|::intern_type(
+                                                        @mutable typed.pool,
+                                                        |tside|::TY_KIND_MACHINE,
+                                                        0u32,
+                                                        0u32,
+                                                        |tside|::TYPE_F64
+                                                    );
+                                                    require_ok(fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length);
+                                                    set_sym_type(@mutable typed, fn_sym, fn_ty);
+                                                    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+
+                                                    // Expr 0: UndeterminedNaN(f32), Expr 1: UndeterminedNaN(f64)
+                                                    |exprs|::expr_nodes_set(
+                                                        @mutable tables.expressions,
+                                                        0u64,
+                                                        |exprs|::ExpressionNode::UndeterminedNaN { format: |fspell|::FLOAT_FMT_F32 }
+                                                    );
+                                                    |exprs|::expr_spans_set(
+                                                        @mutable tables.expressions,
+                                                        0u64,
+                                                        |rel|::SyntaxSourceSpan {
+                                                            source_id: 0u32,
+                                                            span: |rel|::SyntaxSpan { start: 0u32, end: 1u32 }
+                                                        }
+                                                    );
+                                                    |tside|::expr_types_set(@mutable typed, 0u64, |tside|::TYPE_F32);
+                                                    |exprs|::expr_nodes_set(
+                                                        @mutable tables.expressions,
+                                                        1u64,
+                                                        |exprs|::ExpressionNode::UndeterminedNaN { format: |fspell|::FLOAT_FMT_F64 }
+                                                    );
+                                                    |exprs|::expr_spans_set(
+                                                        @mutable tables.expressions,
+                                                        1u64,
+                                                        |rel|::SyntaxSourceSpan {
+                                                            source_id: 0u32,
+                                                            span: |rel|::SyntaxSpan { start: 0u32, end: 2u32 }
+                                                        }
+                                                    );
+                                                    |tside|::expr_types_set(@mutable typed, 1u64, |tside|::TYPE_F64);
+                                                    tables.expressions.count = 2u64;
+                                                    |flow|::stmt_statements_set(
+                                                        @mutable tables.statements,
+                                                        0u64,
+                                                        |flow|::StatementNode::Expression { expression: make_handle(0u64) }
+                                                    );
+                                                    |flow|::stmt_statements_set(
+                                                        @mutable tables.statements,
+                                                        1u64,
+                                                        |flow|::StatementNode::Expression { expression: make_handle(1u64) }
+                                                    );
+                                                    tables.statements.count = 2u32;
+                                                    |flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+                                                    |flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1u64));
+                                                    let decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
+
+                                                    mutable program: |lpir|::LoweredProgram = test_make_program();
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |fixtures|::prepare(@mutable tables.spellings, source);
+                                                    |lowerer|::lower_machine(
+                                                        decoded,
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        decl,
+                                                        fn_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(|lowerer|::is_ok(@program));
+
+                                                    mutable saw_f32_nan: bool8 = false;
+                                                    mutable saw_f64_nan: bool8 = false;
+                                                    scan_nans(@program, 0u64, @mutable saw_f32_nan, @mutable saw_f64_nan);
+                                                    require_ok(saw_f32_nan && saw_f64_nan);
+
+                                                    // Negative twin 1: mismatched UndeterminedNaN format vs expr_ty fails closed.
+                                                    |tside|::expr_types_set(@mutable typed, 0u64, |tside|::TYPE_F64);
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |lowerer|::lower_machine(
+                                                        decoded,
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        decl,
+                                                        fn_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+                                                    // Negative twin 2: RequirementBinding fails closed with LOWER_REFUSAL_UNSUPPORTED_EXPR until callable descriptors exist.
+                                                    |tside|::expr_types_set(@mutable typed, 0u64, |tside|::TYPE_F32);
+                                                    |exprs|::expr_nodes_set(
+                                                        @mutable tables.expressions,
+                                                        1u64,
+                                                        |exprs|::ExpressionNode::RequirementBinding { slot: 0u32 }
+                                                    );
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |lowerer|::lower_machine(
+                                                        decoded,
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        decl,
+                                                        fn_sym,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+                                                    |lpir|::lowered_program_release(move program);
+                                                    |machines|::clause_page_release(move clauses);
+                                                    |machines|::parameter_page_release(move params);
+                                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                                    |tside|::typed_syntax_side_table_release(move typed);
+                                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                                    |trees|::syntax_tree_tables_release(move tables);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_nans(
+        program: @|lpir|::LoweredProgram,
+        index: u64,
+        saw_f32_nan: @mutable bool8,
+        saw_f64_nan: @mutable bool8
+    )
+        requires index <= |lpir|::MAX_LOWERED_INSTS
+        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+            false -> {},
+            true -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
+                match {
+                    inst.op == |lpir|::OP_CONST_FLOAT && inst.type_id == |tside|::TYPE_F32 && inst.arg_a == 0u32 && inst.imm_u64 == 2143289344u64 -> {
+                        $saw_f32_nan = true;
+                    },
+                    inst.op == |lpir|::OP_CONST_FLOAT && inst.type_id == |tside|::TYPE_F64 && inst.arg_a == 1u32 && inst.imm_u64 == 9221120237041090560u64 -> {
+                        $saw_f64_nan = true;
+                    },
+                    _ -> {}
+                };
+                scan_nans(program, index + 1u64, saw_f32_nan, saw_f64_nan)
+            }
+        }
+    }
+}
