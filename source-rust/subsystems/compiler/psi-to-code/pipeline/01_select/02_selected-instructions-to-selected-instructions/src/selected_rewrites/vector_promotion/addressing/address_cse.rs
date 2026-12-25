@@ -679,15 +679,41 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                         used_by_exact_arithmetic[idx] = true;
                     }
                 }
+                // Two-address instructions place `tied_to` on the Def operand pointing
+                // back to the Use operand whose physical register is overwritten.
+                if let Some(tied_idx) = op.tied_to
+                    && let Some(tied_op) = inst.operands.get(tied_idx as usize)
+                {
+                    let idx = tied_op.virtual_register.0 as usize;
+                    if idx < has_constrained_use.len() {
+                        has_constrained_use[idx] = true;
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        ) || inst_may_clobber
+                        {
+                            has_clobbered_constrained_use[idx] = true;
+                        }
+                    }
+                }
             }
         }
-        for op in &terminator_instruction(&block.terminator).operands {
+        let term_operands = &terminator_instruction(&block.terminator).operands;
+        for op in term_operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
                 record_block_use(use_scope, op.virtual_register, b_idx);
                 let idx = op.virtual_register.0 as usize;
                 if (op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
                     && idx < has_constrained_use.len()
                 {
+                    has_constrained_use[idx] = true;
+                }
+            }
+            if let Some(tied_idx) = op.tied_to
+                && let Some(tied_op) = term_operands.get(tied_idx as usize)
+            {
+                let idx = tied_op.virtual_register.0 as usize;
+                if idx < has_constrained_use.len() {
                     has_constrained_use[idx] = true;
                 }
             }
@@ -1249,6 +1275,54 @@ mod tests {
         assert!(
             !cse_same_block_address_offsets_and_immediates(&mut func_fixed_prev),
             "must not reuse a clobbered fixed_view-constrained MaterializeI64 as CSE replacement"
+        );
+
+        // Negative twin: a two-address Def operand with `tied_to: Some(0)` overwrites the
+        // earlier MaterializeI64's physical register, so CSE must not reuse it for a later def.
+        let attach_tied_def = |func: &mut SelectedFunction, tied_idx: u16| {
+            std::sync::Arc::make_mut(&mut func.contracts)
+                .virtual_registers
+                .push(VirtualRegister {
+                    id: VirtualRegisterId(2),
+                    class: gpr,
+                    scalar_type: ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(3),
+                        operand: 2,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            let mut ops: Vec<SelectedOperand> = func.blocks[0].instructions[2]
+                .operands
+                .iter()
+                .copied()
+                .collect();
+            ops.push(SelectedOperand {
+                operand: 2,
+                virtual_register: VirtualRegisterId(2),
+                access: RegisterOperandAccess::Def,
+                class: gpr,
+                fixed_view: None,
+                tied_to: Some(tied_idx),
+                early_clobber: false,
+            });
+            func.blocks[0].instructions[2].operands = ops.into();
+        };
+        let mut func_tied_prev = make_func(false, false);
+        attach_tied_def(&mut func_tied_prev, 0);
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_tied_prev),
+            "must not reuse a MaterializeI64 whose register is overwritten by a tied Def"
+        );
+
+        // Negative twin: a two-address Def operand with `tied_to: Some(1)` ties the later
+        // MaterializeI64's physical register to the Def, so CSE must not replace it.
+        let mut func_tied_dst = make_func(false, false);
+        attach_tied_def(&mut func_tied_dst, 1);
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_tied_dst),
+            "must not replace a MaterializeI64 targeted by a Def operand's tied_to constraint"
         );
 
         // Positive/negative twin for split_aarch64_large_address_offsets with SpillAddress.
