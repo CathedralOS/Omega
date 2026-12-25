@@ -1,0 +1,4797 @@
+// Executing in-memory private POSIX filesystem runtime backed by growable
+// `DynamicBuffer<T>` arenas (zero fixed-capacity `[T; MAX_*]` arrays).
+//
+// Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/private_filesystem/`
+// 1:1 (`private_filesystem.rs`, `paths.rs`, `metadata.rs`, `operations.rs`, `fixture.rs`):
+// - Dense recycled slab tables for nodes, directory entries, open file descriptions,
+//   guest descriptors, and BSD `flock` holders.
+// - Single-root namespace (`ROOT = 0`, mode `0755`), umask `022`, 64 MiB tmpfs capacity.
+// - Target-ABI-specific `stat`, `getdents64`, `getdirentries64`, and open flags for
+//   Linux x86-64, Linux arm64, and Darwin arm64.
+// - File-fixture seeding (`seed_initial_file`) and declared-output capture
+//   (`read_declared_file`) preserving absent vs empty and resolving in-namespace symlinks.
+
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Positive Linux errno constants; syscall entrypoints return negated values.
+machine mode_bits(
+    mode: i64
+) -> u32
+    reaches none {
+    let masked: i64 = mode & 4095i64;
+    match masked >= 0i64 && masked <= 4095i64 {
+        true -> masked as u32,
+        false -> 0u32
+    }
+}
+
+machine i64_bits(
+    value: i64
+) -> u64
+    reaches none {
+    match value >= 0i64 {
+        true -> value as u64,
+        false -> 18446744073709551615u64 - ((-1i64 - value) as u64)
+    }
+}
+
+machine u64_to_i64_clamp(
+    value: u64
+) -> i64
+    reaches none {
+    match value <= 9223372036854775807u64 {
+        true -> value as i64,
+        false -> 9223372036854775807i64
+    }
+}
+
+public const EPERM: i64 = 1i64;
+public const ENOENT: i64 = 2i64;
+public const EBADF: i64 = 9i64;
+public const EAGAIN: i64 = 11i64;
+public const EACCES: i64 = 13i64;
+public const EBUSY: i64 = 16i64;
+public const EEXIST: i64 = 17i64;
+public const ENOTDIR: i64 = 20i64;
+public const EISDIR: i64 = 21i64;
+public const EINVAL: i64 = 22i64;
+public const EMFILE: i64 = 24i64;
+public const EFBIG: i64 = 27i64;
+public const ENOSPC: i64 = 28i64;
+public const EMLINK: i64 = 31i64;
+public const EDEADLK: i64 = 35i64;
+public const ENAMETOOLONG: i64 = 36i64;
+public const ENOTEMPTY: i64 = 39i64;
+public const ELOOP: i64 = 40i64;
+
+public const LINUX_AT_FDCWD: i32 = -100i32;
+
+public const O_ACCMODE: i64 = 3i64;
+public const O_RDONLY: i64 = 0i64;
+public const O_WRONLY: i64 = 1i64;
+public const O_RDWR: i64 = 2i64;
+public const O_CREAT: i64 = 64i64;
+public const O_EXCL: i64 = 128i64;
+public const O_TRUNC: i64 = 512i64;
+public const O_APPEND: i64 = 1024i64;
+public const O_DIRECTORY_X64: i64 = 65536i64;
+public const O_NOFOLLOW_X64: i64 = 131072i64;
+public const O_DIRECTORY_ARM64: i64 = 16384i64;
+public const O_NOFOLLOW_ARM64: i64 = 32768i64;
+
+public const AT_SYMLINK_NOFOLLOW: i64 = 256i64;
+public const AT_REMOVEDIR: i64 = 512i64;
+public const AT_SYMLINK_FOLLOW: i64 = 1024i64;
+public const AT_EMPTY_PATH: i64 = 4096i64;
+
+public const SEEK_SET: i64 = 0i64;
+public const SEEK_CUR: i64 = 1i64;
+public const SEEK_END: i64 = 2i64;
+
+public const LOCK_SH: i64 = 1i64;
+public const LOCK_EX: i64 = 2i64;
+public const LOCK_NB: i64 = 4i64;
+public const LOCK_UN: i64 = 8i64;
+
+public const S_IFREG: u32 = 32768u32;
+public const S_IFDIR: u32 = 16384u32;
+public const S_IFLNK: u32 = 40960u32;
+const UMASK: u32 = 18u32; // 0o022
+const NAME_MAX: u64 = 255u64;
+const PATH_MAX: u64 = 4096u64;
+const SYMLINK_DEPTH: u64 = 40u64;
+const DESCRIPTOR_LIMIT: u64 = 1024u64;
+const NODE_LIMIT: u64 = 65536u64;
+const DIRECTORY_ENTRY_LIMIT: u64 = 65533u64;
+const LINK_LIMIT: u64 = 65535u64;
+public const TMPFS_CAPACITY: u64 = 67108864u64;
+const PAGE_SIZE: u64 = 4096u64;
+const DIRECTORY_ENTRY_SIZE: i64 = 20i64;
+const U64_MAX: u64 = 18446744073709551615u64;
+const NONE_INDEX: u64 = 18446744073709551615u64;
+public const ROOT_NODE: u64 = 0u64;
+
+public const ABI_LINUX_X64: u8 = 0u8;
+public const ABI_LINUX_ARM64: u8 = 1u8;
+public const ABI_DARWIN_ARM64: u8 = 2u8;
+
+const NODE_KIND_FREE: u8 = 0u8;
+const NODE_KIND_FILE: u8 = 1u8;
+const NODE_KIND_DIRECTORY: u8 = 2u8;
+const NODE_KIND_SYMLINK: u8 = 3u8;
+
+const GUEST_FREE: u8 = 0u8;
+const GUEST_STANDARD: u8 = 1u8;
+const GUEST_OPEN: u8 = 2u8;
+
+const LOCK_NONE: u8 = 0u8;
+const LOCK_SHARED: u8 = 1u8;
+const LOCK_EXCLUSIVE: u8 = 2u8;
+
+const FOLLOW_ALWAYS: u8 = 0u8;
+const FOLLOW_TRAILING_SLASH: u8 = 1u8;
+const FOLLOW_NEVER: u8 = 2u8;
+
+public const FIXTURE_READ_ABSENT: u8 = 0u8;
+public const FIXTURE_READ_PRESENT: u8 = 1u8;
+public const FIXTURE_READ_ERROR: u8 = 2u8;
+
+data Node [copy] {
+    kind: u8;
+    permissions: u32;
+    uid: u32;
+    gid: u32;
+    links: u64;
+    descriptions: u64;
+    parent: u64;
+    first_entry: u64;
+    entry_count: u64;
+    data_offset: u64;
+    data_len: u64;
+    data_cap: u64;
+    accessed_sec: i64;
+    accessed_nsec: i64;
+    modified_sec: i64;
+    modified_nsec: i64;
+    changed_sec: i64;
+    changed_nsec: i64;
+    flock_kind: u8;
+    flock_head: u64;
+}
+
+data DirEntry [copy] {
+    in_use: bool8;
+    name_offset: u64;
+    name_len: u64;
+    node_id: u64;
+    next: u64;
+}
+
+data Description [copy] {
+    in_use: bool8;
+    node_id: u64;
+    readable: bool8;
+    writable: bool8;
+    append: bool8;
+    offset: u64;
+    references: u64;
+}
+
+data GuestSlot [copy] {
+    kind: u8;
+    description_id: u64;
+}
+
+data LockHolder [copy] {
+    in_use: bool8;
+    description_id: u64;
+    next: u64;
+}
+
+public data PrivateFilesystem [linear] {
+    abi: u8;
+    stored_bytes: u64;
+    clock_sec: i64;
+    clock_nsec: i64;
+    free_entry_head: u64;
+    free_lock_head: u64;
+    nodes: |db|::DynamicBuffer<Node>;
+    free_nodes: |db|::DynamicBuffer<u64>;
+    entries: |db|::DynamicBuffer<DirEntry>;
+    names: |db|::DynamicBuffer<u8>;
+    payload: |db|::DynamicBuffer<u8>;
+    descriptions: |db|::DynamicBuffer<Description>;
+    free_descriptions: |db|::DynamicBuffer<u64>;
+    guests: |db|::DynamicBuffer<GuestSlot>;
+    locks: |db|::DynamicBuffer<LockHolder>;
+}
+
+public data CreateOutcome {
+    case Ok(filesystem: PrivateFilesystem);
+    case Failed;
+}
+
+public data RealpathOutcome [copy] {
+    errno: i64;
+    length: u64;
+}
+
+public data DirentriesOutcome [copy] {
+    errno: i64;
+    bytes_written: u64;
+    next_position: i64;
+}
+
+public data FixtureReadOutcome [copy] {
+    status: u8;
+    errno: i64;
+    length: u64;
+}
+
+data PathWalkResult [copy] {
+    errno: i64;
+    parent: u64;
+    name_start: u64;
+    name_len: u64;
+    found: bool8;
+    node_id: u64;
+    trailing_slash: bool8;
+}
+
+data PendingFrame [copy] {
+    from_payload: bool8;
+    base_offset: u64;
+    length: u64;
+    pos: u64;
+    trailing_slash: bool8;
+    final_policy: u8;
+}
+
+data FrameStep [copy] {
+    errno: i64;
+    comp_start: u64;
+    comp_len: u64;
+    next_pos: u64;
+    is_last: bool8;
+    dotted: bool8;
+    dot: bool8;
+    dotdot: bool8;
+    found: bool8;
+    node_id: u64;
+}
+
+data AllocSlot [copy] {
+    ok: bool8;
+    index: u64;
+}
+
+// ============================================================================
+// Lifecycle
+// ============================================================================
+
+public machine create(
+    abi: u8
+) -> CreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition abi <= ABI_DARWIN_ARM64 {
+        false -> CreateOutcome::Failed,
+        true -> allocate_nodes(abi)
+    }
+
+    machine allocate_nodes(
+        target_abi: u8
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<Node>(16u64) {
+            |db|::CreateOutcome::Failed -> CreateOutcome::Failed,
+            |db|::CreateOutcome::Ok { buffer as nodes_buf } -> allocate_free_nodes(target_abi, nodes_buf)
+        }
+    }
+
+    machine allocate_free_nodes(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<u64>(16u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as free_nodes_buf } -> allocate_entries(target_abi, nodes_buf, free_nodes_buf)
+        }
+    }
+
+    machine allocate_entries(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<DirEntry>(16u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as entries_buf } -> allocate_names(target_abi, nodes_buf, free_nodes_buf, entries_buf)
+        }
+    }
+
+    machine allocate_names(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<u8>(256u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<DirEntry>(move entries_buf);
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as names_buf } -> allocate_payload(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf)
+        }
+    }
+
+    machine allocate_payload(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>,
+        names_buf: |db|::DynamicBuffer<u8>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<u8>(256u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<u8>(move names_buf);
+                |db|::release::<DirEntry>(move entries_buf);
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as payload_buf } ->
+                allocate_descriptions(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf)
+        }
+    }
+
+    machine allocate_descriptions(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>,
+        names_buf: |db|::DynamicBuffer<u8>,
+        payload_buf: |db|::DynamicBuffer<u8>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<Description>(16u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<u8>(move payload_buf);
+                |db|::release::<u8>(move names_buf);
+                |db|::release::<DirEntry>(move entries_buf);
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as descs_buf } ->
+                allocate_free_descriptions(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf)
+        }
+    }
+
+    machine allocate_free_descriptions(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>,
+        names_buf: |db|::DynamicBuffer<u8>,
+        payload_buf: |db|::DynamicBuffer<u8>,
+        descs_buf: |db|::DynamicBuffer<Description>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<u64>(16u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<Description>(move descs_buf);
+                |db|::release::<u8>(move payload_buf);
+                |db|::release::<u8>(move names_buf);
+                |db|::release::<DirEntry>(move entries_buf);
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as free_descs_buf } ->
+                allocate_guests(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf, free_descs_buf)
+        }
+    }
+
+    machine allocate_guests(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>,
+        names_buf: |db|::DynamicBuffer<u8>,
+        payload_buf: |db|::DynamicBuffer<u8>,
+        descs_buf: |db|::DynamicBuffer<Description>,
+        free_descs_buf: |db|::DynamicBuffer<u64>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<GuestSlot>(16u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<u64>(move free_descs_buf);
+                |db|::release::<Description>(move descs_buf);
+                |db|::release::<u8>(move payload_buf);
+                |db|::release::<u8>(move names_buf);
+                |db|::release::<DirEntry>(move entries_buf);
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as guests_buf } ->
+                allocate_locks(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf, free_descs_buf, guests_buf)
+        }
+    }
+
+    machine allocate_locks(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>,
+        names_buf: |db|::DynamicBuffer<u8>,
+        payload_buf: |db|::DynamicBuffer<u8>,
+        descs_buf: |db|::DynamicBuffer<Description>,
+        free_descs_buf: |db|::DynamicBuffer<u64>,
+        guests_buf: |db|::DynamicBuffer<GuestSlot>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        match |db|::allocate::<LockHolder>(16u64) {
+            |db|::CreateOutcome::Failed -> {
+                |db|::release::<GuestSlot>(move guests_buf);
+                |db|::release::<u64>(move free_descs_buf);
+                |db|::release::<Description>(move descs_buf);
+                |db|::release::<u8>(move payload_buf);
+                |db|::release::<u8>(move names_buf);
+                |db|::release::<DirEntry>(move entries_buf);
+                |db|::release::<u64>(move free_nodes_buf);
+                |db|::release::<Node>(move nodes_buf);
+                CreateOutcome::Failed
+            },
+            |db|::CreateOutcome::Ok { buffer as locks_buf } ->
+                seed_root(target_abi, nodes_buf, free_nodes_buf, entries_buf, names_buf, payload_buf, descs_buf, free_descs_buf, guests_buf, locks_buf)
+        }
+    }
+
+    machine seed_root(
+        target_abi: u8,
+        nodes_buf: |db|::DynamicBuffer<Node>,
+        free_nodes_buf: |db|::DynamicBuffer<u64>,
+        entries_buf: |db|::DynamicBuffer<DirEntry>,
+        names_buf: |db|::DynamicBuffer<u8>,
+        payload_buf: |db|::DynamicBuffer<u8>,
+        descs_buf: |db|::DynamicBuffer<Description>,
+        free_descs_buf: |db|::DynamicBuffer<u64>,
+        guests_buf: |db|::DynamicBuffer<GuestSlot>,
+        locks_buf: |db|::DynamicBuffer<LockHolder>
+    ) -> CreateOutcome
+        reaches |vm|::OsPageMemory {
+        mutable fs: PrivateFilesystem = PrivateFilesystem {
+            abi: target_abi,
+            stored_bytes: 0u64,
+            clock_sec: 1700000000i64,
+            clock_nsec: 0i64,
+            free_entry_head: NONE_INDEX,
+            free_lock_head: NONE_INDEX,
+            nodes: move nodes_buf,
+            free_nodes: move free_nodes_buf,
+            entries: move entries_buf,
+            names: move names_buf,
+            payload: move payload_buf,
+            descriptions: move descs_buf,
+            free_descriptions: move free_descs_buf,
+            guests: move guests_buf,
+            locks: move locks_buf
+        };
+        let root: Node = Node {
+            kind: NODE_KIND_DIRECTORY,
+            permissions: 493u32, // 0o755
+            uid: 0u32,
+            gid: 0u32,
+            links: 1u64,
+            descriptions: 0u64,
+            parent: ROOT_NODE,
+            first_entry: NONE_INDEX,
+            entry_count: 0u64,
+            data_offset: 0u64,
+            data_len: 0u64,
+            data_cap: 0u64,
+            accessed_sec: 1700000000i64,
+            accessed_nsec: 0i64,
+            modified_sec: 1700000000i64,
+            modified_nsec: 0i64,
+            changed_sec: 1700000000i64,
+            changed_nsec: 0i64,
+            flock_kind: LOCK_NONE,
+            flock_head: NONE_INDEX
+        };
+        let std_slot: GuestSlot = GuestSlot { kind: GUEST_STANDARD, description_id: 0u64 };
+        let ok_root: bool8 = |db|::push_in_place::<Node>(@mutable fs.nodes, root);
+        let ok_in: bool8 = |db|::push_in_place::<GuestSlot>(@mutable fs.guests, std_slot);
+        let ok_out: bool8 = |db|::push_in_place::<GuestSlot>(@mutable fs.guests, std_slot);
+        let ok_err: bool8 = |db|::push_in_place::<GuestSlot>(@mutable fs.guests, std_slot);
+        match ok_root && ok_in && ok_out && ok_err {
+            true -> CreateOutcome::Ok { filesystem: move fs },
+            false -> {
+                release(move fs);
+                CreateOutcome::Failed
+            }
+        }
+    }
+}
+
+public machine release(
+    fs: PrivateFilesystem
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        abi as _,
+        stored_bytes as _,
+        clock_sec as _,
+        clock_nsec as _,
+        free_entry_head as _,
+        free_lock_head as _,
+        nodes,
+        free_nodes,
+        entries,
+        names,
+        payload,
+        descriptions,
+        free_descriptions,
+        guests,
+        locks
+    } = move fs;
+    |db|::release::<Node>(move nodes);
+    |db|::release::<u64>(move free_nodes);
+    |db|::release::<DirEntry>(move entries);
+    |db|::release::<u8>(move names);
+    |db|::release::<u8>(move payload);
+    |db|::release::<Description>(move descriptions);
+    |db|::release::<u64>(move free_descriptions);
+    |db|::release::<GuestSlot>(move guests);
+    |db|::release::<LockHolder>(move locks);
+}
+
+public machine select_abi(
+    fs: @mutable PrivateFilesystem,
+    abi: u8
+) -> bool8
+    reaches none {
+    match abi <= ABI_DARWIN_ARM64 {
+        true -> {
+            fs.abi = abi;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine set_clock(
+    fs: @mutable PrivateFilesystem,
+    seconds: i64,
+    nanoseconds: i64
+) -> bool8
+    reaches none {
+    match nanoseconds >= 0i64 && nanoseconds <= 999999999i64 {
+        true -> {
+            fs.clock_sec = seconds;
+            fs.clock_nsec = nanoseconds;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine live_node_count(
+    fs: @PrivateFilesystem
+) -> u64
+    reaches none {
+    |db|::len::<Node>(@fs.nodes) -| |db|::len::<u64>(@fs.free_nodes)
+}
+
+public machine stored_byte_count(
+    fs: @PrivateFilesystem
+) -> u64
+    reaches none {
+    fs.stored_bytes
+}
+
+public machine metadata_extent(
+    fs: @PrivateFilesystem
+) -> u64
+    reaches none {
+    match fs.abi == ABI_LINUX_ARM64 {
+        true -> 128u64,
+        false -> 144u64
+    }
+}
+
+public machine models_standard(
+    fs: @PrivateFilesystem,
+    guest_fd: i32
+) -> bool8
+    reaches none {
+    match guest_fd < 0i32 {
+        true -> false,
+        false -> {
+            let slot_index: u64 = guest_fd as u64;
+            let view: @[GuestSlot] = |db|::as_slice::<GuestSlot>(@fs.guests);
+            slot_index < view.length && view[slot_index].kind == GUEST_STANDARD
+        }
+    }
+}
+
+// ============================================================================
+// Low-level slab and byte helpers
+// ============================================================================
+
+machine copy_bytes_loop(
+    destination: @mutable [u8],
+    dst_offset: u64,
+    source: @[u8],
+    src_offset: u64,
+    count: u64,
+    cursor: u64
+)
+    requires cursor <= count
+    requires dst_offset <= destination.length && count <= destination.length - dst_offset
+    requires src_offset <= source.length && count <= source.length - src_offset
+    reaches none
+    terminates by count - cursor {
+    transition cursor < count {
+        false -> {},
+        true -> {
+            destination[dst_offset + cursor] = source[src_offset + cursor];
+            copy_bytes_loop(destination, dst_offset, source, src_offset, count, cursor + 1u64)
+        }
+    }
+}
+
+machine zero_bytes_loop(
+    destination: @mutable [u8],
+    offset: u64,
+    count: u64,
+    cursor: u64
+)
+    requires cursor <= count
+    requires offset <= destination.length && count <= destination.length - offset
+    reaches none
+    terminates by count - cursor {
+    transition cursor < count {
+        false -> {},
+        true -> {
+            destination[offset + cursor] = 0u8;
+            zero_bytes_loop(destination, offset, count, cursor + 1u64)
+        }
+    }
+}
+
+machine compare_bytes_loop(
+    left: @[u8],
+    left_offset: u64,
+    left_len: u64,
+    right: @[u8],
+    right_offset: u64,
+    right_len: u64,
+    cursor: u64
+) -> i8
+    requires left_offset <= left.length && left_len <= left.length - left_offset
+    requires right_offset <= right.length && right_len <= right.length - right_offset
+    requires cursor <= left_len && cursor <= right_len
+    reaches none
+    terminates by left_len - cursor {
+    transition {
+        cursor == left_len && cursor == right_len -> 0i8,
+        cursor == left_len -> -1i8,
+        cursor == right_len -> 1i8,
+        left[left_offset + cursor] < right[right_offset + cursor] -> -1i8,
+        left[left_offset + cursor] > right[right_offset + cursor] -> 1i8,
+        cursor + 1u64 <= right_len -> compare_bytes_loop(left, left_offset, left_len, right, right_offset, right_len, cursor + 1u64),
+        _ -> 1i8
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    left_offset: u64,
+    left_len: u64,
+    right: @[u8],
+    right_offset: u64,
+    right_len: u64
+) -> bool8
+    reaches none {
+    match left_len != right_len {
+        true -> false,
+        false ->
+            match left_offset <= left.length && left_len <= left.length - left_offset && right_offset <= right.length && right_len <= right.length - right_offset {
+                false -> false,
+                true -> compare_bytes_loop(left, left_offset, left_len, right, right_offset, right_len, 0u64) == 0i8
+            }
+    }
+}
+
+machine contains_nul(
+    bytes: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= bytes.length
+    reaches none
+    terminates by bytes.length - cursor {
+    transition cursor < bytes.length {
+        false -> false,
+        true ->
+            match bytes[cursor] == 0u8 {
+                true -> true,
+                false -> contains_nul(bytes, cursor + 1u64)
+            }
+    }
+}
+
+machine put_u16_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u16
+)
+    reaches none {
+    transition offset <= buf.length {
+        false -> {},
+        true -> {
+            let window: @mutable [u8] = @mutable buf[offset..];
+            transition window.length >= 2u64 {
+                false -> {},
+                true -> {
+                    window[0u64] = (value & 255u16) as u8;
+                    window[1u64] = ((value >> 8u16) & 255u16) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine put_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    reaches none {
+    transition offset <= buf.length {
+        false -> {},
+        true -> {
+            let window: @mutable [u8] = @mutable buf[offset..];
+            transition window.length >= 4u64 {
+                false -> {},
+                true -> {
+                    window[0u64] = (value & 255u32) as u8;
+                    window[1u64] = ((value >> 8u32) & 255u32) as u8;
+                    window[2u64] = ((value >> 16u32) & 255u32) as u8;
+                    window[3u64] = ((value >> 24u32) & 255u32) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine put_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    reaches none {
+    transition offset <= buf.length {
+        false -> {},
+        true -> {
+            let window: @mutable [u8] = @mutable buf[offset..];
+            transition window.length >= 8u64 {
+                false -> {},
+                true -> {
+                    window[0u64] = (value & 255u64) as u8;
+                    window[1u64] = ((value >> 8u64) & 255u64) as u8;
+                    window[2u64] = ((value >> 16u64) & 255u64) as u8;
+                    window[3u64] = ((value >> 24u64) & 255u64) as u8;
+                    window[4u64] = ((value >> 32u64) & 255u64) as u8;
+                    window[5u64] = ((value >> 40u64) & 255u64) as u8;
+                    window[6u64] = ((value >> 48u64) & 255u64) as u8;
+                    window[7u64] = ((value >> 56u64) & 255u64) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine get_i64_le(
+    buf: @[u8],
+    offset: u64
+) -> i64
+    reaches none {
+    transition offset <= buf.length {
+        false -> 0i64,
+        true -> {
+            let window: @[u8] = @buf[offset..];
+            transition window.length >= 8u64 {
+                false -> 0i64,
+                true -> {
+                    let b0: u64 = window[0u64] as u64;
+                    let b1: u64 = window[1u64] as u64;
+                    let b2: u64 = window[2u64] as u64;
+                    let b3: u64 = window[3u64] as u64;
+                    let b4: u64 = window[4u64] as u64;
+                    let b5: u64 = window[5u64] as u64;
+                    let b6: u64 = window[6u64] as u64;
+                    let b7: u64 = window[7u64] as u64;
+                    let raw: u64 = b0 | (b1 *% 256u64) | (b2 *% 65536u64) | (b3 *% 16777216u64) | (b4 *% 4294967296u64) | (b5 *% 1099511627776u64) | (b6 *% 281474976710656u64) | (b7 *% 72057594037927936u64);
+                    match raw <= 9223372036854775807u64 {
+                        true -> raw as i64,
+                        false -> 0i64 - ((18446744073709551615u64 - raw) as i64) - 1i64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_directory_node(
+    fs: @PrivateFilesystem,
+    node_id: u64
+) -> bool8
+    reaches none {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    node_id < nodes_view.length && nodes_view[node_id].kind == NODE_KIND_DIRECTORY
+}
+
+// Owner bits: 4 read, 2 write, 1 search.
+machine permits(
+    fs: @PrivateFilesystem,
+    node_id: u64,
+    bit: u32
+) -> bool8
+    reaches none {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    let mask: u32 = (bit & 7u32) * 64u32;
+    node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE && (nodes_view[node_id].permissions & mask) != 0u32
+}
+
+machine description_of(
+    fs: @PrivateFilesystem,
+    guest_fd: i32
+) -> AllocSlot
+    reaches none {
+    match guest_fd < 0i32 {
+        true -> AllocSlot { ok: false, index: NONE_INDEX },
+        false -> {
+            let slot: u64 = guest_fd as u64;
+            let guests_view: @[GuestSlot] = |db|::as_slice::<GuestSlot>(@fs.guests);
+            match slot < guests_view.length && guests_view[slot].kind == GUEST_OPEN {
+                true -> AllocSlot { ok: true, index: guests_view[slot].description_id },
+                false -> AllocSlot { ok: false, index: NONE_INDEX }
+            }
+        }
+    }
+}
+
+machine node_of(
+    fs: @PrivateFilesystem,
+    guest_fd: i32
+) -> AllocSlot
+    reaches none {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match desc_slot.ok {
+        false -> AllocSlot { ok: false, index: NONE_INDEX },
+        true -> {
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_slot.index < descs_view.length && descs_view[desc_slot.index].in_use {
+                true -> AllocSlot { ok: true, index: descs_view[desc_slot.index].node_id },
+                false -> AllocSlot { ok: false, index: NONE_INDEX }
+            }
+        }
+    }
+}
+
+machine directory_operand_node(
+    fs: @PrivateFilesystem,
+    at_fd: i32
+) -> AllocSlot
+    reaches none {
+    match at_fd == LINUX_AT_FDCWD {
+        true -> AllocSlot { ok: true, index: ROOT_NODE },
+        false -> node_of(fs, at_fd)
+    }
+}
+
+machine has_free_guest_slot(
+    fs: @PrivateFilesystem
+) -> bool8
+    reaches none {
+    let guests_view: @[GuestSlot] = |db|::as_slice::<GuestSlot>(@fs.guests);
+    match guests_view.length < DESCRIPTOR_LIMIT {
+        true -> true,
+        false -> scan_free(guests_view, 0u64)
+    }
+
+    machine scan_free(
+        guests: @[GuestSlot],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= guests.length
+        reaches none
+        terminates by guests.length - cursor {
+        transition cursor < guests.length {
+            false -> false,
+            true ->
+                match guests[cursor].kind == GUEST_FREE {
+                    true -> true,
+                    false -> scan_free(guests, cursor + 1u64)
+                }
+        }
+    }
+}
+
+machine find_free_guest_slot(
+    guests: @[GuestSlot],
+    cursor: u64
+) -> u64
+    requires cursor <= guests.length
+    reaches none
+    terminates by guests.length - cursor {
+    transition cursor < guests.length {
+        false -> NONE_INDEX,
+        true ->
+            match guests[cursor].kind == GUEST_FREE {
+                true -> cursor,
+                false -> find_free_guest_slot(guests, cursor + 1u64)
+            }
+    }
+}
+
+machine allocate_guest(
+    fs: @mutable PrivateFilesystem,
+    description_id: u64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let existing: u64 = find_free_guest_slot(|db|::as_slice::<GuestSlot>(@fs.guests), 0u64);
+    match existing != NONE_INDEX {
+        true -> {
+            let guests_mut: @mutable [GuestSlot] = |db|::as_mut_slice::<GuestSlot>(@mutable fs.guests);
+            match existing < guests_mut.length && existing <= 9223372036854775807u64 {
+                true -> {
+                    guests_mut[existing] = GuestSlot { kind: GUEST_OPEN, description_id: description_id };
+                    existing as i64
+                },
+                false -> {
+                    close_description(fs, description_id);
+                    0i64 - EMFILE
+                }
+            }
+        },
+        false -> {
+            let cur_len: u64 = |db|::len::<GuestSlot>(@fs.guests);
+            match cur_len >= DESCRIPTOR_LIMIT {
+                true -> {
+                    close_description(fs, description_id);
+                    0i64 - EMFILE
+                },
+                false ->
+                    match |db|::push_in_place::<GuestSlot>(@mutable fs.guests, GuestSlot { kind: GUEST_OPEN, description_id: description_id })
+                            && cur_len <= 9223372036854775807u64 {
+                        true -> cur_len as i64,
+                        false -> {
+                            close_description(fs, description_id);
+                            0i64 - EMFILE
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine open_description(
+    fs: @mutable PrivateFilesystem,
+    node_id: u64,
+    readable: bool8,
+    writable: bool8,
+    append: bool8
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+    match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
+        false -> 0i64 - EBADF,
+        true -> {
+            nodes_mut[node_id].descriptions = nodes_mut[node_id].descriptions +| 1u64;
+            let desc: Description = Description {
+                in_use: true,
+                node_id: node_id,
+                readable: readable,
+                writable: writable,
+                append: append,
+                offset: 0u64,
+                references: 1u64
+            };
+            let free_len: u64 = |db|::len::<u64>(@fs.free_descriptions);
+            match free_len > 0u64 {
+                true -> {
+                    let free_idx: u64 = |db|::as_slice::<u64>(@fs.free_descriptions)[free_len - 1u64];
+                    |db|::truncate::<u64>(@mutable fs.free_descriptions, free_len - 1u64);
+                    let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+                    match free_idx < descs_mut.length {
+                        true -> {
+                            descs_mut[free_idx] = desc;
+                            allocate_guest(fs, free_idx)
+                        },
+                        false -> 0i64 - EBADF
+                    }
+                },
+                false -> {
+                    let desc_id: u64 = |db|::len::<Description>(@fs.descriptions);
+                    match |db|::push_in_place::<Description>(@mutable fs.descriptions, desc) {
+                        true -> allocate_guest(fs, desc_id),
+                        false -> 0i64 - EMFILE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine remove_lock_holder(
+    fs: @mutable PrivateFilesystem,
+    node_id: u64,
+    description_id: u64
+)
+    reaches none {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
+        false -> {},
+        true -> {
+            let head: u64 = nodes_view[node_id].flock_head;
+            let next_head: u64 = unlink_lock(fs, head, NONE_INDEX, head, description_id, |db|::len::<LockHolder>(@fs.locks));
+            let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+            match node_id < nodes_mut.length {
+                true -> {
+                    nodes_mut[node_id].flock_head = next_head;
+                    match next_head == NONE_INDEX {
+                        true -> {
+                            nodes_mut[node_id].flock_kind = LOCK_NONE;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine unlink_lock(
+        fs: @mutable PrivateFilesystem,
+        head: u64,
+        prev: u64,
+        curr: u64,
+        target_desc: u64,
+        steps: u64
+    ) -> u64
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> head,
+            false -> {
+                let locks_view: @[LockHolder] = |db|::as_slice::<LockHolder>(@fs.locks);
+                match curr < locks_view.length && locks_view[curr].in_use {
+                    false ->
+                        match prev == NONE_INDEX {
+                            true -> NONE_INDEX,
+                            false -> head
+                        },
+                    true -> {
+                        let next_slot: u64 = locks_view[curr].next;
+                        let matches_target: bool8 = locks_view[curr].description_id == target_desc;
+                        match matches_target {
+                            true -> {
+                                let old_free: u64 = fs.free_lock_head;
+                                let locks_mut: @mutable [LockHolder] = |db|::as_mut_slice::<LockHolder>(@mutable fs.locks);
+                                match curr < locks_mut.length {
+                                    true -> {
+                                        locks_mut[curr] = LockHolder { in_use: false, description_id: 0u64, next: old_free };
+                                        fs.free_lock_head = curr;
+                                    },
+                                    false -> {}
+                                };
+                                match prev == NONE_INDEX {
+                                    true -> next_slot,
+                                    false -> {
+                                        match prev < locks_mut.length {
+                                            true -> {
+                                                locks_mut[prev].next = next_slot;
+                                            },
+                                            false -> {}
+                                        };
+                                        head
+                                    }
+                                }
+                            },
+                            false -> unlink_lock(fs, head, curr, next_slot, target_desc, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine release_node(
+    fs: @mutable PrivateFilesystem,
+    node_id: u64
+)
+    reaches |vm|::OsPageMemory {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match node_id != ROOT_NODE && node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
+        false -> {},
+        true -> {
+            let n: Node = nodes_view[node_id];
+            match n.links == 0u64 && n.descriptions == 0u64 {
+                false -> {},
+                true -> {
+                    match n.kind == NODE_KIND_FILE || n.kind == NODE_KIND_SYMLINK {
+                        true -> {
+                            fs.stored_bytes = fs.stored_bytes -| n.data_len;
+                        },
+                        false -> {}
+                    };
+                    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                    match node_id < nodes_mut.length {
+                        true -> {
+                            nodes_mut[node_id] = Node {
+                                kind: NODE_KIND_FREE,
+                                first_entry: NONE_INDEX,
+                                flock_head: NONE_INDEX,
+                                ..
+                            };
+                            _ = |db|::push_in_place::<u64>(@mutable fs.free_nodes, node_id);
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine close_description(
+    fs: @mutable PrivateFilesystem,
+    description_id: u64
+)
+    reaches |vm|::OsPageMemory {
+    let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+    match description_id < descs_view.length && descs_view[description_id].in_use {
+        false -> {},
+        true -> {
+            let old_refs: u64 = descs_view[description_id].references;
+            let node_id: u64 = descs_view[description_id].node_id;
+            match old_refs > 1u64 {
+                true -> {
+                    let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+                    match description_id < descs_mut.length {
+                        true -> {
+                            descs_mut[description_id].references = old_refs - 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {
+                    let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+                    match description_id < descs_mut.length {
+                        true -> {
+                            descs_mut[description_id] = Description { in_use: false, .. };
+                            _ = |db|::push_in_place::<u64>(@mutable fs.free_descriptions, description_id);
+                        },
+                        false -> {}
+                    };
+                    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                    match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
+                        true -> {
+                            nodes_mut[node_id].descriptions = nodes_mut[node_id].descriptions -| 1u64;
+                        },
+                        false -> {}
+                    };
+                    remove_lock_holder(fs, node_id, description_id);
+                    release_node(fs, node_id);
+                }
+            }
+        }
+    }
+}
+
+machine insert_node(
+    fs: @mutable PrivateFilesystem,
+    node: Node
+) -> AllocSlot
+    reaches |vm|::OsPageMemory {
+    match live_node_count(fs) >= NODE_LIMIT {
+        true -> AllocSlot { ok: false, index: NONE_INDEX },
+        false -> {
+            let free_len: u64 = |db|::len::<u64>(@fs.free_nodes);
+            match free_len > 0u64 {
+                true -> {
+                    let free_idx: u64 = |db|::as_slice::<u64>(@fs.free_nodes)[free_len - 1u64];
+                    |db|::truncate::<u64>(@mutable fs.free_nodes, free_len - 1u64);
+                    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                    match free_idx < nodes_mut.length {
+                        true -> {
+                            nodes_mut[free_idx] = node;
+                            AllocSlot { ok: true, index: free_idx }
+                        },
+                        false -> AllocSlot { ok: false, index: NONE_INDEX }
+                    }
+                },
+                false -> {
+                    let idx: u64 = |db|::len::<Node>(@fs.nodes);
+                    match |db|::push_in_place::<Node>(@mutable fs.nodes, node) {
+                        true -> AllocSlot { ok: true, index: idx },
+                        false -> AllocSlot { ok: false, index: NONE_INDEX }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Sorted directory entry operations (intrusive sorted singly-linked list)
+// ============================================================================
+
+machine find_dir_entry(
+    fs: @PrivateFilesystem,
+    directory: u64,
+    name_buf: @[u8],
+    name_start: u64,
+    name_len: u64
+) -> AllocSlot
+    reaches none {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
+        false -> AllocSlot { ok: false, index: NONE_INDEX },
+        true -> scan(fs, nodes_view[directory].first_entry, name_buf, name_start, name_len, |db|::len::<DirEntry>(@fs.entries))
+    }
+
+    machine scan(
+        fs: @PrivateFilesystem,
+        curr: u64,
+        name_buf: @[u8],
+        name_start: u64,
+        name_len: u64,
+        steps: u64
+    ) -> AllocSlot
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> AllocSlot { ok: false, index: NONE_INDEX },
+            false -> {
+                let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+                match curr < entries_view.length && entries_view[curr].in_use {
+                    false -> AllocSlot { ok: false, index: NONE_INDEX },
+                    true -> {
+                        let e: DirEntry = entries_view[curr];
+                        match e.name_offset <= names_view.length && e.name_len <= names_view.length - e.name_offset && name_start <= name_buf.length
+                                && name_len <= name_buf.length - name_start {
+                            false -> AllocSlot { ok: false, index: NONE_INDEX },
+                            true -> {
+                                let ord: i8 = compare_bytes_loop(names_view, e.name_offset, e.name_len, name_buf, name_start, name_len, 0u64);
+                                match ord {
+                                    0i8 -> AllocSlot { ok: true, index: e.node_id },
+                                    1i8 -> AllocSlot { ok: false, index: NONE_INDEX },
+                                    _ -> scan(fs, e.next, name_buf, name_start, name_len, steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine can_link_entry(
+    fs: @PrivateFilesystem,
+    directory: u64,
+    name_buf: @[u8],
+    name_start: u64,
+    name_len: u64
+) -> i64
+    reaches none {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
+        false -> ENOTDIR,
+        true ->
+            match find_dir_entry(fs, directory, name_buf, name_start, name_len).ok {
+                true -> EEXIST,
+                false ->
+                    match nodes_view[directory].entry_count >= DIRECTORY_ENTRY_LIMIT {
+                        true -> ENOSPC,
+                        false -> 0i64
+                    }
+            }
+    }
+}
+
+machine link_entry(
+    fs: @mutable PrivateFilesystem,
+    directory: u64,
+    name_buf: @[u8],
+    name_start: u64,
+    name_len: u64,
+    child_node: u64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let check_err: i64 = can_link_entry(fs, directory, name_buf, name_start, name_len);
+    match check_err != 0i64 {
+        true -> check_err,
+        false ->
+            match name_start <= name_buf.length && name_len <= name_buf.length - name_start {
+                false -> EINVAL,
+                true -> {
+                    let stored_name_offset: u64 = |db|::len::<u8>(@fs.names);
+                    match |db|::extend_bytes_in_place(@mutable fs.names, @name_buf[name_start..name_start + name_len]) {
+                        false -> ENOSPC,
+                        true -> {
+                            let slot: AllocSlot = alloc_dir_entry(fs, stored_name_offset, name_len, child_node);
+                            match slot.ok {
+                                false -> ENOSPC,
+                                true -> finish_insert_sorted(fs, directory, slot.index, stored_name_offset, name_len)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine alloc_dir_entry(
+        fs: @mutable PrivateFilesystem,
+        name_offset: u64,
+        name_len: u64,
+        node_id: u64
+    ) -> AllocSlot
+        reaches |vm|::OsPageMemory {
+        let entry: DirEntry = DirEntry {
+            in_use: true,
+            name_offset: name_offset,
+            name_len: name_len,
+            node_id: node_id,
+            next: NONE_INDEX
+        };
+        let free_head: u64 = fs.free_entry_head;
+        match free_head != NONE_INDEX {
+            true -> {
+                let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
+                match free_head < entries_mut.length {
+                    true -> {
+                        let next_free: u64 = entries_mut[free_head].next;
+                        entries_mut[free_head] = entry;
+                        fs.free_entry_head = next_free;
+                        AllocSlot { ok: true, index: free_head }
+                    },
+                    false -> AllocSlot { ok: false, index: NONE_INDEX }
+                }
+            },
+            false -> {
+                let idx: u64 = |db|::len::<DirEntry>(@fs.entries);
+                match |db|::push_in_place::<DirEntry>(@mutable fs.entries, entry) {
+                    true -> AllocSlot { ok: true, index: idx },
+                    false -> AllocSlot { ok: false, index: NONE_INDEX }
+                }
+            }
+        }
+    }
+
+    machine finish_insert_sorted(
+        fs: @mutable PrivateFilesystem,
+        directory: u64,
+        new_entry: u64,
+        new_name_off: u64,
+        new_name_len: u64
+    ) -> i64
+        reaches none {
+        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+        match directory < nodes_view.length {
+            false -> ENOSPC,
+            true -> {
+                let head: u64 = nodes_view[directory].first_entry;
+                let next_head: u64 = insert_sorted_link(fs, head, NONE_INDEX, head, new_entry, new_name_off, new_name_len, |db|::len::<DirEntry>(@fs.entries));
+                let now_sec: i64 = fs.clock_sec;
+                let now_nsec: i64 = fs.clock_nsec;
+                let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                match directory < nodes_mut.length {
+                    true -> {
+                        nodes_mut[directory].first_entry = next_head;
+                        nodes_mut[directory].entry_count = nodes_mut[directory].entry_count +| 1u64;
+                        nodes_mut[directory].modified_sec = now_sec;
+                        nodes_mut[directory].modified_nsec = now_nsec;
+                        nodes_mut[directory].changed_sec = now_sec;
+                        nodes_mut[directory].changed_nsec = now_nsec;
+                        0i64
+                    },
+                    false -> ENOSPC
+                }
+            }
+        }
+    }
+
+    machine splice_entry_at(
+        fs: @mutable PrivateFilesystem,
+        head: u64,
+        prev: u64,
+        new_entry: u64,
+        after_entry: u64
+    ) -> u64
+        reaches none {
+        let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
+        match new_entry < entries_mut.length {
+            true -> {
+                entries_mut[new_entry].next = after_entry;
+            },
+            false -> {}
+        };
+        match prev == NONE_INDEX {
+            true -> new_entry,
+            false -> {
+                match prev < entries_mut.length {
+                    true -> {
+                        entries_mut[prev].next = new_entry;
+                    },
+                    false -> {}
+                };
+                head
+            }
+        }
+    }
+
+    machine insert_sorted_link(
+        fs: @mutable PrivateFilesystem,
+        head: u64,
+        prev: u64,
+        curr: u64,
+        new_entry: u64,
+        new_name_off: u64,
+        new_name_len: u64,
+        steps: u64
+    ) -> u64
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> splice_entry_at(fs, head, prev, new_entry, NONE_INDEX),
+            false -> {
+                let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+                match curr < entries_view.length && entries_view[curr].in_use {
+                    false -> splice_entry_at(fs, head, prev, new_entry, NONE_INDEX),
+                    true -> {
+                        let cur_entry: DirEntry = entries_view[curr];
+                        match cur_entry.name_offset <= names_view.length && cur_entry.name_len <= names_view.length - cur_entry.name_offset && new_name_off <= names_view.length
+                                && new_name_len <= names_view.length - new_name_off {
+                            false -> splice_entry_at(fs, head, prev, new_entry, curr),
+                            true -> {
+                                let ord: i8 = compare_bytes_loop(
+                                    names_view,
+                                    new_name_off,
+                                    new_name_len,
+                                    names_view,
+                                    cur_entry.name_offset,
+                                    cur_entry.name_len,
+                                    0u64
+                                );
+                                match ord < 0i8 {
+                                    true -> splice_entry_at(fs, head, prev, new_entry, curr),
+                                    false -> insert_sorted_link(fs, head, curr, cur_entry.next, new_entry, new_name_off, new_name_len, steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unlink_entry(
+    fs: @mutable PrivateFilesystem,
+    directory: u64,
+    name_buf: @[u8],
+    name_start: u64,
+    name_len: u64
+) -> AllocSlot
+    reaches none {
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match directory < nodes_view.length && nodes_view[directory].kind == NODE_KIND_DIRECTORY {
+        false -> AllocSlot { ok: false, index: NONE_INDEX },
+        true -> {
+            let head: u64 = nodes_view[directory].first_entry;
+            mutable removed_node: u64 = NONE_INDEX;
+            let next_head: u64 = remove_link(
+                fs,
+                head,
+                NONE_INDEX,
+                head,
+                name_buf,
+                name_start,
+                name_len,
+                @mutable removed_node,
+                |db|::len::<DirEntry>(@fs.entries)
+            );
+            match removed_node == NONE_INDEX {
+                true -> AllocSlot { ok: false, index: NONE_INDEX },
+                false -> {
+                    let now_sec: i64 = fs.clock_sec;
+                    let now_nsec: i64 = fs.clock_nsec;
+                    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                    match directory < nodes_mut.length {
+                        true -> {
+                            nodes_mut[directory].first_entry = next_head;
+                            nodes_mut[directory].entry_count = nodes_mut[directory].entry_count -| 1u64;
+                            nodes_mut[directory].modified_sec = now_sec;
+                            nodes_mut[directory].modified_nsec = now_nsec;
+                            nodes_mut[directory].changed_sec = now_sec;
+                            nodes_mut[directory].changed_nsec = now_nsec;
+                            AllocSlot { ok: true, index: removed_node }
+                        },
+                        false -> AllocSlot { ok: false, index: NONE_INDEX }
+                    }
+                }
+            }
+        }
+    }
+
+    machine remove_link(
+        fs: @mutable PrivateFilesystem,
+        head: u64,
+        prev: u64,
+        curr: u64,
+        name_buf: @[u8],
+        name_start: u64,
+        name_len: u64,
+        removed_out: @mutable u64,
+        steps: u64
+    ) -> u64
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> head,
+            false -> {
+                let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+                let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+                match curr < entries_view.length && entries_view[curr].in_use {
+                    false -> head,
+                    true -> {
+                        let e: DirEntry = entries_view[curr];
+                        match bytes_eq(names_view, e.name_offset, e.name_len, name_buf, name_start, name_len) {
+                            true -> {
+                                $removed_out = e.node_id;
+                                let old_free: u64 = fs.free_entry_head;
+                                let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
+                                match curr < entries_mut.length {
+                                    true -> {
+                                        entries_mut[curr] = DirEntry { in_use: false, next: old_free, .. };
+                                        fs.free_entry_head = curr;
+                                    },
+                                    false -> {}
+                                };
+                                match prev == NONE_INDEX {
+                                    true -> e.next,
+                                    false -> {
+                                        match prev < entries_mut.length {
+                                            true -> {
+                                                entries_mut[prev].next = e.next;
+                                            },
+                                            false -> {}
+                                        };
+                                        head
+                                    }
+                                }
+                            },
+                            false -> remove_link(fs, head, curr, e.next, name_buf, name_start, name_len, removed_out, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Payload resize (64 MiB tmpfs capacity accounting)
+// ============================================================================
+
+machine resize_node(
+    fs: @mutable PrivateFilesystem,
+    node_id: u64,
+    new_len: u64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let stored: u64 = fs.stored_bytes;
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match node_id < nodes_view.length && nodes_view[node_id].kind == NODE_KIND_FILE {
+        false -> EINVAL,
+        true -> {
+            let n: Node = nodes_view[node_id];
+            match new_len > TMPFS_CAPACITY {
+                true -> EFBIG,
+                false -> {
+                    let base: u64 = stored -| n.data_len;
+                    match new_len <= U64_MAX - base {
+                        false -> EFBIG,
+                        true -> {
+                            let grown: u64 = base +| new_len;
+                            match grown > TMPFS_CAPACITY {
+                                true -> ENOSPC,
+                                false -> apply_resize(fs, node_id, n, new_len, grown)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_resize(
+        fs: @mutable PrivateFilesystem,
+        node_id: u64,
+        n: Node,
+        new_len: u64,
+        grown: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        match new_len <= n.data_cap {
+            true -> {
+                match new_len > n.data_len {
+                    true -> {
+                        let p_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable fs.payload);
+                        let start: u64 = n.data_offset +| n.data_len;
+                        let delta: u64 = new_len - n.data_len;
+                        match start <= p_mut.length && delta <= p_mut.length - start {
+                            true -> {
+                                zero_bytes_loop(p_mut, start, delta, 0u64);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                commit_resize_meta(fs, node_id, n.data_offset, new_len, n.data_cap, grown)
+            },
+            false -> {
+                let new_off: u64 = |db|::len::<u8>(@fs.payload);
+                let new_cap: u64 = match n.data_cap <= U64_MAX / 2u64 && n.data_cap * 2u64 >= new_len {
+                    true -> n.data_cap * 2u64,
+                    false -> new_len
+                };
+                match new_off > U64_MAX - new_cap {
+                    true -> EFBIG,
+                    false ->
+                        match |db|::resize_zeroed_in_place::<u8>(@mutable fs.payload, new_off + new_cap) {
+                            false -> ENOSPC,
+                            true -> {
+                                let p_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable fs.payload);
+                                match n.data_len > 0u64 && n.data_offset <= p_mut.length && n.data_len <= p_mut.length - n.data_offset && new_off <= p_mut.length
+                                        && n.data_len <= p_mut.length - new_off {
+                                    true -> {
+                                        copy_existing(p_mut, n.data_offset, new_off, n.data_len, 0u64);
+                                    },
+                                    false -> {}
+                                };
+                                commit_resize_meta(fs, node_id, new_off, new_len, new_cap, grown)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine copy_existing(
+        buf: @mutable [u8],
+        src_off: u64,
+        dst_off: u64,
+        count: u64,
+        cursor: u64
+    )
+        requires cursor <= count
+        requires src_off <= buf.length && count <= buf.length - src_off
+        requires dst_off <= buf.length && count <= buf.length - dst_off
+        reaches none
+        terminates by count - cursor {
+        transition cursor < count {
+            false -> {},
+            true -> {
+                let byte_val: u8 = buf[src_off + cursor];
+                buf[dst_off + cursor] = byte_val;
+                copy_existing(buf, src_off, dst_off, count, cursor + 1u64)
+            }
+        }
+    }
+
+    machine commit_resize_meta(
+        fs: @mutable PrivateFilesystem,
+        node_id: u64,
+        data_offset: u64,
+        data_len: u64,
+        data_cap: u64,
+        grown: u64
+    ) -> i64
+        reaches none {
+        let now_sec: i64 = fs.clock_sec;
+        let now_nsec: i64 = fs.clock_nsec;
+        let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+        match node_id < nodes_mut.length {
+            true -> {
+                nodes_mut[node_id].data_offset = data_offset;
+                nodes_mut[node_id].data_len = data_len;
+                nodes_mut[node_id].data_cap = data_cap;
+                nodes_mut[node_id].modified_sec = now_sec;
+                nodes_mut[node_id].modified_nsec = now_nsec;
+                nodes_mut[node_id].changed_sec = now_sec;
+                nodes_mut[node_id].changed_nsec = now_nsec;
+                fs.stored_bytes = grown;
+                0i64
+            },
+            false -> EINVAL
+        }
+    }
+}
+
+// ============================================================================
+// Path parsing, lookup, symlink traversal, and realpath
+// ============================================================================
+
+machine is_dot(
+    buf: @[u8],
+    start: u64,
+    len: u64
+) -> bool8
+    reaches none {
+    len == 1u64 && start < buf.length && buf[start] == 46u8
+}
+
+machine is_dotdot(
+    buf: @[u8],
+    start: u64,
+    len: u64
+) -> bool8
+    reaches none {
+    transition len == 2u64 {
+        false -> false,
+        true -> {
+            transition start <= buf.length {
+                false -> false,
+                true -> {
+                    let tail: @[u8] = @buf[start..];
+                    transition tail.length >= 2u64 {
+                        false -> false,
+                        true -> tail[0u64] == 46u8 && tail[1u64] == 46u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_slashes(
+    path: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= path.length
+    ensures result >= pos && result <= path.length
+    reaches none
+    terminates by path.length - pos {
+    transition pos < path.length {
+        false -> pos,
+        true ->
+            match path[pos] == 47u8 {
+                true -> skip_slashes(path, pos + 1u64),
+                false -> pos
+            }
+    }
+}
+
+machine scan_component_end(
+    path: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= path.length
+    ensures result >= pos && result <= path.length
+    reaches none
+    terminates by path.length - pos {
+    transition pos < path.length {
+        false -> pos,
+        true ->
+            match path[pos] == 47u8 {
+                true -> pos,
+                false -> scan_component_end(path, pos + 1u64)
+            }
+    }
+}
+
+machine decode_step_on_bytes(
+    fs: @PrivateFilesystem,
+    curr_dir: u64,
+    bytes: @[u8],
+    pos: u64
+) -> FrameStep
+    requires pos < bytes.length
+    reaches none {
+    let comp_end: u64 = scan_component_end(bytes, pos);
+    let comp_len: u64 = comp_end - pos;
+    let after_slashes: u64 = skip_slashes(bytes, comp_end);
+    let is_last: bool8 = after_slashes == bytes.length;
+    match {
+        comp_len > NAME_MAX -> FrameStep { errno: ENAMETOOLONG, .. },
+        !is_directory_node(fs, curr_dir) -> FrameStep { errno: ENOTDIR, .. },
+        !permits(fs, curr_dir, 1u32) -> FrameStep { errno: EACCES, .. },
+        _ -> {
+            let dot: bool8 = is_dot(bytes, pos, comp_len);
+            let dotdot: bool8 = is_dotdot(bytes, pos, comp_len);
+            let next_lookup: AllocSlot = match {
+                dot -> AllocSlot { ok: true, index: curr_dir },
+                dotdot -> {
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    match curr_dir < nodes_view.length && nodes_view[curr_dir].kind == NODE_KIND_DIRECTORY {
+                        true -> AllocSlot { ok: true, index: nodes_view[curr_dir].parent },
+                        false -> AllocSlot { ok: false, index: NONE_INDEX }
+                    }
+                },
+                _ -> find_dir_entry(fs, curr_dir, bytes, pos, comp_len)
+            };
+            FrameStep {
+                errno: 0i64,
+                comp_start: pos,
+                comp_len: comp_len,
+                next_pos: after_slashes,
+                is_last: is_last,
+                dotted: dot || dotdot,
+                dot: dot,
+                dotdot: dotdot,
+                found: next_lookup.ok,
+                node_id: next_lookup.index
+            }
+        }
+    }
+}
+
+machine walk_path(
+    fs: @PrivateFilesystem,
+    start_dir: u64,
+    path: @[u8],
+    final_policy: u8,
+    depth: @mutable u64
+) -> PathWalkResult
+    reaches |vm|::OsPageMemory {
+    let base_dir: u64 = match path.length > 0u64 && path[0u64] == 47u8 {
+        true -> ROOT_NODE,
+        false -> start_dir
+    };
+    let trailing_slash: bool8 = path.length > 0u64 && path[path.length - 1u64] == 47u8;
+    let first_start: u64 = skip_slashes(path, 0u64);
+    match first_start == path.length {
+        true ->
+            PathWalkResult {
+                errno: 0i64,
+                parent: base_dir,
+                name_start: 0u64,
+                name_len: 0u64,
+                found: true,
+                node_id: base_dir,
+                trailing_slash: trailing_slash
+            },
+        false -> {
+            transition |db|::allocate::<PendingFrame>(16u64) {
+                |db|::CreateOutcome::Failed -> PathWalkResult { errno: ENOSPC, .. },
+                |db|::CreateOutcome::Ok { buffer as init_frames } -> {
+                    mutable frames: |db|::DynamicBuffer<PendingFrame> = move init_frames;
+                    let init_frame: PendingFrame = PendingFrame {
+                        from_payload: false,
+                        base_offset: 0u64,
+                        length: path.length,
+                        pos: first_start,
+                        trailing_slash: trailing_slash,
+                        final_policy: final_policy
+                    };
+                    let pushed: bool8 = |db|::push_in_place::<PendingFrame>(@mutable frames, init_frame);
+                    match pushed {
+                        false -> {
+                            |db|::release::<PendingFrame>(move frames);
+                            PathWalkResult { errno: ENOSPC, .. }
+                        },
+                        true -> {
+                            let result: PathWalkResult = walk_drive(fs, path, base_dir, @mutable frames, depth, 167936u64);
+                            |db|::release::<PendingFrame>(move frames);
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_drive(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        curr_dir: u64,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> PathWalkResult
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> PathWalkResult { errno: ELOOP, .. },
+            false -> {
+                let frame_count: u64 = |db|::len::<PendingFrame>(@($frames));
+                transition frame_count == 0u64 {
+                    true ->
+                        PathWalkResult {
+                            errno: 0i64,
+                            parent: curr_dir,
+                            name_start: 0u64,
+                            name_len: 0u64,
+                            found: true,
+                            node_id: curr_dir,
+                            trailing_slash: false
+                        },
+                    false -> {
+                        let frame: PendingFrame = |db|::as_slice::<PendingFrame>(@($frames))[frame_count - 1u64];
+                        |db|::truncate::<PendingFrame>(frames, frame_count - 1u64);
+                        let has_more_frames: bool8 = frame_count > 1u64;
+                        match frame.pos >= frame.length {
+                            true -> walk_finish_empty(fs, path, curr_dir, frame, has_more_frames, frames, depth, fuel - 1u64),
+                            false -> {
+                                let step: FrameStep = match frame.from_payload {
+                                    false ->
+                                        match frame.base_offset <= path.length && frame.length <= path.length - frame.base_offset && frame.pos < frame.length {
+                                            true -> decode_step_on_bytes(fs, curr_dir, @path[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                            false -> FrameStep { errno: EINVAL, .. }
+                                        },
+                                    true -> {
+                                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                                        match frame.base_offset <= p_view.length && frame.length <= p_view.length - frame.base_offset && frame.pos < frame.length {
+                                            true -> decode_step_on_bytes(fs, curr_dir, @p_view[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                            false -> FrameStep { errno: EINVAL, .. }
+                                        }
+                                    }
+                                };
+                                match step.errno != 0i64 {
+                                    true -> PathWalkResult { errno: step.errno, .. },
+                                    false -> walk_resolved(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_resolved(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        curr_dir: u64,
+        frame: PendingFrame,
+        step: FrameStep,
+        has_more_frames: bool8,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> PathWalkResult
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> PathWalkResult { errno: ELOOP, .. },
+            false -> {
+                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                let is_symlink: bool8 = step.found && step.node_id < nodes_view.length && nodes_view[step.node_id].kind == NODE_KIND_SYMLINK;
+                let follow_final: bool8 = match frame.final_policy {
+                    0u8 -> true,
+                    1u8 -> frame.trailing_slash,
+                    _ -> false
+                };
+                let must_follow: bool8 = is_symlink && (!step.is_last || has_more_frames || follow_final);
+                match must_follow {
+                    true -> walk_push_symlink(fs, path, curr_dir, frame, step.next_pos, step.is_last, step.node_id, frames, depth, fuel - 1u64),
+                    false ->
+                        match step.is_last {
+                            false ->
+                                match !step.found {
+                                    true -> PathWalkResult { errno: ENOENT, .. },
+                                    false -> {
+                                        let cont: PendingFrame = PendingFrame {
+                                            from_payload: frame.from_payload,
+                                            base_offset: frame.base_offset,
+                                            length: frame.length,
+                                            pos: step.next_pos,
+                                            trailing_slash: frame.trailing_slash,
+                                            final_policy: frame.final_policy
+                                        };
+                                        match |db|::push_in_place::<PendingFrame>(frames, cont) {
+                                            false -> PathWalkResult { errno: ENOSPC, .. },
+                                            true -> walk_drive(fs, path, step.node_id, frames, depth, fuel - 1u64)
+                                        }
+                                    }
+                                },
+                            true -> walk_finish_last(fs, path, curr_dir, frame, step, has_more_frames, frames, depth, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_finish_empty(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        curr_dir: u64,
+        frame: PendingFrame,
+        has_more_frames: bool8,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> PathWalkResult
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        match frame.final_policy != FOLLOW_NEVER && frame.trailing_slash && !is_directory_node(fs, curr_dir) {
+            true -> PathWalkResult { errno: ENOTDIR, .. },
+            false ->
+                match has_more_frames {
+                    false ->
+                        PathWalkResult {
+                            errno: 0i64,
+                            parent: curr_dir,
+                            name_start: 0u64,
+                            name_len: 0u64,
+                            found: true,
+                            node_id: curr_dir,
+                            trailing_slash: frame.trailing_slash
+                        },
+                    true -> walk_drive(fs, path, curr_dir, frames, depth, fuel)
+                }
+        }
+    }
+
+    machine walk_finish_last(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        curr_dir: u64,
+        frame: PendingFrame,
+        step: FrameStep,
+        has_more_frames: bool8,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> PathWalkResult
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        match has_more_frames {
+            true ->
+                match !step.found {
+                    true -> PathWalkResult { errno: ENOENT, .. },
+                    false ->
+                        match frame.trailing_slash && !is_directory_node(fs, step.node_id) {
+                            true -> PathWalkResult { errno: ENOTDIR, .. },
+                            false -> walk_drive(fs, path, step.node_id, frames, depth, fuel)
+                        }
+                },
+            false ->
+                match frame.final_policy != FOLLOW_NEVER && frame.trailing_slash && step.found && !is_directory_node(fs, step.node_id) {
+                    true -> PathWalkResult { errno: ENOTDIR, .. },
+                    false ->
+                        PathWalkResult {
+                            errno: 0i64,
+                            parent: curr_dir,
+                            name_start: match step.dotted {
+                                true -> 0u64,
+                                false -> step.comp_start
+                            },
+                            name_len: match step.dotted {
+                                true -> 0u64,
+                                false -> step.comp_len
+                            },
+                            found: step.found,
+                            node_id: step.node_id,
+                            trailing_slash: frame.trailing_slash
+                        }
+                }
+        }
+    }
+
+    machine walk_push_symlink(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        curr_dir: u64,
+        frame: PendingFrame,
+        next_pos: u64,
+        is_last: bool8,
+        link_node: u64,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> PathWalkResult
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> PathWalkResult { errno: ELOOP, .. },
+            false -> {
+                let next_depth: u64 = $depth +| 1u64;
+                $depth = next_depth;
+                match next_depth > SYMLINK_DEPTH {
+                    true -> PathWalkResult { errno: ELOOP, .. },
+                    false -> {
+                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                        match link_node < nodes_view.length {
+                            false -> PathWalkResult { errno: ENOENT, .. },
+                            true -> {
+                                let n: Node = nodes_view[link_node];
+                                walk_push_symlink_target(fs, path, curr_dir, frame, next_pos, is_last, n, frames, depth, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_push_symlink_target(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        curr_dir: u64,
+        frame: PendingFrame,
+        next_pos: u64,
+        is_last: bool8,
+        n: Node,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> PathWalkResult
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+        match n.data_offset <= p_view.length && n.data_len <= p_view.length - n.data_offset {
+            false -> PathWalkResult { errno: ENOENT, .. },
+            true -> {
+                let cont_ok: bool8 = match is_last {
+                    true -> true,
+                    false ->
+                        |db|::push_in_place::<PendingFrame>(
+                            frames,
+                            PendingFrame {
+                                from_payload: frame.from_payload,
+                                base_offset: frame.base_offset,
+                                length: frame.length,
+                                pos: next_pos,
+                                trailing_slash: frame.trailing_slash,
+                                final_policy: frame.final_policy
+                            }
+                        )
+                };
+                match !cont_ok {
+                    true -> PathWalkResult { errno: ENOSPC, .. },
+                    false -> {
+                        let target: @[u8] = @p_view[n.data_offset..n.data_offset + n.data_len];
+                        let sub_dir: u64 = match target.length > 0u64 && target [0u64] == 47u8 {
+                            true -> ROOT_NODE,
+                            false -> curr_dir
+                        };
+                        let sub_trailing: bool8 = (is_last && frame.trailing_slash) || (target.length > 0u64 && target [target.length - 1u64] == 47u8);
+                        let sub_frame: PendingFrame = PendingFrame {
+                            from_payload: true,
+                            base_offset: n.data_offset,
+                            length: n.data_len,
+                            pos: skip_slashes(target, 0u64),
+                            trailing_slash: sub_trailing,
+                            final_policy: FOLLOW_ALWAYS
+                        };
+                        match |db|::push_in_place::<PendingFrame>(frames, sub_frame) {
+                            false -> PathWalkResult { errno: ENOSPC, .. },
+                            true -> walk_drive(fs, path, sub_dir, frames, depth, fuel)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup(
+    fs: @PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    final_policy: u8
+) -> PathWalkResult
+    reaches |vm|::OsPageMemory {
+    match {
+        path.length == 0u64 -> PathWalkResult { errno: ENOENT, .. },
+        path.length >= PATH_MAX -> PathWalkResult { errno: ENAMETOOLONG, .. },
+        contains_nul(path, 0u64) -> PathWalkResult { errno: EINVAL, .. },
+        _ -> {
+            let start_slot: AllocSlot = match path[0u64] == 47u8 {
+                true -> AllocSlot { ok: true, index: ROOT_NODE },
+                false -> directory_operand_node(fs, at_fd)
+            };
+            match start_slot.ok {
+                false -> PathWalkResult { errno: EBADF, .. },
+                true ->
+                    match !is_directory_node(fs, start_slot.index) {
+                        true -> PathWalkResult { errno: ENOTDIR, .. },
+                        false -> {
+                            mutable depth: u64 = 0u64;
+                            walk_path(fs, start_slot.index, path, final_policy, @mutable depth)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine existing_node(
+    fs: @PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    follow: bool8
+) -> PathWalkResult
+    reaches |vm|::OsPageMemory {
+    let policy: u8 = match follow {
+        true -> FOLLOW_ALWAYS,
+        false -> FOLLOW_TRAILING_SLASH
+    };
+    let res: PathWalkResult = lookup(fs, at_fd, path, policy);
+    match res.errno != 0i64 {
+        true -> res,
+        false ->
+            match res.found {
+                true -> res,
+                false -> PathWalkResult { errno: ENOENT, .. }
+            }
+    }
+}
+
+machine creatable_check(
+    fs: @PrivateFilesystem,
+    res: PathWalkResult
+) -> i64
+    reaches none {
+    match res.name_len == 0u64 {
+        true ->
+            match res.found {
+                true -> EEXIST,
+                false -> ENOENT
+            },
+        false -> {
+            let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+            match res.parent < nodes_view.length && nodes_view[res.parent].links != 0u64 {
+                false -> ENOENT,
+                true ->
+                    match permits(fs, res.parent, 2u32) && permits(fs, res.parent, 1u32) {
+                        true -> 0i64,
+                        false -> EACCES
+                    }
+            }
+        }
+    }
+}
+
+public machine realpath(
+    fs: @PrivateFilesystem,
+    path: @[u8],
+    output: @mutable [u8]
+) -> RealpathOutcome
+    reaches |vm|::OsPageMemory
+    ensures result.errno != 0i64 || result.length <= output.length {
+    match {
+        path.length == 0u64 -> RealpathOutcome { errno: ENOENT, length: 0u64 },
+        path.length >= PATH_MAX -> RealpathOutcome { errno: ENAMETOOLONG, length: 0u64 },
+        contains_nul(path, 0u64) -> RealpathOutcome { errno: EINVAL, length: 0u64 },
+        _ ->
+            match |db|::allocate::<u64>(16u64) {
+                |db|::CreateOutcome::Failed -> RealpathOutcome { errno: ENOSPC, length: 0u64 },
+                |db|::CreateOutcome::Ok { buffer as starts_buf } -> {
+                    mutable starts: |db|::DynamicBuffer<u64> = move starts_buf;
+                    mutable current: u64 = ROOT_NODE;
+                    mutable out_len: u64 = 0u64;
+                    mutable depth: u64 = 0u64;
+                    let err: i64 = resolve_canon(fs, path, @mutable current, output, @mutable out_len, @mutable starts, @mutable depth);
+                    |db|::release::<u64>(move starts);
+                    match err != 0i64 {
+                        true -> RealpathOutcome { errno: err, length: 0u64 },
+                        false ->
+                            match out_len == 0u64 {
+                                true ->
+                                    match output.length >= 1u64 {
+                                        true -> {
+                                            output[0u64] = 47u8;
+                                            RealpathOutcome { errno: 0i64, length: 1u64 }
+                                        },
+                                        false -> RealpathOutcome { errno: EINVAL, length: 0u64 }
+                                    },
+                                false ->
+                                    match out_len >= PATH_MAX || out_len > output.length {
+                                        true -> RealpathOutcome { errno: ENAMETOOLONG, length: 0u64 },
+                                        false -> RealpathOutcome { errno: 0i64, length: out_len }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine resolve_canon(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        current: @mutable u64,
+        output: @mutable [u8],
+        out_len: @mutable u64,
+        starts: @mutable |db|::DynamicBuffer<u64>,
+        depth: @mutable u64
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        match {
+            path.length == 0u64 -> ENOENT,
+            path.length >= PATH_MAX -> ENAMETOOLONG,
+            _ -> {
+                match path[0u64] == 47u8 {
+                    true -> {
+                        $current = ROOT_NODE;
+                        $out_len = 0u64;
+                        |db|::clear::<u64>(starts);
+                    },
+                    false -> {}
+                };
+                let trailing_slash: bool8 = path[path.length - 1u64] == 47u8;
+                let first: u64 = skip_slashes(path, 0u64);
+                let err: i64 = canon_loop(fs, path, first, current, output, out_len, starts, depth, 167936u64);
+                match err != 0i64 {
+                    true -> err,
+                    false ->
+                        match trailing_slash && !is_directory_node(fs, $current) {
+                            true -> ENOTDIR,
+                            false -> 0i64
+                        }
+                }
+            }
+        }
+    }
+
+    machine canon_loop(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        pos: u64,
+        current: @mutable u64,
+        output: @mutable [u8],
+        out_len: @mutable u64,
+        starts: @mutable |db|::DynamicBuffer<u64>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> i64
+        requires pos <= path.length
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        match |db|::allocate::<PendingFrame>(16u64) {
+            |db|::CreateOutcome::Failed -> ENOSPC,
+            |db|::CreateOutcome::Ok { buffer as init_frames } -> {
+                mutable frames: |db|::DynamicBuffer<PendingFrame> = move init_frames;
+                let init: PendingFrame = PendingFrame {
+                    from_payload: false,
+                    base_offset: 0u64,
+                    length: path.length,
+                    pos: pos,
+                    trailing_slash: false,
+                    final_policy: FOLLOW_ALWAYS
+                };
+                let pushed: bool8 = |db|::push_in_place::<PendingFrame>(@mutable frames, init);
+                match pushed {
+                    false -> {
+                        |db|::release::<PendingFrame>(move frames);
+                        ENOSPC
+                    },
+                    true -> {
+                        let err: i64 = canon_drive(fs, path, current, output, out_len, starts, @mutable frames, depth, fuel);
+                        |db|::release::<PendingFrame>(move frames);
+                        err
+                    }
+                }
+            }
+        }
+    }
+
+    machine canon_drive(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        current: @mutable u64,
+        output: @mutable [u8],
+        out_len: @mutable u64,
+        starts: @mutable |db|::DynamicBuffer<u64>,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> ELOOP,
+            false -> {
+                let frame_count: u64 = |db|::len::<PendingFrame>(@($frames));
+                transition frame_count == 0u64 {
+                    true -> 0i64,
+                    false -> {
+                        let frame: PendingFrame = |db|::as_slice::<PendingFrame>(@($frames))[frame_count - 1u64];
+                        |db|::truncate::<PendingFrame>(frames, frame_count - 1u64);
+                        match frame.pos >= frame.length {
+                            true -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64),
+                            false -> {
+                                let step: FrameStep = match frame.from_payload {
+                                    false ->
+                                        match frame.base_offset <= path.length && frame.length <= path.length - frame.base_offset && frame.pos < frame.length {
+                                            true -> decode_step_on_bytes(fs, $current, @path[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                            false -> FrameStep { errno: EINVAL, .. }
+                                        },
+                                    true -> {
+                                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                                        match frame.base_offset <= p_view.length && frame.length <= p_view.length - frame.base_offset && frame.pos < frame.length {
+                                            true -> decode_step_on_bytes(fs, $current, @p_view[frame.base_offset..frame.base_offset + frame.length], frame.pos),
+                                            false -> FrameStep { errno: EINVAL, .. }
+                                        }
+                                    }
+                                };
+                                match step.errno != 0i64 {
+                                    true -> step.errno,
+                                    false -> {
+                                        let cont: PendingFrame = PendingFrame {
+                                            from_payload: frame.from_payload,
+                                            base_offset: frame.base_offset,
+                                            length: frame.length,
+                                            pos: step.next_pos,
+                                            trailing_slash: false,
+                                            final_policy: FOLLOW_ALWAYS
+                                        };
+                                        match step.next_pos < frame.length && !|db|::push_in_place::<PendingFrame>(frames, cont) {
+                                            true -> ENOSPC,
+                                            false -> canon_step(fs, path, frame, step, current, output, out_len, starts, frames, depth, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine canon_step(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        frame: PendingFrame,
+        step: FrameStep,
+        current: @mutable u64,
+        output: @mutable [u8],
+        out_len: @mutable u64,
+        starts: @mutable |db|::DynamicBuffer<u64>,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> ELOOP,
+            false -> {
+                match {
+                    step.dot -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64),
+                    step.dotdot -> {
+                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                        match $current < nodes_view.length && nodes_view[$current].kind == NODE_KIND_DIRECTORY {
+                            false -> ENOTDIR,
+                            true -> {
+                                $current = nodes_view[$current].parent;
+                                let slen: u64 = |db|::len::<u64>(@($starts));
+                                match slen > 0u64 {
+                                    true -> {
+                                        $out_len = |db|::as_slice::<u64>(@($starts))[slen - 1u64];
+                                        |db|::truncate::<u64>(starts, slen - 1u64);
+                                    },
+                                    false -> {}
+                                };
+                                canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
+                            }
+                        }
+                    },
+                    !step.found -> ENOENT,
+                    _ -> {
+                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                        match step.node_id < nodes_view.length && nodes_view[step.node_id].kind == NODE_KIND_SYMLINK {
+                            true -> canon_symlink(fs, path, nodes_view[step.node_id], current, output, out_len, starts, frames, depth, fuel - 1u64),
+                            false -> {
+                                let abs_start: u64 = frame.base_offset +| step.comp_start;
+                                let err: i64 = match frame.from_payload {
+                                    false ->
+                                        match abs_start <= path.length && step.comp_len <= path.length - abs_start {
+                                            true -> canon_append(path, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
+                                            false -> EINVAL
+                                        },
+                                    true -> {
+                                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                                        match abs_start <= p_view.length && step.comp_len <= p_view.length - abs_start {
+                                            true -> canon_append(p_view, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
+                                            false -> EINVAL
+                                        }
+                                    }
+                                };
+                                match err != 0i64 {
+                                    true -> err,
+                                    false -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine canon_symlink(
+        fs: @PrivateFilesystem,
+        path: @[u8],
+        n: Node,
+        current: @mutable u64,
+        output: @mutable [u8],
+        out_len: @mutable u64,
+        starts: @mutable |db|::DynamicBuffer<u64>,
+        frames: @mutable |db|::DynamicBuffer<PendingFrame>,
+        depth: @mutable u64,
+        fuel: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> ELOOP,
+            false -> {
+                let next_depth: u64 = $depth +| 1u64;
+                $depth = next_depth;
+                match next_depth > SYMLINK_DEPTH {
+                    true -> ELOOP,
+                    false -> {
+                        let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                        match n.data_offset <= p_view.length && n.data_len <= p_view.length - n.data_offset {
+                            false -> ENOENT,
+                            true -> {
+                                let target_slice: @[u8] = @p_view[n.data_offset..n.data_offset + n.data_len];
+                                let next_pos: u64 = match target_slice.length > 0u64 {
+                                    false -> skip_slashes(target_slice, 0u64),
+                                    true ->
+                                        match target_slice[0u64] == 47u8 {
+                                            true -> {
+                                                $current = ROOT_NODE;
+                                                $out_len = 0u64;
+                                                |db|::clear::<u64>(starts);
+                                                skip_slashes(target_slice, 0u64)
+                                            },
+                                            false -> skip_slashes(target_slice, 0u64)
+                                        }
+                                };
+                                let sub: PendingFrame = PendingFrame {
+                                    from_payload: true,
+                                    base_offset: n.data_offset,
+                                    length: n.data_len,
+                                    pos: next_pos,
+                                    trailing_slash: false,
+                                    final_policy: FOLLOW_ALWAYS
+                                };
+                                match |db|::push_in_place::<PendingFrame>(frames, sub) {
+                                    false -> ENOSPC,
+                                    true -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine canon_append(
+        path: @[u8],
+        comp_start: u64,
+        comp_len: u64,
+        found_index: u64,
+        current: @mutable u64,
+        output: @mutable [u8],
+        out_len: @mutable u64,
+        starts: @mutable |db|::DynamicBuffer<u64>
+    ) -> i64
+        requires comp_start <= path.length && comp_len <= path.length - comp_start
+        reaches |vm|::OsPageMemory {
+        let prev_len: u64 = $out_len;
+        match prev_len < output.length {
+            false -> ENAMETOOLONG,
+            true -> {
+                let next_base: u64 = prev_len + 1u64;
+                match comp_len <= output.length - next_base {
+                    false -> ENAMETOOLONG,
+                    true ->
+                        match |db|::push_in_place::<u64>(starts, prev_len) {
+                            false -> ENOSPC,
+                            true -> {
+                                output[prev_len] = 47u8;
+                                copy_bytes_loop(output, next_base, path, comp_start, comp_len, 0u64);
+                                $out_len = next_base +| comp_len;
+                                $current = found_index;
+                                0i64
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// File & directory syscall operations (return negated errno on failure)
+// ============================================================================
+
+public machine openat(
+    fs: @mutable PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    flags: i64,
+    mode: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let directory_flag: i64 = match fs.abi == ABI_LINUX_ARM64 {
+        true -> O_DIRECTORY_ARM64,
+        false -> O_DIRECTORY_X64
+    };
+    let nofollow_flag: i64 = match fs.abi == ABI_LINUX_ARM64 {
+        true -> O_NOFOLLOW_ARM64,
+        false -> O_NOFOLLOW_X64
+    };
+    let access: i64 = flags & O_ACCMODE;
+    match access == O_ACCMODE {
+        true -> 0i64 - EINVAL,
+        false -> {
+            let readable: bool8 = access != O_WRONLY;
+            let writable: bool8 = access == O_WRONLY || access == O_RDWR;
+            let create: bool8 = (flags & O_CREAT) != 0i64;
+            let exclusive: bool8 = create && (flags & O_EXCL) != 0i64;
+            let append: bool8 = (flags & O_APPEND) != 0i64;
+            let policy: u8 = match (flags & nofollow_flag) == 0i64 && !exclusive {
+                true -> FOLLOW_ALWAYS,
+                false -> FOLLOW_NEVER
+            };
+            let require_dir: bool8 = (flags & directory_flag) != 0i64;
+            let res: PathWalkResult = lookup(fs, at_fd, path, policy);
+            match res.errno != 0i64 {
+                true -> 0i64 -% res.errno,
+                false ->
+                    match res.found {
+                        true ->
+                            match exclusive {
+                                true -> 0i64 - EEXIST,
+                                false ->
+                                    open_existing(
+                                        fs,
+                                        res.node_id,
+                                        res.trailing_slash,
+                                        require_dir,
+                                        readable,
+                                        writable,
+                                        append,
+                                        create,
+                                        (flags & O_TRUNC) != 0i64
+                                    )
+                            },
+                        false ->
+                            match create {
+                                false -> 0i64 - ENOENT,
+                                true -> open_create(fs, res, path, require_dir, readable, writable, append, mode)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine open_existing(
+        fs: @mutable PrivateFilesystem,
+        node_id: u64,
+        trailing_slash: bool8,
+        require_dir: bool8,
+        readable: bool8,
+        writable: bool8,
+        append: bool8,
+        create: bool8,
+        truncate_file: bool8
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+        match node_id < nodes_view.length {
+            false -> 0i64 - EBADF,
+            true -> {
+                let kind: u8 = nodes_view[node_id].kind;
+                let shape_err: i64 = match kind {
+                    3u8 -> ELOOP, // symlink
+                    2u8 -> // directory
+                        match writable || create || truncate_file {
+                            true -> EISDIR,
+                            false -> 0i64
+                        },
+                    1u8 -> // regular file
+                        match trailing_slash || require_dir {
+                            true -> ENOTDIR,
+                            false -> 0i64
+                        },
+                    _ -> EBADF
+                };
+                match shape_err != 0i64 {
+                    true -> 0i64 - shape_err,
+                    false -> {
+                        let perm_ok: bool8 = (!readable || permits(fs, node_id, 4u32)) && (!writable || permits(fs, node_id, 2u32));
+                        match !perm_ok {
+                            true -> 0i64 - EACCES,
+                            false ->
+                                match !has_free_guest_slot(fs) {
+                                    true -> 0i64 - EMFILE,
+                                    false -> {
+                                        let trunc_err: i64 = match writable && truncate_file {
+                                            true -> resize_node(fs, node_id, 0u64),
+                                            false -> 0i64
+                                        };
+                                        match trunc_err != 0i64 {
+                                            true -> 0i64 -% trunc_err,
+                                            false -> open_description(fs, node_id, readable, writable, append)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine open_create(
+        fs: @mutable PrivateFilesystem,
+        res: PathWalkResult,
+        path: @[u8],
+        require_dir: bool8,
+        readable: bool8,
+        writable: bool8,
+        append: bool8,
+        mode: i64
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        match {
+            res.trailing_slash -> 0i64 - EISDIR,
+            require_dir -> 0i64 - ENOTDIR,
+            _ -> {
+                let c_err: i64 = creatable_check(fs, res);
+                match c_err != 0i64 {
+                    true -> 0i64 -% c_err,
+                    false ->
+                        match !has_free_guest_slot(fs) {
+                            true -> 0i64 - EMFILE,
+                            false -> {
+                                let l_err: i64 = can_link_entry(fs, res.parent, path, res.name_start, res.name_len);
+                                match l_err != 0i64 {
+                                    true -> 0i64 -% l_err,
+                                    false -> {
+                                        let perms: u32 = mode_bits(mode) & (~UMASK);
+                                        let new_node: Node = Node {
+                                            kind: NODE_KIND_FILE,
+                                            permissions: perms,
+                                            uid: 0u32,
+                                            gid: 0u32,
+                                            links: 1u64,
+                                            descriptions: 0u64,
+                                            parent: res.parent,
+                                            first_entry: NONE_INDEX,
+                                            entry_count: 0u64,
+                                            data_offset: 0u64,
+                                            data_len: 0u64,
+                                            data_cap: 0u64,
+                                            accessed_sec: fs.clock_sec,
+                                            accessed_nsec: fs.clock_nsec,
+                                            modified_sec: fs.clock_sec,
+                                            modified_nsec: fs.clock_nsec,
+                                            changed_sec: fs.clock_sec,
+                                            changed_nsec: fs.clock_nsec,
+                                            flock_kind: LOCK_NONE,
+                                            flock_head: NONE_INDEX
+                                        };
+                                        let alloc: AllocSlot = insert_node(fs, new_node);
+                                        finish_create_open(fs, alloc, res, path, readable, writable, append)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine finish_create_open(
+        fs: @mutable PrivateFilesystem,
+        alloc: AllocSlot,
+        res: PathWalkResult,
+        path: @[u8],
+        readable: bool8,
+        writable: bool8,
+        append: bool8
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        match !alloc.ok {
+            true -> 0i64 - ENOSPC,
+            false ->
+                match res.name_start <= path.length && res.name_len <= path.length - res.name_start {
+                    false -> 0i64 - EINVAL,
+                    true -> {
+                        let link_err: i64 = link_entry(fs, res.parent, path, res.name_start, res.name_len, alloc.index);
+                        match link_err != 0i64 {
+                            true -> 0i64 -% link_err,
+                            false -> open_description(fs, alloc.index, readable, writable, append)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine close(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match guest_fd < 0i32 {
+        true -> 0i64 - EBADF,
+        false -> {
+            let slot: u64 = guest_fd as u64;
+            let guests_view: @[GuestSlot] = |db|::as_slice::<GuestSlot>(@fs.guests);
+            match slot < guests_view.length {
+                false -> 0i64 - EBADF,
+                true -> {
+                    let entry: GuestSlot = guests_view[slot];
+                    match entry.kind {
+                        1u8 -> {
+                            let guests_mut: @mutable [GuestSlot] = |db|::as_mut_slice::<GuestSlot>(@mutable fs.guests);
+                            match slot < guests_mut.length {
+                                true -> {
+                                    guests_mut[slot] = GuestSlot { kind: GUEST_FREE, description_id: 0u64 };
+                                },
+                                false -> {}
+                            };
+                            0i64
+                        },
+                        2u8 -> {
+                            let guests_mut: @mutable [GuestSlot] = |db|::as_mut_slice::<GuestSlot>(@mutable fs.guests);
+                            match slot < guests_mut.length {
+                                true -> {
+                                    guests_mut[slot] = GuestSlot { kind: GUEST_FREE, description_id: 0u64 };
+                                },
+                                false -> {}
+                            };
+                            close_description(fs, entry.description_id);
+                            0i64
+                        },
+                        _ -> 0i64 - EBADF
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine dup(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> {
+            let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+            match desc_slot.index < descs_mut.length && descs_mut[desc_slot.index].in_use {
+                false -> 0i64 - EBADF,
+                true -> {
+                    descs_mut[desc_slot.index].references = descs_mut[desc_slot.index].references +| 1u64;
+                    allocate_guest(fs, desc_slot.index)
+                }
+            }
+        }
+    }
+}
+
+public machine lseek(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    offset: i64,
+    whence: i64
+) -> i64
+    reaches none {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> {
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_slot.index < descs_view.length && descs_view[desc_slot.index].in_use {
+                false -> 0i64 - EBADF,
+                true -> {
+                    let open: Description = descs_view[desc_slot.index];
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    let end: i64 = match open.node_id < nodes_view.length && nodes_view[open.node_id].kind == NODE_KIND_FILE {
+                        true -> u64_to_i64_clamp(nodes_view[open.node_id].data_len),
+                        false -> 0i64
+                    };
+                    let base_ok: bool8 = whence == SEEK_SET || whence == SEEK_CUR || whence == SEEK_END;
+                    match !base_ok {
+                        true -> 0i64 - EINVAL,
+                        false -> {
+                            let base: i64 = match whence {
+                                0i64 -> 0i64,
+                                1i64 -> u64_to_i64_clamp(open.offset),
+                                _ -> end
+                            };
+                            let next: i64 = base +% offset;
+                            let wrapped: bool8 = (offset > 0i64 && next < base) || (offset < 0i64 && next > base);
+                            match wrapped || next < 0i64 {
+                                true -> 0i64 - EINVAL,
+                                false -> {
+                                    let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+                                    match desc_slot.index < descs_mut.length {
+                                        true -> {
+                                            descs_mut[desc_slot.index].offset = next as u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    next
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8]
+) -> i64
+    reaches none {
+    transfer_in(fs, guest_fd, output, false, 0u64)
+}
+
+public machine pread64(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8],
+    offset: i64
+) -> i64
+    reaches none {
+    match offset < 0i64 {
+        true -> 0i64 - EINVAL,
+        false -> transfer_in(fs, guest_fd, output, true, offset as u64)
+    }
+}
+
+machine advance_desc_offset(
+    fs: @mutable PrivateFilesystem,
+    desc_index: u64,
+    new_offset: u64
+)
+    reaches none {
+    let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+    match desc_index < descs_mut.length {
+        true -> {
+            descs_mut[desc_index].offset = new_offset;
+        },
+        false -> {}
+    }
+}
+
+machine transfer_in(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8],
+    positioned: bool8,
+    explicit_offset: u64
+) -> i64
+    reaches none {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> {
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_slot.index < descs_view.length && descs_view[desc_slot.index].in_use && descs_view[desc_slot.index].readable {
+                false -> 0i64 - EBADF,
+                true -> {
+                    let open: Description = descs_view[desc_slot.index];
+                    let offset: u64 = match positioned {
+                        true -> explicit_offset,
+                        false -> open.offset
+                    };
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    match open.node_id < nodes_view.length && nodes_view[open.node_id].kind == NODE_KIND_FILE {
+                        false -> 0i64 - EISDIR,
+                        true -> {
+                            let n: Node = nodes_view[open.node_id];
+                            let start: u64 = match offset < n.data_len {
+                                true -> offset,
+                                false -> n.data_len
+                            };
+                            let avail: u64 = n.data_len - start;
+                            let count: u64 = match avail <= output.length {
+                                true -> avail,
+                                false -> output.length
+                            };
+                            let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                            let abs_start: u64 = n.data_offset +| start;
+                            match abs_start <= p_view.length && count <= p_view.length - abs_start && count <= output.length {
+                                false -> 0i64 - EINVAL,
+                                true -> {
+                                    copy_bytes_loop(output, 0u64, p_view, abs_start, count, 0u64);
+                                    let now_sec: i64 = fs.clock_sec;
+                                    let now_nsec: i64 = fs.clock_nsec;
+                                    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                    match open.node_id < nodes_mut.length {
+                                        true -> {
+                                            nodes_mut[open.node_id].accessed_sec = now_sec;
+                                            nodes_mut[open.node_id].accessed_nsec = now_nsec;
+                                        },
+                                        false -> {}
+                                    };
+                                    match !positioned {
+                                        true -> advance_desc_offset(fs, desc_slot.index, offset +| count),
+                                        false -> {}
+                                    };
+                                    match count <= 9223372036854775807u64 {
+                                        true -> count as i64,
+                                        false -> 0i64 - EINVAL
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    input: @[u8]
+) -> i64
+    reaches |vm|::OsPageMemory {
+    transfer_out(fs, guest_fd, input, false, 0u64)
+}
+
+public machine pwrite64(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    input: @[u8],
+    offset: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match offset < 0i64 {
+        true -> 0i64 - EINVAL,
+        false -> transfer_out(fs, guest_fd, input, true, offset as u64)
+    }
+}
+
+machine transfer_out(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    input: @[u8],
+    positioned: bool8,
+    explicit_offset: u64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> {
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_slot.index < descs_view.length && descs_view[desc_slot.index].in_use && descs_view[desc_slot.index].writable {
+                false -> 0i64 - EBADF,
+                true -> {
+                    let open: Description = descs_view[desc_slot.index];
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    match open.node_id < nodes_view.length && nodes_view[open.node_id].kind == NODE_KIND_FILE {
+                        false -> 0i64 - EISDIR,
+                        true -> {
+                            let cur_len: u64 = nodes_view[open.node_id].data_len;
+                            let start: u64 = match open.append {
+                                true -> cur_len,
+                                false ->
+                                    match positioned {
+                                        true -> explicit_offset,
+                                        false -> open.offset
+                                    }
+                            };
+                            match input.length == 0u64 {
+                                true -> 0i64,
+                                false ->
+                                    match start > U64_MAX - input.length {
+                                        true -> 0i64 - EFBIG,
+                                        false -> finish_write(fs, desc_slot.index, open.node_id, start, cur_len, input, positioned)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_write(
+        fs: @mutable PrivateFilesystem,
+        desc_id: u64,
+        node_id: u64,
+        start: u64,
+        cur_len: u64,
+        input: @[u8],
+        positioned: bool8
+    ) -> i64
+        requires start <= U64_MAX - input.length
+        reaches |vm|::OsPageMemory {
+        let end: u64 = start + input.length;
+        let grow_err: i64 = match end > cur_len {
+            true -> resize_node(fs, node_id, end),
+            false -> 0i64
+        };
+        match grow_err != 0i64 {
+            true -> 0i64 -% grow_err,
+            false -> {
+                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                match node_id < nodes_view.length {
+                    false -> 0i64 - EBADF,
+                    true -> {
+                        let n: Node = nodes_view[node_id];
+                        let p_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable fs.payload);
+                        let abs_start: u64 = n.data_offset +| start;
+                        match abs_start <= p_mut.length && input.length <= p_mut.length - abs_start {
+                            false -> 0i64 - EINVAL,
+                            true -> {
+                                copy_bytes_loop(p_mut, abs_start, input, 0u64, input.length, 0u64);
+                                let now_sec: i64 = fs.clock_sec;
+                                let now_nsec: i64 = fs.clock_nsec;
+                                let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                match node_id < nodes_mut.length {
+                                    true -> {
+                                        nodes_mut[node_id].modified_sec = now_sec;
+                                        nodes_mut[node_id].modified_nsec = now_nsec;
+                                        nodes_mut[node_id].changed_sec = now_sec;
+                                        nodes_mut[node_id].changed_nsec = now_nsec;
+                                    },
+                                    false -> {}
+                                };
+                                match !positioned {
+                                    true -> {
+                                        let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+                                        match desc_id < descs_mut.length {
+                                            true -> {
+                                                descs_mut[desc_id].offset = end;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match input.length <= 9223372036854775807u64 {
+                                    true -> input.length as i64,
+                                    false -> 0i64 - EFBIG
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mkdirat(
+    fs: @mutable PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    mode: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let res: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
+    match {
+        res.errno != 0i64 -> 0i64 -% res.errno,
+        res.found -> 0i64 - EEXIST,
+        _ -> {
+            let c_err: i64 = creatable_check(fs, res);
+            match c_err != 0i64 {
+                true -> 0i64 -% c_err,
+                false -> {
+                    let l_err: i64 = can_link_entry(fs, res.parent, path, res.name_start, res.name_len);
+                    match l_err != 0i64 {
+                        true -> 0i64 -% l_err,
+                        false -> {
+                            let perms: u32 = mode_bits(mode) & (~UMASK);
+                            let dir_node: Node = Node {
+                                kind: NODE_KIND_DIRECTORY,
+                                permissions: perms,
+                                uid: 0u32,
+                                gid: 0u32,
+                                links: 1u64,
+                                descriptions: 0u64,
+                                parent: res.parent,
+                                first_entry: NONE_INDEX,
+                                entry_count: 0u64,
+                                data_offset: 0u64,
+                                data_len: 0u64,
+                                data_cap: 0u64,
+                                accessed_sec: fs.clock_sec,
+                                accessed_nsec: fs.clock_nsec,
+                                modified_sec: fs.clock_sec,
+                                modified_nsec: fs.clock_nsec,
+                                changed_sec: fs.clock_sec,
+                                changed_nsec: fs.clock_nsec,
+                                flock_kind: LOCK_NONE,
+                                flock_head: NONE_INDEX
+                            };
+                            let alloc: AllocSlot = insert_node(fs, dir_node);
+                            match !alloc.ok {
+                                true -> 0i64 - ENOSPC,
+                                false -> 0i64 -% link_entry(fs, res.parent, path, res.name_start, res.name_len, alloc.index)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unlinkat(
+    fs: @mutable PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    flags: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match (flags & (~AT_REMOVEDIR)) != 0i64 {
+        true -> 0i64 - EINVAL,
+        false -> {
+            let res: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
+            match {
+                res.errno != 0i64 -> 0i64 -% res.errno,
+                !res.found -> 0i64 - ENOENT,
+                res.name_len == 0u64 ->
+                    0i64 - match res.node_id == ROOT_NODE {
+                        true -> EBUSY,
+                        false -> EINVAL
+                    },
+                _ -> finish_unlink(fs, res, path, (flags & AT_REMOVEDIR) != 0i64)
+            }
+        }
+    }
+
+    machine finish_unlink(
+        fs: @mutable PrivateFilesystem,
+        res: PathWalkResult,
+        path: @[u8],
+        remove_dir: bool8
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+        match res.node_id < nodes_view.length {
+            false -> 0i64 - EBADF,
+            true -> {
+                let target: Node = nodes_view[res.node_id];
+                let shape_err: i64 = match target.kind == NODE_KIND_DIRECTORY {
+                    true ->
+                        match {
+                            !remove_dir -> EISDIR,
+                            target.entry_count != 0u64 -> ENOTEMPTY,
+                            _ -> 0i64
+                        },
+                    false ->
+                        match remove_dir || res.trailing_slash {
+                            true -> ENOTDIR,
+                            false -> 0i64
+                        }
+                };
+                match shape_err != 0i64 {
+                    true -> 0i64 - shape_err,
+                    false -> {
+                        let c_err: i64 = creatable_check(fs, res);
+                        match c_err != 0i64 {
+                            true -> 0i64 -% c_err,
+                            false -> {
+                                let removed: AllocSlot = unlink_entry(fs, res.parent, path, res.name_start, res.name_len);
+                                match !removed.ok {
+                                    true -> 0i64 - ENOENT,
+                                    false -> {
+                                        let now_sec: i64 = fs.clock_sec;
+                                        let now_nsec: i64 = fs.clock_nsec;
+                                        let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                        match res.node_id < nodes_mut.length {
+                                            true -> {
+                                                nodes_mut[res.node_id].links = nodes_mut[res.node_id].links -| 1u64;
+                                                nodes_mut[res.node_id].changed_sec = now_sec;
+                                                nodes_mut[res.node_id].changed_nsec = now_nsec;
+                                            },
+                                            false -> {}
+                                        };
+                                        release_node(fs, res.node_id);
+                                        0i64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine renameat(
+    fs: @mutable PrivateFilesystem,
+    from_at: i32,
+    from_path: @[u8],
+    to_at: i32,
+    to_path: @[u8]
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let src: PathWalkResult = lookup(fs, from_at, from_path, FOLLOW_NEVER);
+    let dst: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
+    match {
+        src.errno != 0i64 -> 0i64 -% src.errno,
+        dst.errno != 0i64 -> 0i64 -% dst.errno,
+        !src.found -> 0i64 - ENOENT,
+        src.name_len == 0u64 || dst.name_len == 0u64 -> 0i64 - EBUSY,
+        _ -> check_rename(fs, src, from_path, dst, to_path)
+    }
+
+    machine check_rename(
+        fs: @mutable PrivateFilesystem,
+        src: PathWalkResult,
+        from_path: @[u8],
+        dst: PathWalkResult,
+        to_path: @[u8]
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let sc_err: i64 = creatable_check(fs, src);
+        let dc_err: i64 = creatable_check(fs, dst);
+        let moving_dir: bool8 = is_directory_node(fs, src.node_id);
+        match {
+            sc_err != 0i64 -> 0i64 -% sc_err,
+            dc_err != 0i64 -> 0i64 -% dc_err,
+            !moving_dir && (src.trailing_slash || dst.trailing_slash) -> 0i64 - ENOTDIR,
+            dst.trailing_slash && dst.found && !is_directory_node(fs, dst.node_id) -> 0i64 - ENOTDIR,
+            dst.found && dst.node_id == src.node_id -> 0i64,
+            moving_dir && is_ancestor(fs, src.node_id, dst.parent, |db|::len::<Node>(@fs.nodes)) -> 0i64 - EINVAL,
+            _ -> finish_rename(fs, src, from_path, dst, to_path, moving_dir)
+        }
+    }
+
+    machine is_ancestor(
+        fs: @PrivateFilesystem,
+        target: u64,
+        curr: u64,
+        steps: u64
+    ) -> bool8
+        reaches none
+        terminates by steps {
+        transition steps == 0u64 {
+            true -> false,
+            false -> {
+                match curr == target {
+                    true -> true,
+                    false ->
+                        match curr == ROOT_NODE {
+                            true -> false,
+                            false -> {
+                                let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                                match curr < nodes_view.length && nodes_view[curr].kind == NODE_KIND_DIRECTORY {
+                                    true -> is_ancestor(fs, target, nodes_view[curr].parent, steps - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine finish_rename(
+        fs: @mutable PrivateFilesystem,
+        src: PathWalkResult,
+        from_path: @[u8],
+        dst: PathWalkResult,
+        to_path: @[u8],
+        moving_dir: bool8
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let cap_err: i64 = match !dst.found && dst.parent != src.parent {
+            true -> can_link_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len),
+            false -> 0i64
+        };
+        match cap_err != 0i64 {
+            true -> 0i64 -% cap_err,
+            false -> {
+                let replace_err: i64 = match dst.found {
+                    false -> 0i64,
+                    true -> check_replace_target(fs, dst.node_id, moving_dir)
+                };
+                match replace_err != 0i64 {
+                    true -> 0i64 -% replace_err,
+                    false -> {
+                        match dst.found {
+                            true -> {
+                                _ = unlink_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len);
+                                let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                match dst.node_id < nodes_mut.length {
+                                    true -> {
+                                        nodes_mut[dst.node_id].links = nodes_mut[dst.node_id].links -| 1u64;
+                                        nodes_mut[dst.node_id].changed_sec = fs.clock_sec;
+                                        nodes_mut[dst.node_id].changed_nsec = fs.clock_nsec;
+                                    },
+                                    false -> {}
+                                };
+                                release_node(fs, dst.node_id);
+                            },
+                            false -> {}
+                        };
+                        _ = unlink_entry(fs, src.parent, from_path, src.name_start, src.name_len);
+                        let link_err: i64 = link_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len, src.node_id);
+                        match link_err != 0i64 {
+                            true -> 0i64 -% link_err,
+                            false -> {
+                                let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                match src.node_id < nodes_mut.length {
+                                    true -> {
+                                        nodes_mut[src.node_id].changed_sec = fs.clock_sec;
+                                        nodes_mut[src.node_id].changed_nsec = fs.clock_nsec;
+                                        match moving_dir {
+                                            true -> {
+                                                nodes_mut[src.node_id].parent = dst.parent;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                0i64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_replace_target(
+        fs: @PrivateFilesystem,
+        replaced: u64,
+        moving_dir: bool8
+    ) -> i64
+        reaches none {
+        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+        match replaced < nodes_view.length {
+            false -> EBADF,
+            true -> {
+                let target_is_dir: bool8 = nodes_view[replaced].kind == NODE_KIND_DIRECTORY;
+                match {
+                    target_is_dir && moving_dir && nodes_view[replaced].entry_count != 0u64 -> ENOTEMPTY,
+                    target_is_dir && !moving_dir -> EISDIR,
+                    !target_is_dir && moving_dir -> ENOTDIR,
+                    _ -> 0i64
+                }
+            }
+        }
+    }
+}
+
+public machine linkat(
+    fs: @mutable PrivateFilesystem,
+    from_at: i32,
+    from_path: @[u8],
+    to_at: i32,
+    to_path: @[u8],
+    flags: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match (flags & (~AT_SYMLINK_FOLLOW)) != 0i64 {
+        true -> 0i64 - EINVAL,
+        false -> {
+            let src: PathWalkResult = existing_node(fs, from_at, from_path, (flags & AT_SYMLINK_FOLLOW) != 0i64);
+            match {
+                src.errno != 0i64 -> 0i64 -% src.errno,
+                is_directory_node(fs, src.node_id) -> 0i64 - EPERM,
+                _ -> finish_link(fs, src.node_id, to_at, to_path)
+            }
+        }
+    }
+
+    machine finish_link(
+        fs: @mutable PrivateFilesystem,
+        target_node: u64,
+        to_at: i32,
+        to_path: @[u8]
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let dst: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
+        match {
+            dst.errno != 0i64 -> 0i64 -% dst.errno,
+            dst.trailing_slash ->
+                0i64 - match {
+                    dst.found && is_directory_node(fs, dst.node_id) -> EEXIST,
+                    dst.found -> ENOTDIR,
+                    _ -> ENOENT
+                },
+            dst.found -> 0i64 - EEXIST,
+            _ -> {
+                let c_err: i64 = creatable_check(fs, dst);
+                match c_err != 0i64 {
+                    true -> 0i64 -% c_err,
+                    false -> {
+                        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                        let cur_links: u64 = match target_node < nodes_view.length {
+                            true -> nodes_view[target_node].links,
+                            false -> LINK_LIMIT
+                        };
+                        match cur_links >= LINK_LIMIT {
+                            true -> 0i64 - EMLINK,
+                            false -> {
+                                let link_err: i64 = link_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len, target_node);
+                                match link_err != 0i64 {
+                                    true -> 0i64 -% link_err,
+                                    false -> {
+                                        let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                        match target_node < nodes_mut.length {
+                                            true -> {
+                                                nodes_mut[target_node].links = cur_links + 1u64;
+                                                nodes_mut[target_node].changed_sec = fs.clock_sec;
+                                                nodes_mut[target_node].changed_nsec = fs.clock_nsec;
+                                            },
+                                            false -> {}
+                                        };
+                                        0i64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine symlinkat(
+    fs: @mutable PrivateFilesystem,
+    target: @[u8],
+    at_fd: i32,
+    link_path: @[u8]
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match {
+        target.length == 0u64 -> 0i64 - ENOENT,
+        target.length >= PATH_MAX -> 0i64 - ENAMETOOLONG,
+        contains_nul(target, 0u64) -> 0i64 - EINVAL,
+        _ -> finish_symlink(fs, target, at_fd, link_path)
+    }
+
+    machine finish_symlink(
+        fs: @mutable PrivateFilesystem,
+        target: @[u8],
+        at_fd: i32,
+        link_path: @[u8]
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let dst: PathWalkResult = lookup(fs, at_fd, link_path, FOLLOW_NEVER);
+        match {
+            dst.errno != 0i64 -> 0i64 -% dst.errno,
+            dst.trailing_slash ->
+                0i64 - match {
+                    dst.found && is_directory_node(fs, dst.node_id) -> EEXIST,
+                    dst.found -> ENOTDIR,
+                    _ -> ENOENT
+                },
+            dst.found -> 0i64 - EEXIST,
+            _ -> {
+                let c_err: i64 = creatable_check(fs, dst);
+                match c_err != 0i64 {
+                    true -> 0i64 -% c_err,
+                    false -> store_symlink(fs, target, dst, link_path)
+                }
+            }
+        }
+    }
+
+    machine store_symlink(
+        fs: @mutable PrivateFilesystem,
+        target: @[u8],
+        dst: PathWalkResult,
+        link_path: @[u8]
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let l_err: i64 = can_link_entry(fs, dst.parent, link_path, dst.name_start, dst.name_len);
+        match {
+            l_err != 0i64 -> 0i64 -% l_err,
+            target.length > TMPFS_CAPACITY -| fs.stored_bytes -> 0i64 - ENOSPC,
+            _ -> {
+                let payload_off: u64 = |db|::len::<u8>(@fs.payload);
+                match |db|::extend_bytes_in_place(@mutable fs.payload, target) {
+                    false -> 0i64 - ENOSPC,
+                    true -> {
+                        let link_node: Node = Node {
+                            kind: NODE_KIND_SYMLINK,
+                            permissions: 511u32, // 0o777
+                            uid: 0u32,
+                            gid: 0u32,
+                            links: 1u64,
+                            descriptions: 0u64,
+                            parent: dst.parent,
+                            first_entry: NONE_INDEX,
+                            entry_count: 0u64,
+                            data_offset: payload_off,
+                            data_len: target.length,
+                            data_cap: target.length,
+                            accessed_sec: fs.clock_sec,
+                            accessed_nsec: fs.clock_nsec,
+                            modified_sec: fs.clock_sec,
+                            modified_nsec: fs.clock_nsec,
+                            changed_sec: fs.clock_sec,
+                            changed_nsec: fs.clock_nsec,
+                            flock_kind: LOCK_NONE,
+                            flock_head: NONE_INDEX
+                        };
+                        let alloc: AllocSlot = insert_node(fs, link_node);
+                        match !alloc.ok {
+                            true -> 0i64 - ENOSPC,
+                            false -> {
+                                let link_err: i64 = link_entry(fs, dst.parent, link_path, dst.name_start, dst.name_len, alloc.index);
+                                match link_err != 0i64 {
+                                    true -> 0i64 -% link_err,
+                                    false -> {
+                                        fs.stored_bytes = fs.stored_bytes +| target.length;
+                                        0i64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine readlinkat(
+    fs: @PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    output: @mutable [u8]
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let res: PathWalkResult = existing_node(fs, at_fd, path, false);
+    match res.errno != 0i64 {
+        true -> 0i64 -% res.errno,
+        false -> {
+            let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+            match res.node_id < nodes_view.length && nodes_view[res.node_id].kind == NODE_KIND_SYMLINK && output.length > 0u64 {
+                false -> 0i64 - EINVAL,
+                true -> {
+                    let n: Node = nodes_view[res.node_id];
+                    let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                    let count: u64 = match n.data_len <= output.length {
+                        true -> n.data_len,
+                        false -> output.length
+                    };
+                    match n.data_offset <= p_view.length && count <= p_view.length - n.data_offset && count <= output.length {
+                        false -> 0i64 - EINVAL,
+                        true -> {
+                            copy_bytes_loop(output, 0u64, p_view, n.data_offset, count, 0u64);
+                            match count <= 9223372036854775807u64 {
+                                true -> count as i64,
+                                false -> 0i64 - EINVAL
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fstat(
+    fs: @PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8]
+) -> i64
+    reaches none {
+    let n_slot: AllocSlot = node_of(fs, guest_fd);
+    match !n_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> write_stat(fs, n_slot.index, output)
+    }
+}
+
+public machine newfstatat(
+    fs: @PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    output: @mutable [u8],
+    flags: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match (flags & (~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))) != 0i64 {
+        true -> 0i64 - EINVAL,
+        false -> {
+            let res: PathWalkResult = match path.length == 0u64 && (flags & AT_EMPTY_PATH) != 0i64 {
+                true -> {
+                    let d_slot: AllocSlot = directory_operand_node(fs, at_fd);
+                    match d_slot.ok {
+                        true -> PathWalkResult { errno: 0i64, found: true, node_id: d_slot.index, .. },
+                        false -> PathWalkResult { errno: EBADF, .. }
+                    }
+                },
+                false -> existing_node(fs, at_fd, path, (flags & AT_SYMLINK_NOFOLLOW) == 0i64)
+            };
+            match res.errno != 0i64 {
+                true -> 0i64 -% res.errno,
+                false -> write_stat(fs, res.node_id, output)
+            }
+        }
+    }
+}
+
+machine count_subdirectories(
+    fs: @PrivateFilesystem,
+    head: u64,
+    steps: u64,
+    total: u64
+) -> u64
+    reaches none
+    terminates by steps {
+    transition head == NONE_INDEX || steps == 0u64 {
+        true -> total,
+        false -> {
+            let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+            match head < entries_view.length && entries_view[head].in_use {
+                false -> total,
+                true -> {
+                    let add: u64 = match is_directory_node(fs, entries_view[head].node_id) {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    count_subdirectories(fs, entries_view[head].next, steps - 1u64, total +| add)
+                }
+            }
+        }
+    }
+}
+
+machine write_stat(
+    fs: @PrivateFilesystem,
+    node_id: u64,
+    output: @mutable [u8]
+) -> i64
+    reaches none {
+    let extent: u64 = metadata_extent(fs);
+    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+    match {
+        output.length < extent -> 0i64 - EINVAL,
+        node_id >= nodes_view.length || nodes_view[node_id].kind == NODE_KIND_FREE -> 0i64 - EBADF,
+        _ -> {
+            zero_bytes_loop(output, 0u64, extent, 0u64);
+            let n: Node = nodes_view[node_id];
+            let kind_bits: u32 = match n.kind {
+                1u8 -> S_IFREG,
+                2u8 -> S_IFDIR,
+                _ -> S_IFLNK
+            };
+            let mode: u32 = kind_bits | n.permissions;
+            let inode: u64 = node_id +| 1u64;
+            let size: i64 = match n.kind == NODE_KIND_DIRECTORY {
+                true -> (u64_to_i64_clamp(n.entry_count) +% 2i64) *% DIRECTORY_ENTRY_SIZE,
+                false -> u64_to_i64_clamp(n.data_len)
+            };
+            let links: u64 = match n.kind == NODE_KIND_DIRECTORY {
+                true -> 2u64 +| count_subdirectories(fs, n.first_entry, |db|::len::<DirEntry>(@fs.entries), 0u64),
+                false -> n.links
+            };
+            let block_count: i64 = match n.kind == NODE_KIND_FILE {
+                true -> u64_to_i64_clamp(((n.data_len +| (PAGE_SIZE - 1u64)) / PAGE_SIZE) *| (PAGE_SIZE / 512u64)),
+                false -> 0i64
+            };
+            match fs.abi {
+                1u8 ->
+                    match output.length >= 128u64 {
+                        true -> {
+                            write_stat_linux_arm64(output, inode, mode, links, n, size, block_count);
+                            0i64
+                        },
+                        false -> 0i64 - EINVAL
+                    },
+                2u8 ->
+                    match output.length >= 144u64 {
+                        true -> {
+                            write_stat_darwin_arm64(output, inode, mode, links, n, size, block_count);
+                            0i64
+                        },
+                        false -> 0i64 - EINVAL
+                    },
+                _ ->
+                    match output.length >= 144u64 {
+                        true -> {
+                            write_stat_linux_x64(output, inode, mode, links, n, size, block_count);
+                            0i64
+                        },
+                        false -> 0i64 - EINVAL
+                    }
+            }
+        }
+    }
+
+    machine write_stat_linux_arm64(
+        buf: @mutable [u8],
+        inode: u64,
+        mode: u32,
+        links: u64,
+        n: Node,
+        size: i64,
+        block_count: i64
+    )
+        requires buf.length >= 128u64
+        reaches none {
+        put_u64_le(buf, 8u64, inode);
+        put_u32_le(buf, 16u64, mode);
+        let links_u32: u32 = match links <= 4294967295u64 {
+            true -> links as u32,
+            false -> 4294967295u32
+        };
+        put_u32_le(buf, 20u64, links_u32);
+        put_u32_le(buf, 24u64, n.uid);
+        put_u32_le(buf, 28u64, n.gid);
+        let size_u64: u64 = match size >= 0i64 {
+            true -> size as u64,
+            false -> 0u64
+        };
+        put_u64_le(buf, 48u64, size_u64);
+        put_u32_le(buf, 56u64, PAGE_SIZE as u32);
+        let blocks_u64: u64 = match block_count >= 0i64 {
+            true -> block_count as u64,
+            false -> 0u64
+        };
+        put_u64_le(buf, 64u64, blocks_u64);
+        put_u64_le(buf, 72u64, i64_bits(n.accessed_sec));
+        put_u64_le(buf, 80u64, i64_bits(n.accessed_nsec));
+        put_u64_le(buf, 88u64, i64_bits(n.modified_sec));
+        put_u64_le(buf, 96u64, i64_bits(n.modified_nsec));
+        put_u64_le(buf, 104u64, i64_bits(n.changed_sec));
+        put_u64_le(buf, 112u64, i64_bits(n.changed_nsec));
+    }
+
+    machine write_stat_linux_x64(
+        buf: @mutable [u8],
+        inode: u64,
+        mode: u32,
+        links: u64,
+        n: Node,
+        size: i64,
+        block_count: i64
+    )
+        requires buf.length >= 144u64
+        reaches none {
+        put_u64_le(buf, 8u64, inode);
+        put_u64_le(buf, 16u64, links);
+        put_u32_le(buf, 24u64, mode);
+        put_u32_le(buf, 28u64, n.uid);
+        put_u32_le(buf, 32u64, n.gid);
+        let size_u64: u64 = match size >= 0i64 {
+            true -> size as u64,
+            false -> 0u64
+        };
+        put_u64_le(buf, 48u64, size_u64);
+        put_u64_le(buf, 56u64, PAGE_SIZE);
+        let blocks_u64: u64 = match block_count >= 0i64 {
+            true -> block_count as u64,
+            false -> 0u64
+        };
+        put_u64_le(buf, 64u64, blocks_u64);
+        put_u64_le(buf, 72u64, i64_bits(n.accessed_sec));
+        put_u64_le(buf, 80u64, i64_bits(n.accessed_nsec));
+        put_u64_le(buf, 88u64, i64_bits(n.modified_sec));
+        put_u64_le(buf, 96u64, i64_bits(n.modified_nsec));
+        put_u64_le(buf, 104u64, i64_bits(n.changed_sec));
+        put_u64_le(buf, 112u64, i64_bits(n.changed_nsec));
+    }
+
+    machine write_stat_darwin_arm64(
+        buf: @mutable [u8],
+        inode: u64,
+        mode: u32,
+        links: u64,
+        n: Node,
+        size: i64,
+        block_count: i64
+    )
+        requires buf.length >= 144u64
+        reaches none {
+        let mode_u16: u16 = (mode & 65535u32) as u16;
+        let links_u16: u16 = match links <= 65535u64 {
+            true -> links as u16,
+            false -> 65535u16
+        };
+        put_u16_le(buf, 4u64, mode_u16);
+        put_u16_le(buf, 6u64, links_u16);
+        put_u64_le(buf, 8u64, inode);
+        put_u32_le(buf, 16u64, n.uid);
+        put_u32_le(buf, 20u64, n.gid);
+        put_u64_le(buf, 32u64, i64_bits(n.accessed_sec));
+        put_u64_le(buf, 40u64, i64_bits(n.accessed_nsec));
+        put_u64_le(buf, 48u64, i64_bits(n.modified_sec));
+        put_u64_le(buf, 56u64, i64_bits(n.modified_nsec));
+        put_u64_le(buf, 64u64, i64_bits(n.changed_sec));
+        put_u64_le(buf, 72u64, i64_bits(n.changed_nsec));
+        put_u64_le(buf, 80u64, i64_bits(n.changed_sec));
+        put_u64_le(buf, 88u64, i64_bits(n.changed_nsec));
+        put_u64_le(buf, 96u64, i64_bits(size));
+        put_u64_le(buf, 104u64, i64_bits(block_count));
+        put_u32_le(buf, 112u64, PAGE_SIZE as u32);
+    }
+}
+
+public machine fchmod(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    mode: i64
+) -> i64
+    reaches none {
+    let n_slot: AllocSlot = node_of(fs, guest_fd);
+    match !n_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> apply_chmod(fs, n_slot.index, mode)
+    }
+}
+
+public machine fchmodat(
+    fs: @mutable PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    mode: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let res: PathWalkResult = existing_node(fs, at_fd, path, true);
+    match res.errno != 0i64 {
+        true -> 0i64 -% res.errno,
+        false -> apply_chmod(fs, res.node_id, mode)
+    }
+}
+
+machine apply_chmod(
+    fs: @mutable PrivateFilesystem,
+    node_id: u64,
+    mode: i64
+) -> i64
+    reaches none {
+    let now_sec: i64 = fs.clock_sec;
+    let now_nsec: i64 = fs.clock_nsec;
+    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+    match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
+        false -> 0i64 - EBADF,
+        true -> {
+            nodes_mut[node_id].permissions = mode_bits(mode);
+            nodes_mut[node_id].changed_sec = now_sec;
+            nodes_mut[node_id].changed_nsec = now_nsec;
+            0i64
+        }
+    }
+}
+
+public machine fchown(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    uid: i64,
+    gid: i64
+) -> i64
+    reaches none {
+    let n_slot: AllocSlot = node_of(fs, guest_fd);
+    match !n_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> apply_chown(fs, n_slot.index, uid, gid)
+    }
+}
+
+public machine fchownat(
+    fs: @mutable PrivateFilesystem,
+    at_fd: i32,
+    path: @[u8],
+    uid: i64,
+    gid: i64,
+    flags: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match (flags & (~AT_SYMLINK_NOFOLLOW)) != 0i64 {
+        true -> 0i64 - EINVAL,
+        false -> {
+            let res: PathWalkResult = existing_node(fs, at_fd, path, (flags & AT_SYMLINK_NOFOLLOW) == 0i64);
+            match res.errno != 0i64 {
+                true -> 0i64 -% res.errno,
+                false -> apply_chown(fs, res.node_id, uid, gid)
+            }
+        }
+    }
+}
+
+machine apply_chown(
+    fs: @mutable PrivateFilesystem,
+    node_id: u64,
+    uid: i64,
+    gid: i64
+) -> i64
+    reaches none {
+    let uid_ok: bool8 = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
+    let gid_ok: bool8 = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
+    match !uid_ok || !gid_ok {
+        true -> 0i64 - EPERM,
+        false -> {
+            let now_sec: i64 = fs.clock_sec;
+            let now_nsec: i64 = fs.clock_nsec;
+            let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+            match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
+                false -> 0i64 - EBADF,
+                true -> {
+                    nodes_mut[node_id].changed_sec = now_sec;
+                    nodes_mut[node_id].changed_nsec = now_nsec;
+                    0i64
+                }
+            }
+        }
+    }
+}
+
+public machine ftruncate(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    length: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> {
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_slot.index < descs_view.length && descs_view[desc_slot.index].in_use {
+                false -> 0i64 - EBADF,
+                true -> {
+                    let open: Description = descs_view[desc_slot.index];
+                    match !open.writable || length < 0i64 {
+                        true -> 0i64 - EINVAL,
+                        false -> 0i64 -% resize_node(fs, open.node_id, length as u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fsync(
+    fs: @PrivateFilesystem,
+    guest_fd: i32
+) -> i64
+    reaches none {
+    match description_of(fs, guest_fd).ok {
+        true -> 0i64,
+        false -> 0i64 - EBADF
+    }
+}
+
+public machine fdatasync(
+    fs: @PrivateFilesystem,
+    guest_fd: i32
+) -> i64
+    reaches none {
+    fsync(fs, guest_fd)
+}
+
+public machine futimens(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    times: @[u8]
+) -> i64
+    reaches none {
+    let n_slot: AllocSlot = node_of(fs, guest_fd);
+    match {
+        !n_slot.ok -> 0i64 - EBADF,
+        times.length < 32u64 -> 0i64 - EINVAL,
+        _ -> {
+            let omit: i64 = 1073741822i64;
+            let now_tag: i64 = 1073741823i64;
+            let a_sec: i64 = get_i64_le(times, 0u64);
+            let a_nsec: i64 = get_i64_le(times, 8u64);
+            let m_sec: i64 = get_i64_le(times, 16u64);
+            let m_nsec: i64 = get_i64_le(times, 24u64);
+            let a_ok: bool8 = a_nsec == omit || a_nsec == now_tag || (a_nsec >= 0i64 && a_nsec <= 999999999i64);
+            let m_ok: bool8 = m_nsec == omit || m_nsec == now_tag || (m_nsec >= 0i64 && m_nsec <= 999999999i64);
+            match !a_ok || !m_ok {
+                true -> 0i64 - EINVAL,
+                false -> {
+                    let now_sec: i64 = fs.clock_sec;
+                    let now_nsec: i64 = fs.clock_nsec;
+                    let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                    match n_slot.index < nodes_mut.length && nodes_mut[n_slot.index].kind != NODE_KIND_FREE {
+                        false -> 0i64 - EBADF,
+                        true -> {
+                            match a_nsec == now_tag {
+                                true -> {
+                                    nodes_mut[n_slot.index].accessed_sec = now_sec;
+                                    nodes_mut[n_slot.index].accessed_nsec = now_nsec;
+                                },
+                                false ->
+                                    match a_nsec != omit {
+                                        true -> {
+                                            nodes_mut[n_slot.index].accessed_sec = a_sec;
+                                            nodes_mut[n_slot.index].accessed_nsec = a_nsec;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            match m_nsec == now_tag {
+                                true -> {
+                                    nodes_mut[n_slot.index].modified_sec = now_sec;
+                                    nodes_mut[n_slot.index].modified_nsec = now_nsec;
+                                },
+                                false ->
+                                    match m_nsec != omit {
+                                        true -> {
+                                            nodes_mut[n_slot.index].modified_sec = m_sec;
+                                            nodes_mut[n_slot.index].modified_nsec = m_nsec;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            nodes_mut[n_slot.index].changed_sec = now_sec;
+                            nodes_mut[n_slot.index].changed_nsec = now_nsec;
+                            0i64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flock(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    operation: i64
+) -> i64
+    reaches |vm|::OsPageMemory {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> 0i64 - EBADF,
+        false -> {
+            let desc_id: u64 = desc_slot.index;
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_id < descs_view.length && descs_view[desc_id].in_use {
+                false -> 0i64 - EBADF,
+                true -> {
+                    let node_id: u64 = descs_view[desc_id].node_id;
+                    let op_base: i64 = operation & (~LOCK_NB);
+                    match op_base {
+                        8i64 -> {
+                            remove_lock_holder(fs, node_id, desc_id);
+                            0i64
+                        },
+                        1i64 -> acquire_flock(fs, node_id, desc_id, LOCK_SHARED, (operation & LOCK_NB) != 0i64),
+                        2i64 -> acquire_flock(fs, node_id, desc_id, LOCK_EXCLUSIVE, (operation & LOCK_NB) != 0i64),
+                        _ -> 0i64 - EINVAL
+                    }
+                }
+            }
+        }
+    }
+
+    machine acquire_flock(
+        fs: @mutable PrivateFilesystem,
+        node_id: u64,
+        desc_id: u64,
+        requested: u8,
+        nonblocking: bool8
+    ) -> i64
+        reaches |vm|::OsPageMemory {
+        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+        match node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
+            false -> 0i64 - EBADF,
+            true -> {
+                let n: Node = nodes_view[node_id];
+                let locks_view: @[LockHolder] = |db|::as_slice::<LockHolder>(@fs.locks);
+                let has_other: bool8 = lock_has_other(locks_view, n.flock_head, desc_id, locks_view.length);
+                let conflict: bool8 = has_other && (n.flock_kind == LOCK_EXCLUSIVE || requested == LOCK_EXCLUSIVE);
+                match conflict {
+                    true ->
+                        0i64 - match nonblocking {
+                            true -> EAGAIN,
+                            false -> EDEADLK
+                        },
+                    false -> {
+                        let already: bool8 = lock_contains(locks_view, n.flock_head, desc_id, locks_view.length);
+                        match !already {
+                            true -> {
+                                let l_slot: AllocSlot = alloc_lock_holder(fs, desc_id, n.flock_head);
+                                match !l_slot.ok {
+                                    true -> 0i64 - ENOSPC,
+                                    false -> {
+                                        let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                        match node_id < nodes_mut.length {
+                                            true -> {
+                                                nodes_mut[node_id].flock_kind = requested;
+                                                nodes_mut[node_id].flock_head = l_slot.index;
+                                            },
+                                            false -> {}
+                                        };
+                                        0i64
+                                    }
+                                }
+                            },
+                            false -> {
+                                let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
+                                match node_id < nodes_mut.length {
+                                    true -> {
+                                        nodes_mut[node_id].flock_kind = requested;
+                                    },
+                                    false -> {}
+                                };
+                                0i64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine alloc_lock_holder(
+        fs: @mutable PrivateFilesystem,
+        desc_id: u64,
+        next_head: u64
+    ) -> AllocSlot
+        reaches |vm|::OsPageMemory {
+        let holder: LockHolder = LockHolder { in_use: true, description_id: desc_id, next: next_head };
+        let free_head: u64 = fs.free_lock_head;
+        match free_head != NONE_INDEX {
+            true -> {
+                let locks_mut: @mutable [LockHolder] = |db|::as_mut_slice::<LockHolder>(@mutable fs.locks);
+                match free_head < locks_mut.length {
+                    true -> {
+                        let next_free: u64 = locks_mut[free_head].next;
+                        locks_mut[free_head] = holder;
+                        fs.free_lock_head = next_free;
+                        AllocSlot { ok: true, index: free_head }
+                    },
+                    false -> AllocSlot { ok: false, index: NONE_INDEX }
+                }
+            },
+            false -> {
+                let idx: u64 = |db|::len::<LockHolder>(@fs.locks);
+                match |db|::push_in_place::<LockHolder>(@mutable fs.locks, holder) {
+                    true -> AllocSlot { ok: true, index: idx },
+                    false -> AllocSlot { ok: false, index: NONE_INDEX }
+                }
+            }
+        }
+    }
+
+    machine lock_has_other(
+        locks: @[LockHolder],
+        curr: u64,
+        desc_id: u64,
+        steps: u64
+    ) -> bool8
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> false,
+            false ->
+                match curr < locks.length && locks[curr].in_use {
+                    false -> false,
+                    true ->
+                        match locks[curr].description_id != desc_id {
+                            true -> true,
+                            false -> lock_has_other(locks, locks[curr].next, desc_id, steps - 1u64)
+                        }
+                }
+        }
+    }
+
+    machine lock_contains(
+        locks: @[LockHolder],
+        curr: u64,
+        desc_id: u64,
+        steps: u64
+    ) -> bool8
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> false,
+            false ->
+                match curr < locks.length && locks[curr].in_use {
+                    false -> false,
+                    true ->
+                        match locks[curr].description_id == desc_id {
+                            true -> true,
+                            false -> lock_contains(locks, locks[curr].next, desc_id, steps - 1u64)
+                        }
+                }
+        }
+    }
+}
+
+public machine getdents64(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8]
+) -> i64
+    reaches none {
+    let res: DirentriesOutcome = read_directory_entries(fs, guest_fd, output, false);
+    match res.errno != 0i64 {
+        true -> res.errno,
+        false ->
+            match res.bytes_written <= 9223372036854775807u64 {
+                true -> res.bytes_written as i64,
+                false -> 0i64 - EINVAL
+            }
+    }
+}
+
+public machine getdirentries64(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8]
+) -> DirentriesOutcome
+    reaches none {
+    read_directory_entries(fs, guest_fd, output, true)
+}
+
+machine read_directory_entries(
+    fs: @mutable PrivateFilesystem,
+    guest_fd: i32,
+    output: @mutable [u8],
+    darwin_format: bool8
+) -> DirentriesOutcome
+    reaches none {
+    let desc_slot: AllocSlot = description_of(fs, guest_fd);
+    match !desc_slot.ok {
+        true -> DirentriesOutcome {
+                errno: 0i64 - EBADF,
+                bytes_written: 0u64,
+                next_position: 0i64
+            },
+        false -> {
+            let descs_view: @[Description] = |db|::as_slice::<Description>(@fs.descriptions);
+            match desc_slot.index < descs_view.length && descs_view[desc_slot.index].in_use && descs_view[desc_slot.index].readable {
+                false -> DirentriesOutcome {
+                        errno: 0i64 - EBADF,
+                        bytes_written: 0u64,
+                        next_position: 0i64
+                    },
+                true -> {
+                    let open: Description = descs_view[desc_slot.index];
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    match open.node_id < nodes_view.length && nodes_view[open.node_id].kind == NODE_KIND_DIRECTORY {
+                        false -> DirentriesOutcome {
+                                errno: 0i64 - ENOTDIR,
+                                bytes_written: 0u64,
+                                next_position: 0i64
+                            },
+                        true -> {
+                            let dir_node: Node = nodes_view[open.node_id];
+                            mutable position: u64 = open.offset;
+                            mutable written: u64 = 0u64;
+                            let err: i64 = emit_loop(
+                                fs,
+                                open.node_id,
+                                dir_node.parent,
+                                dir_node.first_entry,
+                                output,
+                                darwin_format,
+                                @mutable position,
+                                @mutable written,
+                                dir_node.entry_count +| 3u64
+                            );
+                            match err != 0i64 {
+                                true -> DirentriesOutcome { errno: 0i64 -% err, bytes_written: 0u64, next_position: 0i64 },
+                                false -> {
+                                    let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
+                                    match desc_slot.index < descs_mut.length {
+                                        true -> {
+                                            descs_mut[desc_slot.index].offset = position;
+                                        },
+                                        false -> {}
+                                    };
+                                    DirentriesOutcome {
+                                        errno: 0i64,
+                                        bytes_written: written,
+                                        next_position: match position <= 9223372036854775807u64 {
+                                            true -> position as i64,
+                                            false -> 9223372036854775807i64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_loop(
+        fs: @PrivateFilesystem,
+        dir_id: u64,
+        parent_id: u64,
+        first_entry: u64,
+        output: @mutable [u8],
+        darwin_format: bool8,
+        position: @mutable u64,
+        written: @mutable u64,
+        fuel: u64
+    ) -> i64
+        reaches none
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> 0i64,
+            false -> {
+                let pos: u64 = $position;
+                let w: u64 = $written;
+                match pos {
+                    0u64 -> emit_special(fs, dir_id, ".", pos, w, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
+                    1u64 -> emit_special(fs, parent_id, "..", pos, w, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
+                    _ -> emit_nth(fs, first_entry, pos - 2u64, pos, w, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel)
+                }
+            }
+        }
+    }
+
+    machine emit_special(
+        fs: @PrivateFilesystem,
+        child_id: u64,
+        name: @[u8],
+        pos: u64,
+        w: u64,
+        output: @mutable [u8],
+        darwin_format: bool8,
+        dir_id: u64,
+        parent_id: u64,
+        first_entry: u64,
+        position: @mutable u64,
+        written: @mutable u64,
+        fuel: u64
+    ) -> i64
+        requires fuel > 0u64
+        reaches none
+        terminates by fuel - 1u64 {
+        let header: u64 = match darwin_format {
+            true -> 21u64,
+            false -> 19u64
+        };
+        let raw_len: u64 = header +| name.length +| 1u64;
+        let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
+        match w > output.length || rec_len > output.length - w {
+            true ->
+                match w == 0u64 {
+                    true -> EINVAL,
+                    false -> 0i64
+                },
+            false -> {
+                write_dirent_record(fs, child_id, pos +| 1u64, rec_len, name, 0u64, name.length, output, w, darwin_format);
+                $written = w + rec_len;
+                $position = pos +| 1u64;
+                emit_loop(fs, dir_id, parent_id, first_entry, output, darwin_format, position, written, fuel - 1u64)
+            }
+        }
+    }
+
+    machine emit_nth(
+        fs: @PrivateFilesystem,
+        first_entry: u64,
+        skip: u64,
+        pos: u64,
+        w: u64,
+        output: @mutable [u8],
+        darwin_format: bool8,
+        dir_id: u64,
+        parent_id: u64,
+        head: u64,
+        position: @mutable u64,
+        written: @mutable u64,
+        fuel: u64
+    ) -> i64
+        requires fuel > 0u64
+        reaches none
+        terminates by fuel - 1u64 {
+        let entries_view: @[DirEntry] = |db|::as_slice::<DirEntry>(@fs.entries);
+        let slot: u64 = nth_entry(entries_view, first_entry, skip, entries_view.length);
+        match slot == NONE_INDEX || slot >= entries_view.length || !entries_view[slot].in_use {
+            true -> 0i64,
+            false -> {
+                let e: DirEntry = entries_view[slot];
+                let header: u64 = match darwin_format {
+                    true -> 21u64,
+                    false -> 19u64
+                };
+                let raw_len: u64 = header +| e.name_len +| 1u64;
+                let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
+                match w > output.length || rec_len > output.length - w {
+                    true ->
+                        match w == 0u64 {
+                            true -> EINVAL,
+                            false -> 0i64
+                        },
+                    false -> {
+                        let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
+                        write_dirent_record(fs, e.node_id, pos +| 1u64, rec_len, names_view, e.name_offset, e.name_len, output, w, darwin_format);
+                        $written = w + rec_len;
+                        $position = pos +| 1u64;
+                        emit_loop(fs, dir_id, parent_id, head, output, darwin_format, position, written, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine nth_entry(
+        entries: @[DirEntry],
+        curr: u64,
+        skip: u64,
+        steps: u64
+    ) -> u64
+        reaches none
+        terminates by steps {
+        transition curr == NONE_INDEX || steps == 0u64 {
+            true -> NONE_INDEX,
+            false ->
+                match curr < entries.length && entries[curr].in_use {
+                    false -> NONE_INDEX,
+                    true ->
+                        match skip == 0u64 {
+                            true -> curr,
+                            false -> nth_entry(entries, entries[curr].next, skip - 1u64, steps - 1u64)
+                        }
+                }
+        }
+    }
+
+    machine write_dirent_record(
+        fs: @PrivateFilesystem,
+        child_id: u64,
+        next_off: u64,
+        rec_len: u64,
+        name_buf: @[u8],
+        name_off: u64,
+        name_len: u64,
+        output: @mutable [u8],
+        offset: u64,
+        darwin_format: bool8
+    )
+        requires offset <= output.length && rec_len <= output.length - offset
+        reaches none {
+        zero_bytes_loop(output, offset, rec_len, 0u64);
+        let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+        let kind: u8 = match child_id < nodes_view.length {
+            false -> 8u8,
+            true ->
+                match nodes_view[child_id].kind {
+                    2u8 -> 4u8, // DT_DIR
+                    3u8 -> 10u8, // DT_LNK
+                    _ -> 8u8 // DT_REG
+                }
+        };
+        let header: u64 = match darwin_format {
+            true -> 21u64,
+            false -> 19u64
+        };
+        transition offset <= output.length {
+            false -> {},
+            true -> {
+                transition rec_len >= 24u64 && header <= rec_len && rec_len <= output.length - offset {
+                    false -> {},
+                    true -> {
+                        transition name_off <= name_buf.length && name_len <= name_buf.length - name_off && name_len <= rec_len - header {
+                            false -> {},
+                            true -> {
+                                let rec: @mutable [u8] = @mutable output[offset..offset + rec_len];
+                                let u16_len: u16 = match rec_len <= 65535u64 {
+                                    true -> rec_len as u16,
+                                    false -> 65535u16
+                                };
+                                let u16_name: u16 = match name_len <= 65535u64 {
+                                    true -> name_len as u16,
+                                    false -> 65535u16
+                                };
+                                put_u64_le(rec, 0u64, child_id +| 1u64);
+                                put_u64_le(rec, 8u64, next_off);
+                                put_u16_le(rec, 16u64, u16_len);
+                                match darwin_format {
+                                    true -> {
+                                        put_u16_le(rec, 18u64, u16_name);
+                                        rec[20u64] = kind;
+                                    },
+                                    false -> {
+                                        rec[18u64] = kind;
+                                    }
+                                };
+                                copy_bytes_loop(rec, header, name_buf, name_off, name_len, 0u64);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// File-fixture runtime (`fixture.rs` 1:1)
+// ============================================================================
+
+machine valid_fixture_path(
+    path: @[u8]
+) -> bool8
+    reaches none {
+    match path.length == 0u64 || path.length >= PATH_MAX || contains_nul(path, 0u64) {
+        true -> false,
+        false -> check_segments(path, 0u64)
+    }
+
+    machine check_segments(
+        path: @[u8],
+        pos: u64
+    ) -> bool8
+        requires pos <= path.length
+        reaches none
+        terminates by path.length - pos {
+        let seg_end: u64 = scan_component_end(path, pos);
+        let seg_len: u64 = seg_end - pos;
+        match seg_len == 0u64 || seg_len > NAME_MAX || is_dot(path, pos, seg_len) || is_dotdot(path, pos, seg_len) {
+            true -> false,
+            false ->
+                match seg_end == path.length {
+                    true -> true,
+                    false -> check_segments(path, seg_end + 1u64)
+                }
+        }
+    }
+}
+
+// Seed one regular fixture file and any missing parent directories using the
+// guest filesystem's ordinary allocation, capacity, and permission rules.
+public machine seed_initial_file(
+    fs: @mutable PrivateFilesystem,
+    path: @[u8],
+    contents: @[u8]
+) -> i64
+    reaches |vm|::OsPageMemory {
+    match !valid_fixture_path(path) {
+        true -> 0i64 - EINVAL,
+        false -> {
+            let parent_err: i64 = ensure_parents(fs, path, 0u64);
+            match parent_err != 0i64 {
+                true -> 0i64 -% parent_err,
+                false -> {
+                    let fd: i64 = openat(fs, LINUX_AT_FDCWD, path, O_CREAT | O_EXCL | O_WRONLY, 420i64); // 0o644
+                    match fd < 0i64 || fd > 2147483647i64 {
+                        true ->
+                            match fd < 0i64 {
+                                true -> fd,
+                                false -> 0i64 - EMFILE
+                            },
+                        false -> {
+                            let written: i64 = write(fs, fd as i32, contents);
+                            let close_res: i64 = close(fs, fd as i32);
+                            match {
+                                written < 0i64 -> written,
+                                close_res < 0i64 -> close_res,
+                                _ -> 0i64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine ensure_parents(
+        fs: @mutable PrivateFilesystem,
+        path: @[u8],
+        pos: u64
+    ) -> i64
+        requires pos <= path.length
+        reaches |vm|::OsPageMemory
+        terminates by path.length - pos {
+        transition pos < path.length {
+            false -> 0i64,
+            true ->
+                match path[pos] == 47u8 {
+                    false -> ensure_parents(fs, path, pos + 1u64),
+                    true -> {
+                        let parent_slice: @[u8] = @path[..pos];
+                        let mk: i64 = mkdirat(fs, LINUX_AT_FDCWD, parent_slice, 493i64); // 0o755
+                        match mk == 0i64 {
+                            true -> ensure_parents(fs, path, pos + 1u64),
+                            false ->
+                                match mk == (0i64 - EEXIST) {
+                                    true -> {
+                                        let ex: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, parent_slice, false);
+                                        match ex.errno == 0i64 && is_directory_node(fs, ex.node_id) {
+                                            true -> ensure_parents(fs, path, pos + 1u64),
+                                            false -> EEXIST
+                                        }
+                                    },
+                                    false -> 0i64 -% mk
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Read a declared output file after resolving in-namespace symlinks, preserving
+// absent (`FIXTURE_READ_ABSENT`) versus empty (`FIXTURE_READ_PRESENT`, length 0).
+public machine read_declared_file(
+    fs: @PrivateFilesystem,
+    path: @[u8],
+    remaining_allowance: u64,
+    output: @mutable [u8]
+) -> FixtureReadOutcome
+    reaches |vm|::OsPageMemory {
+    let res: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, path, true);
+    match res.errno != 0i64 {
+        true ->
+            match res.errno == ENOENT || res.errno == ENOTDIR {
+                true -> FixtureReadOutcome { status: FIXTURE_READ_ABSENT, errno: 0i64, length: 0u64 },
+                false -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: res.errno, length: 0u64 }
+            },
+        false ->
+            match !permits(fs, res.node_id, 4u32) {
+                true -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EACCES, length: 0u64 },
+                false -> {
+                    let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
+                    match res.node_id < nodes_view.length && nodes_view[res.node_id].kind == NODE_KIND_FILE {
+                        false -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EISDIR, length: 0u64 },
+                        true -> {
+                            let n: Node = nodes_view[res.node_id];
+                            match n.data_len > remaining_allowance || n.data_len > output.length {
+                                true -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EFBIG, length: 0u64 },
+                                false -> {
+                                    let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
+                                    match n.data_offset <= p_view.length && n.data_len <= p_view.length - n.data_offset {
+                                        false -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EINVAL, length: 0u64 },
+                                        true -> {
+                                            copy_bytes_loop(output, 0u64, p_view, n.data_offset, n.data_len, 0u64);
+                                            FixtureReadOutcome {
+                                                status: FIXTURE_READ_PRESENT,
+                                                errno: 0i64,
+                                                length: n.data_len
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
