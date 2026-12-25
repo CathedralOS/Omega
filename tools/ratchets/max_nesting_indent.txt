@@ -543,7 +543,6 @@
 52 source/subsystems/compiler/psi-to-code/targets/register-model/reservation_profiles.omg
 52 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/host_numeric.omg
 68 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/windows_provider.omg
-108 source/subsystems/compiler/psi-to-code/targets/runtime-abi/storage/borrowed_storage.omg
 52 source/subsystems/compiler/psi-to-code/targets/target-aarch64/entry/callback_geometry.omg
 56 source/subsystems/compiler/psi-to-code/targets/target-aarch64/entry/generated_entry.omg
 60 source/subsystems/compiler/psi-to-code/targets/target-aarch64/inspection/inspection.omg
