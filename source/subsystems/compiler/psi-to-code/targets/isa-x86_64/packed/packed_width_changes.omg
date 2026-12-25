@@ -411,3 +411,33 @@ public machine encode_unary_reg_simd(
         }
     }
 }
+
+// Mirrors `PackedPackI32x4PairToI16x8SaturatingReg` (`vpackssdw dst, left, right`).
+public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_reg(
+    left_xmm: u8,
+    right_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_xmm, left_xmm, right_xmm))
+    }
+}
+
+// Mirrors `PackedNarrowPairI16x8ToU8x16SaturatingReg` (`vpackuswb dst, left, right`).
+public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_reg(
+    left_xmm: u8,
+    right_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, left_xmm, right_xmm))
+    }
+}

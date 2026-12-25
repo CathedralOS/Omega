@@ -2917,4 +2917,246 @@ public machine test_isa_x86_cases(
     with_isa_x86_bufs::<test_unbounded_labeled_stream_into>();
     with_isa_x86_bufs::<test_scalar_bmi_swar_shift_cl_and_mask>();
     with_isa_x86_bufs::<test_vector_and_streaming_byte_loops>();
+    with_isa_x86_bufs::<test_packed_128_reg_catalog_and_composites>();
+}
+
+machine verify_all_71_binary_128_ops_loop(
+    operation: u8,
+    output: @mutable [u8]
+)
+    requires operation <= 71u8 && output.length >= 16u64
+    crashes? Trap
+    terminates by 71u8 - operation {
+    transition operation < 71u8 {
+        false -> {},
+        true -> {
+            let encoded: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(operation, 1u8, 2u8, 0u8, 4u8, output);
+            assert_true(encoded.ok && encoded.next_len >= 4u64 && encoded.next_len <= 6u64);
+            verify_all_71_binary_128_ops_loop(operation + 1u8, output)
+        }
+    }
+}
+
+public machine test_packed_128_reg_catalog_and_composites(
+    bufs: @mutable IsaX86Bufs
+)
+    crashes? Trap {
+    // 1. 71-variant 128-bit binary VEX register-form catalog
+    verify_all_71_binary_128_ops_loop(0u8, @mutable bufs.sel_buf[..]);
+    let add_w_exp: [u8; 4] = [0xc5u8, 0xf1u8, 0xfdu8, 0xc2u8];
+    let add_w: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ADD_I16X8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(add_w.ok && add_w.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @add_w_exp[..]));
+
+    let min_sb_exp: [u8; 5] = [0xc4u8, 0xe2u8, 0x71u8, 0x38u8, 0xc2u8];
+    let min_sb: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_MIN_I8X16, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(min_sb.ok && min_sb.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @min_sb_exp[..]));
+
+    let maddubsw_hi_exp: [u8; 5] = [0xc4u8, 0x42u8, 0x29u8, 0x04u8, 0xcbu8];
+    let maddubsw_hi: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(
+        |pro|::PACKED_BIN128_MUL_ADD_BYTES_U8I8_SAT_TO_I16X8,
+        10u8,
+        11u8,
+        9u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(maddubsw_hi.ok && maddubsw_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @maddubsw_hi_exp[..]));
+
+    let add_ps_exp: [u8; 4] = [0xc5u8, 0xf0u8, 0x58u8, 0xc2u8];
+    let add_ps: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ADD_F32X4, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(add_ps.ok && add_ps.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @add_ps_exp[..]));
+
+    let div_pd_exp: [u8; 4] = [0xc5u8, 0xd9u8, 0x5eu8, 0xddu8];
+    let div_pd: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_DIV_F64X2, 4u8, 5u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(div_pd.ok && div_pd.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @div_pd_exp[..]));
+
+    let cmple_ps_exp: [u8; 5] = [0xc5u8, 0xf0u8, 0xc2u8, 0xc2u8, 0x02u8];
+    let cmple_ps: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_CMP_LE_F32X4, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(cmple_ps.ok && cmple_ps.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @cmple_ps_exp[..]));
+
+    let cmplt_pd_exp: [u8; 5] = [0xc5u8, 0xf1u8, 0xc2u8, 0xc2u8, 0x01u8];
+    let cmplt_pd: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_CMP_LT_F64X2, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(cmplt_pd.ok && cmplt_pd.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @cmplt_pd_exp[..]));
+
+    let alignr_exp: [u8; 6] = [0xc4u8, 0xe3u8, 0x71u8, 0x0fu8, 0xc2u8, 0x04u8];
+    let alignr: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(
+        |pro|::PACKED_BIN128_ALIGN_RIGHT_BYTES_U8X16,
+        1u8,
+        2u8,
+        0u8,
+        4u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(alignr.ok && alignr.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @alignr_exp[..]));
+    assert_true(!|pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ALIGN_RIGHT_BYTES_U8X16, 1u8, 2u8, 0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pro|::encode_packed_binary_128_reg(71u8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ADD_I16X8, 16u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+
+    // 2. XMM <-> GPR, zero, copy, movemask, uniform shift
+    let zero0_exp: [u8; 4] = [0xc5u8, 0xf9u8, 0xefu8, 0xc0u8];
+    let zero0: |sfe|::AppendResult = |pro|::encode_packed_materialize_zero_128(0u8, @mutable bufs.sel_buf[..]);
+    assert_true(zero0.ok && zero0.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @zero0_exp[..]));
+    let zero15_exp: [u8; 5] = [0xc4u8, 0x41u8, 0x01u8, 0xefu8, 0xffu8];
+    let zero15: |sfe|::AppendResult = |pro|::encode_packed_materialize_zero_128(15u8, @mutable bufs.sel_buf[..]);
+    assert_true(zero15.ok && zero15.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @zero15_exp[..]));
+    assert_true(!|pro|::encode_packed_materialize_zero_128(16u8, @mutable bufs.sel_buf[..]).ok);
+
+    let copy_same: |sfe|::AppendResult = |pro|::encode_packed_copy_128_reg(3u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy_same.ok && copy_same.next_len == 0u64);
+    let copy_lo_exp: [u8; 4] = [0x66u8, 0x0fu8, 0x6fu8, 0xc1u8];
+    let copy_lo: |sfe|::AppendResult = |pro|::encode_packed_copy_128_reg(1u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy_lo.ok && copy_lo.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @copy_lo_exp[..]));
+    let copy_hi_exp: [u8; 5] = [0x66u8, 0x45u8, 0x0fu8, 0x6fu8, 0xd1u8];
+    let copy_hi: |sfe|::AppendResult = |pro|::encode_packed_copy_128_reg(9u8, 10u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy_hi.ok && copy_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @copy_hi_exp[..]));
+    assert_true(!|pro|::encode_packed_copy_128_reg(16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+
+    let from_gpr_exp: [u8; 5] = [0x66u8, 0x48u8, 0x0fu8, 0x6eu8, 0xc7u8];
+    let from_gpr: |sfe|::AppendResult = |pro|::encode_packed_from_gpr64_zext(7u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(from_gpr.ok && from_gpr.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @from_gpr_exp[..]));
+    let from_gpr_hi_exp: [u8; 5] = [0x66u8, 0x4du8, 0x0fu8, 0x6eu8, 0xfcu8];
+    let from_gpr_hi: |sfe|::AppendResult = |pro|::encode_packed_from_gpr64_zext(12u8, 15u8, @mutable bufs.sel_buf[..]);
+    assert_true(from_gpr_hi.ok && from_gpr_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @from_gpr_hi_exp[..]));
+
+    let to_gpr_exp: [u8; 5] = [0xc4u8, 0xe1u8, 0xf9u8, 0x7eu8, 0xc2u8];
+    let to_gpr: |sfe|::AppendResult = |pro|::encode_packed_to_gpr64(0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(to_gpr.ok && to_gpr.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @to_gpr_exp[..]));
+
+    let hi_to_gpr_exp: [u8; 6] = [0xc4u8, 0x43u8, 0xf9u8, 0x16u8, 0xfcu8, 0x01u8];
+    let hi_to_gpr: |sfe|::AppendResult = |pro|::encode_packed_high_to_gpr64(15u8, 12u8, @mutable bufs.sel_buf[..]);
+    assert_true(hi_to_gpr.ok && hi_to_gpr.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @hi_to_gpr_exp[..]));
+
+    let gpr_pair_exp: [u8; 11] = [
+        0xc4u8, 0xe1u8, 0xf9u8, 0x6eu8, 0xc7u8, 0xc4u8, 0xe3u8, 0xf9u8, 0x22u8, 0xc6u8, 0x01u8
+    ];
+    let gpr_pair: |sfe|::AppendResult = |pro|::encode_packed_from_gpr64_pair(7u8, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(gpr_pair.ok && gpr_pair.next_len == 11u64 && bytes_eq(@bufs.sel_buf[0u64..11u64], @gpr_pair_exp[..]));
+
+    let mm_u8_lo_exp: [u8; 4] = [0xc5u8, 0xf9u8, 0xd7u8, 0xd0u8];
+    let mm_u8_lo: |sfe|::AppendResult = |pro|::encode_packed_movemask_128_reg(|pro|::PACKED_MOVEMASK_U8X16, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm_u8_lo.ok && mm_u8_lo.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @mm_u8_lo_exp[..]));
+    let mm_u8_hi_exp: [u8; 5] = [0xc4u8, 0x41u8, 0x79u8, 0xd7u8, 0xe7u8];
+    let mm_u8_hi: |sfe|::AppendResult = |pro|::encode_packed_movemask_128_reg(|pro|::PACKED_MOVEMASK_U8X16, 15u8, 12u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm_u8_hi.ok && mm_u8_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @mm_u8_hi_exp[..]));
+    let mm_u32_exp: [u8; 4] = [0xc5u8, 0xf8u8, 0x50u8, 0xd0u8];
+    let mm_u32: |sfe|::AppendResult = |pro|::encode_packed_movemask_128_reg(|pro|::PACKED_MOVEMASK_U32X4, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm_u32.ok && mm_u32.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @mm_u32_exp[..]));
+    let mm_u64_exp: [u8; 4] = [0xc5u8, 0xf9u8, 0x50u8, 0xd0u8];
+    let mm_u64: |sfe|::AppendResult = |pro|::encode_packed_movemask_128_reg(|pro|::PACKED_MOVEMASK_U64X2, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm_u64.ok && mm_u64.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @mm_u64_exp[..]));
+    assert_true(!|pro|::encode_packed_movemask_128_reg(3u8, 0u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+
+    let shl_uni_exp: [u8; 4] = [0xc5u8, 0xe1u8, 0xf1u8, 0xd1u8];
+    let shl_uni: |sfe|::AppendResult = |pro|::encode_packed_vex_shift_left_uniform_i16x8_reg(3u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(shl_uni.ok && shl_uni.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @shl_uni_exp[..]));
+
+    // 3. Composite 128-bit register forms
+    let wa_lo: |sfe|::AppendResult = |pro|::encode_packed_widen_add_u8_to_i16x8_reg(false, 0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(wa_lo.ok && wa_lo.next_len == 14u64);
+    let wa_hi: |sfe|::AppendResult = |pro|::encode_packed_widen_add_u8_to_i16x8_reg(true, 0u8, 1u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(wa_hi.ok && wa_hi.next_len == 22u64);
+
+    let wm_same: |sfe|::AppendResult = |pro|::encode_packed_widen_mul_u8x8_to_u16x8_reg(4u8, 4u8, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(wm_same.ok && wm_same.next_len == 12u64);
+    let wm_diff: |sfe|::AppendResult = |pro|::encode_packed_widen_mul_u8x8_to_u16x8_reg(0u8, 1u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(wm_diff.ok && wm_diff.next_len == 16u64);
+
+    let wma_same: |sfe|::AppendResult = |pro|::encode_packed_widen_mul_add_u8x8_to_u16x8_reg(0u8, 0u8, 1u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(wma_same.ok && wma_same.next_len == 16u64);
+    let wma_diff: |sfe|::AppendResult = |pro|::encode_packed_widen_mul_add_u8x8_to_u16x8_reg(0u8, 1u8, 2u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(wma_diff.ok && wma_diff.next_len == 20u64);
+
+    let mla_exp: [u8; 8] = [0xc5u8, 0xf9u8, 0xd5u8, 0xd9u8, 0xc5u8, 0xe9u8, 0xfdu8, 0xdbu8];
+    let mla: |sfe|::AppendResult = |pro|::encode_packed_mul_add_sub_i16x8_reg(false, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(mla.ok && mla.next_len == 8u64 && bytes_eq(@bufs.sel_buf[0u64..8u64], @mla_exp[..]));
+    let mls_alias: |sfe|::AppendResult = |pro|::encode_packed_mul_add_sub_i16x8_reg(true, 0u8, 1u8, 2u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mls_alias.ok && mls_alias.next_len == 8u64 && bufs.sel_buf[6u64] == 0xf9u8);
+
+    let mhrs_raw_exp: [u8; 5] = [0xc4u8, 0xe2u8, 0x71u8, 0x0bu8, 0xc2u8];
+    let mhrs_raw: |sfe|::AppendResult = |pro|::encode_packed_mul_high_round_scale_i16x8_reg(true, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(mhrs_raw.ok && mhrs_raw.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @mhrs_raw_exp[..]));
+    let mhrs_exact: |sfe|::AppendResult = |pro|::encode_packed_mul_high_round_scale_i16x8_reg(false, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(mhrs_exact.ok && mhrs_exact.next_len == 22u64);
+
+    let tbl_raw_exp: [u8; 5] = [0xc4u8, 0xe2u8, 0x71u8, 0x00u8, 0xc2u8];
+    let tbl_raw: |sfe|::AppendResult = |pro|::encode_packed_tbl_u8x16_raw_reg(1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(tbl_raw.ok && tbl_raw.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @tbl_raw_exp[..]));
+
+    let tbl2: |sfe|::AppendResult = |pro|::encode_packed_table_lookup_2_u8x16_reg(0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(tbl2.ok && tbl2.next_len == 90u64);
+
+    let dot_u: |sfe|::AppendResult = |pro|::encode_packed_dot_u8_to_i32x4_reg(|pro|::PACKED_DOT_UDOT, 0u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_u.ok && dot_u.next_len == 41u64);
+    let dot_ua: |sfe|::AppendResult = |pro|::encode_packed_dot_u8_to_i32x4_reg(|pro|::PACKED_DOT_UDOT_ADD, 6u8, 7u8, 8u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_ua.ok && dot_ua.next_len == 52u64);
+    let dot_sa: |sfe|::AppendResult = |pro|::encode_packed_dot_u8_to_i32x4_reg(|pro|::PACKED_DOT_SDOT_ADD, 6u8, 7u8, 8u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_sa.ok && dot_sa.next_len == 72u64);
+    let dot_usa: |sfe|::AppendResult = |pro|::encode_packed_dot_u8_to_i32x4_reg(|pro|::PACKED_DOT_USDOT_ADD, 6u8, 7u8, 8u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(dot_usa.ok && dot_usa.next_len == 52u64);
+    assert_true(!|pro|::encode_packed_dot_u8_to_i32x4_reg(4u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]).ok);
+
+    let neg_f32_exp: [u8; 13] = [
+        0xc5u8, 0xf1u8, 0x76u8, 0xc9u8, 0xc5u8, 0xf1u8, 0x72u8, 0xf1u8, 0x1fu8, 0xc5u8, 0xf9u8, 0xefu8, 0xd1u8
+    ];
+    let neg_f32: |sfe|::AppendResult = |pro|::encode_packed_float_sign_128_reg(|pro|::PACKED_FLOAT_SIGN_NEG_F32X4, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(neg_f32.ok && neg_f32.next_len == 13u64 && bytes_eq(@bufs.sel_buf[0u64..13u64], @neg_f32_exp[..]));
+    let abs_f32: |sfe|::AppendResult = |pro|::encode_packed_float_sign_128_reg(|pro|::PACKED_FLOAT_SIGN_ABS_F32X4, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs_f32.ok && abs_f32.next_len == 13u64);
+    let abs_f64: |sfe|::AppendResult = |pro|::encode_packed_float_sign_128_reg(|pro|::PACKED_FLOAT_SIGN_ABS_F64X2, 3u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs_f64.ok && abs_f64.next_len == 17u64);
+    let neg_f64: |sfe|::AppendResult = |pro|::encode_packed_float_sign_128_reg(|pro|::PACKED_FLOAT_SIGN_NEG_F64X2, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(neg_f64.ok && neg_f64.next_len == 13u64);
+    assert_true(!|pro|::encode_packed_float_sign_128_reg(4u8, 0u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+
+    let lanes_ilw: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
+    let shuf_ilw_exp: [u8; 4] = [0xc5u8, 0xf9u8, 0x61u8, 0xd1u8];
+    let shuf_ilw: |sfe|::AppendResult = |pro|::encode_packed_shuffle_i16x8_reg(0u8, 1u8, 2u8, @lanes_ilw[..], @mutable bufs.sel_buf[..]);
+    assert_true(shuf_ilw.ok && shuf_ilw.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @shuf_ilw_exp[..]));
+    let lanes_lpdh: [u8; 8] = [2u8, 3u8, 10u8, 11u8, 2u8, 3u8, 10u8, 11u8];
+    let shuf_lpdh_exp: [u8; 8] = [0xc5u8, 0xf9u8, 0x62u8, 0xd1u8, 0xc5u8, 0xe9u8, 0x6du8, 0xd2u8];
+    let shuf_lpdh: |sfe|::AppendResult = |pro|::encode_packed_shuffle_i16x8_reg(0u8, 1u8, 2u8, @lanes_lpdh[..], @mutable bufs.sel_buf[..]);
+    assert_true(shuf_lpdh.ok && shuf_lpdh.next_len == 8u64 && bytes_eq(@bufs.sel_buf[0u64..8u64], @shuf_lpdh_exp[..]));
+    let lanes_bad: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(!|pro|::encode_packed_shuffle_i16x8_reg(0u8, 1u8, 2u8, @lanes_bad[..], @mutable bufs.sel_buf[..]).ok);
+
+    let rshr_i16_0_exp: [u8; 4] = [0xc5u8, 0xf9u8, 0x67u8, 0xd0u8];
+    let rshr_i16_0: |sfe|::AppendResult = |pro|::encode_packed_rounding_shr_narrow_i16x8_to_u8x8_reg(0u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(rshr_i16_0.ok && rshr_i16_0.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @rshr_i16_0_exp[..]));
+    let rshr_i16_1: |sfe|::AppendResult = |pro|::encode_packed_rounding_shr_narrow_i16x8_to_u8x8_reg(0u8, 2u8, 1u8, @mutable bufs.sel_buf[..]);
+    assert_true(rshr_i16_1.ok && rshr_i16_1.next_len == 30u64);
+    let rshr_i16_4: |sfe|::AppendResult = |pro|::encode_packed_rounding_shr_narrow_i16x8_to_u8x8_reg(3u8, 2u8, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(rshr_i16_4.ok && rshr_i16_4.next_len == 39u64);
+    assert_true(!|pro|::encode_packed_rounding_shr_narrow_i16x8_to_u8x8_reg(0u8, 2u8, 9u8, @mutable bufs.sel_buf[..]).ok);
+
+    let wrap_narrow_exp: [u8; 19] = [
+        0xf2u8, 0x0fu8, 0x70u8, 0xc1u8, 0x88u8, 0xf3u8, 0x0fu8, 0x70u8, 0xc0u8, 0x88u8, 0x66u8, 0x0fu8, 0x70u8, 0xc0u8, 0x88u8, 0xf3u8, 0x0fu8, 0x7eu8, 0xc0u8
+    ];
+    let wrap_narrow: |sfe|::AppendResult = |pro|::encode_packed_narrow_i32x4_to_i16x4_wrapping_reg(1u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(wrap_narrow.ok && wrap_narrow.next_len == 19u64 && bytes_eq(@bufs.sel_buf[0u64..19u64], @wrap_narrow_exp[..]));
+
+    let sl_signed: |sfe|::AppendResult = |pro|::encode_packed_shift_lanes_16x8_reg(true, 0u8, 1u8, 2u8, @mutable bufs.scan_buf[..]);
+    assert_true(sl_signed.ok && sl_signed.next_len == 285u64);
+    let sl_unsigned: |sfe|::AppendResult = |pro|::encode_packed_shift_lanes_16x8_reg(false, 1u8, 0u8, 2u8, @mutable bufs.scan_buf[..]);
+    assert_true(sl_unsigned.ok && sl_unsigned.next_len == 301u64);
+    assert_true(!|pro|::encode_packed_shift_lanes_16x8_reg(true, 16u8, 1u8, 2u8, @mutable bufs.scan_buf[..]).ok);
+
+    let clmul_step: |sfe|::AppendResult = |pro|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(clmul_step.ok && clmul_step.next_len == 16u64);
+    assert_true(!|pro|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 1u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pro|::encode_packed_clmul_step_u64x2_reg(1u8, 2u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+
+    let abs_diff: |sfe|::AppendResult = |pro|::encode_packed_abs_diff_i16x8_reg(0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs_diff.ok && abs_diff.next_len == 16u64);
+    assert_true(!|pro|::encode_packed_abs_diff_i16x8_reg(16u8, 1u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+
+    // 4. Missing pack/narrow register forms in packed_width_changes.omg
+    let pack_sat_exp: [u8; 4] = [0xc5u8, 0xf1u8, 0x6bu8, 0xc2u8];
+    let pack_sat: |sfe|::AppendResult = |pwc|::encode_packed_pack_i32x4_pair_to_i16x8_sat_reg(1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(pack_sat.ok && pack_sat.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @pack_sat_exp[..]));
+    assert_true(!|pwc|::encode_packed_pack_i32x4_pair_to_i16x8_sat_reg(16u8, 2u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+
+    let narrow_sat_exp: [u8; 4] = [0xc5u8, 0xf1u8, 0x67u8, 0xc2u8];
+    let narrow_sat: |sfe|::AppendResult = |pwc|::encode_packed_narrow_pair_i16x8_to_u8x16_sat_reg(1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(narrow_sat.ok && narrow_sat.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @narrow_sat_exp[..]));
+    assert_true(!|pwc|::encode_packed_narrow_pair_i16x8_to_u8x16_sat_reg(1u8, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
 }
