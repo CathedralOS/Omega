@@ -49,10 +49,6 @@
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
-1 source-rust/subsystems/compiler/runtime_consent.rs
-4 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs
-2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/side_table.rs
-1 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/side_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/analysis/declaration_usage.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/analysis/rewrite_analysis.rs
 8 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.rs

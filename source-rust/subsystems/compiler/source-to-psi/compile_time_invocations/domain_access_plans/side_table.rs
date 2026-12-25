@@ -17,9 +17,9 @@ use crate::compile_time_invocations::side_table::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableDomainAccessDemand {
     pub domain_symbol_id: u32,
-    pub domain_name: String,
+    pub domain_name: Box<str>,
     pub target_type: Option<TypeId>,
-    pub policy_name: String,
+    pub policy_name: Box<str>,
     pub has_provider_binding: bool,
 }
 
@@ -63,9 +63,9 @@ pub fn discover_domain_access_plans_from_side_tables(
             .dense_index
             .type_reference_slot(domain.target_type)
             .and_then(|slot| context.typed.type_reference_type(slot));
-        let policy_name = policy
+        let policy_name: Box<str> = policy
             .selected_name(context.syntax)
-            .map(|identifier| identifier.as_str(context.syntax).to_owned())
+            .map(|identifier| Box::from(identifier.as_str(context.syntax)))
             .unwrap_or_default();
         let has_provider_binding = context
             .prepared
@@ -74,7 +74,7 @@ pub fn discover_domain_access_plans_from_side_tables(
 
         demands.push(SideTableDomainAccessDemand {
             domain_symbol_id,
-            domain_name: domain.name.as_str(context.syntax).to_owned(),
+            domain_name: Box::from(domain.name.as_str(context.syntax)),
             target_type,
             policy_name,
             has_provider_binding,
