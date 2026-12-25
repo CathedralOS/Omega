@@ -455,8 +455,10 @@ public machine validate_added_coercion_domains_loop(
                                 true -> COERCION_MISSING_PREDICATE_ARRIVAL,
                                 false -> {
                                     // Unrestricted leaf tag can be added directly when not erasing.
-                                    transition (!erases && !decl.has_establishment_routes && !decl.has_predicate && decl.has_required_memberships
-                                            && decl.required_count == 0u64) {
+                                    let unrestricted_leaf: bool8 = !erases && !decl.has_establishment_routes && !decl.has_predicate && decl.has_required_memberships
+                                        && decl.required_count == 0u64;
+                                    transition unrestricted_leaf || u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64) {
+                                        false -> COERCION_MISSING_COMPLETION,
                                         true ->
                                             validate_added_coercion_domains_loop(
                                                 domains,
@@ -473,29 +475,7 @@ public machine validate_added_coercion_domains_loop(
                                                 completion_domains,
                                                 completion_count,
                                                 index + 1u64
-                                            ),
-                                        false -> {
-                                            transition (!u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64)) {
-                                                true -> COERCION_MISSING_COMPLETION,
-                                                false ->
-                                                    validate_added_coercion_domains_loop(
-                                                        domains,
-                                                        domain_count,
-                                                        src_doms,
-                                                        src_start,
-                                                        src_len,
-                                                        dst_doms,
-                                                        dst_start,
-                                                        dst_len,
-                                                        erases,
-                                                        invariant_domains,
-                                                        invariant_count,
-                                                        completion_domains,
-                                                        completion_count,
-                                                        index + 1u64
-                                                    )
-                                            }
-                                        }
+                                            )
                                     }
                                 }
                             }

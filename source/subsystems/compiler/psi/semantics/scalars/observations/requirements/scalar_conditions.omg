@@ -235,25 +235,12 @@ machine validate_ranges_step(
                                 capacity,
                                 out_len
                             );
-                            transition sub.status != SC_OK {
-                                true -> CollectCountResult { status: sub.status, count: 0u64, target_dep_count: 0u64 },
-                                false -> {
-                                    transition sub.count <= capacity {
-                                        false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                        true -> {
-                                            transition range_value.is_address_model {
-                                                false -> validate_ranges_step(ranges, index + 1u64, ranges_len, obs, capacity, sub.count, target_dep),
-                                                true -> {
-                                                    transition target_dep < U64_MAX {
-                                                        false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                                        true ->
-                                                            validate_ranges_step(ranges, index + 1u64, ranges_len, obs, capacity, sub.count, target_dep + 1u64)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            transition {
+                                sub.status != SC_OK -> CollectCountResult { status: sub.status, count: 0u64, target_dep_count: 0u64 },
+                                sub.count > capacity -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
+                                !range_value.is_address_model -> validate_ranges_step(ranges, index + 1u64, ranges_len, obs, capacity, sub.count, target_dep),
+                                target_dep < U64_MAX -> validate_ranges_step(ranges, index + 1u64, ranges_len, obs, capacity, sub.count, target_dep + 1u64),
+                                _ -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 }
                             }
                         }
                     }
@@ -370,25 +357,12 @@ machine collect_ranges_step(
                                 out_apps,
                                 out_len
                             );
-                            transition sub.status != SC_OK {
-                                true -> CollectCountResult { status: sub.status, count: 0u64, target_dep_count: 0u64 },
-                                false -> {
-                                    transition sub.count <= out_apps.length {
-                                        false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                        true -> {
-                                            transition range_value.is_address_model {
-                                                false -> collect_ranges_step(ranges, index + 1u64, ranges_len, obs, out_apps, sub.count, target_dep),
-                                                true -> {
-                                                    transition target_dep < U64_MAX {
-                                                        false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                                        true ->
-                                                            collect_ranges_step(ranges, index + 1u64, ranges_len, obs, out_apps, sub.count, target_dep + 1u64)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            transition {
+                                sub.status != SC_OK -> CollectCountResult { status: sub.status, count: 0u64, target_dep_count: 0u64 },
+                                sub.count > out_apps.length -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
+                                !range_value.is_address_model -> collect_ranges_step(ranges, index + 1u64, ranges_len, obs, out_apps, sub.count, target_dep),
+                                target_dep < U64_MAX -> collect_ranges_step(ranges, index + 1u64, ranges_len, obs, out_apps, sub.count, target_dep + 1u64),
+                                _ -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 }
                             }
                         }
                     }
