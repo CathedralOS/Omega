@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/domains/domain_bindings_and_casts.omg as domains;
 use expressions/walk/expression_queries.omg as queries;
@@ -226,7 +228,8 @@ machine check_struct_literal_fields(
     start: u64,
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let count: u64 = fields_span.count as u64;
     transition !needs_constructor_inference(resolved, typed, receiver) && count <= 16u64 {
         true -> check_struct_literal_fields_plain_small(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, typed),
@@ -309,6 +312,8 @@ machine check_struct_literal_fields_plain_small(
     }
 }
 
+const INLINE_STRUCT_FIELD_SCRATCH: u64 = 64u64;
+
 machine check_struct_literal_fields_full(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -320,8 +325,57 @@ machine check_struct_literal_fields_full(
     start: u64,
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    reaches |vm|::OsPageMemory {
+    let count: u64 = fields_span.count as u64;
+    transition count <= INLINE_STRUCT_FIELD_SCRATCH {
+        true -> {
+            mutable small_fields: [u32; INLINE_STRUCT_FIELD_SCRATCH];
+            run_struct_literal_fields_full(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, @mutable small_fields[..], typed)
+        },
+        false -> {
+            match |dyn|::allocate_zeroed::<u32>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+                    receiver
+                },
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable wide_fields: |dyn|::DynamicBuffer<u32> = move buffer;
+                    let fields_slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable wide_fields);
+                    let applied: u32 = run_struct_literal_fields_full(
+                        source,
+                        tables,
+                        resolved,
+                        owner,
+                        receiver,
+                        fields_span,
+                        zero_omitted,
+                        start,
+                        end,
+                        fields_slice,
+                        typed
+                    );
+                    |dyn|::release::<u32>(move wide_fields);
+                    applied
+                }
+            }
+        }
+    }
+}
+
+machine run_struct_literal_fields_full(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    receiver: u32,
+    fields_span: |rel|::PageHandleSpan,
+    zero_omitted: bool8,
+    start: u64,
+    end: u64,
+    fields: @mutable [u32],
+    typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    mutable fields: [u32; |exprs|::STRUCT_FIELD_CAPACITY];
     mutable arguments: |constructors|::Arguments;
     |constructors|::begin(resolved, typed, receiver, @mutable arguments);
     let base: u64 = match fields_span.start.arena_index > 0 {
@@ -332,7 +386,7 @@ machine check_struct_literal_fields_full(
     let valid: bool8 = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
     |tside|::begin_field_selection(@mutable typed.selected_fields);
     match valid {
-        true -> collect(source, tables, resolved, owner, base, 0, count, @mutable fields[..], @mutable arguments, typed),
+        true -> collect(source, tables, resolved, owner, base, 0, count, fields, @mutable arguments, typed),
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
     };
     let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
