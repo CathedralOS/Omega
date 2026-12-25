@@ -1271,28 +1271,53 @@ machine const_uint_add(
     prepared: @|pside|::PreparedSyntaxSideTable,
     slot: u64,
     fuel: u64
-) -> |pside|::ConstValue
-    terminates by fuel {
-    transition fuel == 0u64 || slot >= prepared.expr_const.length {
-        true -> |pside|::ConstValue { .. },
-        false -> {
-            let direct: |pside|::ConstValue = prepared.expr_const[slot];
-            transition direct.kind == |pside|::CONST_UINT {
-                true -> direct,
-                false -> {
-                    let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, slot);
-                    transition pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Add {
-                        false -> |pside|::ConstValue { .. },
-                        true -> {
-                            let lv: |pside|::ConstValue = const_uint_add(tables, typed, prepared, pair.left, fuel - 1u64);
-                            let rv: |pside|::ConstValue = const_uint_add(tables, typed, prepared, pair.right, fuel - 1u64);
-                            match lv.kind == |pside|::CONST_UINT && rv.kind == |pside|::CONST_UINT && lv.u64_val <= 18446744073709551615u64 - rv.u64_val {
-                                true -> |pside|::ConstValue {
-                                        kind: |pside|::CONST_UINT,
-                                        u64_val: lv.u64_val + rv.u64_val,
-                                        ..
-                                    },
-                                false -> |pside|::ConstValue { .. }
+) -> |pside|::ConstValue {
+    mutable work: [u64; 16];
+    work[0] = slot;
+    let steps: u64 = match fuel <= 32u64 {
+        true -> fuel * 4u64,
+        false -> 128u64
+    };
+    drain(tables, typed, prepared, @mutable work[..], 1u64, 0u64, steps)
+
+    machine drain(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        work: @mutable [u64],
+        count: u64,
+        acc: u64,
+        budget: u64
+    ) -> |pside|::ConstValue
+        requires count <= work.length
+        terminates by budget {
+        transition {
+            count == 0u64 -> |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: acc, .. },
+            budget == 0u64 -> |pside|::ConstValue { .. },
+            _ -> {
+                let current: u64 = work[count - 1u64];
+                let rest: u64 = count - 1u64;
+                transition current >= prepared.expr_const.length {
+                    true -> |pside|::ConstValue { .. },
+                    false -> {
+                        let direct: |pside|::ConstValue = prepared.expr_const[current];
+                        transition direct.kind == |pside|::CONST_UINT {
+                            true ->
+                                match direct.u64_val <= 18446744073709551615u64 - acc {
+                                    true -> drain(tables, typed, prepared, work, rest, acc + direct.u64_val, budget - 1u64),
+                                    false -> |pside|::ConstValue { .. }
+                                },
+                            false -> {
+                                let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, current);
+                                transition pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Add && work.length >= 2u64
+                                        && rest <= work.length - 2u64 {
+                                    false -> |pside|::ConstValue { .. },
+                                    true -> {
+                                        work[rest] = pair.left;
+                                        work[rest + 1u64] = pair.right;
+                                        drain(tables, typed, prepared, work, rest + 2u64, acc, budget - 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1318,7 +1343,7 @@ machine compare(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let builtin: bool8 = comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0;
-    let bound: |pside|::ConstValue = match {
+    let raw_bound: |pside|::ConstValue = match {
         constant >= prepared.expr_const.length -> |pside|::ConstValue { .. },
         builtin && target in Target::Machine && prepared.expr_const[constant].kind == |pside|::CONST_NONE -> {
             let fl: |pside|::ConstValue = fixed_length(tables, typed, constant);
@@ -1328,6 +1353,10 @@ machine compare(
             }
         },
         _ -> prepared.expr_const[constant]
+    };
+    let bound: |pside|::ConstValue = match raw_bound.kind == |pside|::CONST_NONE {
+        true -> fold_const_sub_i128(tables, prepared, constant),
+        false -> raw_bound
     };
     let receiver: u64 = match (target in Target::Machine || target in Target::Boundary) && builtin {
         true -> |pb_bool|::length_receiver(tables, typed, variable, true),
@@ -2374,6 +2403,72 @@ machine const_i128_fits(
         typed.expr_types[slot]
     ) == 1u32;
     value.kind == |pside|::CONST_INTEGER128 && (signed || value.i64_val >= 0i64)
+}
+
+machine fold_const_sub_i128(
+    tables: @|trees|::SyntaxTreeTables,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64
+) -> |pside|::ConstValue {
+    transition slot >= tables.expressions.nodes.length || slot >= prepared.expr_const.length {
+        true -> |pside|::ConstValue { .. },
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let li: u64 = expression.left.arena_index as u64;
+                    let ri: u64 = expression.right.arena_index as u64;
+                    let ok_op: bool8 = !expression.negation && (expression.operator in |exprs|::BinaryOperator::Subtract) && li > 0u64 && ri > 0u64
+                        && li <= prepared.expr_const.length && ri <= prepared.expr_const.length;
+                    transition !ok_op {
+                        true -> |pside|::ConstValue { .. },
+                        false -> {
+                            let lc: |pside|::ConstValue = prepared.expr_const[li - 1u64];
+                            let rc: |pside|::ConstValue = prepared.expr_const[ri - 1u64];
+                            let l_int: bool8 = lc.kind == |pside|::CONST_UINT || lc.kind == |pside|::CONST_INT || lc.kind == |pside|::CONST_INTEGER128;
+                            let r_int: bool8 = rc.kind == |pside|::CONST_UINT || rc.kind == |pside|::CONST_INT || rc.kind == |pside|::CONST_INTEGER128;
+                            transition !l_int || !r_int {
+                                true -> |pside|::ConstValue { .. },
+                                false -> {
+                                    let lv: i128 = decode_const_i128(lc);
+                                    let rv: i128 = decode_const_i128(rc);
+                                    let lim: i128 = 18446744073709551615i128;
+                                    transition lv < -lim || lv > lim || rv < -lim || rv > lim {
+                                        true -> |pside|::ConstValue { .. },
+                                        false -> encode_const_i128(lv -% rv)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |pside|::ConstValue { .. }
+            }
+    }
+}
+
+machine encode_const_i128(
+    val: i128
+) -> |pside|::ConstValue {
+    let base: i128 = 18446744073709551616i128;
+    let hi_raw: i128 = val / base;
+    let rem: i128 = val -% (hi_raw *% base);
+    let hi: i128 = match rem < 0i128 {
+        true -> hi_raw -% 1i128,
+        false -> hi_raw
+    };
+    let lo: i128 = match rem < 0i128 {
+        true -> rem +% base,
+        false -> rem
+    };
+    transition lo >= 0i128 && lo <= 18446744073709551615i128 && hi >= -9223372036854775808i128 && hi <= 9223372036854775807i128 {
+        true -> |pside|::ConstValue {
+                kind: |pside|::CONST_INTEGER128,
+                u64_val: lo as u64,
+                i64_val: hi as i64,
+                ..
+            },
+        false -> |pside|::ConstValue { .. }
+    }
 }
 
 machine decode_const_i128(
