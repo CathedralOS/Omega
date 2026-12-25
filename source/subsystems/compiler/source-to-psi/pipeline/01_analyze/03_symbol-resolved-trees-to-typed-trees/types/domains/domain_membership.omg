@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/walk/expression_queries.omg as queries;
 use types/type_declarations.omg;
@@ -247,21 +248,59 @@ machine substitute_domain_carrier(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let span: |tside|::DomainIndexParamSpan = |tside|::find_domain_index_param_span(typed, domain_symbol);
-    let raw_count: u64 = match (span.count as u64) <= (arguments.count as u64) {
+    let count: u64 = match (span.count as u64) <= (arguments.count as u64) {
         true -> span.count as u64,
         false -> arguments.count as u64
     };
-    let count: u64 = match raw_count <= 32u64 {
-        true -> raw_count,
-        false -> 32u64
-    };
-    transition span.domain_symbol == domain_symbol && count > 0u64 && arguments.start.arena_index > 0u32 {
+    transition span.domain_symbol == domain_symbol && count > 0u64 && count <= 4294967295u64 && arguments.start.arena_index > 0u32 {
         false -> required,
         true -> {
-            mutable param_syms: [u32; 32];
-            mutable arg_types: [u32; 32];
-            gather_bindings(tables, resolved, domain_symbol, arguments, 0u64, count, @mutable param_syms[..], @mutable arg_types[..], typed);
-            |tside|::substitute_param_bindings(@mutable typed.pool, required, @param_syms[..count], @arg_types[..count])
+            transition count <= 32u64 {
+                true -> {
+                    mutable param_syms: [u32; 32];
+                    mutable arg_types: [u32; 32];
+                    gather_bindings(tables, resolved, domain_symbol, arguments, 0u64, count, @mutable param_syms[..], @mutable arg_types[..], typed);
+                    |tside|::substitute_param_bindings(@mutable typed.pool, required, @param_syms[..count], @arg_types[..count])
+                },
+                false -> substitute_wide(tables, resolved, domain_symbol, arguments, count, required, typed)
+            }
+        }
+    }
+
+    machine substitute_wide(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        domain_symbol: u32,
+        arguments: |rel|::PageHandleSpan,
+        count: u64,
+        required: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        requires count > 0u64 && count <= 4294967295u64 && arguments.start.arena_index > 0u32 {
+        match |dyn|::allocate_zeroed::<u32>(count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, domain_symbol, 0u32);
+                required
+            },
+            |dyn|::CreateOutcome::Ok { buffer as param_raw } ->
+                match |dyn|::allocate_zeroed::<u32>(count) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<u32>(move param_raw);
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, domain_symbol, 0u32);
+                        required
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as arg_raw } -> {
+                        mutable param_buf: |dyn|::DynamicBuffer<u32> = move param_raw;
+                        mutable arg_buf: |dyn|::DynamicBuffer<u32> = move arg_raw;
+                        let param_slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable param_buf);
+                        let arg_slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable arg_buf);
+                        gather_bindings(tables, resolved, domain_symbol, arguments, 0u64, count, param_slice, arg_slice, typed);
+                        let result: u32 = |tside|::substitute_param_bindings(@mutable typed.pool, required, @param_slice[..count], @arg_slice[..count]);
+                        |dyn|::release::<u32>(move arg_buf);
+                        |dyn|::release::<u32>(move param_buf);
+                        result
+                    }
+                }
         }
     }
 
@@ -276,7 +315,7 @@ machine substitute_domain_carrier(
         arg_types: @mutable [u32],
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires offset <= count && count <= 32u64 && count <= param_syms.length && count <= arg_types.length && arguments.start.arena_index > 0u32
+        requires offset <= count && count <= 4294967295u64 && count <= param_syms.length && count <= arg_types.length && arguments.start.arena_index > 0u32
         terminates by count - offset {
         transition offset < count && |tside|::is_ok(typed) {
             false -> {},
@@ -289,9 +328,15 @@ machine substitute_domain_carrier(
                         match |tside|::type_ref_types_get(typed, arg_idx - 1u64) != |tside|::TYPE_NONE {
                             true -> |tside|::type_ref_types_get(typed, arg_idx - 1u64),
                             false -> {
-                                let slot: u64 = ((arguments.start.arena_index - 1u32) as u64) + offset;
+                                let slot: u64 = ((arguments.start.arena_index - 1u32) as u64) +| offset;
                                 match slot < tables.type_references.argument_count && slot < tables.type_references.arguments.length {
-                                    true -> |type_declarations|::lower_type_reference(tables, resolved, |types|::tref_arguments_get(@tables.type_references, slot), typed),
+                                    true ->
+                                        |type_declarations|::lower_type_reference(
+                                            tables,
+                                            resolved,
+                                            |types|::tref_arguments_get(@tables.type_references, slot),
+                                            typed
+                                        ),
                                     false -> |tside|::TYPE_NONE
                                 }
                             }

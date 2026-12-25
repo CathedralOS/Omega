@@ -550,7 +550,7 @@ machine insert_finish_fast_at(
     transition work.arena_index == 0u32 || !|pside|::is_ok(prepared) || insert_at > cur_len {
         true -> {},
         false -> {
-            transition cur_len < |ps_root|::WORKLIST_CAP && |pside|::ensure_prep_work_len(prepared, cur_len + 1u64) {
+            transition cur_len < 4294967294u64 && |pside|::ensure_prep_work_len(prepared, cur_len + 1u64) {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                 true -> {
                     let items: @mutable [|pside|::PreparedWorkItem] = |pside|::prep_work_items_mut_slice(prepared);
@@ -614,7 +614,7 @@ machine drain_with_initializers(
         false -> {
             let top_idx: u64 = prepared.prep_work_length - 1u64;
             prepared.prep_work_length = top_idx;
-            match top_idx < |ps_root|::WORKLIST_CAP {
+            match top_idx < prepared.prep_work_items.length {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                 true -> {
                     mutable work: |pside|::PreparedWorkItem = |pside|::PreparedWorkItem { .. };

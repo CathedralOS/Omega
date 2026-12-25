@@ -794,19 +794,56 @@ public machine infer_declared_type_arguments_iterative(
 ) -> bool8
     requires param_symbols.length == substitutions.length
     reaches |vm|::OsPageMemory {
-    mutable seen_formal: [u32; 64];
-    mutable seen_concrete: [u32; 64];
-    infer_declared_type_arguments_with_scratch(
-        nodes,
-        child_args,
-        param_symbols,
-        formal_root,
-        concrete_root,
-        substitutions,
-        work_stack,
-        @mutable seen_formal[..],
-        @mutable seen_concrete[..]
-    )
+    let need: u64 = match nodes.length > 64u64 {
+        true -> nodes.length,
+        false -> 64u64
+    };
+    transition need <= 64u64 {
+        true -> {
+            mutable seen_formal: [u32; 64];
+            mutable seen_concrete: [u32; 64];
+            infer_declared_type_arguments_with_scratch(
+                nodes,
+                child_args,
+                param_symbols,
+                formal_root,
+                concrete_root,
+                substitutions,
+                work_stack,
+                @mutable seen_formal[..],
+                @mutable seen_concrete[..]
+            )
+        },
+        false ->
+            match |dyn|::allocate_zeroed::<u32>(need) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer as formal_raw } ->
+                    match |dyn|::allocate_zeroed::<u32>(need) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move formal_raw);
+                            false
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as concrete_raw } -> {
+                            mutable formal_buf: |dyn|::DynamicBuffer<u32> = move formal_raw;
+                            mutable concrete_buf: |dyn|::DynamicBuffer<u32> = move concrete_raw;
+                            let ok: bool8 = infer_declared_type_arguments_with_scratch(
+                                nodes,
+                                child_args,
+                                param_symbols,
+                                formal_root,
+                                concrete_root,
+                                substitutions,
+                                work_stack,
+                                |dyn|::as_mut_slice::<u32>(@mutable formal_buf),
+                                |dyn|::as_mut_slice::<u32>(@mutable concrete_buf)
+                            );
+                            |dyn|::release::<u32>(move concrete_buf);
+                            |dyn|::release::<u32>(move formal_buf);
+                            ok
+                        }
+                    }
+            }
+    }
 }
 
 public const RC_SYM_OTHER: u32 = 0u32;

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use expressions/walk/expression_queries.omg as queries;
 use expressions/calls/inferred_call_types.omg;
 use expressions/walk/member_resolution.omg as members;
@@ -45,7 +46,7 @@ machine select_direct_call(
         false -> first - 1
     };
     transition {
-        symbols >|rside|::MAX_SYMBOLS || used >|tside|::MAX_TYPE_ARGS || count > 256u64 -> {
+        symbols >|rside|::MAX_SYMBOLS || used >|tside|::MAX_TYPE_ARGS -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
@@ -126,19 +127,60 @@ machine select_direct_call(
             && slot < |rside|::MAX_EXPR_SYMS
             && callee > 0
             && callee <= |tside|::MAX_EXPR_TYPES
-            && count <= 256u64
             && base <= tables.expressions.expression_handles.length
             && count <= tables.expressions.expression_handles.length - base {
-        mutable candidates: [|call_select|::OverloadCandidateRow; 256];
-        mutable actuals: [|call_select|::CallArgumentRow; 256];
-        let members: u64 = collect(resolved, typed, group, public_only, @mutable candidates[..], 0, 0, symbols);
-        transition members > candidates.length {
-            true -> {
+        let cand_need: u64 = match symbols > 16u64 {
+            true -> symbols,
+            false -> 16u64
+        };
+        let actual_need: u64 = match count > 16u64 {
+            true -> count,
+            false -> 16u64
+        };
+        match |dyn|::allocate_zeroed::<|call_select|::OverloadCandidateRow>(cand_need) {
+            |dyn|::CreateOutcome::Failed -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
                 |rside|::SYMBOL_NONE
             },
-            false ->
-                finish_selection(tables, resolved, typed, slot, callee, base, count, expected_domain, start, end, @candidates[..members], @mutable actuals[..])
+            |dyn|::CreateOutcome::Ok { buffer as cand_raw } ->
+                match |dyn|::allocate_zeroed::<|call_select|::CallArgumentRow>(actual_need) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<|call_select|::OverloadCandidateRow>(move cand_raw);
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+                        |rside|::SYMBOL_NONE
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as act_raw } -> {
+                        mutable cand_buf: |dyn|::DynamicBuffer<|call_select|::OverloadCandidateRow> = move cand_raw;
+                        mutable act_buf: |dyn|::DynamicBuffer<|call_select|::CallArgumentRow> = move act_raw;
+                        let cand_slice: @mutable [|call_select|::OverloadCandidateRow] = |dyn|::as_mut_slice::<|call_select|::OverloadCandidateRow>(@mutable cand_buf);
+                        let act_slice: @mutable [|call_select|::CallArgumentRow] = |dyn|::as_mut_slice::<|call_select|::CallArgumentRow>(@mutable act_buf);
+                        let members: u64 = collect(resolved, typed, group, public_only, cand_slice, 0, 0, symbols);
+                        let selected: u32 = match members > cand_slice.length {
+                            true -> {
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+                                |rside|::SYMBOL_NONE
+                            },
+                            false ->
+                                finish_selection(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    slot,
+                                    callee,
+                                    base,
+                                    count,
+                                    expected_domain,
+                                    start,
+                                    end,
+                                    @cand_slice[..members],
+                                    act_slice
+                                )
+                        };
+                        |dyn|::release::<|call_select|::CallArgumentRow>(move act_buf);
+                        |dyn|::release::<|call_select|::OverloadCandidateRow>(move cand_buf);
+                        selected
+                    }
+                }
         }
     }
 
@@ -222,8 +264,12 @@ machine select_direct_call(
         count: u64,
         limit: u64
     ) -> u64
-        requires count <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && count <= out.length && out.length <= 256u64
-        ensures result <= 257u64 {
+        requires count <= index
+            && index <= limit
+            && limit <= |rside|::MAX_SYMBOLS
+            && count <= out.length
+            && out.length <= |rside|::MAX_SYMBOLS
+            && out.length < 18446744073709551615u64 {
         let group_u64: u64 = group as u64;
         transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(
                 resolved,
@@ -249,8 +295,7 @@ machine select_direct_call(
         remaining: u64,
         limit: u64
     ) -> u64
-        requires count <= out.length && out.length <= 256u64 && limit <= |rside|::MAX_SYMBOLS
-        ensures result <= 257u64
+        requires count <= out.length && out.length <= |rside|::MAX_SYMBOLS && out.length < 18446744073709551615u64 && limit <= |rside|::MAX_SYMBOLS
         terminates by remaining {
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
             true -> count,
@@ -260,7 +305,7 @@ machine select_direct_call(
                 transition {
                     index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !|rside|::symbol_is_public_get(resolved, index)) ->
                         collect_chain(resolved, typed, group, public_only, out, next_sym, count, remaining - 1, limit),
-                    count >= out.length -> 257u64,
+                    count >= out.length -> out.length +| 1u64,
                     _ -> {
                         out[count] = candidate(typed, symbol);
                         collect_chain(resolved, typed, group, public_only, out, next_sym, count + 1, remaining - 1, limit)
@@ -280,14 +325,18 @@ machine select_direct_call(
         count: u64,
         limit: u64
     ) -> u64
-        requires count <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && count <= out.length && out.length <= 256u64
-        ensures result <= 257u64
+        requires count <= index
+            && index <= limit
+            && limit <= |rside|::MAX_SYMBOLS
+            && count <= out.length
+            && out.length <= |rside|::MAX_SYMBOLS
+            && out.length < 18446744073709551615u64
         terminates by limit - index {
         transition {
             index >= limit -> count,
             !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !|rside|::symbol_is_public_get(resolved, index)) ->
                 collect_scan(resolved, typed, group, public_only, out, index + 1, count, limit),
-            count >= out.length -> 257u64,
+            count >= out.length -> out.length +| 1u64,
             _ -> {
                 let symbol: u32 = (index + 1) as u32;
                 out[count] = candidate(typed, symbol);

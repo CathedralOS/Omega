@@ -27,8 +27,6 @@ public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
 
 public const MAX_WALK_DEPTH: u64 = |rside|::MAX_WALK_DEPTH;
 
-public const WORKLIST_CAP: u64 = 256u64;
-
 // One walk can cross the syntax pages. The stack separately
 // limits the number of pending siblings.
 public const WORKLIST_FUEL: u64 = MAX_TYPE_SYMS + MAX_EXPR_SYMS + |exprs|::STATIC_ARGUMENT_CAPACITY + |flow|::STATEMENT_CAPACITY;

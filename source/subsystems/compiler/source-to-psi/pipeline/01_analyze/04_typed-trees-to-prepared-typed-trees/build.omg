@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use prepare_syntax_test.omg as prepare_tests;
+use prepare_syntax_growth_test.omg as growth_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -38,4 +39,5 @@ machine build(
     _ = builder.tests.group::<|prepare_tests|::ConstStringPrepareTests::run>();
     _ = builder.tests.group::<|prepare_tests|::NestedGenericStateEntryTests::run>();
     _ = builder.tests.group::<|prepare_tests|::RuntimeInvokePrepareTests::run>();
+    _ = builder.tests.group::<|growth_tests|::Stage04GrowthTests::run>();
 }

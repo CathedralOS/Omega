@@ -1,5 +1,6 @@
 // Domain checks, casts and pattern typing. Dispatch coverage is checked
 // against resolved selectors in Stage 05.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {domain_constraints_and_aliases}/carrier_qualifications.omg as dom_qual;
 use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
@@ -12,10 +13,10 @@ use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {stage03_patterns}/data_patterns.omg as pat_data;
 use {stage03_patterns}/equality_and_propositions.omg as pat_eq;
 
-const DOMAIN_ALIAS_FRAME_CAPACITY: u64 = 64u64;
-const DOMAIN_ALIAS_OUTPUT_CAPACITY: u64 = 64u64;
-const CAST_ATOM_CAPACITY: u64 = 64u64;
-const PATTERN_FIELD_OUTPUT_CAPACITY: u64 = 32u64;
+const DOMAIN_ALIAS_FRAME_FAST: u64 = 64u64;
+const DOMAIN_ALIAS_OUTPUT_FAST: u64 = 64u64;
+const CAST_ATOM_FAST: u64 = 64u64;
+const PATTERN_FIELD_OUTPUT_FAST: u64 = 32u64;
 
 machine bump_metric_u32(
     current: u32
@@ -51,31 +52,110 @@ public machine expand_and_validate_domain_alias(
     transition plan == |dom_qual|::ALIAS_PLAN_TYPED_CACHE {
         true -> 0u64,
         false -> {
-            mutable frames: [|dom_alias|::AliasFrame; DOMAIN_ALIAS_FRAME_CAPACITY];
-            mutable visited: [u32; DOMAIN_ALIAS_FRAME_CAPACITY];
-            mutable expanded: [|dom_alias|::ExpandedMember; DOMAIN_ALIAS_OUTPUT_CAPACITY];
-            let outcome: |dom_alias|::ExpandResult = |dom_alias|::expand_domain_alias(
-                declarations,
-                constituents,
-                root_symbol,
-                @mutable frames[..],
-                @mutable visited[..],
-                @mutable expanded[..]
-            );
-            transition outcome.status {
-                0u8 -> outcome.member_count,
-                1u8 -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ALIAS_CYCLE, span_start, span_end, root_symbol, outcome.offending_symbol);
-                    0u64
+            let frame_need: u64 = declarations.length +| 1u64;
+            let out_need: u64 = constituents.length +| declarations.length +| 1u64;
+            transition frame_need <= DOMAIN_ALIAS_FRAME_FAST && out_need <= DOMAIN_ALIAS_OUTPUT_FAST {
+                true -> {
+                    mutable frames: [|dom_alias|::AliasFrame; DOMAIN_ALIAS_FRAME_FAST];
+                    mutable visited: [u32; DOMAIN_ALIAS_FRAME_FAST];
+                    mutable expanded: [|dom_alias|::ExpandedMember; DOMAIN_ALIAS_OUTPUT_FAST];
+                    finish_alias_expand(
+                        declarations,
+                        constituents,
+                        root_symbol,
+                        @mutable frames[..],
+                        @mutable visited[..],
+                        @mutable expanded[..],
+                        span_start,
+                        span_end,
+                        typed
+                    )
                 },
-                3u8 -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, root_symbol, 0u32);
-                    0u64
-                },
-                _ -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, root_symbol, outcome.offending_symbol);
-                    0u64
+                false -> expand_alias_dynamic(declarations, constituents, root_symbol, frame_need, out_need, span_start, span_end, typed)
+            }
+        }
+    }
+
+    machine expand_alias_dynamic(
+        declarations: @[|dom_alias|::DomainDecl],
+        constituents: @[u32],
+        root_symbol: u32,
+        frame_need: u64,
+        out_need: u64,
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u64 {
+        match |dyn|::allocate_zeroed::<|dom_alias|::AliasFrame>(frame_need) {
+            |dyn|::CreateOutcome::Failed -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, root_symbol, 0u32);
+                0u64
+            },
+            |dyn|::CreateOutcome::Ok { buffer as frames_raw } ->
+                match |dyn|::allocate_zeroed::<u32>(frame_need) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<|dom_alias|::AliasFrame>(move frames_raw);
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, root_symbol, 0u32);
+                        0u64
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as visited_raw } ->
+                        match |dyn|::allocate_zeroed::<|dom_alias|::ExpandedMember>(out_need) {
+                            |dyn|::CreateOutcome::Failed -> {
+                                |dyn|::release::<u32>(move visited_raw);
+                                |dyn|::release::<|dom_alias|::AliasFrame>(move frames_raw);
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, root_symbol, 0u32);
+                                0u64
+                            },
+                            |dyn|::CreateOutcome::Ok { buffer as out_raw } -> {
+                                mutable frames_buf: |dyn|::DynamicBuffer<|dom_alias|::AliasFrame> = move frames_raw;
+                                mutable visited_buf: |dyn|::DynamicBuffer<u32> = move visited_raw;
+                                mutable out_buf: |dyn|::DynamicBuffer<|dom_alias|::ExpandedMember> = move out_raw;
+                                let count: u64 = finish_alias_expand(
+                                    declarations,
+                                    constituents,
+                                    root_symbol,
+                                    |dyn|::as_mut_slice::<|dom_alias|::AliasFrame>(@mutable frames_buf),
+                                    |dyn|::as_mut_slice::<u32>(@mutable visited_buf),
+                                    |dyn|::as_mut_slice::<|dom_alias|::ExpandedMember>(@mutable out_buf),
+                                    span_start,
+                                    span_end,
+                                    typed
+                                );
+                                |dyn|::release::<|dom_alias|::ExpandedMember>(move out_buf);
+                                |dyn|::release::<u32>(move visited_buf);
+                                |dyn|::release::<|dom_alias|::AliasFrame>(move frames_buf);
+                                count
+                            }
+                        }
                 }
+        }
+    }
+
+    machine finish_alias_expand(
+        declarations: @[|dom_alias|::DomainDecl],
+        constituents: @[u32],
+        root_symbol: u32,
+        frames: @mutable [|dom_alias|::AliasFrame],
+        visited: @mutable [u32],
+        expanded: @mutable [|dom_alias|::ExpandedMember],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u64 {
+        let outcome: |dom_alias|::ExpandResult = |dom_alias|::expand_domain_alias(declarations, constituents, root_symbol, frames, visited, expanded);
+        transition outcome.status {
+            0u8 -> outcome.member_count,
+            1u8 -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ALIAS_CYCLE, span_start, span_end, root_symbol, outcome.offending_symbol);
+                0u64
+            },
+            3u8 -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, root_symbol, 0u32);
+                0u64
+            },
+            _ -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, root_symbol, outcome.offending_symbol);
+                0u64
             }
         }
     }
@@ -186,50 +266,143 @@ public machine validate_domain_cast_run(
                     0u64
                 },
                 false -> {
-                    mutable seen_atoms: [bool8; CAST_ATOM_CAPACITY] = zero_value::<[bool8; CAST_ATOM_CAPACITY]>();
-                    mutable result_atoms: [bool8; CAST_ATOM_CAPACITY] = zero_value::<[bool8; CAST_ATOM_CAPACITY]>();
-                    let account_result: |cast_acct|::CastAccountResult = |cast_acct|::account_domain_cast_run(
-                        carried_atoms,
-                        cast_sites,
-                        @mutable seen_atoms[..],
-                        @mutable result_atoms[..]
-                    );
-                    transition account_result.status == 0u8 {
-                        false -> {
-                            |tside|::record_refusal(
-                                typed,
-                                |tside|::TYPE_REFUSAL_INVALID_CAST,
+                    let atom_need: u64 = carried_atoms.length;
+                    transition atom_need <= CAST_ATOM_FAST {
+                        true -> {
+                            mutable seen_atoms: [bool8; CAST_ATOM_FAST] = zero_value::<[bool8; CAST_ATOM_FAST]>();
+                            mutable result_atoms: [bool8; CAST_ATOM_FAST] = zero_value::<[bool8; CAST_ATOM_FAST]>();
+                            finish_cast_run(
+                                carried_atoms,
+                                cast_sites,
+                                entry_kinds,
+                                @mutable seen_atoms[..],
+                                @mutable result_atoms[..],
                                 span_start,
                                 span_end,
-                                account_result.status as u32,
-                                account_result.offending_atom
-                            );
-                            0u64
+                                typed
+                            )
                         },
-                        true -> {
-                            match entry_kinds.length <= CAST_ATOM_CAPACITY {
-                                true -> {
-                                    mutable step_plans: [|cast_step|::CastStepTypePlan; CAST_ATOM_CAPACITY];
-                                    let summary: |cast_step|::CastStepSummary = |cast_step|::plan_domain_cast_step_types(entry_kinds, @mutable step_plans[..]);
-                                    let reuses_before: bool8 = |cast_view|::entry_reuses_before_type(
-                                        match entry_kinds.length > 0u64 {
-                                            true -> entry_kinds[0u64],
-                                            false -> |cast_view|::ENTRY_KIND_KEEP
-                                        }
-                                    );
-                                    match summary.spell_calls > 0u64 && reuses_before {
-                                        true -> {},
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                            account_result.result_count
-                        }
+                        false -> run_cast_dynamic(carried_atoms, cast_sites, entry_kinds, atom_need, span_start, span_end, typed)
                     }
                 }
             }
         }
+    }
+
+    machine run_cast_dynamic(
+        carried_atoms: @[bool8],
+        cast_sites: @[|cast_acct|::CastSite],
+        entry_kinds: @[u8],
+        atom_need: u64,
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u64 {
+        match |dyn|::allocate_zeroed::<bool8>(atom_need) {
+            |dyn|::CreateOutcome::Failed -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                0u64
+            },
+            |dyn|::CreateOutcome::Ok { buffer as seen_raw } ->
+                match |dyn|::allocate_zeroed::<bool8>(atom_need) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<bool8>(move seen_raw);
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                        0u64
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as res_raw } -> {
+                        mutable seen_buf: |dyn|::DynamicBuffer<bool8> = move seen_raw;
+                        mutable res_buf: |dyn|::DynamicBuffer<bool8> = move res_raw;
+                        let count: u64 = finish_cast_run(
+                            carried_atoms,
+                            cast_sites,
+                            entry_kinds,
+                            |dyn|::as_mut_slice::<bool8>(@mutable seen_buf),
+                            |dyn|::as_mut_slice::<bool8>(@mutable res_buf),
+                            span_start,
+                            span_end,
+                            typed
+                        );
+                        |dyn|::release::<bool8>(move res_buf);
+                        |dyn|::release::<bool8>(move seen_buf);
+                        count
+                    }
+                }
+        }
+    }
+
+    machine finish_cast_run(
+        carried_atoms: @[bool8],
+        cast_sites: @[|cast_acct|::CastSite],
+        entry_kinds: @[u8],
+        seen_atoms: @mutable [bool8],
+        result_atoms: @mutable [bool8],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u64 {
+        let account_result: |cast_acct|::CastAccountResult = |cast_acct|::account_domain_cast_run(carried_atoms, cast_sites, seen_atoms, result_atoms);
+        transition account_result.status == 0u8 {
+            false -> {
+                |tside|::record_refusal(
+                    typed,
+                    |tside|::TYPE_REFUSAL_INVALID_CAST,
+                    span_start,
+                    span_end,
+                    account_result.status as u32,
+                    account_result.offending_atom
+                );
+                0u64
+            },
+            true -> {
+                run_step_plans(entry_kinds);
+                account_result.result_count
+            }
+        }
+    }
+
+    machine run_step_plans(
+        entry_kinds: @[u8]
+    ) {
+        let need: u64 = entry_kinds.length;
+        transition need <= |cast_step|::MAX_CAST_STEP_ENTRIES {
+            false -> {},
+            true -> {
+                transition need <= CAST_ATOM_FAST {
+                    true -> {
+                        mutable step_plans: [|cast_step|::CastStepTypePlan; CAST_ATOM_FAST];
+                        finish_step_plans(entry_kinds, @mutable step_plans[..]);
+                    },
+                    false ->
+                        match |dyn|::allocate_zeroed::<|cast_step|::CastStepTypePlan>(need) {
+                            |dyn|::CreateOutcome::Failed -> {},
+                            |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                                mutable step_buf: |dyn|::DynamicBuffer<|cast_step|::CastStepTypePlan> = move raw;
+                                finish_step_plans(entry_kinds, |dyn|::as_mut_slice::<|cast_step|::CastStepTypePlan>(@mutable step_buf));
+                                |dyn|::release::<|cast_step|::CastStepTypePlan>(move step_buf);
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine finish_step_plans(
+        entry_kinds: @[u8],
+        step_plans: @mutable [|cast_step|::CastStepTypePlan]
+    )
+        requires entry_kinds.length <= |cast_step|::MAX_CAST_STEP_ENTRIES && entry_kinds.length <= step_plans.length {
+        let summary: |cast_step|::CastStepSummary = |cast_step|::plan_domain_cast_step_types(entry_kinds, step_plans);
+        let reuses_before: bool8 = |cast_view|::entry_reuses_before_type(
+            match entry_kinds.length > 0u64 {
+                true -> entry_kinds[0u64],
+                false -> |cast_view|::ENTRY_KIND_KEEP
+            }
+        );
+        match summary.spell_calls > 0u64 && reuses_before {
+            true -> {},
+            false -> {}
+        };
     }
 }
 
@@ -296,18 +469,69 @@ public machine validate_data_pattern_head_and_fields(
             0u64
         },
         false -> {
-            mutable resolved_rows: [|pat_data|::ResolvedFieldRow; PATTERN_FIELD_OUTPUT_CAPACITY];
-            let field_result: |pat_data|::FieldRowsResult = match head_check.status == |pat_data|::HEAD_OK_CASE {
-                true -> |pat_data|::resolve_case_field_rows(head_check.resolved_symbol, declared_fields, pattern_rows, @mutable resolved_rows[..]),
+            let row_need: u64 = pattern_rows.length;
+            transition row_need <= PATTERN_FIELD_OUTPUT_FAST {
+                true -> {
+                    mutable resolved_rows: [|pat_data|::ResolvedFieldRow; PATTERN_FIELD_OUTPUT_FAST];
+                    finish_pattern_rows(
+                        head_check,
+                        subject_kind,
+                        head_symbol,
+                        declared_fields,
+                        pattern_rows,
+                        @mutable resolved_rows[..],
+                        span_start,
+                        span_end,
+                        typed
+                    )
+                },
                 false ->
-                    |pat_data|::resolve_record_field_rows(subject_kind, head_check.resolved_symbol, declared_fields, pattern_rows, @mutable resolved_rows[..])
-            };
-            transition field_result.status == |pat_data|::PAT_OK {
-                true -> field_result.row_count,
-                false -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PATTERN_MISMATCH, span_start, span_end, field_result.status as u32, head_symbol);
-                    0u64
-                }
+                    match |dyn|::allocate_zeroed::<|pat_data|::ResolvedFieldRow>(row_need) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, head_symbol, 0u32);
+                            0u64
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                            mutable row_buf: |dyn|::DynamicBuffer<|pat_data|::ResolvedFieldRow> = move raw;
+                            let count: u64 = finish_pattern_rows(
+                                head_check,
+                                subject_kind,
+                                head_symbol,
+                                declared_fields,
+                                pattern_rows,
+                                |dyn|::as_mut_slice::<|pat_data|::ResolvedFieldRow>(@mutable row_buf),
+                                span_start,
+                                span_end,
+                                typed
+                            );
+                            |dyn|::release::<|pat_data|::ResolvedFieldRow>(move row_buf);
+                            count
+                        }
+                    }
+            }
+        }
+    }
+
+    machine finish_pattern_rows(
+        head_check: |pat_data|::HeadCheckResult,
+        subject_kind: u8,
+        head_symbol: u32,
+        declared_fields: @[|pat_data|::DeclaredField],
+        pattern_rows: @[|pat_data|::PatternRowInput],
+        resolved_rows: @mutable [|pat_data|::ResolvedFieldRow],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u64 {
+        let field_result: |pat_data|::FieldRowsResult = match head_check.status == |pat_data|::HEAD_OK_CASE {
+            true -> |pat_data|::resolve_case_field_rows(head_check.resolved_symbol, declared_fields, pattern_rows, resolved_rows),
+            false -> |pat_data|::resolve_record_field_rows(subject_kind, head_check.resolved_symbol, declared_fields, pattern_rows, resolved_rows)
+        };
+        transition field_result.status == |pat_data|::PAT_OK {
+            true -> field_result.row_count,
+            false -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PATTERN_MISMATCH, span_start, span_end, field_result.status as u32, head_symbol);
+                0u64
             }
         }
     }
