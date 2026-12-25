@@ -14,6 +14,14 @@ public const OPEN_STATUS_INVALID_UTF8: u8 = 5u8;
 public const HOST_LOCK_PAIR_DISABLED: u8 = 0u8;
 public const HOST_LOCK_PAIR_CONFIGURED: u8 = 1u8;
 public const HOST_LOCK_PAIR_INCOMPLETE: u8 = 2u8;
+public const HOST_LOCK_PAIR_READ_ERROR: u8 = 3u8;
+
+public const HOST_LOCK_ENV_OK: u8 = 0u8;
+public const HOST_LOCK_ENV_MISSING: u8 = 1u8;
+public const HOST_LOCK_ENV_ERROR: u8 = 2u8;
+
+// Matches `source-rust/subsystems/package-manager/lockfile/limits.rs` default `maximum_bytes`.
+public const DEFAULT_HOST_LOCK_MAX_BYTES: u64 = 134217728u64;
 
 public const ROOT_ROLE_APPLICATION: u8 = 1u8;
 public const ROOT_ROLE_SHARED_LIBRARY: u8 = 2u8;
@@ -62,6 +70,39 @@ public machine classify_host_lock_env_pair(
                 true -> HOST_LOCK_PAIR_CONFIGURED,
                 false -> HOST_LOCK_PAIR_INCOMPLETE
             }
+    }
+}
+
+// Fails closed on unreadable/truncated/unknown environment variable states.
+public machine classify_host_lock_env_states(
+    path_state: u8,
+    digest_state: u8
+) -> u8 {
+    match {
+        path_state != HOST_LOCK_ENV_OK && path_state != HOST_LOCK_ENV_MISSING -> HOST_LOCK_PAIR_READ_ERROR,
+        digest_state != HOST_LOCK_ENV_OK && digest_state != HOST_LOCK_ENV_MISSING -> HOST_LOCK_PAIR_READ_ERROR,
+        _ -> classify_host_lock_env_pair(path_state == HOST_LOCK_ENV_OK, digest_state == HOST_LOCK_ENV_OK)
+    }
+}
+
+machine is_ascii_letter(
+    byte_value: u8
+) -> bool8 {
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8)
+}
+
+// Checks whether a host package lock path is absolute on the active OS family.
+public machine is_absolute_host_path(
+    path: @[u8],
+    windows: bool8
+) -> bool8 {
+    match windows {
+        false -> path.length >= 1u64 && path[0u64] == 47u8,
+        true -> {
+            let is_unc: bool8 = path.length >= 2u64 && path[0u64] == 92u8 && path[1u64] == 92u8;
+            let is_drive_abs: bool8 = path.length >= 3u64 && is_ascii_letter(path[0u64]) && path[1u64] == 58u8 && (path[2u64] == 92u8 || path[2u64] == 47u8);
+            is_unc || is_drive_abs
+        }
     }
 }
 

@@ -19,6 +19,7 @@ use project_build/inputs/page_slabs.omg;
 // `--psi-work-budget` (default 10,000,000) so it runs cleanly under Linux's
 // default 8 MiB stack limit (`ulimit -s 8192`).
 
+use saved_program/host_packages.omg;
 use saved_program/input.omg as saved;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_execution}/execution.omg as exec_entry;
@@ -396,9 +397,13 @@ machine execute_saved_with_catalog(
                         _ -> {
                             let budget: u64 = |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, true);
                             let target: u8 = run_target(options.target_arg_index);
-                            transition target == |targets|::PROFILE_NONE {
-                                true -> |run_policy|::compile_failure_exit_status(true, false),
-                                false -> {
+                            let host_profile: u8 = |hosted|::HostTarget::profile();
+                            let host_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
+                            transition {
+                                target == |targets|::PROFILE_NONE -> |run_policy|::compile_failure_exit_status(true, false),
+                                (blocks? |host_packages|::check_configured_host_packages(host_windows)) in |host_packages|::HostPackageCheck::Refused ->
+                                    |run_policy|::RUN_FAILURE_EXIT,
+                                _ -> {
                                     let contained_run: bool8 = saved_route in |run_policy|::SavedProgramRoute::Contained;
                                     match |executable|::verify_saved_for_execution(
                                             artifact_bytes,

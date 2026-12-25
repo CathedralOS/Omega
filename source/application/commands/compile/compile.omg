@@ -3,6 +3,7 @@ use commands/compile/profiles.omg;
 use {compiler_facade_installed_entry}/selected_sources.omg;
 use commands/compile/report.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use saved_program/host_packages.omg;
 use saved_program/identities.omg as index_pages;
 use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
@@ -715,6 +716,8 @@ machine prepare_batch(
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
             |req_outcome|::outcome_reject()
         },
+        (blocks? |host_packages|::check_configured_host_packages(is_windows_host())) in |host_packages|::HostPackageCheck::Refused ->
+            |req_outcome|::outcome_reject(),
         _ -> {
             transition blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
                 |snapshot|::Snapshot::Failed { reason } -> {

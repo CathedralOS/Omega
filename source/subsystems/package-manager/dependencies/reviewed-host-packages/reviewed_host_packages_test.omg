@@ -416,4 +416,20 @@ public machine test_host_lock_env_pair_policy()
     assert_true(path_env[0u64] == 79u8 && path_env[22u64] == 75u8);
     assert_true(digest_env[0u64] == 79u8 && digest_env[29u64] == 51u8);
     assert_true(msg[0u64] == 115u8 && msg[103u64] == 115u8);
+
+    assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_MISSING, |reviewed_host|::HOST_LOCK_ENV_MISSING) == |reviewed_host|::HOST_LOCK_PAIR_DISABLED);
+    assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_OK, |reviewed_host|::HOST_LOCK_ENV_OK) == |reviewed_host|::HOST_LOCK_PAIR_CONFIGURED);
+    assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_OK, |reviewed_host|::HOST_LOCK_ENV_MISSING) == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE);
+    assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_MISSING, |reviewed_host|::HOST_LOCK_ENV_OK) == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE);
+    assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_ERROR, |reviewed_host|::HOST_LOCK_ENV_MISSING) == |reviewed_host|::HOST_LOCK_PAIR_READ_ERROR);
+    assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_OK, 99u8) == |reviewed_host|::HOST_LOCK_PAIR_READ_ERROR);
+
+    assert_true(|reviewed_host|::is_absolute_host_path("/etc/omega.lock", false));
+    assert_true(!|reviewed_host|::is_absolute_host_path("omega.lock", false));
+    assert_true(!|reviewed_host|::is_absolute_host_path("", false));
+    assert_true(|reviewed_host|::is_absolute_host_path("C:\\omega.lock", true));
+    assert_true(|reviewed_host|::is_absolute_host_path("C:/omega.lock", true));
+    assert_true(|reviewed_host|::is_absolute_host_path("\\\\server\\share\\omega.lock", true));
+    assert_true(!|reviewed_host|::is_absolute_host_path("C:omega.lock", true));
+    assert_true(!|reviewed_host|::is_absolute_host_path("/etc/omega.lock", true));
 }

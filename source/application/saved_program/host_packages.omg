@@ -1,0 +1,327 @@
+// Mirrors `source-rust/application/src/saved_program/saved_program.rs::configured_host_packages`
+// and `source-rust/subsystems/package-manager/dependencies/reviewed_host_packages.rs::open`.
+// Both env vars unset disables reviewed host packages; setting only one, an unreadable value,
+// a relative/non-file path, an invalid 64-hex BLAKE3 pin, oversized content, a digest mismatch,
+// or invalid UTF-8 fails closed. After verifying the lockfile bytes, installation fails closed
+// until full `omega.lock` provider projection is wired for saved Psi execution/compilation.
+
+use {pm_reviewed_host_packages}/reviewed_host_packages.omg as reviewed_host;
+use {wire}/hashes/blake3.omg;
+use {omega_source}/source.omg as src;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/stderr.omg as err;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use filesystem_error.omg as errors;
+
+public data HostPackageCheck [copy] {
+    case Disabled;
+    case Refused;
+}
+
+data EnvVarRead [copy] {
+    state: u8;
+    length: u64;
+}
+
+data LockReadOutcome [copy] {
+    case Ok(length: u64);
+    case NeedGrow(position: u64);
+    case ByteLimitExceeded;
+    case IoError(kind: |fs|::ErrorKind);
+}
+
+const HOST_LOCK_INITIAL_BYTES: u64 = 8192u64;
+const HOST_LOCK_READ_CHUNK: u64 = 65536u64;
+
+machine refuse(
+    message: @[u8]
+) -> HostPackageCheck
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("error: ");
+    |err|::ErrorConsole::write_line(message);
+    HostPackageCheck::Refused
+}
+
+machine read_env_slot(
+    name: @[u8],
+    output: @mutable [u8]
+) -> EnvVarRead
+    reaches |process|::ProcessArguments {
+    match |argv|::ProcessEnvironmentReader::read_variable(name, output) {
+        |argv|::EnvironmentRead::Missing -> EnvVarRead { state: |reviewed_host|::HOST_LOCK_ENV_MISSING, length: 0u64 },
+        |argv|::EnvironmentRead::Ok { length } ->
+            match length <= output.length {
+                true -> EnvVarRead { state: |reviewed_host|::HOST_LOCK_ENV_OK, length: length },
+                false -> EnvVarRead { state: |reviewed_host|::HOST_LOCK_ENV_ERROR, length: 0u64 }
+            },
+        |argv|::EnvironmentRead::InsufficientStorage { .. } -> EnvVarRead { state: |reviewed_host|::HOST_LOCK_ENV_ERROR, length: 0u64 },
+        |argv|::EnvironmentRead::InvalidEncoding -> EnvVarRead { state: |reviewed_host|::HOST_LOCK_ENV_ERROR, length: 0u64 },
+        |argv|::EnvironmentRead::Unsupported -> EnvVarRead { state: |reviewed_host|::HOST_LOCK_ENV_ERROR, length: 0u64 }
+    }
+}
+
+machine report_open_status(
+    status: u8
+) -> HostPackageCheck
+    reaches |process|::StandardError {
+    match {
+        status == |reviewed_host|::OPEN_STATUS_RELATIVE_PATH -> refuse("the host package lock path must be absolute"),
+        status == |reviewed_host|::OPEN_STATUS_INVALID_HEX_PIN -> refuse("the host package lock pin must be a 64-digit hexadecimal BLAKE3 digest"),
+        status == |reviewed_host|::OPEN_STATUS_BYTE_LIMIT_EXCEEDED -> refuse("host package lock exceeds the maximum supported byte limit"),
+        status == |reviewed_host|::OPEN_STATUS_DIGEST_MISMATCH -> refuse("host package lock differs from its approved BLAKE3 digest"),
+        status == |reviewed_host|::OPEN_STATUS_INVALID_UTF8 -> refuse("host package lock text is not valid UTF-8"),
+        status == |reviewed_host|::OPEN_STATUS_OK ->
+            refuse("reviewed host package lock verified, but host provider installation from omega.lock is not yet wired in the hosted compiler"),
+        _ -> refuse("host package lock verification failed")
+    }
+}
+
+machine read_lock_chunk(
+    file: |fs|::File,
+    buffer: @mutable [u8],
+    position: u64,
+    limit: u64
+) -> LockReadOutcome
+    requires position <= limit && position <= buffer.length
+    reaches |auth|::FilesystemContentRead
+    blocks?
+    terminates? {
+    let remaining_window: u64 = limit - position;
+    let remaining_buffer: u64 = buffer.length - position;
+    let available: u64 = match remaining_window < remaining_buffer {
+        true -> remaining_window,
+        false -> remaining_buffer
+    };
+    let step: u64 = match available > HOST_LOCK_READ_CHUNK {
+        true -> HOST_LOCK_READ_CHUNK,
+        false -> available
+    };
+    match step == 0u64 && position < limit {
+        true -> LockReadOutcome::NeedGrow { position: position },
+        false -> {
+            let read_res: |fs|::IoResult = match step == 0u64 {
+                true -> {
+                    mutable probe: [u8; 1];
+                    blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64)
+                },
+                false ->
+                    match step <= buffer.length - position {
+                        true -> blocks? |fs|::Filesystem::read(file, @mutable buffer[position..position + step], step),
+                        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+                    }
+            };
+            match read_res {
+                |fs|::IoResult::Error { kind } ->
+                    match kind {
+                        |fs|::ErrorKind::Interrupted -> blocks? read_lock_chunk(file, buffer, position, limit),
+                        _ -> LockReadOutcome::IoError { kind: kind }
+                    },
+                |fs|::IoResult::Ok { count } ->
+                    match {
+                        count == 0u64 -> LockReadOutcome::Ok { length: position },
+                        step == 0u64 -> LockReadOutcome::ByteLimitExceeded,
+                        count <= step && count <= remaining_window && count <= remaining_buffer ->
+                            blocks? read_lock_chunk(file, buffer, position + count, limit),
+                        _ -> LockReadOutcome::IoError { kind: |fs|::ErrorKind::InvalidInput }
+                    }
+            }
+        }
+    }
+}
+
+machine verify_read_bytes(
+    lock_path: @[u8],
+    expected_hex: @[u8],
+    is_windows: bool8,
+    limit: u64,
+    content: @[u8]
+) -> HostPackageCheck
+    reaches |process|::StandardError {
+    let actual: |blake3|::Hash = |blake3|::hash(content);
+    let valid_utf8: bool8 = |src|::validate_source_encoding(content) in |src|::SourceEncoding::Valid;
+    let is_abs: bool8 = |reviewed_host|::is_absolute_host_path(lock_path, is_windows);
+    let status: u8 = |reviewed_host|::validate_host_lock_open(is_abs, expected_hex, content.length, limit, @actual.bytes, valid_utf8);
+    report_open_status(status)
+}
+
+machine read_and_verify_lock(
+    lock_file: |fs|::File,
+    lock_path: @[u8],
+    expected_hex: @[u8],
+    is_windows: bool8,
+    limit: u64,
+    position: u64,
+    owned_buf: |db|::DynamicBuffer<u8>
+) -> HostPackageCheck
+    requires position <= limit
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    mutable storage: |db|::DynamicBuffer<u8> = move owned_buf;
+    let writable: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable storage);
+    match position > writable.length {
+        true -> {
+            |db|::release::<u8>(move storage);
+            refuse("cannot allocate memory for host package lock")
+        },
+        false -> {
+            let read_res: LockReadOutcome = blocks? read_lock_chunk(lock_file, writable, position, limit);
+            match read_res {
+                LockReadOutcome::ByteLimitExceeded -> {
+                    |db|::release::<u8>(move storage);
+                    report_open_status(|reviewed_host|::OPEN_STATUS_BYTE_LIMIT_EXCEEDED)
+                },
+                LockReadOutcome::IoError { kind } -> {
+                    |db|::release::<u8>(move storage);
+                    refuse(|errors|::message(kind, "cannot read host package lock"))
+                },
+                LockReadOutcome::NeedGrow { position as next_pos } -> {
+                    let current_len: u64 = storage.length;
+                    let grown_target: u64 = match {
+                        current_len == 0u64 -> HOST_LOCK_INITIAL_BYTES,
+                        current_len <= limit / 2u64 && current_len <= 9223372036854775807u64 -> current_len * 2u64,
+                        _ -> limit
+                    };
+                    let target_len: u64 = match grown_target > current_len && grown_target <= limit {
+                        true -> grown_target,
+                        false -> limit
+                    };
+                    match target_len <= current_len || next_pos > limit {
+                        true -> {
+                            |db|::release::<u8>(move storage);
+                            report_open_status(|reviewed_host|::OPEN_STATUS_BYTE_LIMIT_EXCEEDED)
+                        },
+                        false ->
+                            match |db|::resize_zeroed::<u8>(move storage, target_len) {
+                                |db|::GrowOutcome::Failed { buffer as failed_buf } -> {
+                                    |db|::release::<u8>(move failed_buf);
+                                    refuse("cannot allocate memory for host package lock")
+                                },
+                                |db|::GrowOutcome::Ok { buffer as next_buf } ->
+                                    blocks? read_and_verify_lock(lock_file, lock_path, expected_hex, is_windows, limit, next_pos, move next_buf)
+                            }
+                    }
+                },
+                LockReadOutcome::Ok { length } -> {
+                    let readable: @[u8] = |db|::as_slice::<u8>(@storage);
+                    let outcome: HostPackageCheck = match length <= readable.length {
+                        true -> verify_read_bytes(lock_path, expected_hex, is_windows, limit, @readable[..length]),
+                        false -> refuse("host package lock read length exceeded buffer")
+                    };
+                    |db|::release::<u8>(move storage);
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+machine verify_opened_lock(
+    file: |fs|::File,
+    path: @[u8],
+    digest_hex: @[u8],
+    windows: bool8
+) -> HostPackageCheck
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    let max_bytes: u64 = |reviewed_host|::DEFAULT_HOST_LOCK_MAX_BYTES;
+    match blocks? |fs|::Filesystem::metadata(file) {
+        |fs|::MetadataResult::Error { kind } -> refuse(|errors|::message(kind, "cannot inspect host package lock")),
+        |fs|::MetadataResult::Ok { meta } ->
+            match !|fs|::metadata_is_file(@meta) || meta.length < 0i64 {
+                true -> refuse("host package lock must be a regular file"),
+                false -> {
+                    let hint: u64 = meta.length as u64;
+                    match hint > max_bytes {
+                        true -> report_open_status(|reviewed_host|::OPEN_STATUS_BYTE_LIMIT_EXCEEDED),
+                        false -> {
+                            let initial_len: u64 = match hint > HOST_LOCK_INITIAL_BYTES {
+                                true -> hint,
+                                false -> HOST_LOCK_INITIAL_BYTES
+                            };
+                            match |db|::allocate_zeroed::<u8>(initial_len) {
+                                |db|::CreateOutcome::Failed -> refuse("cannot allocate memory for host package lock"),
+                                |db|::CreateOutcome::Ok { buffer as owned_buf } ->
+                                    blocks? read_and_verify_lock(file, path, digest_hex, windows, max_bytes, 0u64, move owned_buf)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine open_nul_free_lock(
+    path: @[u8],
+    digest_hex: @[u8],
+    windows: bool8
+) -> HostPackageCheck
+    requires |bytes|::no_nul(path)
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        |fs|::OpenResult::Error { kind } -> refuse(|errors|::message(kind, "cannot open host package lock")),
+        |fs|::OpenResult::Ok { file } -> {
+            let result: HostPackageCheck = blocks? verify_opened_lock(file, path, digest_hex, windows);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
+machine verify_configured_lock(
+    path: @[u8],
+    digest_hex: @[u8],
+    windows: bool8
+) -> HostPackageCheck
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    mutable expected_digest: [u8; 32];
+    match {
+        !|reviewed_host|::is_absolute_host_path(path, windows) -> report_open_status(|reviewed_host|::OPEN_STATUS_RELATIVE_PATH),
+        !|reviewed_host|::decode_hex_digest_ignore_case(digest_hex, @mutable expected_digest) ->
+            report_open_status(|reviewed_host|::OPEN_STATUS_INVALID_HEX_PIN),
+        !|bytes|::no_nul(path) -> refuse("host package lock path contains a NUL byte"),
+        _ -> blocks? open_nul_free_lock(path, digest_hex, windows)
+    }
+}
+
+// Reads `OMEGA_HOST_PACKAGE_LOCK` and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` for saved Psi flows.
+// Returns `Disabled` when both are unset, and refuses incomplete/invalid/unwired configurations.
+public machine check_configured_host_packages(
+    windows: bool8
+) -> HostPackageCheck
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    mutable path_buf: [u8; 4096];
+    mutable digest_buf: [u8; 128];
+    let path_name: [u8; 23] = |reviewed_host|::host_lock_path_env_name();
+    let digest_name: [u8; 30] = |reviewed_host|::host_lock_digest_env_name();
+    let path_read: EnvVarRead = read_env_slot(@path_name[..], @mutable path_buf[..]);
+    let digest_read: EnvVarRead = read_env_slot(@digest_name[..], @mutable digest_buf[..]);
+    let pair_state: u8 = |reviewed_host|::classify_host_lock_env_states(path_read.state, digest_read.state);
+    match {
+        pair_state == |reviewed_host|::HOST_LOCK_PAIR_DISABLED -> HostPackageCheck::Disabled,
+        pair_state == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE -> {
+            let msg: [u8; 104] = |reviewed_host|::host_lock_pair_incomplete_message();
+            refuse(@msg[..])
+        },
+        pair_state == |reviewed_host|::HOST_LOCK_PAIR_READ_ERROR -> refuse("could not read OMEGA_HOST_PACKAGE_LOCK environment configuration"),
+        pair_state == |reviewed_host|::HOST_LOCK_PAIR_CONFIGURED ->
+            match path_read.length <= path_buf.length && digest_read.length <= digest_buf.length {
+                true -> blocks? verify_configured_lock(@path_buf[..path_read.length], @digest_buf[..digest_read.length], windows),
+                false -> refuse("could not read OMEGA_HOST_PACKAGE_LOCK environment configuration")
+            },
+        _ -> refuse("could not read OMEGA_HOST_PACKAGE_LOCK environment configuration")
+    }
+}
