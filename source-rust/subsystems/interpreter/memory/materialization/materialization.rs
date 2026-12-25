@@ -60,9 +60,9 @@ fn checked_buffer_len(
 ) -> Result<usize, MaterializationDiagnostic> {
     let byte_len = fixed_layout_byte_len(layout, materialization)?;
     if actual < byte_len {
-        return Err(MaterializationDiagnostic(format!(
-            "{materialization} needs {byte_len} bytes, {buffer_role} has {actual}"
-        )));
+        return Err(MaterializationDiagnostic(
+            format!("{materialization} needs {byte_len} bytes, {buffer_role} has {actual}").into(),
+        ));
     }
     Ok(byte_len)
 }
@@ -74,16 +74,22 @@ fn checked_aggregate_bytes<'a, Bytes: AsRef<[u8]>>(
     value: &'a AggregateFieldValue<Bytes>,
 ) -> Result<(&'a [u8], usize), MaterializationDiagnostic> {
     let expected_size = usize::try_from(schema.byte_size).map_err(|_| {
-        MaterializationDiagnostic(format!(
-            "aggregate field `{field_name}` extent cannot be represented on this compiler host"
-        ))
+        MaterializationDiagnostic(
+            format!(
+                "aggregate field `{field_name}` extent cannot be represented on this compiler host"
+            )
+            .into(),
+        )
     })?;
     let bytes = value.bytes.as_ref();
     if bytes.len() != expected_size {
-        return Err(MaterializationDiagnostic(format!(
-            "aggregate field `{field_name}` supplies {} bytes, but its compiler-derived extent is {expected_size}",
-            bytes.len()
-        )));
+        return Err(MaterializationDiagnostic(
+            format!(
+                "aggregate field `{field_name}` supplies {} bytes, but its compiler-derived extent is {expected_size}",
+                bytes.len()
+            )
+            .into(),
+        ));
     }
     Ok((bytes, expected_size))
 }
@@ -95,15 +101,16 @@ pub(crate) fn fixed_layout_byte_len(
     layout
         .size
         .ok_or_else(|| {
-            MaterializationDiagnostic(format!(
-                "{materialization} requires a fixed-size layout plan"
-            ))
+            MaterializationDiagnostic(
+                format!("{materialization} requires a fixed-size layout plan").into(),
+            )
         })
         .and_then(|size| {
             usize::try_from(size).map_err(|_| {
-                MaterializationDiagnostic(format!(
-                    "fixed layout size {size} cannot be represented on this compiler host"
-                ))
+                MaterializationDiagnostic(
+                    format!("fixed layout size {size} cannot be represented on this compiler host")
+                        .into(),
+                )
             })
         })
 }
@@ -127,13 +134,13 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
         fields,
         "aggregate",
         "declared",
-        |field: &AggregateFieldSchema| (field.field.as_str(), field.member_identity),
+        |field: &AggregateFieldSchema| (field.field.as_ref(), field.member_identity),
     )?;
     let supplied = index_supplied_fields(
         values,
         "aggregate",
         "supplied",
-        |value: &AggregateFieldValue<Bytes>| (value.field.as_str(), None),
+        |value: &AggregateFieldValue<Bytes>| (value.field.as_ref(), None),
     )?;
     validate_supplied_field_coverage(
         layout,
@@ -143,20 +150,24 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
     )?;
     if let Some(field) = fields
         .iter()
-        .find(|field| supplied.named(field.field.as_str()).is_none())
+        .find(|field| supplied.named(field.field.as_ref()).is_none())
     {
-        return Err(MaterializationDiagnostic(format!(
-            "layout field `{}` has no supplied aggregate value",
-            field.field
-        )));
+        return Err(MaterializationDiagnostic(
+            format!(
+                "layout field `{}` has no supplied aggregate value",
+                field.field
+            )
+            .into(),
+        ));
     }
     if let Some(field) = supplied
         .names()
         .find(|field| schemas.named(field).is_none())
     {
-        return Err(MaterializationDiagnostic(format!(
-            "supplied aggregate field `{field}` has no compiler-derived aggregate schema"
-        )));
+        return Err(MaterializationDiagnostic(
+            format!("supplied aggregate field `{field}` has no compiler-derived aggregate schema")
+                .into(),
+        ));
     }
     let mut planned = planned_entries_by_key(layout);
 
@@ -166,7 +177,7 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
     let mut deferred_scalars = Vec::new();
     let mut deferred_fragments = Vec::new();
     for (field_key, schema) in schemas.fields_by_key() {
-        let field_name = schema.field.as_str();
+        let field_name = schema.field.as_ref();
         let entries = planned
             .get_mut(field_key)
             .expect("complete aggregate plan set validated above");
@@ -178,24 +189,30 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
                 .iter()
                 .any(|entry| matches!(entry.placement, LayoutPlacementReport::At { .. }))
         {
-            return Err(MaterializationDiagnostic(format!(
-                "aggregate field `{field_name}` mixes `At` with scalar placements"
-            )));
+            return Err(MaterializationDiagnostic(
+                format!("aggregate field `{field_name}` mixes `At` with scalar placements").into(),
+            ));
         }
         let value = supplied
             .named(field_name)
             .expect("complete aggregate field set validated above");
         if has_scalar_placement {
             if !matches!(schema.shape, AggregateFieldShape::Whole) {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` carries scalar placements but is an outer fixed array"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "aggregate field `{field_name}` carries scalar placements but is an outer fixed array"
+                    )
+                    .into(),
+                ));
             }
             if schema.byte_size > 8 {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` extent is {} bytes, past the 64-bit scalar placement carrier",
-                    schema.byte_size
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "aggregate field `{field_name}` extent is {} bytes, past the 64-bit scalar placement carrier",
+                        schema.byte_size
+                    )
+                    .into(),
+                ));
             }
             let (bytes, expected_size) = checked_aggregate_bytes(field_name, schema, value)?;
             let scalar_index = deferred_scalars.len();
@@ -231,24 +248,34 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
                 element_count,
             } = schema.shape
             else {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` has more than one `At` placement but is not an outer fixed array"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "aggregate field `{field_name}` has more than one `At` placement but is not an outer fixed array"
+                    )
+                    .into(),
+                ));
             };
             let actual_count = u64::try_from(entries.len()).map_err(|_| {
-                MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` placement count cannot be represented as u64"
-                ))
+                MaterializationDiagnostic(
+                    format!("aggregate field `{field_name}` placement count cannot be represented as u64")
+                        .into(),
+                )
             })?;
             if actual_count != element_count {
-                return Err(MaterializationDiagnostic(format!(
-                    "repeated aggregate field `{field_name}` has {actual_count} element placements, expected {element_count}"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "repeated aggregate field `{field_name}` has {actual_count} element placements, expected {element_count}"
+                    )
+                    .into(),
+                ));
             }
             let element_byte_size = usize::try_from(element_byte_size).map_err(|_| {
-                MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` element extent cannot be represented on this compiler host"
-                ))
+                MaterializationDiagnostic(
+                    format!(
+                        "aggregate field `{field_name}` element extent cannot be represented on this compiler host"
+                    )
+                    .into(),
+                )
             })?;
             let at_offset = |entry: &&LayoutFieldEntryReport| match entry.placement {
                 LayoutPlacementReport::At { offset } => offset,
@@ -257,57 +284,74 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
             let stride = at_offset(&entries[1])
                 .checked_sub(at_offset(&entries[0]))
                 .ok_or_else(|| {
-                    MaterializationDiagnostic(format!(
-                        "repeated aggregate field `{field_name}` element offsets are not ordered"
-                    ))
+                    MaterializationDiagnostic(
+                        format!("repeated aggregate field `{field_name}` element offsets are not ordered")
+                            .into(),
+                    )
                 })?;
             if stride < element_byte_size as u64
                 || entries
                     .windows(2)
                     .any(|pair| at_offset(&pair[1]) - at_offset(&pair[0]) != stride)
             {
-                return Err(MaterializationDiagnostic(format!(
-                    "repeated aggregate field `{field_name}` element placements do not have one nonoverlapping constant stride"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "repeated aggregate field `{field_name}` element placements do not have one nonoverlapping constant stride"
+                    )
+                    .into(),
+                ));
             }
             (element_byte_size, Some(element_align))
         };
 
         let chunks = bytes.chunks_exact(source_chunk_size);
         if !chunks.remainder().is_empty() || chunks.len() != entries.len() {
-            return Err(MaterializationDiagnostic(format!(
-                "aggregate field `{field_name}` bytes do not tile its compiler-derived source elements exactly"
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "aggregate field `{field_name}` bytes do not tile its compiler-derived source elements exactly"
+                )
+                .into(),
+            ));
         }
         for (entry, source) in entries.iter().zip(chunks) {
             let LayoutPlacementReport::At { offset } = entry.placement else {
                 unreachable!("non-At aggregate entries rejected above")
             };
             if required_align.is_some_and(|align| !offset.is_multiple_of(align)) {
-                return Err(MaterializationDiagnostic(format!(
-                    "repeated aggregate field `{field_name}` element offset {offset} violates its compiler-derived alignment {}",
-                    required_align.expect("checked as present")
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "repeated aggregate field `{field_name}` element offset {offset} violates its compiler-derived alignment {}",
+                        required_align.expect("checked as present")
+                    )
+                    .into(),
+                ));
             }
             let start = usize::try_from(offset).map_err(|_| {
-                MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` offset cannot be represented on this compiler host"
-                ))
+                MaterializationDiagnostic(
+                    format!("aggregate field `{field_name}` offset cannot be represented on this compiler host")
+                        .into(),
+                )
             })?;
             let end = start.checked_add(source.len()).ok_or_else(|| {
-                MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` destination range overflows"
-                ))
+                MaterializationDiagnostic(
+                    format!("aggregate field `{field_name}` destination range overflows").into(),
+                )
             })?;
             if end > byte_len {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` writes through byte {end}, past the {byte_len}-byte layout"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "aggregate field `{field_name}` writes through byte {end}, past the {byte_len}-byte layout"
+                    )
+                    .into(),
+                ));
             }
             if occupied[start..end].iter().any(|occupied| *occupied) {
-                return Err(MaterializationDiagnostic(format!(
-                    "aggregate field `{field_name}` overlaps an earlier aggregate placement"
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "aggregate field `{field_name}` overlaps an earlier aggregate placement"
+                    )
+                    .into(),
+                ));
             }
             staged[start..end].copy_from_slice(source);
             occupied[start..end].fill(true);
@@ -329,36 +373,51 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
                     .container_byte_offset
                     .checked_add(u64::from(relative_byte))
                     .ok_or_else(|| {
-                        MaterializationDiagnostic(format!(
-                            "aggregate field `{}` fragment destination range overflows",
-                            entry.field
-                        ))
+                        MaterializationDiagnostic(
+                            format!(
+                                "aggregate field `{}` fragment destination range overflows",
+                                entry.field
+                            )
+                            .into(),
+                        )
                     })?;
                 let byte = usize::try_from(physical_byte).map_err(|_| {
-                    MaterializationDiagnostic(format!(
-                        "aggregate field `{}` fragment destination cannot be represented on this compiler host",
-                        entry.field
-                    ))
+                    MaterializationDiagnostic(
+                        format!(
+                            "aggregate field `{}` fragment destination cannot be represented on this compiler host",
+                            entry.field
+                        )
+                        .into(),
+                    )
                 })?;
                 let Some(whole_byte_claimed) = occupied.get(byte) else {
-                    return Err(MaterializationDiagnostic(format!(
-                        "aggregate field `{}` fragment writes byte {byte}, past the {byte_len}-byte layout",
-                        entry.field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "aggregate field `{}` fragment writes byte {byte}, past the {byte_len}-byte layout",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 };
                 if *whole_byte_claimed {
-                    return Err(MaterializationDiagnostic(format!(
-                        "aggregate field `{}` fragment destination overlaps a whole-extent placement",
-                        entry.field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "aggregate field `{}` fragment destination overlaps a whole-extent placement",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 }
                 let mask = 1_u8 << (bit % 8);
                 let applied = &mut fragment_bits[byte];
                 if *applied & mask != 0 {
-                    return Err(MaterializationDiagnostic(format!(
-                        "aggregate field `{}` fragment destination overlaps an earlier fragment",
-                        entry.field
-                    )));
+                    return Err(MaterializationDiagnostic(
+                        format!(
+                            "aggregate field `{}` fragment destination overlaps an earlier fragment",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 }
                 *applied |= mask;
             }
@@ -379,7 +438,7 @@ pub fn decode_scalar_layout(
     validate_materialization_field_identities(layout)?;
     let supplied =
         index_supplied_fields(fields, "scalar", "declared", |field: &ScalarFieldSchema| {
-            (field.field.as_str(), field.member_identity)
+            (field.field.as_ref(), field.member_identity)
         })?;
     validate_supplied_field_coverage(
         layout,
@@ -421,10 +480,13 @@ pub fn decode_scalar_layout(
         )?;
         let source_mask = low_mask(fragment.width) << fragment.source_lsb;
         if *covered & source_mask != 0 {
-            return Err(MaterializationDiagnostic(format!(
-                "scalar field `{}` decode fragments overlap in the logical source",
-                entry.field
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "scalar field `{}` decode fragments overlap in the logical source",
+                    entry.field
+                )
+                .into(),
+            ));
         }
         let range = container_range(
             fragment.container_byte_offset,
@@ -442,10 +504,13 @@ pub fn decode_scalar_layout(
         .map(|(_, (field, value, covered))| {
             let width_bits = field.width_bits;
             if covered != low_mask(width_bits) {
-                return Err(MaterializationDiagnostic(format!(
-                    "scalar field `{}` decode fragments do not tile its complete {width_bits}-bit source",
-                    field.field
-                )));
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "scalar field `{}` decode fragments do not tile its complete {width_bits}-bit source",
+                        field.field
+                    )
+                    .into(),
+                ));
             }
             Ok(ScalarFieldValue {
                 field: field.field.clone(),
@@ -471,14 +536,17 @@ pub(crate) fn decode_single_scalar_entries<'a>(
     let mut covered = 0_u64;
     for entry in entries {
         if let Some(prior) = prior_name {
-            if prior != entry.field.as_str() {
-                return Err(MaterializationDiagnostic(format!(
-                    "layout field identity names both `{prior}` and `{}`",
-                    entry.field
-                )));
+            if prior != entry.field.as_ref() {
+                return Err(MaterializationDiagnostic(
+                    format!(
+                        "layout field identity names both `{prior}` and `{}`",
+                        entry.field
+                    )
+                    .into(),
+                ));
             }
         } else {
-            prior_name = Some(entry.field.as_str());
+            prior_name = Some(entry.field.as_ref());
         }
         let fragment = scalar_fragment(entry, width_bits)?;
         validate_fragment(
@@ -492,10 +560,13 @@ pub(crate) fn decode_single_scalar_entries<'a>(
         )?;
         let source_mask = low_mask(fragment.width) << fragment.source_lsb;
         if covered & source_mask != 0 {
-            return Err(MaterializationDiagnostic(format!(
-                "scalar field `{}` decode fragments overlap in the logical source",
-                entry.field
-            )));
+            return Err(MaterializationDiagnostic(
+                format!(
+                    "scalar field `{}` decode fragments overlap in the logical source",
+                    entry.field
+                )
+                .into(),
+            ));
         }
         let range = container_range(
             fragment.container_byte_offset,
@@ -508,9 +579,12 @@ pub(crate) fn decode_single_scalar_entries<'a>(
         covered |= source_mask;
     }
     if covered != low_mask(width_bits) {
-        return Err(MaterializationDiagnostic(format!(
-            "scalar field `{field_name}` decode fragments do not tile its complete {width_bits}-bit source"
-        )));
+        return Err(MaterializationDiagnostic(
+            format!(
+                "scalar field `{field_name}` decode fragments do not tile its complete {width_bits}-bit source"
+            )
+            .into(),
+        ));
     }
     Ok(value)
 }

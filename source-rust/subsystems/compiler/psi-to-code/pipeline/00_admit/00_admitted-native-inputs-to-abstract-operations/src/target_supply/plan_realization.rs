@@ -1084,7 +1084,7 @@ mod tests {
                 numeric_intrinsic: None,
                 sealed_intrinsic,
                 requirement_schema: None,
-                target: target.map(str::to_owned),
+                target: target.map(Into::into),
                 realization: terminal_psi::CheckedMachineDeclaration {
                     crypto_round: None,
                     machine: terminal_psi::NominalDeclarationIdentity::new(placeholder),

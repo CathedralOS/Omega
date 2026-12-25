@@ -153,7 +153,7 @@ fn bind_layout_arguments(
         let BuildTimeValue::LayoutTarget(facts) = input else {
             continue;
         };
-        if target != Some(facts.profile.as_str()) || layout_target != Some(facts) {
+        if target != Some(facts.profile.as_ref()) || layout_target != Some(facts) {
             return Err("issued layout context differs from the actual invocation target");
         }
         position = index;

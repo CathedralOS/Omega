@@ -77,7 +77,7 @@ pub fn callback_destination_slot<'module>(
         .report
         .private_callback_demands
         .iter()
-        .filter(|demand| demand.slot_identity == *layout.terminal.identity);
+        .filter(|demand| demand.slot_identity.as_ref() == &*layout.terminal.identity);
     let (Some(demand), None) = (demands.next(), demands.next()) else {
         return Err("installed callback destination has no unique selected slot demand".into());
     };
@@ -85,9 +85,9 @@ pub fn callback_destination_slot<'module>(
     slot.validate_identity_encoding()?;
     if slot.application_commitment != layout.terminal.conformance_commitment
         || slot.requirement_identity.as_ref() != &*layout.terminal.requirement_identity
-        || demand.callback_requirement_identity != *layout.terminal.requirement_identity
-        || slot.layout_identity.as_ref() != &*layout.terminal.policy
-        || demand.layout_subject_identity != *layout.terminal.policy
+        || demand.callback_requirement_identity != layout.terminal.requirement_identity
+        || slot.layout_identity != layout.terminal.policy
+        || demand.layout_subject_identity != layout.terminal.policy
         || demand.placements.as_slice() != layout.terminal.placements.as_slice()
         || module.identities.text(record.semantic_identity) != Some(slot.semantic_identity.as_ref())
     {

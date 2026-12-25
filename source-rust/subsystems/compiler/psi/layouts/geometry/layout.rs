@@ -30,7 +30,7 @@ macro_rules! numbered_constructor {
     ($(#[$attribute:meta])* $name:ident(field $(, $argument:ident : $type:ty)* $(,)?) -> $base:ident) => {
         $(#[$attribute])*
         pub fn $name(
-            field: impl Into<String>,
+            field: impl Into<std::sync::Arc<str>>,
             member_identity: u64,
             $($argument: $type),*
         ) -> Result<Self, MaterializationDiagnostic> {
@@ -519,11 +519,11 @@ pub mod test_support {
 mod target_facts {
     #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
     pub struct LayoutTargetFacts {
-        pub profile: String,         // Non-empty target profile identifier.
-        pub pointer_size: u64,       // Nonzero multiple of `pointer_alignment`.
-        pub pointer_alignment: u64,  // Power of two.
-        pub case_tag_size: u64,      // Nonzero multiple of `case_tag_alignment`.
-        pub case_tag_alignment: u64, // Power of two.
+        pub profile: std::sync::Arc<str>, // Non-empty target profile identifier.
+        pub pointer_size: u64,            // Nonzero multiple of `pointer_alignment`.
+        pub pointer_alignment: u64,       // Power of two.
+        pub case_tag_size: u64,           // Nonzero multiple of `case_tag_alignment`.
+        pub case_tag_alignment: u64,      // Power of two.
         pub little_endian: bool,
     }
     impl LayoutTargetFacts {

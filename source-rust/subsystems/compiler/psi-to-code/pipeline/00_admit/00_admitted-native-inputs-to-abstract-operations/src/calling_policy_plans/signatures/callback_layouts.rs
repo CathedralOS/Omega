@@ -252,12 +252,12 @@ where
             let mut seen_slot_ids = Vec::with_capacity(demand_count);
             let mut seen_requirements = Vec::with_capacity(demand_count);
             for demand in &authored.realization.report.private_callback_demands {
-                if demand.layout_subject_identity != authored.policy_identity
+                if demand.layout_subject_identity.as_ref() != authored.policy_identity
                     || demand.slot_application.layout_identity.as_ref() != authored.policy_identity
                     || demand.slot_application.semantic_identity.as_ref()
                         != authored.semantic_identity
-                    || demand.callback_requirement_identity.as_str()
-                        != demand.slot_application.requirement_identity.as_ref()
+                    || demand.callback_requirement_identity
+                        != demand.slot_application.requirement_identity
                 {
                     return Err("callback slot changed its exact semantic, policy or requirement application".into());
                 }
@@ -296,7 +296,7 @@ where
                 {
                     Ok(existing_index) => {
                         let prior_slot_index: usize = seen_requirements[existing_index].1;
-                        if *slots[prior_slot_index].requirement_identity
+                        if slots[prior_slot_index].requirement_identity
                             != demand.callback_requirement_identity
                         {
                             return Err(
@@ -317,10 +317,10 @@ where
                     seen_requirements.insert(insert_index, (requirement, next_slot_index));
                 }
                 slots.push(CallbackSlotGeometry {
-                    identity: std::sync::Arc::from(demand.slot_identity.as_str()),
-                    policy: std::sync::Arc::from(demand.layout_subject_identity.as_str()),
-                    requirement_identity: std::sync::Arc::from(
-                        demand.callback_requirement_identity.as_str(),
+                    identity: std::sync::Arc::clone(&demand.slot_identity),
+                    policy: std::sync::Arc::clone(&demand.layout_subject_identity),
+                    requirement_identity: std::sync::Arc::clone(
+                        &demand.callback_requirement_identity,
                     ),
                     layout: authored.slot_layout,
                     slot,

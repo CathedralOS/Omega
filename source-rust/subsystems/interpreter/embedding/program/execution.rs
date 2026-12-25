@@ -592,7 +592,7 @@ impl<'artifact> TerminalProgram<'artifact> {
             .require_compiler_evaluation(view, admitted, request.scalar_admission)
             .map_err(|_| refusal())?;
         let issued = if let Some((facts, indices)) = issued_layout {
-            if admitted.target() != Some(facts.profile.as_str())
+            if admitted.target() != Some(facts.profile.as_ref())
                 || indices.is_empty()
                 || installation
                     .target_layouts

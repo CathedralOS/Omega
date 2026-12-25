@@ -168,7 +168,7 @@ pub(super) fn placement(
     }
     let mut placed_ranges = Vec::new();
     for ((field, entry), &offset) in fields.iter().zip(&report.entries).zip(offsets) {
-        if field.identity.as_ref() != entry.field.as_str() {
+        if field.identity != entry.field {
             return None;
         }
         let (width, alignment) = layout(context, field)?;

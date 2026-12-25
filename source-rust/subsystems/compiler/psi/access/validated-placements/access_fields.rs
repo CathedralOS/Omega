@@ -88,7 +88,7 @@ impl AccessFields {
         let mut non_decreasing = true;
         for entry in &layout.entries {
             reject_when! { entry.field.is_empty() => "layout field name cannot be empty" }
-            let field_name = entry.field.as_str();
+            let field_name = entry.field.as_ref();
             let identity = match entry.member_identity {
                 Some(identity) => {
                     has_numbered = true;

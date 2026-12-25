@@ -203,7 +203,7 @@ pub fn admit_target_layouts<'artifact>(
     target
         .validate()
         .map_err(|reason| TargetLayoutSelectionError::InvalidTargetInput(reason.into()))?;
-    if target.profile != selections.target() {
+    if target.profile.as_ref() != selections.target() {
         return Err(TargetLayoutSelectionError::InvalidTargetInput(
             "receiving catalog and selected target disagree".into(),
         ));
@@ -508,7 +508,7 @@ fn lifecycle_target_matches(
     input: &terminal_psi::TargetLayoutInput,
     target: &layout_plans::LayoutTargetFacts,
 ) -> Result<bool, &'static str> {
-    if input.target.as_ref() != target.profile.as_str() {
+    if input.target != target.profile {
         return Ok(false);
     }
     if input.pointer_size != target.pointer_size
@@ -542,7 +542,7 @@ mod tests {
             little_endian: true,
         };
         let valid = terminal_psi::TargetLayoutInput {
-            target: target.profile.as_str().into(),
+            target: std::sync::Arc::clone(&target.profile),
             pointer_size: 8,
             pointer_alignment: 8,
             case_tag_size: 4,

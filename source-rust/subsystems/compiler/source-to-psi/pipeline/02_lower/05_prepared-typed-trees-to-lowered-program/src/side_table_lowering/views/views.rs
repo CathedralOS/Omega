@@ -338,7 +338,7 @@ pub(super) fn placed(
             .layout()
             .entries
             .iter()
-            .position(|layout_entry| layout_entry.field == entry.field())
+            .position(|layout_entry| layout_entry.field.as_ref() == entry.field())
             .ok_or_else(fail)?;
         let byte_offset = placement
             .layout()
@@ -1311,10 +1311,10 @@ fn publish_access_lifecycles(
                                 ));
                             }
                         };
-                        let field_name = schema_meta
+                        let field_name: std::sync::Arc<str> = schema_meta
                             .and_then(|meta| meta.field_names.get(fp.declaration_position as usize))
-                            .map(|name| name.as_ref().to_owned())
-                            .unwrap_or_else(|| format!("field_{}", fp.declaration_position));
+                            .map(std::sync::Arc::clone)
+                            .unwrap_or_else(|| format!("field_{}", fp.declaration_position).into());
                         offsets.push(offset);
                         entries.push(layout_plans::LayoutFieldEntryReport {
                             field: field_name,

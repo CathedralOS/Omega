@@ -311,7 +311,11 @@ fn field_window(
     length: u64,
 ) -> Result<LayoutPlanReport, TerminalInterpretError> {
     let mut entries = Vec::new();
-    for entry in layout.entries.iter().filter(|entry| entry.field == field) {
+    for entry in layout
+        .entries
+        .iter()
+        .filter(|entry| entry.field.as_ref() == field)
+    {
         let mut entry = entry.clone();
         let offset = match &mut entry.placement {
             LayoutPlacementReport::At { offset } => offset,

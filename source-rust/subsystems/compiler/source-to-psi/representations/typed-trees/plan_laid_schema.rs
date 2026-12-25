@@ -34,7 +34,7 @@ impl PlanLaidSchemaField {
             .iter()
             .filter(|entry| {
                 entry.member_identity == self.identity
-                    && (self.identity.is_some() || entry.field == name)
+                    && (self.identity.is_some() || entry.field.as_ref() == name)
             })
             .map(|entry| entry.placement)
             .peekable();

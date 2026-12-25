@@ -67,7 +67,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
         previous = Some(key);
         if let Some(target) = &plan.target {
             layout_plans::LayoutTargetFacts {
-                profile: target.target.to_string(),
+                profile: std::sync::Arc::clone(&target.target),
                 pointer_size: target.pointer_size,
                 pointer_alignment: target.pointer_alignment,
                 case_tag_size: target.case_tag_size,

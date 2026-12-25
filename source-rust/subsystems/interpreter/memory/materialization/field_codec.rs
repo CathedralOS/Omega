@@ -109,10 +109,9 @@ fn prepare_aggregate_field<'source>(
     source: &'source [u8],
 ) -> Result<DecodedAggregateField<'source>, MaterializationDiagnostic> {
     let failure = |reason: &str| {
-        MaterializationDiagnostic(format!(
-            "aggregate field `{}` cannot decode: {reason}",
-            field.field,
-        ))
+        MaterializationDiagnostic(
+            format!("aggregate field `{}` cannot decode: {reason}", field.field,).into(),
+        )
     };
     let extent = fixed_layout_byte_len(layout, "aggregate field decoding")?;
     let source = source
@@ -402,7 +401,11 @@ mod tests {
             let borrowed = values
                 .iter()
                 .map(|value| {
-                    AggregateFieldValue::from_storage(&value.field, value.bytes.as_slice()).unwrap()
+                    AggregateFieldValue::from_storage(
+                        std::sync::Arc::clone(&value.field),
+                        value.bytes.as_slice(),
+                    )
+                    .unwrap()
                 })
                 .collect::<Vec<_>>();
             let mut scratch = [0xa5; 16];

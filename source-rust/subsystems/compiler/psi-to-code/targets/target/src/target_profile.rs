@@ -708,7 +708,7 @@ impl TargetProfile {
         self.address_model()?;
         let native = self.native_realization()?;
         Some(layout_plans::LayoutTargetFacts {
-            profile: self.target_name().to_owned(),
+            profile: self.target_name().into(),
             pointer_size: native.pointer_size as u64,
             pointer_alignment: native.pointer_alignment as u64,
             case_tag_size: CASE_TAG_BYTE_SIZE,
