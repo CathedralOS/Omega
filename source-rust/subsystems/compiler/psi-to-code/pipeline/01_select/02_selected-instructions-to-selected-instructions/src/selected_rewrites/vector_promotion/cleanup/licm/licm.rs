@@ -10,8 +10,9 @@ mod tests;
 #[cfg(test)]
 use dominators_and_pressure::solve_loop_pressure_liveness_worklist;
 use dominators_and_pressure::{
-    FlatBlockGraph, compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates,
-    lookup_block_pos,
+    DominatorScratch, FlatBlockGraph, PressureScratch, compute_dominators_from_rpo,
+    compute_dominators_if_cyclic, compute_loop_peak_class_live_with_scratch, dominates,
+    has_backedge_rpo_with_scratch, lookup_block_pos,
 };
 #[cfg(test)]
 use write_and_pointer_analysis::analyze_loop_writes;
@@ -419,12 +420,53 @@ pub(super) fn hoist_loop_invariants(
 /// target-aware vector register pressure cap.
 /// Preserves `blocks_and_calls_unchanged` and exact `provenance` accounting.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum HoistOutcome {
+pub(super) enum HoistOutcome {
     Acyclic,
     Unchanged,
     Changed,
 }
 
+#[derive(Default)]
+pub(super) struct LicmScratch {
+    block_index_by_id: StampMap<usize>,
+    succ_offsets: Vec<usize>,
+    succ_targets: Vec<usize>,
+    pred_counts: Vec<usize>,
+    pred_offsets: Vec<usize>,
+    pred_sources: Vec<usize>,
+    dom_scratch: DominatorScratch,
+    pressure_scratch: PressureScratch,
+    worklist: Vec<usize>,
+    in_loop_mark: Vec<u32>,
+    def_counts: StampMap<usize>,
+    term_used_vregs: StampSet,
+    reg_class_map: StampMap<RegisterClassId>,
+    vec_vregs: StampMap<usize>,
+    gpr_vregs: StampMap<usize>,
+    param_block_list: Vec<(VirtualRegisterId, usize)>,
+    param_block_map: StampMap<usize>,
+    block_param_counts: Vec<usize>,
+    block_param_offsets: Vec<usize>,
+    block_param_vregs: Vec<VirtualRegisterId>,
+    protected_same_home_vregs: StampSet,
+    obligation_read_insts: StampSet,
+    view_places: Vec<PlaceId>,
+    borrowed_types: Vec<semantic_vocabulary::StructuralTypeId>,
+    ptr_info: PtrOriginInfo,
+    ptr_origin_scratch: PtrOriginScratch,
+    write_scratch: LoopWriteScratch,
+    loop_defs: StampMap<()>,
+    invariant_header_params: StampMap<VirtualRegisterId>,
+    invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    invariant_param_candidates: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    cse_remap: StampMap<VirtualRegisterId>,
+    hoisted_mem_insts: StampSet,
+    deleted_mem_insts: StampSet,
+    non_ephemeral_gprs: StampSet,
+    num_gpr_vregs: usize,
+}
+
+#[cfg(test)]
 pub(super) fn hoist_with_machine(
     machine: &FunctionMachineContext,
     function: &mut SelectedFunction,
@@ -433,7 +475,37 @@ pub(super) fn hoist_with_machine(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    let outcome = hoist_invariants_outcome(
+    let mut scratch = LicmScratch::default();
+    hoist_with_machine_and_scratch(
+        machine,
+        function,
+        environment,
+        vec128_class,
+        slot_size_of,
+        is_multi_def,
+        &mut scratch,
+    ) == HoistOutcome::Changed
+}
+
+pub(in crate::selected_rewrites::vector_promotion::licm) struct InitialLoopCfg {
+    pub(in crate::selected_rewrites::vector_promotion::licm) blocks_sorted: bool,
+    pub(in crate::selected_rewrites::vector_promotion::licm) entry_idx: usize,
+    pub(in crate::selected_rewrites::vector_promotion::licm) succs: FlatBlockGraph,
+    pub(in crate::selected_rewrites::vector_promotion::licm) preds: FlatBlockGraph,
+    pub(in crate::selected_rewrites::vector_promotion::licm) doms:
+        dominators_and_pressure::Dominators,
+}
+
+pub(super) fn hoist_with_machine_and_scratch(
+    machine: &FunctionMachineContext,
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    vec128_class: RegisterClassId,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut LicmScratch,
+) -> HoistOutcome {
+    let (outcome, initial_cfg) = hoist_invariants_outcome(
         function,
         environment,
         vec128_class,
@@ -441,19 +513,41 @@ pub(super) fn hoist_with_machine(
         &is_multi_def,
         Motion::Full,
         machine,
+        scratch,
     );
     if outcome == HoistOutcome::Acyclic {
-        return false;
+        return HoistOutcome::Acyclic;
     }
     let hoisted = outcome == HoistOutcome::Changed;
-    let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
+    let mut initial_cfg = initial_cfg;
+    let promoted = loop_scalar_promotion::promote_loop_scalar_fields_with_cfg(
         function,
         usize::from(machine.gpr_capacity()),
         environment,
         &slot_size_of,
         &is_multi_def,
+        &scratch.block_index_by_id,
+        &mut initial_cfg,
+        (!hoisted).then_some(&scratch.ptr_info),
+        Some(&scratch.view_places),
+        (!hoisted).then_some((&scratch.gpr_vregs, scratch.num_gpr_vregs)),
+        Some((&scratch.block_param_offsets, &scratch.block_param_vregs)),
+        &mut scratch.pressure_scratch,
+        &mut scratch.write_scratch,
+        &mut scratch.in_loop_mark,
+        &mut scratch.worklist,
     );
-    hoisted || promoted
+    if let Some(cfg) = initial_cfg {
+        scratch.succ_offsets = cfg.succs.offsets;
+        scratch.succ_targets = cfg.succs.targets;
+        scratch.pred_offsets = cfg.preds.offsets;
+        scratch.pred_sources = cfg.preds.targets;
+    }
+    if hoisted || promoted {
+        HoistOutcome::Changed
+    } else {
+        HoistOutcome::Unchanged
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -507,6 +601,7 @@ fn hoist_invariants(
     motion: Motion,
     machine: &FunctionMachineContext,
 ) -> bool {
+    let mut scratch = LicmScratch::default();
     hoist_invariants_outcome(
         function,
         environment,
@@ -515,7 +610,9 @@ fn hoist_invariants(
         is_multi_def,
         motion,
         machine,
-    ) == HoistOutcome::Changed
+        &mut scratch,
+    )
+    .0 == HoistOutcome::Changed
 }
 
 fn hoist_invariants_outcome(
@@ -526,84 +623,116 @@ fn hoist_invariants_outcome(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     motion: Motion,
     machine: &FunctionMachineContext,
-) -> HoistOutcome {
+    scratch: &mut LicmScratch,
+) -> (HoistOutcome, Option<InitialLoopCfg>) {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
-        return HoistOutcome::Acyclic;
+        return (HoistOutcome::Acyclic, None);
     }
 
     let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
-    let mut block_index_by_id: StampMap<usize> = if blocks_sorted {
-        StampMap::new()
-    } else {
-        StampMap::with_capacity(num_blocks)
-    };
+    scratch.block_index_by_id.clear();
     if !blocks_sorted {
+        scratch.block_index_by_id.prepare_len(num_blocks);
         for (block_index, block) in function.blocks.iter().enumerate() {
-            block_index_by_id.insert(block.id.0, block_index);
+            scratch.block_index_by_id.insert(block.id.0, block_index);
         }
     }
     let Some(entry_idx) = lookup_block_pos(
         &function.blocks,
         blocks_sorted,
-        &block_index_by_id,
+        &scratch.block_index_by_id,
         function.entry_block,
     ) else {
-        return HoistOutcome::Acyclic;
+        return (HoistOutcome::Acyclic, None);
     };
 
-    // Build flat CSR successor and predecessor graphs (4 Vecs total).
-    let mut succ_offsets = Vec::with_capacity(num_blocks + 1);
-    let mut succ_targets = Vec::with_capacity(num_blocks * 2);
-    let mut pred_counts = vec![0usize; num_blocks];
+    // Build flat CSR successor graph in recycled scratch and run the RPO DAG check
+    // before building predecessor arrays or allocating dominator tables.
+    scratch.succ_offsets.clear();
+    scratch.succ_targets.clear();
+    scratch.succ_offsets.reserve(num_blocks + 1);
     for block in &function.blocks {
-        succ_offsets.push(succ_targets.len());
+        scratch.succ_offsets.push(scratch.succ_targets.len());
         for succ in terminator_successors(&block.terminator) {
             if let Some(v) = lookup_block_pos(
                 &function.blocks,
                 blocks_sorted,
-                &block_index_by_id,
+                &scratch.block_index_by_id,
                 succ.block,
             ) {
-                succ_targets.push(v);
-                pred_counts[v] += 1;
+                scratch.succ_targets.push(v);
             }
         }
     }
-    succ_offsets.push(succ_targets.len());
-    let mut pred_offsets = Vec::with_capacity(num_blocks + 1);
+    scratch.succ_offsets.push(scratch.succ_targets.len());
+    let succ_offsets = std::mem::take(&mut scratch.succ_offsets);
+    let succ_targets = std::mem::take(&mut scratch.succ_targets);
+    let succs = FlatBlockGraph {
+        offsets: succ_offsets,
+        targets: succ_targets,
+    };
+    let is_cyclic =
+        has_backedge_rpo_with_scratch(num_blocks, entry_idx, &succs, &mut scratch.dom_scratch);
+    if !is_cyclic {
+        scratch.succ_offsets = succs.offsets;
+        scratch.succ_targets = succs.targets;
+        return (HoistOutcome::Acyclic, None);
+    }
+
+    let pred_counts = &mut scratch.pred_counts;
+    pred_counts.clear();
+    pred_counts.resize(num_blocks, 0usize);
+    for &v in &succs.targets {
+        pred_counts[v] += 1;
+    }
+    let pred_offsets = &mut scratch.pred_offsets;
+    pred_offsets.clear();
+    pred_offsets.reserve(num_blocks + 1);
     let mut total_preds = 0usize;
-    for &count in &pred_counts {
+    for &count in pred_counts.iter() {
         pred_offsets.push(total_preds);
         total_preds += count;
     }
     pred_offsets.push(total_preds);
-    let mut pred_sources = vec![0usize; total_preds];
+    let pred_sources = &mut scratch.pred_sources;
+    pred_sources.clear();
+    pred_sources.resize(total_preds, 0usize);
     pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
     for u in 0..num_blocks {
-        for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
+        for &v in &succs.targets[succs.offsets[u]..succs.offsets[u + 1]] {
             let slot = pred_counts[v];
             pred_sources[slot] = u;
             pred_counts[v] = slot + 1;
         }
     }
-    let succs = FlatBlockGraph {
-        offsets: succ_offsets,
-        targets: succ_targets,
-    };
     let preds = FlatBlockGraph {
-        offsets: pred_offsets,
-        targets: pred_sources,
+        offsets: std::mem::take(&mut scratch.pred_offsets),
+        targets: std::mem::take(&mut scratch.pred_sources),
     };
 
-    let Some(doms) = compute_dominators_if_cyclic(num_blocks, entry_idx, &preds, &succs) else {
-        return HoistOutcome::Acyclic;
+    let Some(doms) = compute_dominators_from_rpo(
+        num_blocks,
+        entry_idx,
+        &preds,
+        &scratch.dom_scratch.rpo,
+        &scratch.dom_scratch.rpo_pos,
+    ) else {
+        scratch.succ_offsets = succs.offsets;
+        scratch.succ_targets = succs.targets;
+        scratch.pred_offsets = preds.offsets;
+        scratch.pred_sources = preds.targets;
+        return (HoistOutcome::Acyclic, None);
     };
+    let block_index_by_id = &scratch.block_index_by_id;
 
     // Collect natural loops keyed by header block index, ordered innermost-first.
     let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
-    let mut worklist: Vec<usize> = Vec::new();
-    let mut in_loop_mark: Vec<u32> = vec![0u32; num_blocks];
+    let worklist = &mut scratch.worklist;
+    worklist.clear();
+    let in_loop_mark = &mut scratch.in_loop_mark;
+    in_loop_mark.clear();
+    in_loop_mark.resize(num_blocks, 0u32);
     let mut in_loop_epoch: u32 = 0;
     for h in 0..num_blocks {
         if !doms.is_reachable(h) {
@@ -646,14 +775,20 @@ fn hoist_invariants_outcome(
         loops_by_header.push((h, in_loop, ordered));
     }
     if loops_by_header.is_empty() {
-        return HoistOutcome::Acyclic;
+        scratch.succ_offsets = succs.offsets;
+        scratch.succ_targets = succs.targets;
+        scratch.pred_offsets = preds.offsets;
+        scratch.pred_sources = preds.targets;
+        return (HoistOutcome::Acyclic, None);
     }
     if !loops_by_header.is_sorted_by_key(|(h, _, ordered)| (ordered.len(), *h)) {
         loops_by_header.sort_by_key(|(h, _, ordered)| (ordered.len(), *h));
     }
 
     // Track single-def virtual registers across the entire function.
-    let mut def_counts: StampMap<usize> = StampMap::with_capacity(function.virtual_registers.len());
+    let def_counts = &mut scratch.def_counts;
+    def_counts.clear();
+    def_counts.prepare_len(function.virtual_registers.len());
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
             || reg.entry_fixed_view.is_some()
@@ -662,7 +797,8 @@ fn hoist_invariants_outcome(
             *def_counts.get_or_insert_with(reg.id.0, || 0) += 1;
         }
     }
-    let mut term_used_vregs = StampSet::new();
+    let term_used_vregs = &mut scratch.term_used_vregs;
+    term_used_vregs.clear();
     for reg in &function.virtual_registers {
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
             term_used_vregs.insert(register.0);
@@ -712,8 +848,9 @@ fn hoist_invariants_outcome(
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
-    let mut reg_class_map: StampMap<RegisterClassId> =
-        StampMap::with_capacity(function.virtual_registers.len());
+    let reg_class_map = &mut scratch.reg_class_map;
+    reg_class_map.clear();
+    reg_class_map.prepare_len(function.virtual_registers.len());
     let gpr64_class = environment
         .constraint(environment.selected_keys().copy_i64)
         .and_then(|row| row.operands.first().map(|o| o.class));
@@ -732,12 +869,19 @@ fn hoist_invariants_outcome(
         load_class(keys.packed_load_256),
         load_class(keys.packed_load_512),
     ];
-    let mut vec_vregs: StampMap<usize> = StampMap::new();
+    let vec_vregs = &mut scratch.vec_vregs;
+    vec_vregs.clear();
     let mut num_vec_vregs = 0usize;
-    let mut gpr_vregs: StampMap<usize> = StampMap::new();
+    let gpr_vregs = &mut scratch.gpr_vregs;
+    gpr_vregs.clear();
     let mut num_gpr_vregs = 0usize;
-    let mut param_block_list: Vec<(VirtualRegisterId, usize)> = Vec::new();
-    let mut param_block_map: StampMap<usize> = StampMap::new();
+    let param_block_list = &mut scratch.param_block_list;
+    param_block_list.clear();
+    let param_block_map = &mut scratch.param_block_map;
+    param_block_map.clear();
+    let block_param_counts = &mut scratch.block_param_counts;
+    block_param_counts.clear();
+    block_param_counts.resize(num_blocks, 0usize);
     for r in &function.virtual_registers {
         reg_class_map.insert(r.id.0, r.class);
         if vector_classes.contains(&Some(r.class)) && !vec_vregs.contains_key(r.id.0) {
@@ -750,19 +894,40 @@ fn hoist_invariants_outcome(
         }
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
             && let Some(b_idx) =
-                lookup_block_pos(&function.blocks, blocks_sorted, &block_index_by_id, block)
+                lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
         {
             param_block_list.push((r.id, b_idx));
             param_block_map.insert(r.id.0, b_idx);
+            block_param_counts[b_idx] += 1;
         }
     }
+    let block_param_offsets = &mut scratch.block_param_offsets;
+    block_param_offsets.clear();
+    block_param_offsets.reserve(num_blocks + 1);
+    let mut param_total = 0usize;
+    for &count in block_param_counts.iter() {
+        block_param_offsets.push(param_total);
+        param_total += count;
+    }
+    block_param_offsets.push(param_total);
+    let block_param_vregs = &mut scratch.block_param_vregs;
+    block_param_vregs.clear();
+    block_param_vregs.resize(param_total, VirtualRegisterId(0));
+    block_param_counts.copy_from_slice(&block_param_offsets[..num_blocks]);
+    for &(vreg, b_idx) in param_block_list.iter() {
+        let cursor = block_param_counts[b_idx];
+        block_param_vregs[cursor] = vreg;
+        block_param_counts[b_idx] = cursor + 1;
+    }
+    let block_params_csr = Some((block_param_offsets.as_slice(), block_param_vregs.as_slice()));
 
     // Stage 07 assigns every edge-transfer argument/parameter and every tied pair
     // into one `SameHomeComponent` and rejects if any two members interfere.
     // Never hoist an instruction whose defined register belongs to a
     // `SameHomeComponent`, because hoisting extends its live range across the
     // loop and can make it overlap its target block parameter or tied partner.
-    let mut protected_same_home_vregs = StampSet::new();
+    let protected_same_home_vregs = &mut scratch.protected_same_home_vregs;
+    protected_same_home_vregs.clear();
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -790,15 +955,23 @@ fn hoist_invariants_outcome(
     }
 
     // Memory reads carrying obligation evidence must not be dropped or speculatively hoisted.
-    let mut obligation_read_insts = StampSet::new();
+    let obligation_read_insts = &mut scratch.obligation_read_insts;
+    obligation_read_insts.clear();
     for access in &function.memory_accesses {
         if is_obligation_read_role(&access.role) {
             obligation_read_insts.insert(access.instruction.0);
         }
     }
 
-    let view_places = collect_borrowed_view_places(function);
-    let ptr_info = build_pointer_origins(function, &is_multi_def);
+    let view_places = &mut scratch.view_places;
+    collect_borrowed_view_places_into(function, view_places, &mut scratch.borrowed_types);
+    let ptr_info = &mut scratch.ptr_info;
+    build_pointer_origins_into(
+        function,
+        &is_multi_def,
+        ptr_info,
+        &mut scratch.ptr_origin_scratch,
+    );
     // A guard inside the loop cannot justify executing a ZMM load in its preheader.
     let eligible_short = if num_vec_vregs != 0
         && function.blocks.iter().any(|block| {
@@ -870,16 +1043,18 @@ fn hoist_invariants_outcome(
         },
     }
 
+    scratch.num_gpr_vregs = num_gpr_vregs;
     let mut total_changed = false;
-    let mut write_scratch = LoopWriteScratch::new();
-    let mut loop_defs: StampMap<()> = StampMap::new();
-    let mut invariant_header_params: StampMap<VirtualRegisterId> = StampMap::new();
-    let mut invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-    let mut invariant_param_candidates: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-    let mut cse_remap: StampMap<VirtualRegisterId> = StampMap::new();
-    let mut hoisted_mem_insts = StampSet::new();
-    let mut deleted_mem_insts = StampSet::new();
-    let mut non_ephemeral_gprs = StampSet::new();
+    let write_scratch = &mut scratch.write_scratch;
+    let loop_defs = &mut scratch.loop_defs;
+    let invariant_header_params = &mut scratch.invariant_header_params;
+    let invariant_header_param_list = &mut scratch.invariant_header_param_list;
+    let invariant_param_candidates = &mut scratch.invariant_param_candidates;
+    let cse_remap = &mut scratch.cse_remap;
+    let hoisted_mem_insts = &mut scratch.hoisted_mem_insts;
+    let deleted_mem_insts = &mut scratch.deleted_mem_insts;
+    let non_ephemeral_gprs = &mut scratch.non_ephemeral_gprs;
+    let pressure_scratch = &mut scratch.pressure_scratch;
     let mut ephemeral_vec_consumers: StampMap<Vec<EphemeralVecConsumer>> = StampMap::new();
 
     for (header, in_loop, ordered_blocks) in loops_by_header {
@@ -932,7 +1107,7 @@ fn hoist_invariants_outcome(
                 }
             }
         }
-        for &(vreg, b) in &param_block_list {
+        for &(vreg, b) in param_block_list.iter() {
             if in_loop[b] {
                 loop_defs.insert(vreg.0, ());
             }
@@ -965,7 +1140,7 @@ fn hoist_invariants_outcome(
                         break;
                     }
                 }
-                for &(param, outside) in &invariant_param_candidates {
+                for &(param, outside) in invariant_param_candidates.iter() {
                     let all_self = has_back_pred
                         && preds
                             .neighbors(header)
@@ -1007,7 +1182,7 @@ fn hoist_invariants_outcome(
             &ptr_info.origins
         } else {
             let mut map = ptr_info.origins.clone();
-            for &(param, outside) in &invariant_header_param_list {
+            for &(param, outside) in invariant_header_param_list.iter() {
                 if let Some(&orig) = ptr_info.origins.get(&outside) {
                     map.insert(param, orig);
                 }
@@ -1080,10 +1255,10 @@ fn hoist_invariants_outcome(
             function,
             &ordered_blocks,
             loop_ptr_origins,
-            &mut write_scratch,
+            write_scratch,
             false,
         );
-        let peak_live_vecs = compute_loop_peak_class_live(
+        let peak_live_vecs = compute_loop_peak_class_live_with_scratch(
             function,
             header,
             &in_loop,
@@ -1091,11 +1266,13 @@ fn hoist_invariants_outcome(
             &doms,
             &succs,
             blocks_sorted,
-            &block_index_by_id,
-            &vec_vregs,
+            block_index_by_id,
+            vec_vregs,
             num_vec_vregs,
+            block_params_csr,
+            pressure_scratch,
         );
-        let peak_live_gprs = compute_loop_peak_class_live(
+        let peak_live_gprs = compute_loop_peak_class_live_with_scratch(
             function,
             header,
             &in_loop,
@@ -1103,9 +1280,11 @@ fn hoist_invariants_outcome(
             &doms,
             &succs,
             blocks_sorted,
-            &block_index_by_id,
-            &gpr_vregs,
+            block_index_by_id,
+            gpr_vregs,
             num_gpr_vregs,
+            block_params_csr,
+            pressure_scratch,
         );
         let destination = function.blocks[preheader].id;
         let features = machine.x86_features_at_block(destination);
@@ -1972,9 +2151,19 @@ fn hoist_invariants_outcome(
         }
     }
 
-    if total_changed {
+    let outcome = if total_changed {
         HoistOutcome::Changed
     } else {
         HoistOutcome::Unchanged
-    }
+    };
+    (
+        outcome,
+        Some(InitialLoopCfg {
+            blocks_sorted,
+            entry_idx,
+            succs,
+            preds,
+            doms,
+        }),
+    )
 }

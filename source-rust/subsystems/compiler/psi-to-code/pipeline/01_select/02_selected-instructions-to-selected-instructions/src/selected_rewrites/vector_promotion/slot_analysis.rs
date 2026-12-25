@@ -61,47 +61,21 @@ pub(super) fn visit_multi_def_vregs_with_scratch(
     }
 }
 
+pub(super) fn collect_multi_def_vregs_into(
+    function: &SelectedFunction,
+    scratch: &mut MultiDefScratch,
+    multi: &mut VregSet,
+) {
+    multi.clear();
+    visit_multi_def_vregs_with_scratch(function, scratch, |id| {
+        multi.insert(id);
+    });
+}
+
 pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
-    let mut def_counts: StampMap<usize> = StampMap::new();
-    let mut block_entry_param_seen = StampSet::new();
+    let mut scratch = MultiDefScratch::default();
     let mut multi = VregSet::new();
-    let mut record = |id: VirtualRegisterId| {
-        let count = def_counts.get_or_insert_with(id.0, || 0);
-        *count += 1;
-        if *count > 1 {
-            multi.insert(id);
-        }
-    };
-    for reg in &function.virtual_registers {
-        if reg.origin.is_entry_defined()
-            || reg.entry_fixed_view.is_some()
-            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                && block_entry_param_seen.insert(reg.id.0))
-        {
-            record(reg.id);
-        }
-    }
-    for block in &function.blocks {
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
-                    && block_entry_param_seen.insert(register.0)
-                {
-                    record(register);
-                }
-            });
-        }
-        for inst in block_instructions(block) {
-            for op in &inst.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    record(op.virtual_register);
-                }
-            }
-        }
-    }
+    collect_multi_def_vregs_into(function, &mut scratch, &mut multi);
     multi
 }
 
@@ -141,6 +115,12 @@ pub(super) fn analyze_non_escaping_slots(
     slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
 ) -> SlotAnalysis {
+    if function.local_storage_slots.is_empty() {
+        return SlotAnalysis {
+            non_escaping_slots: FlatSet::new(),
+            structural_edge_read_slots: FlatMap::new(),
+        };
+    }
     let mut touched_slots_buf: Vec<LocalStorageSlotId> = Vec::new();
     let mut escaped_buf: Vec<LocalStorageSlotId> = Vec::new();
     let mut structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =

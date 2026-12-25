@@ -23,13 +23,33 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchScratch {
+    mem_access_insts: StampSet,
+    use_counts: StampMap<usize>,
+    remove_indices: Vec<usize>,
+    fallthrough_pred_counts: StampMap<usize>,
+    fallthrough_next: StampMap<SelectedBlockId>,
+}
+
 /// Eliminate dead `MaterializeBoolean*` / `CompareI64*` pairs (such as fallthrough
 /// `cmp x, #0; cset dead, eq`) and fuse `Compare + MaterializeBoolean + CompareZero +
 /// ConditionalBranch` directly into `Compare + ConditionalBranch*`.
+#[cfg(test)]
 pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    let mut scratch = BooleanBranchScratch::default();
+    fold_boolean_branches_with_scratch(function, environment, is_multi_def, &mut scratch)
+}
+
+pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut BooleanBranchScratch,
 ) -> bool {
     let mut has_bool_or_cmp = false;
     let mut has_cond_branch = false;
@@ -63,9 +83,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
         .map(|row| row.implicit_defs.as_slice())
         .unwrap_or(&[]);
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let mut mem_access_insts = StampSet::new();
-    for access in &function.memory_accesses {
-        mem_access_insts.insert(access.instruction.0);
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
+    if has_mem_accesses {
+        for access in &function.memory_accesses {
+            mem_access_insts.insert(access.instruction.0);
+        }
     }
     let has_unpinned_operands = |inst: &SelectedInstruction| {
         inst.operands
@@ -78,9 +101,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
 
     // Pass 1: Remove dead `MaterializeBoolean*` and dead `CompareI64*` (moving their
     // provenance onto the block terminator so work/operation accounting is preserved).
-    let mut use_counts = collect_vreg_use_counts(function);
+    let use_counts = &mut scratch.use_counts;
+    collect_vreg_use_counts_into(function, use_counts);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let remove_indices = &mut scratch.remove_indices;
 
     for block in &mut function.blocks {
         if has_settlements && settled_blocks.contains(block.id.0) {
@@ -111,7 +136,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
             || term_reads_flags
             || (!term_writes_flags
                 && !flags_dead_into_successors(&block.terminator, &flags_live_on_entry));
-        let mut remove_indices = Vec::new();
+        remove_indices.clear();
         for idx in (0..block.instructions.len()).rev() {
             let inst = &block.instructions[idx];
             let not_mem = !has_mem_accesses || !mem_access_insts.contains(inst.id.0);
@@ -165,7 +190,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
         }
         if !remove_indices.is_empty() {
             let mut removed_provs = Vec::with_capacity(remove_indices.len());
-            for idx in remove_indices {
+            for idx in remove_indices.drain(..) {
                 let inst = block.instructions.remove(idx);
                 removed_provs.push(inst.provenance);
             }
@@ -183,11 +208,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
     // CompareZero|CompareImmediate(1)] + ConditionalBranch` directly into
     // `[Compare] + ConditionalBranch*`.
     if changed {
-        collect_vreg_use_counts_into(function, &mut use_counts);
+        collect_vreg_use_counts_into(function, use_counts);
         flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
     }
-    let mut fallthrough_pred_counts: StampMap<usize> = StampMap::new();
-    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
+    let fallthrough_pred_counts = &mut scratch.fallthrough_pred_counts;
+    let fallthrough_next = &mut scratch.fallthrough_next;
+    fallthrough_pred_counts.clear();
+    fallthrough_next.clear();
     let mut fallthrough_next_count = 0usize;
     for block in &function.blocks {
         let fallthrough = match &block.terminator {
@@ -462,8 +489,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
                 block.id,
                 when_nonzero.block,
                 when_zero.block,
-                &fallthrough_pred_counts,
-                &fallthrough_next,
+                fallthrough_pred_counts,
+                fallthrough_next,
                 fallthrough_next_count,
             );
 

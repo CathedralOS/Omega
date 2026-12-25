@@ -16,9 +16,11 @@
 // against surviving instruction IDs after every deletion pass.
 
 pub(crate) use super::cleanup_passes::fold_constant_branches;
+#[cfg(test)]
+pub(super) use super::cleanup_passes::forward_split_store32_to_load64;
 pub(super) use super::cleanup_passes::{
-    elide_x86_mul_high_round_scale_clamp, eliminate_redundant_extensions,
-    forward_split_store32_to_load64, fuse_compare_zero_branches, fuse_packed_reg_ops,
+    SplitStoreScratch, elide_x86_mul_high_round_scale_clamp, eliminate_redundant_extensions,
+    forward_split_store32_to_load64_with_scratch, fuse_compare_zero_branches, fuse_packed_reg_ops,
     fuse_rotate_right_in_place, pair_aarch64_packed_128_frame_transfers, split_x86_tbl_u8x16,
 };
 #[cfg(test)]
@@ -46,7 +48,9 @@ use analysis::liveness::{
     solve_protected_liveness_worklist,
 };
 pub(super) use analysis::provenance::*;
+#[cfg(test)]
 pub(super) use boolean_branches::fold_boolean_branches;
+pub(super) use boolean_branches::{BooleanBranchScratch, fold_boolean_branches_with_scratch};
 #[cfg(test)]
 pub(super) use dce::dce_and_copy_prop;
 pub(super) use dce::{DceScratch, dce_and_copy_prop_with_policy, dce_and_copy_prop_with_scratch};

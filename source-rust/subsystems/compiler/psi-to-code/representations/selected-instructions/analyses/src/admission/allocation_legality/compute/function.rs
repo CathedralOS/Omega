@@ -193,15 +193,13 @@ pub(crate) fn compute_reusing_with_scratch(
     previous: Option<(&FunctionLiveRanges, &FunctionAllocationLegality)>,
     scratch: &mut LegalityScratch,
 ) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
-    // Reuse is only sound when neither snapshot has early-clobber constraints
-    // and the machine/register-count shape matches; otherwise fall back to a
-    // full recompute for the function.
+    // Reuse is only sound when the machine/register-count shape matches;
+    // registers carrying early-clobber constraints on either side fall back
+    // to full recomputation individually below.
     let reuse_state = previous.and_then(|(prev_ranges, prev_legality)| {
         if prev_ranges.machine != function.machine
             || prev_legality.machine != function.machine
             || prev_ranges.virtual_registers.len() != prev_legality.virtual_registers.len()
-            || !function.early_clobbers.is_empty()
-            || !prev_ranges.early_clobbers.is_empty()
         {
             return None;
         }
@@ -300,12 +298,20 @@ pub(crate) fn compute_reusing_with_scratch(
                 let occurrences = function.occurrences(register);
                 let fixed_constraints = function.fixed_constraints(register);
                 let fragments = function.fragments(register);
+                let early_reg_slot = register.virtual_register.0 as usize;
+                let early_slice = if early_reg_slot + 1 < early_offsets.len() {
+                    &early_items[early_offsets[early_reg_slot]..early_offsets[early_reg_slot + 1]]
+                } else {
+                    &[][..]
+                };
                 // Changes to an opcode or its guard need not move an occurrence.
                 if let Some((prev_ranges, prev_legality, limit)) = reuse_state
                     && !prepared.requires_vl_check()
+                    && early_slice.is_empty()
                     && fragments.last().is_none_or(|f| f.end <= limit)
                     && let Some(prev_reg) = prev_ranges.virtual_registers.get(reg_index)
                     && let Some(prev_leg) = prev_legality.virtual_registers.get(reg_index)
+                    && prev_leg.early_clobber_points.is_empty()
                     && prev_reg.virtual_register == register.virtual_register
                     && prev_reg.class == register.class
                     && prev_leg.virtual_register == register.virtual_register
@@ -335,7 +341,7 @@ pub(crate) fn compute_reusing_with_scratch(
                         virtual_register: prev_leg.virtual_register,
                         class: prev_leg.class,
                         spans: LegalitySpanSlice::from_parts(start, spans_buf.len() - start),
-                        early_clobber_points: prev_leg.early_clobber_points.clone(),
+                        early_clobber_points: Vec::new(),
                         entry_transitions: prev_leg.entry_transitions.clone(),
                     });
                 }
@@ -378,12 +384,6 @@ pub(crate) fn compute_reusing_with_scratch(
                     spans_buf,
                     &mut candidate_sets,
                 )?;
-                let early_reg_slot = register.virtual_register.0 as usize;
-                let early_slice = if early_reg_slot + 1 < early_offsets.len() {
-                    &early_items[early_offsets[early_reg_slot]..early_offsets[early_reg_slot + 1]]
-                } else {
-                    &[][..]
-                };
                 let early_clobber_points = early_clobbers::compute(
                     function_index,
                     early_slice,

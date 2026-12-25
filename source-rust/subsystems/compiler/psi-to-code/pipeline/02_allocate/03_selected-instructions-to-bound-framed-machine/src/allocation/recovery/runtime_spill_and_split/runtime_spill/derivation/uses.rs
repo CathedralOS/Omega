@@ -571,7 +571,17 @@ pub(super) fn collect_victim_uses<'source>(
                     selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
                         if pointer == register
                 ) {
-                    return Err(RuntimeSpillError::UnsupportedUse);
+                    if definition.is_none()
+                        && !entry_boundary
+                        && successor.block == function.blocks[block_index].id
+                    {
+                        return Err(RuntimeSpillError::UnsupportedUse);
+                    }
+                    flexible_uses[current_block_index] = true;
+                    use_positions[current_block_index].end_of_block = true;
+                    uses = uses
+                        .checked_add(1)
+                        .ok_or(RuntimeSpillError::IdentityOverflow)?;
                 }
                 for payload in &case.payloads {
                     match payload.transport {

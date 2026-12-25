@@ -272,6 +272,229 @@ fn edge_use_and_single_occurrence_checks_cover_borrowed_case_pointer() {
 }
 
 #[test]
+fn validate_transports_admits_matching_spill_reloads_of_borrowed_case_pointer_only() {
+    use register_model::{
+        RegisterClassId, RegisterConstraintFamily, RegisterConstraintKey, RegisterOperandAccess,
+    };
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockOrigin,
+        SelectedCaseDispatchSource, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedOperand, SelectedStructuralCaseEdge, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, PlaceId, ScalarType, StructuralCaseId,
+    };
+
+    let gp_class = RegisterClassId(0);
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let place = PlaceId::new(1).unwrap();
+    let psi_edge = EdgeId::new(5).unwrap();
+    let target_block = BlockId::new(2).unwrap();
+    let spill_a = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(0),
+    };
+    let spill_b = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(1),
+    };
+    let key = RegisterConstraintKey {
+        family: RegisterConstraintFamily::Instruction,
+        variant: 0,
+    };
+    let make_case = |pointer: VirtualRegisterId| SelectedStructuralCaseEdge {
+        source: SelectedCaseDispatchSource::Borrowed {
+            place,
+            pointer,
+            byte_size: 16,
+        },
+        case: StructuralCaseId::new(1).unwrap(),
+        case_tag: 0,
+        payloads: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let build = |dest_slot: LocalStorageSlotId, store_before_reload: bool| {
+        let mut func = function();
+        func.virtual_registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: u64_ty,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(0),
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: u64_ty,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(1),
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let mut edge_insts = Vec::new();
+        if store_before_reload {
+            edge_insts.push(SelectedInstruction {
+                id: SelectedInstructionId(9),
+                kind: SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(dest_slot),
+                    byte_offset: 0,
+                },
+                constraint: key,
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: VirtualRegisterId(0),
+                    access: RegisterOperandAccess::Use,
+                    class: gp_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: Default::default(),
+            });
+        }
+        edge_insts.push(SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(dest_slot),
+                byte_offset: 0,
+            },
+            constraint: key,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(1),
+                access: RegisterOperandAccess::Def,
+                class: gp_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: Default::default(),
+        });
+        func.blocks = vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::Load64Frame {
+                        slot: FrameStorageSlotId::Local(spill_a),
+                        byte_offset: 0,
+                    },
+                    constraint: key,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(0),
+                        access: RegisterOperandAccess::Def,
+                        class: gp_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }]
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
+                    provenance: Default::default(),
+                }],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: key,
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: Default::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        psi_edge: Some(psi_edge),
+                        source_target: target_block,
+                        role: SelectedSuccessorRole::Semantic,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: Some(make_case(VirtualRegisterId(0))),
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::EdgeTransfer {
+                    edge: psi_edge,
+                    target: target_block,
+                },
+                instructions: edge_insts,
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: key,
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: Default::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(2),
+                        psi_edge: Some(psi_edge),
+                        source_target: target_block,
+                        role: SelectedSuccessorRole::EdgeTransferContinuation,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: Some(make_case(VirtualRegisterId(1))),
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(target_block),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: key,
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: Default::default(),
+                    },
+                    psi_return_edge: EdgeId::new(6).unwrap(),
+                },
+            },
+        ]
+        .into();
+        func
+    };
+
+    assert!(validate_transports(0, &build(spill_a, false)).is_ok());
+    assert!(validate_transports(0, &build(spill_b, false)).is_err());
+    assert!(validate_transports(0, &build(spill_a, true)).is_err());
+}
+
+#[test]
 fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches() {
     use register_model::{RegisterClassId, RegisterConstraintFamily, RegisterConstraintKey};
     use selected_instructions::SelectedInstructionProvenance;

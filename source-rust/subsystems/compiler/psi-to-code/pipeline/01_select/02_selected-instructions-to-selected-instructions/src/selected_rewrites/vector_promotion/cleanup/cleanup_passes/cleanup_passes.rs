@@ -15,7 +15,11 @@ pub(super) use packed_and_tbl::{
     elide_x86_mul_high_round_scale_clamp, fuse_packed_reg_ops,
     pair_aarch64_packed_128_frame_transfers, published_byte_literal, split_x86_tbl_u8x16,
 };
+#[cfg(test)]
 pub(super) use split_store_forward::forward_split_store32_to_load64;
+pub(super) use split_store_forward::{
+    SplitStoreScratch, forward_split_store32_to_load64_with_scratch,
+};
 pub(super) use widths_and_rotates::{
     eliminate_redundant_extensions, fold_known_widths, fuse_rotate_right_in_place,
 };

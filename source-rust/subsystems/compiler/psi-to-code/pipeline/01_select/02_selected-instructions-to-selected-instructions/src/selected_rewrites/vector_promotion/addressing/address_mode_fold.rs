@@ -11,16 +11,16 @@ struct SortedFlatMap<K, V> {
     entries: Vec<(K, V)>,
 }
 
+impl<K, V> Default for SortedFlatMap<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<K, V> SortedFlatMap<K, V> {
     fn new() -> Self {
         Self {
             entries: Vec::new(),
-        }
-    }
-
-    fn with_capacity(capacity: usize) -> Self {
-        Self {
-            entries: Vec::with_capacity(capacity),
         }
     }
 
@@ -87,6 +87,44 @@ impl<K: Ord, V> SortedFlatMap<K, V> {
 ///
 /// Subsequent `dce_and_copy_prop` removes the now-dead `FrameAddress`, `AddressOffset`,
 /// `ShiftLeftI64Immediate`, and address-addition instructions.
+#[derive(Default)]
+pub(super) struct AddressFoldScratch {
+    local_slot_info: SortedFlatMap<LocalStorageSlotId, (u32, u16)>,
+    outgoing_slot_info: SortedFlatMap<selected_instructions::OutgoingArgumentSlotId, (u32, u16)>,
+    protected_foreign_sites: Vec<semantic_vocabulary::InvocationSite>,
+    protected_foreign_ops: Vec<semantic_vocabulary::OperationId>,
+    protected_address_op_slots: Vec<(semantic_vocabulary::OperationId, LocalStorageSlotId)>,
+    protected_block_address_insts: StampSet,
+    protected_foreign_places: Vec<semantic_vocabulary::PlaceId>,
+    protected_structural_obs_insts: StampSet,
+    protected_abi_transport_vregs: StampSet,
+    new_vregs: Vec<VirtualRegister>,
+    global_frame_addr: StampMap<(FrameStorageSlotId, u32)>,
+    global_incoming_addr: StampMap<(FrameStorageSlotId, u32)>,
+    global_addr_off: StampMap<(VirtualRegisterId, u32)>,
+    global_exact_add_imm: StampMap<(VirtualRegisterId, i64)>,
+    global_shift_left: StampMap<(VirtualRegisterId, u8)>,
+    global_add_pair: StampMap<(VirtualRegisterId, VirtualRegisterId)>,
+    global_shifted_add: StampMap<(VirtualRegisterId, VirtualRegisterId, u8)>,
+    global_copies: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    aarch64_pair_mate_mask: StampMap<u8>,
+    keep_aarch64_outgoing_ptr: StampSet,
+    local_frame_addr: StampMap<(FrameStorageSlotId, u32)>,
+    local_incoming_addr: StampMap<(FrameStorageSlotId, u32)>,
+    local_addr_off: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u32)>,
+    local_exact_add_imm: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, i64)>,
+    local_shift_left: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
+    local_add_pair: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    local_shifted_add: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId, u8)>,
+    live_implicit_after_bits: Vec<u128>,
+    live_implicit_overflow: Vec<(usize, register_model::RegisterUnitId)>,
+    live_overflow_scratch: Vec<register_model::RegisterUnitId>,
+    bad_vregs: StampSet,
+    sext_width: StampMap<u8>,
+    upgraded: StampSet,
+}
+
+#[cfg(test)]
 pub(super) fn fold_load_store_addressing_modes(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -94,69 +132,91 @@ pub(super) fn fold_load_store_addressing_modes(
     gpr64_class: RegisterClassId,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    fold_load_store_addressing_modes_with_policy(
+    let mut scratch = AddressFoldScratch::default();
+    fold_load_store_addressing_modes_with_policy_and_scratch(
         function,
         environment,
         keys,
         gpr64_class,
         is_multi_def,
         true,
+        &mut scratch,
     )
 }
 
-pub(super) fn fold_load_store_addressing_modes_with_policy(
+pub(super) fn fold_load_store_addressing_modes_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut AddressFoldScratch,
+) -> bool {
+    fold_load_store_addressing_modes_with_policy_and_scratch(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        is_multi_def,
+        true,
+        scratch,
+    )
+}
+
+pub(super) fn fold_load_store_addressing_modes_with_policy_and_scratch(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     allow_address_offset_fold: bool,
+    scratch: &mut AddressFoldScratch,
 ) -> bool {
     let arch = environment.physical().model().architecture;
     let is_aarch64 = arch == target::Architecture::Aarch64;
     let is_x86_64 = arch == target::Architecture::X86_64;
 
-    let mut local_slot_info: SortedFlatMap<LocalStorageSlotId, (u32, u16)> =
-        SortedFlatMap::with_capacity(function.local_storage_slots.len());
+    let local_slot_info = &mut scratch.local_slot_info;
+    local_slot_info.clear();
     for s in &function.local_storage_slots {
         local_slot_info.insert(s.id, (s.byte_size, s.alignment));
     }
-    let mut outgoing_slot_info: SortedFlatMap<
-        selected_instructions::OutgoingArgumentSlotId,
-        (u32, u16),
-    > = SortedFlatMap::with_capacity(function.outgoing_arguments.len());
+    let outgoing_slot_info = &mut scratch.outgoing_slot_info;
+    outgoing_slot_info.clear();
     for s in &function.outgoing_arguments {
         outgoing_slot_info.insert(s.id, (s.byte_size, s.alignment));
     }
-    let protected_foreign_sites: Vec<semantic_vocabulary::InvocationSite> =
-        if function.normalized_foreign_calls.is_empty() {
-            Vec::new()
-        } else {
-            let mut sites: Vec<_> = function
+    let protected_foreign_sites = &mut scratch.protected_foreign_sites;
+    protected_foreign_sites.clear();
+    if !function.normalized_foreign_calls.is_empty() {
+        protected_foreign_sites.extend(
+            function
                 .normalized_foreign_calls
                 .iter()
-                .map(|call| call.invocation_site)
-                .collect();
-            if sites.len() > 1 {
-                if !sites.is_sorted() {
-                    sites.sort_unstable();
-                }
-                sites.dedup();
+                .map(|call| call.invocation_site),
+        );
+        if protected_foreign_sites.len() > 1 {
+            if !protected_foreign_sites.is_sorted() {
+                protected_foreign_sites.sort_unstable();
             }
-            sites
-        };
+            protected_foreign_sites.dedup();
+        }
+    }
 
     // Protect instructions belonging to NormalizedForeignCall operations
     // (including pinned scalar-argument producers) and primitive-local
     // establishment pairs referenced by `SelectedMemoryAccessRole::AddressLocal`.
-    let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
+    let protected_foreign_ops = &mut scratch.protected_foreign_ops;
+    protected_foreign_ops.clear();
+    if !function.normalized_foreign_calls.is_empty() {
+        *protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
+    }
 
     let has_calls = !function.calls.is_empty();
-    let mut protected_address_op_slots: Vec<(
-        semantic_vocabulary::OperationId,
-        LocalStorageSlotId,
-    )> = Vec::new();
-    let mut protected_block_address_insts = StampSet::new();
+    let protected_address_op_slots = &mut scratch.protected_address_op_slots;
+    protected_address_op_slots.clear();
+    let protected_block_address_insts = &mut scratch.protected_block_address_insts;
+    protected_block_address_insts.clear();
     if has_calls {
         for ma in &function.memory_accesses {
             if ma.byte_offset != 0 {
@@ -187,30 +247,31 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     // Protect instructions touching `AbiTransport` registers that belong to a
     // `NormalizedForeignCall` structural result: foreign-call result capture in
     // frame planning requires exact `FrameAddress` + `Store` sequences.
-    let protected_foreign_places: Vec<semantic_vocabulary::PlaceId> =
-        if function.normalized_foreign_calls.is_empty() {
-            Vec::new()
-        } else {
-            let mut places: Vec<_> = function
+    let protected_foreign_places = &mut scratch.protected_foreign_places;
+    protected_foreign_places.clear();
+    if !function.normalized_foreign_calls.is_empty() {
+        protected_foreign_places.extend(
+            function
                 .normalized_foreign_calls
                 .iter()
-                .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
-                .collect();
-            if places.len() > 1 {
-                if !places.is_sorted() {
-                    places.sort_unstable();
-                }
-                places.dedup();
+                .filter_map(|call| call.call.result.structural_home().map(|home| home.place())),
+        );
+        if protected_foreign_places.len() > 1 {
+            if !protected_foreign_places.is_sorted() {
+                protected_foreign_places.sort_unstable();
             }
-            places
-        };
+            protected_foreign_places.dedup();
+        }
+    }
 
     // Protect `StructuralObservation` loads (`liveness::edge_values::case_payload`
     // requires signed case-payload observation loads in `EdgeTransfer` blocks to
     // remain 2-operand `Load8`/`Load16`/`Load32`) and foreign-call `AbiTransport`
     // registers in one pass over `virtual_registers`.
-    let mut protected_structural_obs_insts = StampSet::new();
-    let mut protected_abi_transport_vregs = StampSet::new();
+    let protected_structural_obs_insts = &mut scratch.protected_structural_obs_insts;
+    let protected_abi_transport_vregs = &mut scratch.protected_abi_transport_vregs;
+    protected_structural_obs_insts.clear();
+    protected_abi_transport_vregs.clear();
     let has_protected_foreign_places = !protected_foreign_places.is_empty();
     for r in &function.virtual_registers {
         match r.origin {
@@ -249,11 +310,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         })
     };
     let can_fold = |inst: &SelectedInstruction| {
-        !inst
-            .provenance
-            .operations
-            .iter()
-            .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+        (protected_foreign_ops.is_empty()
+            || !inst
+                .provenance
+                .operations
+                .iter()
+                .any(|op| protected_foreign_ops.binary_search(op).is_ok()))
             && !protected_structural_obs_insts.contains(inst.id.0)
             && !inst.operands.iter().any(|op| {
                 op.fixed_view.is_some()
@@ -270,7 +332,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
-    let mut new_vregs: Vec<VirtualRegister> = Vec::new();
+    let new_vregs = &mut scratch.new_vregs;
+    new_vregs.clear();
     let u64_type =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 type"));
 
@@ -294,40 +357,30 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     let mut changed = false;
 
     // Hoisted global single-def SSA maps (cleared in O(1) per pass).
-    let mut global_frame_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-    let mut global_incoming_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-    let mut global_addr_off: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
-    let mut global_exact_add_imm: StampMap<(VirtualRegisterId, i64)> = StampMap::new();
-    let mut global_shift_left: StampMap<(VirtualRegisterId, u8)> = StampMap::new();
-    let mut global_add_pair: StampMap<(VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
-    let mut global_shifted_add: StampMap<(VirtualRegisterId, VirtualRegisterId, u8)> =
-        StampMap::new();
-    let mut global_copies: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-    let mut aarch64_pair_mate_mask: StampMap<u8> = StampMap::new();
-    let mut keep_aarch64_outgoing_ptr = StampSet::new();
+    let global_frame_addr = &mut scratch.global_frame_addr;
+    let global_incoming_addr = &mut scratch.global_incoming_addr;
+    let global_addr_off = &mut scratch.global_addr_off;
+    let global_exact_add_imm = &mut scratch.global_exact_add_imm;
+    let global_shift_left = &mut scratch.global_shift_left;
+    let global_add_pair = &mut scratch.global_add_pair;
+    let global_shifted_add = &mut scratch.global_shifted_add;
+    let global_copies = &mut scratch.global_copies;
+    let aarch64_pair_mate_mask = &mut scratch.aarch64_pair_mate_mask;
+    let keep_aarch64_outgoing_ptr = &mut scratch.keep_aarch64_outgoing_ptr;
 
     // Hoisted local per-block maps (cleared per block without releasing capacity).
-    let mut local_frame_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-    let mut local_incoming_addr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-    let mut local_addr_off: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
-        SortedFlatMap::new();
-    let mut local_exact_add_imm: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, i64)> =
-        SortedFlatMap::new();
-    let mut local_shift_left: SortedFlatMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
-        SortedFlatMap::new();
-    let mut local_add_pair: SortedFlatMap<
-        VirtualRegisterId,
-        (VirtualRegisterId, VirtualRegisterId),
-    > = SortedFlatMap::new();
-    let mut local_shifted_add: SortedFlatMap<
-        VirtualRegisterId,
-        (VirtualRegisterId, VirtualRegisterId, u8),
-    > = SortedFlatMap::new();
+    let local_frame_addr = &mut scratch.local_frame_addr;
+    let local_incoming_addr = &mut scratch.local_incoming_addr;
+    let local_addr_off = &mut scratch.local_addr_off;
+    let local_exact_add_imm = &mut scratch.local_exact_add_imm;
+    let local_shift_left = &mut scratch.local_shift_left;
+    let local_add_pair = &mut scratch.local_add_pair;
+    let local_shifted_add = &mut scratch.local_shifted_add;
     // Hoisted per-block implicit register-unit liveness buffers (reused across
     // blocks and passes to avoid per-instruction `Vec` cloning).
-    let mut live_implicit_after_bits: Vec<u128> = Vec::new();
-    let mut live_implicit_overflow: Vec<(usize, register_model::RegisterUnitId)> = Vec::new();
-    let mut live_overflow_scratch: Vec<register_model::RegisterUnitId> = Vec::new();
+    let live_implicit_after_bits = &mut scratch.live_implicit_after_bits;
+    let live_implicit_overflow = &mut scratch.live_implicit_overflow;
+    let live_overflow_scratch = &mut scratch.live_overflow_scratch;
 
     let flag_units = environment
         .constraint(keys.compare_i64)
@@ -499,7 +552,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         // downstream loads/stores still fold addressing modes directly.
         for _ in 0..2 {
             let mut copy_changed = false;
-            for &(src, dst) in &global_copies {
+            for &(src, dst) in global_copies.iter() {
                 if !global_frame_addr.contains_key(dst.0)
                     && let Some(&entry) = global_frame_addr.get(src.0)
                 {
@@ -652,7 +705,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             }
             for _ in 0..2 {
                 let mut prop_changed = false;
-                for &(src, dst) in &global_copies {
+                for &(src, dst) in global_copies.iter() {
                     let src_m = aarch64_pair_mate_mask.get(src.0).copied().unwrap_or(0);
                     let dst_m = aarch64_pair_mate_mask.get(dst.0).copied().unwrap_or(0);
                     let merged = src_m | dst_m;
@@ -717,32 +770,32 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     )
                 {
                     for &unit in flag_units {
-                        add_unit(unit, &mut live_bits, &mut live_overflow_scratch);
+                        add_unit(unit, &mut live_bits, live_overflow_scratch);
                     }
                 }
                 let term = selected_instructions::terminator_instruction(&block.terminator);
                 if live_bits != 0 || !live_overflow_scratch.is_empty() {
                     for &unit in term.implicit_defs.iter().chain(&term.clobbers) {
-                        kill_unit(unit, &mut live_bits, &mut live_overflow_scratch);
+                        kill_unit(unit, &mut live_bits, live_overflow_scratch);
                     }
                 }
                 for &unit in &term.implicit_uses {
-                    add_unit(unit, &mut live_bits, &mut live_overflow_scratch);
+                    add_unit(unit, &mut live_bits, live_overflow_scratch);
                 }
                 for (i, inst) in block.instructions.iter().enumerate().rev() {
                     live_implicit_after_bits[i] = live_bits;
                     if !live_overflow_scratch.is_empty() {
-                        for &unit in &live_overflow_scratch {
+                        for &unit in live_overflow_scratch.iter() {
                             live_implicit_overflow.push((i, unit));
                         }
                     }
                     if live_bits != 0 || !live_overflow_scratch.is_empty() {
                         for &unit in inst.implicit_defs.iter().chain(&inst.clobbers) {
-                            kill_unit(unit, &mut live_bits, &mut live_overflow_scratch);
+                            kill_unit(unit, &mut live_bits, live_overflow_scratch);
                         }
                     }
                     for &unit in &inst.implicit_uses {
-                        add_unit(unit, &mut live_bits, &mut live_overflow_scratch);
+                        add_unit(unit, &mut live_bits, live_overflow_scratch);
                     }
                 }
             }
@@ -1922,7 +1975,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     }
 
     if !new_vregs.is_empty() {
-        function.virtual_registers.extend(new_vregs);
+        function.virtual_registers.append(new_vregs);
     }
 
     // Fuse single-kind sign-extended indexed loads (`Load{8,16,32}Indexed` or
@@ -1985,8 +2038,10 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 .then_some((k, row))
             })
         });
-        let mut bad_vregs = StampSet::new();
-        let mut sext_width: StampMap<u8> = StampMap::new();
+        let bad_vregs = &mut scratch.bad_vregs;
+        bad_vregs.clear();
+        let sext_width = &mut scratch.sext_width;
+        sext_width.clear();
         for block in &function.blocks {
             for inst in &block.instructions {
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -2045,7 +2100,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 });
             }
         }
-        let mut upgraded = StampSet::new();
+        let upgraded = &mut scratch.upgraded;
+        upgraded.clear();
         let mut any_upgraded = false;
         for block in &mut function.blocks {
             for inst in &mut block.instructions {

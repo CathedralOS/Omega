@@ -1131,6 +1131,18 @@ impl PlaceAliasingFacts {
                 needs_memory_home.push(entry.dest);
             }
         }
+        let mut deferred_sources: Vec<PlaceId> =
+            deferred_locals.iter().map(|entry| entry.source).collect();
+        if deferred_sources.len() > 1 {
+            deferred_sources.sort_unstable();
+            deferred_sources.dedup();
+        }
+        let mut deferred_store_ops: Vec<OperationId> =
+            deferred_locals.iter().map(|entry| entry.store_op).collect();
+        if deferred_store_ops.len() > 1 {
+            deferred_store_ops.sort_unstable();
+            deferred_store_ops.dedup();
+        }
         if !needs_memory_home.is_sorted() {
             needs_memory_home.sort_unstable();
         }
@@ -1248,9 +1260,7 @@ impl PlaceAliasingFacts {
                         || deferred_locals
                             .binary_search_by_key(&zeroed_place, |entry| entry.dest)
                             .is_ok()
-                        || deferred_locals
-                            .iter()
-                            .any(|entry| entry.source == zeroed_place)
+                        || deferred_sources.binary_search(&zeroed_place).is_ok()
                         || overwritten_before_read
                             .binary_search(&(row.operation, zeroed_place))
                             .is_ok()
@@ -1292,9 +1302,9 @@ impl PlaceAliasingFacts {
                         && *value == zeroed_place
                         && destination.place() != zeroed_place
                         && store_shape.byte_size == zero_shape.byte_size
-                        && !deferred_locals
-                            .iter()
-                            .any(|entry| entry.store_op == store_row.operation)
+                        && deferred_store_ops
+                            .binary_search(&store_row.operation)
+                            .is_err()
                     {
                         direct_zero_stores.push(DirectZeroStore {
                             zeroed_place,
@@ -1466,8 +1476,11 @@ impl PlaceAliasingFacts {
             for (def_block_idx, block) in source.blocks.iter().enumerate() {
                 let def_block_u32 = def_block_idx as u32;
                 let opaque_escapes_block = opaque_sites
-                    .iter()
-                    .any(|&(opaque_block, _)| opaque_block != def_block_u32);
+                    .first()
+                    .is_some_and(|&(opaque_block, _)| opaque_block != def_block_u32)
+                    || opaque_sites
+                        .last()
+                        .is_some_and(|&(opaque_block, _)| opaque_block != def_block_u32);
                 let block_opaque_start =
                     opaque_sites.partition_point(|&(opaque_block, _)| opaque_block < def_block_u32);
                 let block_opaque_len = opaque_sites[block_opaque_start..]
@@ -1500,9 +1513,7 @@ impl PlaceAliasingFacts {
                         )
                         || is_view_descriptor(source, result.structural_type)
                         || mutated.binary_search(&result.place).is_ok()
-                        || deferred_locals
-                            .iter()
-                            .any(|entry| entry.source == result.place)
+                        || deferred_sources.binary_search(&result.place).is_ok()
                         || opaque_escapes_block
                     {
                         continue;

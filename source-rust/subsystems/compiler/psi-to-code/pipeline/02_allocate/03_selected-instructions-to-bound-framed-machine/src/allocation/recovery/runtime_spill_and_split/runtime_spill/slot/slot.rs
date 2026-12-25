@@ -688,6 +688,41 @@ pub(crate) struct BatchSlotReuseScratch {
     cold_def_affinity_indices: Vec<usize>,
     affinity_stamp: Vec<u32>,
     next_affinity_stamp: u32,
+    pub(super) reload_span_snapshot: Option<super::derivation::ReloadSpanSnapshot>,
+    pub(super) call_boundary_snapshot: Option<super::derivation::CallBoundarySnapshot>,
+    origin_index: Option<selected_instructions::compaction::OriginInstructionIndex>,
+    settlement_blocks: Option<Vec<bool>>,
+    inst_has_mem_access: Option<Vec<u64>>,
+    inst_has_call: Option<Vec<u64>>,
+}
+
+#[inline]
+fn inst_bit_contains(bits: &[u64], id: SelectedInstructionId) -> bool {
+    let idx = id.0 as usize;
+    bits.get(idx >> 6)
+        .is_some_and(|&word| (word & (1u64 << (idx & 63))) != 0)
+}
+
+fn build_inst_mem_and_call_bits(function: &SelectedFunction) -> (Vec<u64>, Vec<u64>) {
+    let mut mem_bits = Vec::new();
+    for access in &function.memory_accesses {
+        let idx = access.instruction.0 as usize;
+        let word = idx >> 6;
+        if word >= mem_bits.len() {
+            mem_bits.resize(word + 1, 0u64);
+        }
+        mem_bits[word] |= 1u64 << (idx & 63);
+    }
+    let mut call_bits = Vec::new();
+    for call in &function.calls {
+        let idx = call.instruction.0 as usize;
+        let word = idx >> 6;
+        if word >= call_bits.len() {
+            call_bits.resize(word + 1, 0u64);
+        }
+        call_bits[word] |= 1u64 << (idx & 63);
+    }
+    (mem_bits, call_bits)
 }
 
 impl BatchSlotReuseScratch {
@@ -705,6 +740,35 @@ impl BatchSlotReuseScratch {
         self.cold_def_affinity_indices.clear();
         self.affinity_stamp.clear();
         self.next_affinity_stamp = 0;
+        self.reload_span_snapshot = None;
+        self.call_boundary_snapshot = None;
+        self.origin_index = None;
+        self.settlement_blocks = None;
+        self.inst_has_mem_access = None;
+        self.inst_has_call = None;
+    }
+
+    pub(super) fn prepare_snapshot_caches(
+        &mut self,
+        function_arc: Option<&std::sync::Arc<SelectedFunction>>,
+    ) {
+        let snapshot_matches = function_arc.is_some_and(|arc| {
+            self.snapshot_function
+                .as_ref()
+                .is_some_and(|existing| std::sync::Arc::ptr_eq(existing, arc))
+        });
+        if !snapshot_matches {
+            self.snapshot_function = function_arc.map(std::sync::Arc::clone);
+            self.all_candidate_slots.clear();
+            self.raw_slots = None;
+            self.reload_span_snapshot = None;
+            self.call_boundary_snapshot = None;
+            self.origin_index = None;
+            self.settlement_blocks = None;
+            self.inst_has_mem_access = None;
+            self.inst_has_call = None;
+            self.next_affinity_stamp = 0;
+        }
     }
 
     fn prepare_for_function(
@@ -749,7 +813,19 @@ impl BatchSlotReuseScratch {
                 .as_ref()
                 .is_some_and(|existing| std::sync::Arc::ptr_eq(existing, arc))
         });
-        if !snapshot_matches {
+        if !snapshot_matches
+            || (self.all_candidate_slots.is_empty()
+                && !function.local_storage_slots.is_empty()
+                && self.raw_slots.is_none())
+        {
+            if !snapshot_matches {
+                self.reload_span_snapshot = None;
+                self.call_boundary_snapshot = None;
+                self.origin_index = None;
+                self.settlement_blocks = None;
+                self.inst_has_mem_access = None;
+                self.inst_has_call = None;
+            }
             self.snapshot_function = function_arc.map(std::sync::Arc::clone);
             self.all_candidate_slots.clear();
             let mut seen_candidate_registers = SmallU32Set::new();
@@ -1193,6 +1269,13 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
         binding_rewrites: Vec::new(),
     };
     let mut window_slot: Vec<LocalStorageSlotId> = vec![private; window_count];
+    if !reuse.all_candidate_slots.is_empty()
+        && (reuse.inst_has_mem_access.is_none() || reuse.inst_has_call.is_none())
+    {
+        let (mem, calls) = build_inst_mem_and_call_bits(function);
+        reuse.inst_has_mem_access = Some(mem);
+        reuse.inst_has_call = Some(calls);
+    }
     let candidate_slots = &reuse.all_candidate_slots;
     let raw_slots = &mut reuse.raw_slots;
     let scratch = reuse.scratch.as_mut().expect("scratch prepared");
@@ -1203,6 +1286,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
     for b in touched_end_blocks.drain(..) {
         end_marks[b] = false;
     }
+    let mem_bits = reuse.inst_has_mem_access.as_deref().unwrap_or(&[]);
+    let call_bits = reuse.inst_has_call.as_deref().unwrap_or(&[]);
     let summary = reuse.summary.as_mut().expect("summary prepared");
     let summary_blocks = &mut reuse.summary_blocks;
     let affinity_slot_indices = &mut reuse.affinity_slot_indices;
@@ -1299,6 +1384,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                         victim_dead_after_spill,
                         already_elided: &[],
                         protected_registers: &[],
+                        mem_bits,
+                        call_bits,
                     })
                     && !is_excluded_slot(chain.source_slot)
                     && let Some(slot_idx) = classified.slot_index(chain.source_slot)
@@ -1350,9 +1437,14 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                 }
             }
             for &(block_index, index, _) in window_positions {
-                if let Some(chain) =
-                    find_forward_spill_store_chain(function, block_index, index, victim)
-                    && !is_excluded_slot(chain.target_slot)
+                if let Some(chain) = find_forward_spill_store_chain(
+                    function,
+                    block_index,
+                    index,
+                    victim,
+                    mem_bits,
+                    call_bits,
+                ) && !is_excluded_slot(chain.target_slot)
                     && let Some(slot_idx) = classified.slot_index(chain.target_slot)
                     && affinity_stamp[slot_idx] != hot_affinity_stamp
                 {
@@ -1426,6 +1518,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
         }
     }
     if let Some(classified) = raw_slots.as_mut() {
+        let elision_origin_index = reuse.origin_index.take();
+        let elision_settlement_blocks = reuse.settlement_blocks.take();
         let elision_context = SameSlotElisionContext {
             function,
             victim,
@@ -1436,8 +1530,15 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
             window_uses: &window_uses,
             dominance,
             victim_dead_after_spill,
+            mem_bits,
+            call_bits,
+            origin_index_cache: elision_origin_index,
+            settlement_blocks_cache: elision_settlement_blocks,
         };
-        plan_same_slot_elisions(&elision_context, classified, &mut assignment);
+        let (next_origin, next_settlement) =
+            plan_same_slot_elisions(elision_context, classified, &mut assignment);
+        reuse.origin_index = next_origin;
+        reuse.settlement_blocks = next_settlement;
     }
     assignment
 }
@@ -2253,8 +2354,9 @@ struct BackwardLoadChain {
 }
 
 fn is_pure_copy_instruction(
-    function: &SelectedFunction,
     inst: &SelectedInstruction,
+    mem_bits: &[u64],
+    call_bits: &[u64],
 ) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
     if !matches!(
         inst.kind,
@@ -2269,14 +2371,8 @@ fn is_pure_copy_instruction(
         || !inst.provenance.work.is_empty()
         || inst.provenance.has_any_obligations()
         || !inst.provenance.edges.is_empty()
-        || function
-            .memory_accesses
-            .iter()
-            .any(|access| access.instruction == inst.id)
-        || function
-            .calls
-            .iter()
-            .any(|call| call.instruction == inst.id)
+        || inst_bit_contains(mem_bits, inst.id)
+        || inst_bit_contains(call_bits, inst.id)
     {
         return None;
     }
@@ -2545,15 +2641,14 @@ fn find_forward_spill_store_chain(
     block_index: usize,
     use_pos: usize,
     victim: VirtualRegisterId,
+    mem_bits: &[u64],
+    call_bits: &[u64],
 ) -> Option<ForwardStoreChain> {
     let block = &function.blocks[block_index];
     let first_inst = block.instructions.get(use_pos)?;
     if let Some((val_reg, target_slot)) = is_compiler_spill_store64(first_inst)
         && val_reg == victim
-        && !function
-            .memory_accesses
-            .iter()
-            .any(|access| access.instruction == first_inst.id)
+        && !inst_bit_contains(mem_bits, first_inst.id)
     {
         return Some(ForwardStoreChain {
             target_slot,
@@ -2571,7 +2666,7 @@ fn find_forward_spill_store_chain(
     let mut dead_regs = Vec::with_capacity(2);
     for _step in 0..2 {
         let inst = block.instructions.get(curr_pos)?;
-        let (src, dst) = is_pure_copy_instruction(function, inst)?;
+        let (src, dst) = is_pure_copy_instruction(inst, mem_bits, call_bits)?;
         if src != curr_reg || dst == victim {
             return None;
         }
@@ -2641,10 +2736,7 @@ fn find_forward_spill_store_chain(
         let next_inst = &block.instructions[next_pos];
         if let Some((val_reg, target_slot)) = is_compiler_spill_store64(next_inst)
             && val_reg == dst
-            && !function
-                .memory_accesses
-                .iter()
-                .any(|access| access.instruction == next_inst.id)
+            && !inst_bit_contains(mem_bits, next_inst.id)
         {
             chain_ids.push(next_inst.id);
             return Some(ForwardStoreChain {
@@ -2757,6 +2849,8 @@ struct BackwardLoadChainInputs<'a> {
     victim_dead_after_spill: bool,
     already_elided: &'a [(usize, SelectedInstructionId)],
     protected_registers: &'a [VirtualRegisterId],
+    mem_bits: &'a [u64],
+    call_bits: &'a [u64],
 }
 
 fn find_backward_spill_load_chain(
@@ -2774,6 +2868,8 @@ fn find_backward_spill_load_chain(
         victim_dead_after_spill,
         already_elided,
         protected_registers,
+        mem_bits,
+        call_bits,
     } = *inputs;
     let block = &function.blocks[block_index];
     let def_pos = function
@@ -2788,10 +2884,7 @@ fn find_backward_spill_load_chain(
         let inst = block.instructions.get(curr_pos)?;
         if let Some((dst, src)) = is_compiler_spill_load64(inst)
             && dst == curr_reg
-            && !function
-                .memory_accesses
-                .iter()
-                .any(|access| access.instruction == inst.id)
+            && !inst_bit_contains(mem_bits, inst.id)
         {
             steps.push((curr_pos, inst.id, curr_reg));
             source_slot = Some(src);
@@ -2801,7 +2894,7 @@ fn find_backward_spill_load_chain(
         if steps.len() == 2 {
             return None;
         }
-        let (prev_reg, dst) = is_pure_copy_instruction(function, inst)?;
+        let (prev_reg, dst) = is_pure_copy_instruction(inst, mem_bits, call_bits)?;
         if dst != curr_reg {
             return None;
         }
@@ -3020,12 +3113,19 @@ struct SameSlotElisionContext<'a> {
     window_uses: &'a [WindowUse],
     dominance: &'a super::BlockDominance,
     victim_dead_after_spill: bool,
+    mem_bits: &'a [u64],
+    call_bits: &'a [u64],
+    origin_index_cache: Option<selected_instructions::compaction::OriginInstructionIndex>,
+    settlement_blocks_cache: Option<Vec<bool>>,
 }
 
 fn plan_same_slot_elisions(
-    context: &SameSlotElisionContext<'_>,
+    context: SameSlotElisionContext<'_>,
     classified: &mut RawCandidateSlots,
     assignment: &mut Assignment,
+) -> (
+    Option<selected_instructions::compaction::OriginInstructionIndex>,
+    Option<Vec<bool>>,
 ) {
     let SameSlotElisionContext {
         function,
@@ -3037,24 +3137,32 @@ fn plan_same_slot_elisions(
         window_uses,
         dominance,
         victim_dead_after_spill,
-    } = *context;
-    let settlement_blocks = (!function.boundary_settlements.is_empty()).then(|| {
-        let mut flags = vec![false; function.blocks.len()];
-        for settlement in &function.boundary_settlements {
-            if let Some(block_index) = function.block_index(settlement.block) {
-                flags[block_index] = true;
+        mem_bits,
+        call_bits,
+        mut origin_index_cache,
+        mut settlement_blocks_cache,
+    } = context;
+    let settlement_blocks = if function.boundary_settlements.is_empty() {
+        None
+    } else {
+        Some(settlement_blocks_cache.get_or_insert_with(|| {
+            let mut flags = vec![false; function.blocks.len()];
+            for settlement in &function.boundary_settlements {
+                if let Some(block_index) = function.block_index(settlement.block) {
+                    flags[block_index] = true;
+                }
             }
-        }
-        flags
-    });
+            flags
+        }))
+    };
     let block_has_settlements = |block_index: usize| {
         settlement_blocks
-            .as_deref()
+            .as_ref()
             .is_some_and(|flags| flags[block_index])
     };
     let mut elided_instruction_slots: Option<Vec<u32>> = None;
     let mut binding_rewrite_slots: Option<Vec<u32>> = None;
-    let mut origin_index: Option<selected_instructions::compaction::OriginInstructionIndex> = None;
+    let origin_index = &mut origin_index_cache;
     let victim_rebound_at_block_start = function.virtual_register(victim).is_some_and(|reg| {
         matches!(
             reg.origin,
@@ -3102,8 +3210,14 @@ fn plan_same_slot_elisions(
         let Some(accesses) = classified.get(slot_idx) else {
             continue;
         };
-        let Some(chain) = find_forward_spill_store_chain(function, block_index, use_pos, victim)
-        else {
+        let Some(chain) = find_forward_spill_store_chain(
+            function,
+            block_index,
+            use_pos,
+            victim,
+            mem_bits,
+            call_bits,
+        ) else {
             continue;
         };
         if chain.target_slot != load_slot {
@@ -3201,6 +3315,8 @@ fn plan_same_slot_elisions(
             victim_dead_after_spill,
             already_elided: &assignment.elided_instructions,
             protected_registers: &protected_replacement_regs,
+            mem_bits,
+            call_bits,
         }) else {
             continue;
         };
@@ -3286,6 +3402,7 @@ fn plan_same_slot_elisions(
             }
         }
     }
+    (origin_index_cache, settlement_blocks_cache)
 }
 
 #[cfg(test)]
@@ -3574,6 +3691,7 @@ mod tests {
 
         // 3. When victim is NOT dead after spilling (retained uses exist), Direction B
         // must not rewrite the edge binding or elide inst 1.
+        let (mem_bits, call_bits) = build_inst_mem_and_call_bits(&function);
         let live_victim_chain = find_backward_spill_load_chain(&BackwardLoadChainInputs {
             function: &function,
             block_index: 1,
@@ -3586,6 +3704,8 @@ mod tests {
             victim_dead_after_spill: false,
             already_elided: &[],
             protected_registers: &[],
+            mem_bits: &mem_bits,
+            call_bits: &call_bits,
         })
         .expect("chain found");
         assert!(live_victim_chain.dead_ids.is_empty());
@@ -3605,6 +3725,8 @@ mod tests {
             victim_dead_after_spill: true,
             already_elided: &[],
             protected_registers: &[],
+            mem_bits: &mem_bits,
+            call_bits: &call_bits,
         })
         .expect("chain found");
         assert_eq!(dead_victim_chain.dead_ids, vec![SelectedInstructionId(1)]);
@@ -3625,6 +3747,8 @@ mod tests {
             victim_dead_after_spill: true,
             already_elided: &[],
             protected_registers: &[VirtualRegisterId(1)],
+            mem_bits: &mem_bits,
+            call_bits: &call_bits,
         })
         .expect("chain found");
         assert!(protected_chain.dead_ids.is_empty());

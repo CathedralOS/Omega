@@ -585,6 +585,15 @@ pub(crate) fn apply_runtime_spills_batch(
                         }
                     }
                     if let Some(case) = &mut successor.structural_case {
+                        if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                            pointer,
+                            ..
+                        } = &mut case.source
+                            && let Some(&s_idx) = victim_to_spill.get(pointer.0 as usize)
+                            && s_idx != u32::MAX
+                        {
+                            *pointer = end_of_block_reload(s_idx as usize, true)?;
+                        }
                         for payload in &mut case.payloads {
                             if let SelectedCasePayloadTransport::Registers { argument, .. } =
                                 &mut payload.transport
@@ -1742,6 +1751,14 @@ pub(crate) fn apply_runtime_spill(
                             *argument = reloaded;
                         }
                         if let Some(case) = &mut successor.structural_case {
+                            if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                                pointer,
+                                ..
+                            } = &mut case.source
+                                && *pointer == register
+                            {
+                                *pointer = end_of_block_reload(register, true)?;
+                            }
                             for payload in &mut case.payloads {
                                 if !matches!(
                                     payload.transport,

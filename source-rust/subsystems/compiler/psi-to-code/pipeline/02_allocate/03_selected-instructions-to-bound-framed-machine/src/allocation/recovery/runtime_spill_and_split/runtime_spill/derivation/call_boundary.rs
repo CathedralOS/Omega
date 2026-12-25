@@ -158,6 +158,164 @@ fn block_has_unpinned_end_use(
     false
 }
 
+pub(crate) struct CallBoundarySnapshot {
+    first_clobber: Vec<u32>,
+    block_has_clobber: Vec<bool>,
+    any_clobber: bool,
+    succ_offsets: Vec<usize>,
+    succ_targets: Vec<usize>,
+    preds: arena::CsrTable<u32>,
+    latches: arena::CsrTable<u32>,
+    total_backedges: usize,
+    block_loop_depth: Vec<u32>,
+}
+
+const NO_CLOBBER: u32 = u32::MAX;
+
+impl CallBoundarySnapshot {
+    fn build(function: &SelectedFunction, dominance: &BlockDominance) -> Self {
+        let block_count = function.blocks.len();
+        let mut first_clobber: Vec<u32> = vec![NO_CLOBBER; block_count];
+        let mut block_has_clobber: Vec<bool> = vec![false; block_count];
+        let mut any_clobber = false;
+        for (b, block) in function.blocks.iter().enumerate() {
+            for (idx, inst) in block.instructions.iter().enumerate() {
+                if is_call_or_heavy_clobber(inst) {
+                    first_clobber[b] = u32::try_from(idx)
+                        .ok()
+                        .filter(|&slot| slot != NO_CLOBBER)
+                        .expect("instruction index fits in u32");
+                    block_has_clobber[b] = true;
+                    any_clobber = true;
+                    break;
+                }
+            }
+            if !block_has_clobber[b]
+                && is_call_or_heavy_clobber(terminator_instruction(&block.terminator))
+            {
+                block_has_clobber[b] = true;
+                any_clobber = true;
+            }
+        }
+        let position = |id: SelectedBlockId| -> Option<usize> {
+            if function
+                .blocks
+                .get(id.0 as usize)
+                .is_some_and(|block| block.id == id)
+            {
+                Some(id.0 as usize)
+            } else {
+                function.block_index(id)
+            }
+        };
+        let mut succ_offsets = Vec::with_capacity(block_count + 1);
+        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+        let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
+        let mut latch_builder = arena::CsrBuilder::new(block_count as u32);
+        let mut total_backedges = 0usize;
+        for (src, block) in function.blocks.iter().enumerate() {
+            let edge_start = succ_targets.len();
+            succ_offsets.push(edge_start);
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(tgt) = position(succ.block)
+                    && !succ_targets[edge_start..].contains(&tgt)
+                {
+                    succ_targets.push(tgt);
+                    pred_builder
+                        .count(tgt as u32)
+                        .expect("predecessor CSR count fits in u32");
+                    if dominance.dominates(tgt, src) {
+                        latch_builder
+                            .count(tgt as u32)
+                            .expect("latch CSR count fits in u32");
+                        total_backedges += 1;
+                    }
+                }
+            }
+        }
+        succ_offsets.push(succ_targets.len());
+        let mut pred_fill = pred_builder
+            .start_fill::<u32>()
+            .expect("predecessor CSR offsets fit in u32");
+        for src in 0..block_count {
+            for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+                pred_fill
+                    .push(tgt as u32, src as u32)
+                    .expect("predecessor CSR scatter matches count pass");
+            }
+        }
+        let preds = pred_fill
+            .finish()
+            .expect("predecessor CSR fill matches count pass");
+        let (latches, block_loop_depth) = if total_backedges == 0 {
+            (
+                latch_builder
+                    .start_fill::<u32>()
+                    .expect("empty latch CSR")
+                    .finish()
+                    .expect("empty latch CSR"),
+                Vec::new(),
+            )
+        } else {
+            let mut latch_fill = latch_builder
+                .start_fill::<u32>()
+                .expect("latch CSR offsets fit in u32");
+            for latch in 0..block_count {
+                for &header in &succ_targets[succ_offsets[latch]..succ_offsets[latch + 1]] {
+                    if dominance.dominates(header, latch) {
+                        latch_fill
+                            .push(header as u32, latch as u32)
+                            .expect("latch CSR scatter matches count pass");
+                    }
+                }
+            }
+            let latches = latch_fill
+                .finish()
+                .expect("latch CSR fill matches count pass");
+            let mut block_loop_depth = vec![0u32; block_count];
+            let mut seen = arena::EpochMarks::new(block_count);
+            let mut stack: Vec<usize> = Vec::new();
+            for header in 0..block_count {
+                let header_latches = latches.row(header as u32);
+                if header_latches.is_empty() {
+                    continue;
+                }
+                seen.clear();
+                seen.mark(header as u32);
+                block_loop_depth[header] += 1;
+                for &latch in header_latches {
+                    if seen.mark(latch) {
+                        block_loop_depth[latch as usize] += 1;
+                        stack.push(latch as usize);
+                    }
+                }
+                while let Some(node) = stack.pop() {
+                    for &pred in preds.row(node as u32) {
+                        if seen.mark(pred) {
+                            block_loop_depth[pred as usize] += 1;
+                            stack.push(pred as usize);
+                        }
+                    }
+                }
+            }
+            (latches, block_loop_depth)
+        };
+        Self {
+            first_clobber,
+            block_has_clobber,
+            any_clobber,
+            succ_offsets,
+            succ_targets,
+            preds,
+            latches,
+            total_backedges,
+            block_loop_depth,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_call_boundary_and_loop_hoists(
     function: &SelectedFunction,
     register: VirtualRegisterId,
@@ -169,6 +327,35 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     use_positions: &mut [slot::BlockUsePositions],
     retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
     pressure_block: Option<SelectedBlockId>,
+) -> CallBoundaryPlan {
+    plan_call_boundary_and_loop_hoists_with_snapshot(
+        function,
+        register,
+        victim,
+        definitions,
+        definition_anchors,
+        dedicated_tie_uses,
+        dominance,
+        use_positions,
+        retained_uses,
+        pressure_block,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
+    function: &SelectedFunction,
+    register: VirtualRegisterId,
+    victim: &VirtualRegister,
+    definitions: &[StorageDefinition],
+    definition_anchors: &[u32],
+    dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
+    dominance: &BlockDominance,
+    use_positions: &mut [slot::BlockUsePositions],
+    retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
+    pressure_block: Option<SelectedBlockId>,
+    snapshot_slot: Option<&mut Option<CallBoundarySnapshot>>,
 ) -> CallBoundaryPlan {
     let block_count = function.blocks.len();
     if block_count == 0 || definitions.len() != 1 || is_spill_slot_reload_def(function, victim) {
@@ -193,86 +380,20 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         _ => return CallBoundaryPlan::empty(),
     };
 
-    const NO_CLOBBER: u32 = u32::MAX;
-    let mut first_clobber: Vec<u32> = vec![NO_CLOBBER; block_count];
-    let mut block_has_clobber: Vec<bool> = vec![false; block_count];
-    let mut any_clobber = false;
-    for (b, block) in function.blocks.iter().enumerate() {
-        for (idx, inst) in block.instructions.iter().enumerate() {
-            if is_call_or_heavy_clobber(inst) {
-                first_clobber[b] = u32::try_from(idx)
-                    .ok()
-                    .filter(|&slot| slot != NO_CLOBBER)
-                    .expect("instruction index fits in u32");
-                block_has_clobber[b] = true;
-                any_clobber = true;
-                break;
-            }
-        }
-        if !block_has_clobber[b]
-            && is_call_or_heavy_clobber(terminator_instruction(&block.terminator))
-        {
-            block_has_clobber[b] = true;
-            any_clobber = true;
-        }
-    }
-
+    let mut local_snapshot = None;
+    let snapshot = snapshot_slot
+        .unwrap_or(&mut local_snapshot)
+        .get_or_insert_with(|| CallBoundarySnapshot::build(function, dominance));
+    let first_clobber = &snapshot.first_clobber;
+    let block_has_clobber = &snapshot.block_has_clobber;
+    let any_clobber = snapshot.any_clobber;
     if block_count == 1 && !any_clobber {
         return CallBoundaryPlan::empty();
     }
-
-    // Build flat CSR successor, predecessor, and natural-loop latch counts (4 Vecs total).
-    let position = |id: SelectedBlockId| -> Option<usize> {
-        if function
-            .blocks
-            .get(id.0 as usize)
-            .is_some_and(|block| block.id == id)
-        {
-            Some(id.0 as usize)
-        } else {
-            function.block_index(id)
-        }
-    };
-    let mut succ_offsets = Vec::with_capacity(block_count + 1);
-    let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
-    let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
-    let mut latch_builder = arena::CsrBuilder::new(block_count as u32);
-    let mut total_backedges = 0usize;
-    for (src, block) in function.blocks.iter().enumerate() {
-        let edge_start = succ_targets.len();
-        succ_offsets.push(edge_start);
-        for succ in terminator_successors(&block.terminator) {
-            if let Some(tgt) = position(succ.block)
-                && !succ_targets[edge_start..].contains(&tgt)
-            {
-                succ_targets.push(tgt);
-                pred_builder
-                    .count(tgt as u32)
-                    .expect("predecessor CSR count fits in u32");
-                if dominance.dominates(tgt, src) {
-                    latch_builder
-                        .count(tgt as u32)
-                        .expect("latch CSR count fits in u32");
-                    total_backedges += 1;
-                }
-            }
-        }
-    }
-    succ_offsets.push(succ_targets.len());
-
-    let mut pred_fill = pred_builder
-        .start_fill::<u32>()
-        .expect("predecessor CSR offsets fit in u32");
-    for src in 0..block_count {
-        for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
-            pred_fill
-                .push(tgt as u32, src as u32)
-                .expect("predecessor CSR scatter matches count pass");
-        }
-    }
-    let preds = pred_fill
-        .finish()
-        .expect("predecessor CSR fill matches count pass");
+    let succ_offsets = &snapshot.succ_offsets;
+    let succ_targets = &snapshot.succ_targets;
+    let preds = &snapshot.preds;
+    let total_backedges = snapshot.total_backedges;
     let succs_of = |block_idx: usize| -> &[usize] {
         &succ_targets[succ_offsets[block_idx]..succ_offsets[block_idx + 1]]
     };
@@ -510,52 +631,10 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         };
     }
 
-    // Build flat CSR latches per header using `arena::CsrBuilder`.
-    let mut latch_fill = latch_builder
-        .start_fill::<u32>()
-        .expect("latch CSR offsets fit in u32");
-    for latch in 0..block_count {
-        for &header in succs_of(latch) {
-            if dominance.dominates(header, latch) {
-                latch_fill
-                    .push(header as u32, latch as u32)
-                    .expect("latch CSR scatter matches count pass");
-            }
-        }
-    }
-    let latches_table = latch_fill
-        .finish()
-        .expect("latch CSR fill matches count pass");
-
-    // Compute per-block natural-loop nesting depth so we never hoist a reload
-    // into a preheader at equal or greater loop nesting depth (e.g. a sibling
-    // loop whose exit feeds this loop).
-    let mut block_loop_depth = vec![0u32; block_count];
+    let latches_table = &snapshot.latches;
+    let block_loop_depth = &snapshot.block_loop_depth;
     let mut seen = arena::EpochMarks::new(block_count);
     let mut stack: Vec<usize> = Vec::new();
-    for header in 0..block_count {
-        let latches = latches_table.row(header as u32);
-        if latches.is_empty() {
-            continue;
-        }
-        seen.clear();
-        seen.mark(header as u32);
-        block_loop_depth[header] += 1;
-        for &latch in latches {
-            if seen.mark(latch) {
-                block_loop_depth[latch as usize] += 1;
-                stack.push(latch as usize);
-            }
-        }
-        while let Some(node) = stack.pop() {
-            for &pred in preds_of(node) {
-                if seen.mark(pred) {
-                    block_loop_depth[pred as usize] += 1;
-                    stack.push(pred as usize);
-                }
-            }
-        }
-    }
 
     let mut candidate_loops: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut non_loop_preds: Vec<usize> = Vec::new();

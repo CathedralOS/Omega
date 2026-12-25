@@ -18,6 +18,16 @@ enum SplitStore32Val {
 /// pixel blocks in WebP). Returns the non-escaping `LocalStorageSlotId`s that
 /// were forwarded so downstream dead-store elimination can drop the dead local
 /// 32-bit stores too.
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreScratch {
+    frame_ptr: StampMap<(LocalStorageSlotId, u32)>,
+    escaped_local: Vec<LocalStorageSlotId>,
+    edge_only_escaped: Vec<LocalStorageSlotId>,
+    added_vregs: Vec<VirtualRegister>,
+    obligation_read_insts: StampSet,
+}
+
+#[cfg(test)]
 pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_load64(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -28,9 +38,42 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
+    on_delete_mem: impl FnMut(SelectedInstructionId),
+) -> Vec<LocalStorageSlotId> {
+    let mut scratch = SplitStoreScratch::default();
+    forward_split_store32_to_load64_with_scratch(
+        function,
+        environment,
+        keys,
+        packed_keys,
+        vec128_class,
+        gpr64_class,
+        is_multi_def,
+        next_inst_id,
+        next_vreg_id,
+        &mut scratch,
+        on_delete_mem,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_load64_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    packed_keys: &PackedRegKeys,
+    vec128_class: RegisterClassId,
+    gpr64_class: RegisterClassId,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    next_inst_id: &mut u32,
+    next_vreg_id: &mut u32,
+    scratch: &mut SplitStoreScratch,
     mut on_delete_mem: impl FnMut(SelectedInstructionId),
 ) -> Vec<LocalStorageSlotId> {
     let mut forwarded_slots: Vec<LocalStorageSlotId> = Vec::new();
+    if function.local_storage_slots.is_empty() {
+        return forwarded_slots;
+    }
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return forwarded_slots;
     };
@@ -125,9 +168,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
     {
         return forwarded_slots;
     }
-    let has_store32 = function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|inst| {
-            matches!(
+    let mut has_store32 = false;
+    let mut has_forward_load = false;
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if matches!(
                 inst.kind,
                 SelectedInstructionKind::Store { byte_size: 4, .. }
                     | SelectedInstructionKind::Store32Frame { .. }
@@ -135,16 +180,33 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
                     | SelectedInstructionKind::PackedStore64 { .. }
                     | SelectedInstructionKind::PackedStore128 { .. }
                     | SelectedInstructionKind::PackedStore128Frame { .. }
-            )
-        })
-    });
-    if !has_store32 {
+            ) {
+                has_store32 = true;
+            } else if matches!(
+                inst.kind,
+                SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+                    | SelectedInstructionKind::Load32 { .. }
+                    | SelectedInstructionKind::Load32Frame { .. }
+            ) {
+                has_forward_load = true;
+            }
+            if has_store32 && has_forward_load {
+                break;
+            }
+        }
+        if has_store32 && has_forward_load {
+            break;
+        }
+    }
+    if !has_store32 || !has_forward_load {
         return forwarded_slots;
     }
 
     // Track local frame pointers (`FrameAddress { slot: Local(s), byte_offset }`,
     // propagated through `CopyI64` and `AddressOffset`).
-    let mut frame_ptr: StampMap<(LocalStorageSlotId, u32)> = StampMap::new();
+    let frame_ptr = &mut scratch.frame_ptr;
+    frame_ptr.clear();
     let mut frame_ptr_count = 0usize;
     for _ in 0..4 {
         let prev_len = frame_ptr_count;
@@ -206,8 +268,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
     // Determine which local slots never escape (never passed to calls, never
     // returned, never stored into memory, never used in successor edges, and
     // never derived into an untracked register).
-    let mut escaped_local: Vec<LocalStorageSlotId> = Vec::new();
-    let mut edge_only_escaped: Vec<LocalStorageSlotId> = Vec::new();
+    let escaped_local = &mut scratch.escaped_local;
+    escaped_local.clear();
+    let edge_only_escaped = &mut scratch.edge_only_escaped;
+    edge_only_escaped.clear();
     let mut mark_escaped = |slot: LocalStorageSlotId| {
         if !escaped_local.contains(&slot) {
             escaped_local.push(slot);
@@ -316,7 +380,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
 
     let u64_ty =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"));
-    let mut added_vregs: Vec<VirtualRegister> = Vec::new();
+    let added_vregs = &mut scratch.added_vregs;
+    added_vregs.clear();
     let ranges_overlap = |a: u32, alen: u32, b: u32, blen: u32| -> bool {
         let a_end = u64::from(a) + u64::from(alen);
         let b_end = u64::from(b) + u64::from(blen);
@@ -329,7 +394,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
         .unwrap_or(&[]);
     let flags_live_on_entry =
         super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
-    let mut obligation_read_insts = StampSet::new();
+    let obligation_read_insts = &mut scratch.obligation_read_insts;
+    obligation_read_insts.clear();
     for access in &function.memory_accesses {
         if super::licm::is_obligation_read_role(&access.role) {
             obligation_read_insts.insert(access.instruction.0);
@@ -1299,6 +1365,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
             exit_stores32[block_idx] = stores32.iter().map(|(&k, &v)| (k, v)).collect();
         }
     }
-    function.virtual_registers.extend(added_vregs);
+    function.virtual_registers.append(added_vregs);
     forwarded_slots
 }

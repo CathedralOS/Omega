@@ -417,7 +417,7 @@ pub(crate) fn validate_transports_reusing(
                     | SelectedBlockOrigin::CaseDispatch { .. }
                     | SelectedBlockOrigin::EdgeTransfer { .. } => return Err(mismatch()),
                 }
-                validate_case_transport(function_index, &index, edge, destination)?;
+                validate_case_transport(function_index, &index, block, edge, destination)?;
                 let target_params = index.parameters_slice(edge.block);
                 if edge.bindings.len() > 16 {
                     let mut seen_params = Vec::with_capacity(edge.bindings.len());
@@ -613,9 +613,163 @@ pub(crate) fn incoming_argument(
     Ok(argument)
 }
 
+fn spill_reload_slot(
+    index: &FunctionIndex<'_>,
+    block: &SelectedBlock,
+    pointer: VirtualRegisterId,
+    check_after: bool,
+) -> Option<selected_instructions::LocalStorageSlotId> {
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedInstructionKind, SelectedMemoryAccessRole,
+    };
+    let vreg = index.unique_register(pointer)?;
+    let origin_inst = vreg.origin.origin_instruction()?;
+    let load_pos = block
+        .instructions
+        .iter()
+        .position(|inst| inst.id == origin_inst)?;
+    let load_inst = &block.instructions[load_pos];
+    let spill_slot = if let (
+        SelectedInstructionKind::Load64Frame {
+            slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }),
+            byte_offset: 0,
+        },
+        [output],
+    ) = (load_inst.kind, load_inst.operands.as_slice())
+        && output.virtual_register == pointer
+        && output.access == RegisterOperandAccess::Def
+    {
+        slot
+    } else if let (SelectedInstructionKind::Load64 { byte_offset: 0 }, [address, output]) =
+        (load_inst.kind, load_inst.operands.as_slice())
+        && address.access == RegisterOperandAccess::Use
+        && output.virtual_register == pointer
+        && output.access == RegisterOperandAccess::Def
+    {
+        let addr_vreg = index.unique_register(address.virtual_register)?;
+        let VirtualRegisterOrigin::SpillAddress { instruction, .. } = addr_vreg.origin else {
+            return None;
+        };
+        let addr_pos = block.instructions[..load_pos]
+            .iter()
+            .position(|inst| inst.id == instruction)?;
+        let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }),
+            byte_offset: 0,
+        } = block.instructions[addr_pos].kind
+        else {
+            return None;
+        };
+        slot
+    } else {
+        return None;
+    };
+    let window = if check_after {
+        &block.instructions[load_pos + 1..]
+    } else {
+        &block.instructions[..load_pos]
+    };
+    let has_store_in_window = window.iter().any(|inst| {
+        if let Some((FrameStorageSlotId::Local(written), true, _, _)) =
+            inst.kind.direct_frame_access()
+            && written == spill_slot
+        {
+            return true;
+        }
+        if matches!(
+            inst.kind,
+            SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::CopyBytes
+                | SelectedInstructionKind::VectorCopyBytes
+                | SelectedInstructionKind::StreamingCopy
+                | SelectedInstructionKind::ZeroBytes
+                | SelectedInstructionKind::VectorZeroBytes
+        ) {
+            let direct_spill_store = matches!(inst.kind, SelectedInstructionKind::Store { .. })
+                && inst.operands.first().is_some_and(|addr| {
+                    index
+                        .unique_register(addr.virtual_register)
+                        .and_then(|reg| match reg.origin {
+                            VirtualRegisterOrigin::SpillAddress { instruction, .. } => {
+                                block.instructions.iter().find(|i| i.id == instruction)
+                            }
+                            VirtualRegisterOrigin::ActivationOwner
+                            | VirtualRegisterOrigin::InstructionScratch { .. }
+                            | VirtualRegisterOrigin::StructuralObservation { .. }
+                            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                            | VirtualRegisterOrigin::StructuralParameter { .. }
+                            | VirtualRegisterOrigin::AbiTransport { .. }
+                            | VirtualRegisterOrigin::EntryParameter { .. }
+                            | VirtualRegisterOrigin::BlockParameter { .. }
+                            | VirtualRegisterOrigin::InstructionResult { .. } => None,
+                        })
+                        .is_some_and(|def| {
+                            matches!(
+                                def.kind,
+                                SelectedInstructionKind::FrameAddress {
+                                    slot: FrameStorageSlotId::Local(written),
+                                    ..
+                                } if written == spill_slot
+                            )
+                        })
+                });
+            return direct_spill_store
+                || index.function.memory_accesses.iter().any(|access| {
+                    access.instruction == inst.id
+                        && matches!(
+                            access.role,
+                            SelectedMemoryAccessRole::WriteLocal { slot } if slot == spill_slot
+                        )
+                });
+        }
+        false
+    });
+    (!has_store_in_window).then_some(spill_slot)
+}
+
+fn case_source_matches_across_edge_transfer(
+    index: &FunctionIndex<'_>,
+    source_block: &SelectedBlock,
+    source: selected_instructions::SelectedCaseDispatchSource,
+    destination: &SelectedBlock,
+    next_source: selected_instructions::SelectedCaseDispatchSource,
+) -> bool {
+    use selected_instructions::{LocalStorageSlotId, SelectedCaseDispatchSource};
+    if next_source == source {
+        return true;
+    }
+    let (
+        SelectedCaseDispatchSource::Borrowed {
+            place,
+            pointer: prev_ptr,
+            byte_size,
+        },
+        SelectedCaseDispatchSource::Borrowed {
+            place: next_place,
+            pointer: next_ptr,
+            byte_size: next_bytes,
+        },
+    ) = (source, next_source)
+    else {
+        return false;
+    };
+    if place != next_place || byte_size != next_bytes {
+        return false;
+    }
+    let Some(next_slot) = spill_reload_slot(index, destination, next_ptr, false) else {
+        return false;
+    };
+    if next_slot == (LocalStorageSlotId::Spill { register: prev_ptr }) {
+        return true;
+    }
+    spill_reload_slot(index, source_block, prev_ptr, true) == Some(next_slot)
+}
+
 fn validate_case_transport(
     function_index: usize,
     index: &FunctionIndex<'_>,
+    source_block: &SelectedBlock,
     edge: &SelectedSuccessor,
     destination: &SelectedBlock,
 ) -> Result<(), LivenessError> {
@@ -643,8 +797,13 @@ fn validate_case_transport(
         let Some(next_case) = &continuation.structural_case else {
             return Err(mismatch());
         };
-        if next_case.source != case.source
-            || next_case.case != case.case
+        if !case_source_matches_across_edge_transfer(
+            index,
+            source_block,
+            case.source,
+            destination,
+            next_case.source,
+        ) || next_case.case != case.case
             || next_case.case_tag != case.case_tag
             || !next_case.cleanup_actions.is_empty()
             || next_case.payloads.len() != case.payloads.len()

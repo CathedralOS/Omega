@@ -34,11 +34,14 @@ const fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedIns
     }
 }
 
+#[derive(Default)]
 struct ProtectedSets {
     foreign_ops: Vec<semantic_vocabulary::OperationId>,
     structural_obs_insts: Vec<SelectedInstructionId>,
     abi_transport_vregs: Vec<VirtualRegisterId>,
+    protected_foreign_places: Vec<semantic_vocabulary::PlaceId>,
     def_counts: Vec<u8>,
+    has_block_entry_def: Vec<bool>,
     max_vreg: usize,
 }
 
@@ -52,8 +55,11 @@ impl ProtectedSets {
     }
 }
 
-fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
-    let foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
+fn collect_protected_sets_into(function: &SelectedFunction, out: &mut ProtectedSets) {
+    out.foreign_ops.clear();
+    if !function.normalized_foreign_calls.is_empty() {
+        out.foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
+    }
 
     let max_vreg = function
         .virtual_registers
@@ -61,10 +67,16 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
         .map(|r| r.id.0 as usize)
         .max()
         .unwrap_or(0);
+    out.max_vreg = max_vreg;
 
-    let mut def_counts: Vec<u8> = vec![0; max_vreg + 1];
-    let mut has_block_entry_def: Vec<bool> = vec![false; max_vreg + 1];
-    let mut structural_obs_insts: Vec<SelectedInstructionId> = Vec::new();
+    let def_counts = &mut out.def_counts;
+    def_counts.clear();
+    def_counts.resize(max_vreg + 1, 0);
+    let has_block_entry_def = &mut out.has_block_entry_def;
+    has_block_entry_def.clear();
+    has_block_entry_def.resize(max_vreg + 1, false);
+    let structural_obs_insts = &mut out.structural_obs_insts;
+    structural_obs_insts.clear();
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = r.origin {
             structural_obs_insts.push(instruction);
@@ -80,50 +92,41 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
             }
         }
     }
-    if !structural_obs_insts.is_sorted() {
+    if structural_obs_insts.len() > 1 && !structural_obs_insts.is_sorted() {
         structural_obs_insts.sort_unstable();
     }
     structural_obs_insts.dedup();
 
-    let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> = function
-        .normalized_foreign_calls
-        .iter()
-        .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
-        .collect();
-    if !protected_foreign_places.is_sorted() {
-        protected_foreign_places.sort_unstable();
+    let protected_foreign_places = &mut out.protected_foreign_places;
+    protected_foreign_places.clear();
+    if !function.normalized_foreign_calls.is_empty() {
+        protected_foreign_places.extend(
+            function
+                .normalized_foreign_calls
+                .iter()
+                .filter_map(|call| call.call.result.structural_home().map(|home| home.place())),
+        );
+        if protected_foreign_places.len() > 1 && !protected_foreign_places.is_sorted() {
+            protected_foreign_places.sort_unstable();
+        }
+        protected_foreign_places.dedup();
     }
-    protected_foreign_places.dedup();
 
-    let mut abi_transport_vregs: Vec<VirtualRegisterId> = if protected_foreign_places.is_empty() {
-        Vec::new()
-    } else {
-        function
-            .virtual_registers
-            .iter()
-            .filter_map(|r| match r.origin {
-                VirtualRegisterOrigin::AbiTransport { place, .. }
-                    if protected_foreign_places.binary_search(&place).is_ok() =>
-                {
-                    Some(r.id)
-                }
-                VirtualRegisterOrigin::ActivationOwner
-                | VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-                | VirtualRegisterOrigin::InstructionScratch { .. }
-                | VirtualRegisterOrigin::StructuralObservation { .. }
-                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-                | VirtualRegisterOrigin::SpillAddress { .. }
-                | VirtualRegisterOrigin::AbiTransport { .. }
-                | VirtualRegisterOrigin::InstructionResult { .. } => None,
-            })
-            .collect()
-    };
-    if !abi_transport_vregs.is_sorted() {
-        abi_transport_vregs.sort_unstable();
+    let abi_transport_vregs = &mut out.abi_transport_vregs;
+    abi_transport_vregs.clear();
+    if !protected_foreign_places.is_empty() {
+        for r in &function.virtual_registers {
+            if let VirtualRegisterOrigin::AbiTransport { place, .. } = r.origin
+                && protected_foreign_places.binary_search(&place).is_ok()
+            {
+                abi_transport_vregs.push(r.id);
+            }
+        }
+        if abi_transport_vregs.len() > 1 && !abi_transport_vregs.is_sorted() {
+            abi_transport_vregs.sort_unstable();
+        }
+        abi_transport_vregs.dedup();
     }
-    abi_transport_vregs.dedup();
 
     for block in &function.blocks {
         for inst in block
@@ -162,14 +165,20 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
             });
         }
     }
+}
 
-    ProtectedSets {
-        foreign_ops,
-        structural_obs_insts,
-        abi_transport_vregs,
-        def_counts,
-        max_vreg,
-    }
+#[derive(Default)]
+pub(super) struct AddressCseScratch {
+    protected: ProtectedSets,
+    mem_access_insts: selected_instructions::scratch::StampSet,
+    origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)>,
+    vreg_meta: Vec<Option<(RegisterClassId, ScalarType)>>,
+    use_scope: Vec<u32>,
+    source_value_table: Vec<Option<semantic_vocabulary::ValueId>>,
+    used_by_exact_arithmetic: Vec<bool>,
+    seen: super::FlatMap<PureKey, (VirtualRegisterId, usize)>,
+    repl_map: selected_instructions::scratch::StampMap<VirtualRegisterId>,
+    delete: Vec<bool>,
 }
 
 fn is_inst_unprotected(inst: &SelectedInstruction, protected: &ProtectedSets) -> bool {
@@ -287,7 +296,8 @@ pub(super) fn split_aarch64_large_address_offsets(
         return false;
     }
 
-    let protected = collect_protected_sets(function);
+    let mut protected = ProtectedSets::default();
+    collect_protected_sets_into(function, &mut protected);
 
     // Compact candidate table indexed in O(1) by `dst.0` via `StampMap`,
     // avoiding O(max_vreg) allocations and final scans when only a few offsets exist.
@@ -472,8 +482,17 @@ enum PureKey {
 /// within each call-free segment of a basic block when the duplicate result is
 /// used only by instructions/terminator in that same block (never across blocks
 /// or in edge bindings).
+#[cfg(test)]
 pub(super) fn cse_same_block_address_offsets_and_immediates(
     function: &mut SelectedFunction,
+) -> bool {
+    let mut scratch = AddressCseScratch::default();
+    cse_same_block_address_offsets_and_immediates_with_scratch(function, &mut scratch)
+}
+
+pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
+    function: &mut SelectedFunction,
+    scratch: &mut AddressCseScratch,
 ) -> bool {
     // Zero-allocation fast path: skip setup when no block has >= 2 pure CSE candidates.
     let has_candidate_block = function.blocks.iter().any(|block| {
@@ -503,29 +522,35 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         return false;
     }
 
-    use selected_instructions::scratch::{StampMap, StampSet};
-
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);
-    let protected = collect_protected_sets(function);
+    let protected = &mut scratch.protected;
+    collect_protected_sets_into(function, protected);
 
-    let mut mem_access_insts = StampSet::new();
-    for access in &function.memory_accesses {
-        mem_access_insts.insert(access.instruction.0);
-    }
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
     let has_mem_accesses = !function.memory_accesses.is_empty();
+    if has_mem_accesses {
+        for access in &function.memory_accesses {
+            mem_access_insts.insert(access.instruction.0);
+        }
+    }
 
-    let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = function
-        .virtual_registers
-        .iter()
-        .filter_map(|r| origin_instruction(r.origin).map(|id| (id, r.id)))
-        .collect();
-    if !origin_pairs.is_sorted() {
+    let origin_pairs = &mut scratch.origin_pairs;
+    origin_pairs.clear();
+    for r in &function.virtual_registers {
+        if let Some(id) = origin_instruction(r.origin) {
+            origin_pairs.push((id, r.id));
+        }
+    }
+    if origin_pairs.len() > 1 && !origin_pairs.is_sorted() {
         origin_pairs.sort_unstable();
     }
 
     let max_vreg = protected.max_vreg;
 
-    let mut vreg_meta: Vec<Option<(RegisterClassId, ScalarType)>> = vec![None; max_vreg + 1];
+    let vreg_meta = &mut scratch.vreg_meta;
+    vreg_meta.clear();
+    vreg_meta.resize(max_vreg + 1, None);
     for r in &function.virtual_registers {
         if (r.id.0 as usize) < vreg_meta.len() {
             vreg_meta[r.id.0 as usize] = Some((r.class, r.scalar_type));
@@ -536,7 +561,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
     // - `USE_SCOPE_UNUSED` = unused
     // - `b_idx as u32` (< USE_SCOPE_NONLOCAL) = used only in ordinary instruction/terminator operands of `b_idx`
     // - `USE_SCOPE_NONLOCAL` = used in multiple blocks or in a successor edge argument (ineligible)
-    let mut use_scope: Vec<u32> = vec![USE_SCOPE_UNUSED; max_vreg + 1];
+    let use_scope = &mut scratch.use_scope;
+    use_scope.clear();
+    use_scope.resize(max_vreg + 1, USE_SCOPE_UNUSED);
 
     let record_block_use = |scope: &mut [u32], v: VirtualRegisterId, b_idx: usize| {
         let idx = v.0 as usize;
@@ -561,7 +588,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
     };
 
-    let mut source_value_table = vec![None::<semantic_vocabulary::ValueId>; max_vreg + 1];
+    let source_value_table = &mut scratch.source_value_table;
+    source_value_table.clear();
+    source_value_table.resize(max_vreg + 1, None);
     for reg in &function.virtual_registers {
         let idx = reg.id.0 as usize;
         if idx < source_value_table.len() {
@@ -581,7 +610,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             };
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
-            mark_nonlocal(&mut use_scope, register);
+            mark_nonlocal(use_scope, register);
         }
     }
     let source_value_of = |register: VirtualRegisterId| {
@@ -592,16 +621,18 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
     };
     for slot in &function.local_storage_slots {
         if let LocalStorageSlotId::Spill { register } = slot.id {
-            mark_nonlocal(&mut use_scope, register);
+            mark_nonlocal(use_scope, register);
         }
     }
     for access in &function.memory_accesses {
         if let Some(register) = spill_register_of_memory_access(access.role) {
-            mark_nonlocal(&mut use_scope, register);
+            mark_nonlocal(use_scope, register);
         }
     }
 
-    let mut used_by_exact_arithmetic = vec![false; max_vreg + 1];
+    let used_by_exact_arithmetic = &mut scratch.used_by_exact_arithmetic;
+    used_by_exact_arithmetic.clear();
+    used_by_exact_arithmetic.resize(max_vreg + 1, false);
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             let is_exact_arithmetic = matches!(
@@ -622,7 +653,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             );
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
-                    record_block_use(&mut use_scope, op.virtual_register, b_idx);
+                    record_block_use(use_scope, op.virtual_register, b_idx);
                     if is_exact_arithmetic {
                         let idx = op.virtual_register.0 as usize;
                         if idx < used_by_exact_arithmetic.len() {
@@ -634,7 +665,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
-                record_block_use(&mut use_scope, op.virtual_register, b_idx);
+                record_block_use(use_scope, op.virtual_register, b_idx);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -643,7 +674,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                     role,
                     EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
                 ) {
-                    mark_nonlocal(&mut use_scope, reg);
+                    mark_nonlocal(use_scope, reg);
                 }
             });
         }
@@ -671,9 +702,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
 
     let mut any_changed = false;
     // Reusable per-block scratch buffers and O(1) stamp-cleared replacement table.
-    let mut seen: super::FlatMap<PureKey, (VirtualRegisterId, usize)> = super::FlatMap::new();
-    let mut repl_map: StampMap<VirtualRegisterId> = StampMap::new();
-    let mut delete: Vec<bool> = Vec::new();
+    let seen = &mut scratch.seen;
+    let repl_map = &mut scratch.repl_map;
+    let delete = &mut scratch.delete;
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         let len = block.instructions.len();
@@ -694,7 +725,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             }
 
             if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
-                && is_inst_unprotected(&block.instructions[i], &protected)
+                && is_inst_unprotected(&block.instructions[i], protected)
             {
                 let inst = &block.instructions[i];
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -815,14 +846,16 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                                                 .is_call_or_barrier()
                                             || block.instructions[mid_idx].kind.effect().may_trap)
                                 }))
-                            && {
-                                let mut trial = block.instructions[prev_idx].provenance.clone();
-                                merge_provenance_into(
-                                    &mut trial,
-                                    block.instructions[i].provenance.clone(),
-                                );
-                                trial.work_settles_only_claimed_sites()
-                            };
+                            && (block.instructions[i].provenance.work.is_empty()
+                                && block.instructions[prev_idx].provenance.work.is_empty()
+                                || {
+                                    let mut trial = block.instructions[prev_idx].provenance.clone();
+                                    merge_provenance_into(
+                                        &mut trial,
+                                        block.instructions[i].provenance.clone(),
+                                    );
+                                    trial.work_settles_only_claimed_sites()
+                                });
                         if local_only
                             && (dst.0 as usize) <= max_vreg
                             && i - prev_idx <= max_dist

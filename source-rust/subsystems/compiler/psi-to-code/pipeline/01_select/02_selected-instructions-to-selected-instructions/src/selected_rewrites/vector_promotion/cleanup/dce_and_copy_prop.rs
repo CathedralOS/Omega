@@ -87,6 +87,8 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     ptr_origin_info: licm::PtrOriginInfo,
     ptr_origin_scratch: licm::PtrOriginScratch,
     settled_blocks_buf: StampSet,
+    transferred_provs_buf: Vec<SelectedInstructionProvenance>,
+    drop_indices_buf: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -479,6 +481,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
 
     let mut has_ptr_info = false;
     let mut need_ptr_rebuild = true;
+    let mut need_escaped_rebuild = true;
     let mut need_single_block_rebuild = true;
     let mut need_dead_store_pass = true;
     let mut any_changed = false;
@@ -653,83 +656,90 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
             }
         }
         let escaped_slots_buf = &mut scratch.escaped_slots_buf;
-        escaped_slots_buf.clear();
-        for block in &function.blocks {
-            if has_any_frame_address {
-                for inst in &block.instructions {
-                    if let SelectedInstructionKind::FrameAddress { slot, .. } = inst.kind
-                        && (inst.operands.is_empty()
-                            || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0))
-                    {
-                        escaped_slots_buf.push(slot);
-                    }
-                    for (pos, op) in inst.operands.iter().enumerate() {
-                        if matches!(op.access, RegisterOperandAccess::Def) {
-                            continue;
-                        }
-                        let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) else {
-                            continue;
-                        };
-                        let safe_propagated_ptr = pos == 0
-                            && matches!(
-                                inst.kind,
-                                SelectedInstructionKind::CopyI64
-                                    | SelectedInstructionKind::AddressOffset { .. }
-                            )
-                            && inst.operands.len() == 2
-                            && frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0);
-                        let safe_use = safe_propagated_ptr
-                            || (pos == 0
-                                && (matches!(
-                                    inst.kind,
-                                    SelectedInstructionKind::CopyBytes
-                                        | SelectedInstructionKind::ZeroBytes
-                                ) || pointer_access(&inst.kind).is_some()))
-                            || (pos == 1
-                                && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
-                            || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
-                        if !safe_use {
-                            escaped_slots_buf.push(slot);
-                        }
-                    }
-                }
-                let term = terminator_instruction(&block.terminator);
-                for op in &term.operands {
-                    if let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) {
-                        escaped_slots_buf.push(slot);
-                    }
-                }
-            }
-            for succ in terminator_successors(&block.terminator) {
+        if need_escaped_rebuild {
+            escaped_slots_buf.clear();
+            for block in &function.blocks {
                 if has_any_frame_address {
-                    successor_registers(succ, |role, register| {
-                        if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
-                            && let Some(&(slot, _)) = frame_slot_ptr.get(register.0)
+                    for inst in &block.instructions {
+                        if let SelectedInstructionKind::FrameAddress { slot, .. } = inst.kind
+                            && (inst.operands.is_empty()
+                                || !frame_slot_ptr
+                                    .contains_key(inst.operands[0].virtual_register.0))
                         {
                             escaped_slots_buf.push(slot);
                         }
-                    });
-                }
-                for sb in &succ.structural_bindings {
-                    if let selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Local(s),
-                        ..
+                        for (pos, op) in inst.operands.iter().enumerate() {
+                            if matches!(op.access, RegisterOperandAccess::Def) {
+                                continue;
+                            }
+                            let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) else {
+                                continue;
+                            };
+                            let safe_propagated_ptr = pos == 0
+                                && matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::CopyI64
+                                        | SelectedInstructionKind::AddressOffset { .. }
+                                )
+                                && inst.operands.len() == 2
+                                && frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0);
+                            let safe_use = safe_propagated_ptr
+                                || (pos == 0
+                                    && (matches!(
+                                        inst.kind,
+                                        SelectedInstructionKind::CopyBytes
+                                            | SelectedInstructionKind::ZeroBytes
+                                    ) || pointer_access(&inst.kind).is_some()))
+                                || (pos == 1
+                                    && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
+                                || packed_op_spec(&inst.kind)
+                                    .is_some_and(|spec| pos <= spec.in_count);
+                            if !safe_use {
+                                escaped_slots_buf.push(slot);
+                            }
+                        }
                     }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Local(s),
-                        ..
-                    } = sb.transport
-                    {
-                        escaped_slots_buf.push(FrameStorageSlotId::Local(s));
+                    let term = terminator_instruction(&block.terminator);
+                    for op in &term.operands {
+                        if let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) {
+                            escaped_slots_buf.push(slot);
+                        }
+                    }
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    if has_any_frame_address {
+                        successor_registers(succ, |role, register| {
+                            if !matches!(
+                                role,
+                                EdgeRegister::Parameter | EdgeRegister::CaseParameter
+                            ) && let Some(&(slot, _)) = frame_slot_ptr.get(register.0)
+                            {
+                                escaped_slots_buf.push(slot);
+                            }
+                        });
+                    }
+                    for sb in &succ.structural_bindings {
+                        if let selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Local(s),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Local(s),
+                            ..
+                        } = sb.transport
+                        {
+                            escaped_slots_buf.push(FrameStorageSlotId::Local(s));
+                        }
                     }
                 }
             }
-        }
-        if escaped_slots_buf.len() > 1 {
-            if !escaped_slots_buf.is_sorted() {
-                escaped_slots_buf.sort_unstable();
+            if escaped_slots_buf.len() > 1 {
+                if !escaped_slots_buf.is_sorted() {
+                    escaped_slots_buf.sort_unstable();
+                }
+                escaped_slots_buf.dedup();
             }
-            escaped_slots_buf.dedup();
+            need_escaped_rebuild = false;
         }
         let escaped_slots_slice = escaped_slots_buf.as_slice();
         let is_escaped_slot = |slot: &FrameStorageSlotId| -> bool {
@@ -1618,8 +1628,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
                     })
                 })
             };
-            let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
-            let mut drop_indices: Vec<usize> = Vec::new();
+            let transferred_provs = &mut scratch.transferred_provs_buf;
+            transferred_provs.clear();
+            let drop_indices = &mut scratch.drop_indices_buf;
+            drop_indices.clear();
             for inst_idx in 0..orig_len {
                 let (dead_candidate, purity, needs_work_transfer, needs_edge_transfer) = {
                     let inst = &block.instructions[inst_idx];
@@ -1730,7 +1742,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
             if !transferred_provs.is_empty() {
                 let mut to_term = Vec::new();
                 let mut to_host = Vec::new();
-                for p in transferred_provs {
+                for p in transferred_provs.drain(..) {
                     let term_ok = if p.edges.is_empty() {
                         can_transfer_to_term
                     } else {
@@ -1835,6 +1847,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
             if et_changed {
                 changed = true;
                 need_dead_store_pass = true;
+                need_escaped_rebuild = true;
             }
         }
 
@@ -1842,6 +1855,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
             any_changed = true;
         }
         need_ptr_rebuild = operands_changed;
+        if operands_changed || deleted_memory_inst {
+            need_escaped_rebuild = true;
+        }
         need_single_block_rebuild = operands_changed;
         if !changed {
             break;

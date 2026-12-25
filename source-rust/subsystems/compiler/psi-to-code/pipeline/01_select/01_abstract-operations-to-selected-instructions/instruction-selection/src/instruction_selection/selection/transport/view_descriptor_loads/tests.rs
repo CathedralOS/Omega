@@ -3361,8 +3361,16 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
     });
 
     let mut shared_cfg = None;
-    let changed =
-        super::float_constant_hoist::hoist_loop_float_constants(&mut func, 8, &mut shared_cfg, &[]);
+    let mut reusable_cfg = None;
+    let mut cfg_scratch = super::dominators_and_mutability::CfgDomScratch::default();
+    let changed = super::float_constant_hoist::hoist_loop_float_constants(
+        &mut func,
+        8,
+        &mut shared_cfg,
+        &mut reusable_cfg,
+        &mut cfg_scratch,
+        &[],
+    );
     assert!(
         changed,
         "multi-word bitset liveness should still hoist up to budget=4"
@@ -3607,7 +3615,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
     });
     term_prov.push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
     let mut cfg = None;
-    assert!(super::reuse_pure_expressions(
+    assert!(super::pure_cse::reuse_pure_expressions(
         &mut ok_fn,
         8,
         &mut cfg,
@@ -3627,7 +3635,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         .provenance
         .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
     let mut cfg = None;
-    assert!(!super::reuse_pure_expressions(
+    assert!(!super::pure_cse::reuse_pure_expressions(
         &mut trap_fn,
         8,
         &mut cfg,
@@ -3642,7 +3650,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         .boundary_settlements
         .push(sample_settlement(1));
     let mut cfg = None;
-    assert!(!super::reuse_pure_expressions(
+    assert!(!super::pure_cse::reuse_pure_expressions(
         &mut settled_fn,
         8,
         &mut cfg,
@@ -3661,7 +3669,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
             units: 1,
         });
     let mut cfg = None;
-    assert!(!super::reuse_pure_expressions(
+    assert!(!super::pure_cse::reuse_pure_expressions(
         &mut unclaimed_fn,
         8,
         &mut cfg,

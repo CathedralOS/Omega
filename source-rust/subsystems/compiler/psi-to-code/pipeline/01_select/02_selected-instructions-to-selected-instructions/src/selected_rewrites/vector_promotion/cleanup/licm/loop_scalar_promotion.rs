@@ -25,9 +25,10 @@
 
 use super::super::*;
 use super::{
-    FlatBlockGraph, LicmPtrRoot, LoopWriteScratch, PtrOriginInfo, SmallSet, VregStampMap,
-    analyze_loop_writes_with_scratch, build_pointer_origins, collect_borrowed_view_places,
-    compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates, lookup_block_pos,
+    FlatBlockGraph, LicmPtrRoot, LoopWriteScratch, PressureScratch, PtrOriginInfo, SmallSet,
+    VregStampMap, analyze_loop_writes_with_scratch, build_pointer_origins,
+    collect_borrowed_view_places, compute_dominators_if_cyclic,
+    compute_loop_peak_class_live_with_scratch, dominates, lookup_block_pos,
 };
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
@@ -274,12 +275,23 @@ fn build_cfg_graphs(
 /// Promotes loop-carried scalar fields of non-escaping local slots and
 /// exclusively borrowed `@mutable` / owned structural parameters into scalar
 /// virtual registers across natural loops.
-pub(super) fn promote_loop_scalar_fields(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn promote_loop_scalar_fields_with_cfg(
     function: &mut SelectedFunction,
     allocatable_gprs: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     slot_size_of: &impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+    initial_block_index_by_id: &StampMap<usize>,
+    initial_cfg: &mut Option<super::InitialLoopCfg>,
+    initial_ptr_info: Option<&PtrOriginInfo>,
+    initial_view_places: Option<&[PlaceId]>,
+    initial_gpr_vregs: Option<(&StampMap<usize>, usize)>,
+    initial_block_params_csr: Option<(&[usize], &[VirtualRegisterId])>,
+    pressure_scratch: &mut PressureScratch,
+    write_scratch: &mut LoopWriteScratch,
+    in_loop_mark: &mut Vec<u32>,
+    worklist: &mut Vec<usize>,
 ) -> bool {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
@@ -310,37 +322,65 @@ pub(super) fn promote_loop_scalar_fields(
     let mut promoted_headers: Vec<SelectedBlockId> = Vec::new();
     let mut promoted_field_regs = StampSet::new();
 
-    for _pass in 0..8 {
+    for pass in 0..8 {
         let is_multi_def_cur =
             |vreg: VirtualRegisterId| is_multi_def(vreg) || promoted_field_regs.contains(vreg.0);
         let cur_num_blocks = function.blocks.len();
-        let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
-        let mut block_index_by_id: StampMap<usize> = if blocks_sorted {
-            StampMap::new()
-        } else {
-            StampMap::with_capacity(cur_num_blocks)
-        };
-        if !blocks_sorted {
-            for (block_idx, block) in function.blocks.iter().enumerate() {
-                block_index_by_id.insert(block.id.0, block_idx);
-            }
-        }
-        let Some(entry_idx) = lookup_block_pos(
-            &function.blocks,
-            blocks_sorted,
-            &block_index_by_id,
-            function.entry_block,
-        ) else {
-            break;
-        };
-        let (succs, preds) = build_cfg_graphs(function, blocks_sorted, &block_index_by_id);
-        let Some(doms) = compute_dominators_if_cyclic(cur_num_blocks, entry_idx, &preds, &succs)
-        else {
-            break;
-        };
+        let reused = initial_cfg.take();
+        let owned_block_index: StampMap<usize>;
+        let (blocks_sorted, block_index_by_id, entry_idx, succs, preds, doms) =
+            if let Some(cfg) = reused {
+                owned_block_index = StampMap::new();
+                (
+                    cfg.blocks_sorted,
+                    initial_block_index_by_id,
+                    cfg.entry_idx,
+                    cfg.succs,
+                    cfg.preds,
+                    cfg.doms,
+                )
+            } else {
+                let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
+                let mut idx_map: StampMap<usize> = if blocks_sorted {
+                    StampMap::new()
+                } else {
+                    StampMap::with_capacity(cur_num_blocks)
+                };
+                if !blocks_sorted {
+                    for (block_idx, block) in function.blocks.iter().enumerate() {
+                        idx_map.insert(block.id.0, block_idx);
+                    }
+                }
+                let Some(entry_idx) = lookup_block_pos(
+                    &function.blocks,
+                    blocks_sorted,
+                    &idx_map,
+                    function.entry_block,
+                ) else {
+                    break;
+                };
+                let (succs, preds) = build_cfg_graphs(function, blocks_sorted, &idx_map);
+                let Some(doms) =
+                    compute_dominators_if_cyclic(cur_num_blocks, entry_idx, &preds, &succs)
+                else {
+                    break;
+                };
+                owned_block_index = idx_map;
+                (
+                    blocks_sorted,
+                    &owned_block_index,
+                    entry_idx,
+                    succs,
+                    preds,
+                    doms,
+                )
+            };
+        let _ = &owned_block_index;
 
         let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
-        let mut worklist: Vec<usize> = Vec::new();
+        in_loop_mark.clear();
+        in_loop_mark.resize(cur_num_blocks, 0u32);
+        let mut in_loop_epoch: u32 = 0;
         for header_idx in 0..cur_num_blocks {
             if !doms.is_reachable(header_idx)
                 || promoted_headers.contains(&function.blocks[header_idx].id)
@@ -356,31 +396,61 @@ pub(super) fn promote_loop_scalar_fields(
             if worklist.is_empty() {
                 continue;
             }
-            let mut in_loop = vec![false; cur_num_blocks];
-            in_loop[header_idx] = true;
+            in_loop_epoch = in_loop_epoch.wrapping_add(1);
+            if in_loop_epoch == 0 {
+                in_loop_mark.fill(0);
+                in_loop_epoch = 1;
+            }
+            in_loop_mark[header_idx] = in_loop_epoch;
             let mut ordered = vec![header_idx];
             while let Some(node) = worklist.pop() {
-                if !in_loop[node] {
-                    in_loop[node] = true;
+                if in_loop_mark[node] != in_loop_epoch {
+                    in_loop_mark[node] = in_loop_epoch;
                     ordered.push(node);
                     for &pred_idx in preds.neighbors(node) {
-                        if !in_loop[pred_idx] {
+                        if in_loop_mark[pred_idx] != in_loop_epoch {
                             worklist.push(pred_idx);
                         }
                     }
                 }
             }
-            ordered.sort_unstable();
+            if !ordered.is_sorted() {
+                ordered.sort_unstable();
+            }
+            let mut in_loop = vec![false; cur_num_blocks];
+            for &node in &ordered {
+                in_loop[node] = true;
+            }
             loops_by_header.push((header_idx, in_loop, ordered));
         }
         if loops_by_header.is_empty() {
             break;
         }
-        loops_by_header.sort_by_key(|(header_idx, _, ordered)| (ordered.len(), *header_idx));
+        if !loops_by_header
+            .is_sorted_by_key(|(header_idx, _, ordered)| (ordered.len(), *header_idx))
+        {
+            loops_by_header.sort_by_key(|(header_idx, _, ordered)| (ordered.len(), *header_idx));
+        }
 
         let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
-        let view_places = collect_borrowed_view_places(function);
-        let ptr_info: PtrOriginInfo = build_pointer_origins(function, is_multi_def_cur);
+        let owned_view_places;
+        let view_places: &[PlaceId] = if pass == 0
+            && let Some(shared) = initial_view_places
+        {
+            shared
+        } else {
+            owned_view_places = collect_borrowed_view_places(function);
+            &owned_view_places
+        };
+        let owned_ptr_info;
+        let ptr_info: &PtrOriginInfo = if pass == 0
+            && let Some(shared) = initial_ptr_info
+        {
+            shared
+        } else {
+            owned_ptr_info = build_pointer_origins(function, is_multi_def_cur);
+            &owned_ptr_info
+        };
         let mut obligation_mem_insts = StampSet::new();
         let mut accesses_by_inst: StampMap<Vec<(PlaceId, SelectedMemoryAccessRole)>> =
             StampMap::new();
@@ -393,23 +463,39 @@ pub(super) fn promote_loop_scalar_fields(
                 .push((access.place, access.role));
         }
 
-        let mut gpr_vregs: StampMap<usize> = StampMap::new();
-        let mut num_gpr_vregs = 0usize;
-        let mut param_block_list: Vec<(VirtualRegisterId, usize)> = Vec::new();
-        for vreg in &function.virtual_registers {
-            if vreg.class == gpr64_class && !gpr_vregs.contains_key(vreg.id.0) {
-                gpr_vregs.insert(vreg.id.0, num_gpr_vregs);
-                num_gpr_vregs += 1;
+        let owned_gpr_vregs;
+        let (gpr_vregs, num_gpr_vregs): (&StampMap<usize>, usize) = if pass == 0
+            && let Some(shared) = initial_gpr_vregs
+        {
+            shared
+        } else {
+            let mut map: StampMap<usize> = StampMap::new();
+            let mut count = 0usize;
+            for vreg in &function.virtual_registers {
+                if vreg.class == gpr64_class && !map.contains_key(vreg.id.0) {
+                    map.insert(vreg.id.0, count);
+                    count += 1;
+                }
             }
-            if let VirtualRegisterOrigin::BlockParameter { block, .. } = vreg.origin
-                && let Some(block_idx) =
-                    lookup_block_pos(&function.blocks, blocks_sorted, &block_index_by_id, block)
-            {
-                param_block_list.push((vreg.id, block_idx));
+            owned_gpr_vregs = map;
+            (&owned_gpr_vregs, count)
+        };
+        let block_params_csr = (pass == 0).then_some(initial_block_params_csr).flatten();
+        let owned_param_block_list: Vec<(VirtualRegisterId, usize)> = if block_params_csr.is_some()
+        {
+            Vec::new()
+        } else {
+            let mut list = Vec::new();
+            for vreg in &function.virtual_registers {
+                if let VirtualRegisterOrigin::BlockParameter { block, .. } = vreg.origin
+                    && let Some(block_idx) =
+                        lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
+                {
+                    list.push((vreg.id, block_idx));
+                }
             }
-        }
-
-        let mut write_scratch = LoopWriteScratch::new();
+            list
+        };
         let mut promoted_one_this_pass = false;
 
         for (header, in_loop, ordered_loop_blocks) in loops_by_header {
@@ -492,9 +578,17 @@ pub(super) fn promote_loop_scalar_fields(
 
             // Collect loop-defined virtual registers and invariant header parameters.
             let mut loop_defs = StampSet::new();
-            for &(vreg_id, block_idx) in &param_block_list {
-                if in_loop[block_idx] {
-                    loop_defs.insert(vreg_id.0);
+            if let Some((offsets, params)) = block_params_csr {
+                for &block_idx in &ordered_loop_blocks {
+                    for &vreg_id in &params[offsets[block_idx]..offsets[block_idx + 1]] {
+                        loop_defs.insert(vreg_id.0);
+                    }
+                }
+            } else {
+                for &(vreg_id, block_idx) in &owned_param_block_list {
+                    if in_loop[block_idx] {
+                        loop_defs.insert(vreg_id.0);
+                    }
                 }
             }
             for &block_idx in &ordered_loop_blocks {
@@ -652,7 +746,7 @@ pub(super) fn promote_loop_scalar_fields(
                 function,
                 &ordered_loop_blocks,
                 &loop_ptr_origins,
-                &mut write_scratch,
+                write_scratch,
                 true,
             );
             if write_summary.has_unknown_ptr_write || write_summary.has_unknown_write {
@@ -670,7 +764,7 @@ pub(super) fn promote_loop_scalar_fields(
                     let Some(target_idx) = lookup_block_pos(
                         &function.blocks,
                         blocks_sorted,
-                        &block_index_by_id,
+                        block_index_by_id,
                         edge.block,
                     ) else {
                         exit_edges_ok = false;
@@ -823,7 +917,7 @@ pub(super) fn promote_loop_scalar_fields(
                     let target_in_loop = lookup_block_pos(
                         &function.blocks,
                         blocks_sorted,
-                        &block_index_by_id,
+                        block_index_by_id,
                         succ.block,
                     )
                     .is_some_and(|idx| in_loop[idx]);
@@ -873,7 +967,7 @@ pub(super) fn promote_loop_scalar_fields(
                     let target_in_loop = lookup_block_pos(
                         &function.blocks,
                         blocks_sorted,
-                        &block_index_by_id,
+                        block_index_by_id,
                         succ.block,
                     )
                     .is_some_and(|idx| in_loop[idx]);
@@ -1266,7 +1360,7 @@ pub(super) fn promote_loop_scalar_fields(
                     .then_with(|| lhs.key.width.cmp(&rhs.key.width))
             });
 
-            let peak_gpr = compute_loop_peak_class_live(
+            let peak_gpr = compute_loop_peak_class_live_with_scratch(
                 function,
                 header,
                 &in_loop,
@@ -1274,9 +1368,11 @@ pub(super) fn promote_loop_scalar_fields(
                 &doms,
                 &succs,
                 blocks_sorted,
-                &block_index_by_id,
-                &gpr_vregs,
+                block_index_by_id,
+                gpr_vregs,
                 num_gpr_vregs,
+                block_params_csr,
+                pressure_scratch,
             );
             let gpr_headroom = allocatable_gprs
                 .saturating_sub(peak_gpr.saturating_add(reserve))
@@ -1556,7 +1652,7 @@ pub(super) fn promote_loop_scalar_fields(
                         let target_idx = lookup_block_pos(
                             &function.blocks,
                             blocks_sorted,
-                            &block_index_by_id,
+                            block_index_by_id,
                             successor.block,
                         );
                         if let Some(t_idx) = target_idx
@@ -1593,7 +1689,7 @@ pub(super) fn promote_loop_scalar_fields(
                                     let target_opt = lookup_block_pos(
                                         &function.blocks,
                                         blocks_sorted,
-                                        &block_index_by_id,
+                                        block_index_by_id,
                                         edge.block,
                                     );
                                     let has_structural_binding =
