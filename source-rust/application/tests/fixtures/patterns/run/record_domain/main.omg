@@ -1,7 +1,7 @@
 data Header [copy] { version: u8; }
-data Other [copy] { version: u8; }
+public data Other [copy] { version: u8; }
 domain Header::Selected requires self.version >= 3u8;
-domain Other::Selected requires self.version >= 3u8;
+public domain Other::Selected requires self.version >= 3u8;
 
 machine choose(header: @Header) -> bool8 {
     match header { Header::Selected -> true, _ -> false }

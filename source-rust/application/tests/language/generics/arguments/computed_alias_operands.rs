@@ -17,8 +17,8 @@ fn computed_alias_arguments_select_their_defining_and_supplying_machines() {
     let source = r#"
         use types.omg;
         data Word = bool8;
-        machine choose<T>(value: T, extra: u64) -> T { value }
-        machine id(value: u64) -> u64 { 9u64 }
+        public machine choose<T>(value: T, extra: u64) -> T { value }
+        public machine id(value: u64) -> u64 { 9u64 }
         machine size() -> u64 { 8u64 }
         machine defined(value: |types|::Seven) -> u8 { value.value }
         machine supplied(value: |types|::At<size()>) -> u8 { value.value }
@@ -100,7 +100,7 @@ fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
     "#;
     let consuming = r#"
         use types.omg;
-        machine seven(value: u64) -> u64 reaches none { 8u64 }
+        public machine seven(value: u64) -> u64 reaches none { 8u64 }
         machine read(value: |types|::Nested) -> u8 { value.value }
         machine main() {
             let value: |types|::Tagged<7u64> = |types|::Tagged::<7u64> { value: 3u8 };
@@ -144,7 +144,7 @@ fn scalar_helper_applications_keep_their_formals_in_types_and_contracts() {
         machine pick<const First: u64, const Second: u64>() -> u64 { Second }
         machine selected<const Index: u64>() -> u64 { pick::<8u64, Index>() }
         data At<const Index: u64> = Tagged<selected::<Index>()>;
-        data Storage<const Index: u64> { value: Tagged<selected::<Index>()> }
+        public data Storage<const Index: u64> { value: Tagged<selected::<Index>()> }
         machine positive<const Index: u64>() -> u64 requires Index > 0u64 { Index }
         machine checked<const Index: u64>() -> u64
             requires Index > 0u64 ensures result == positive::<Index>()

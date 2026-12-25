@@ -8,7 +8,7 @@ ensures n > 0u8
 {
 }
 
-machine only_seven(n: u8)
+public machine only_seven(n: u8)
 requires n == 7u8
 ensures n > 0u8
 {

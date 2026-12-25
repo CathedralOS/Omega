@@ -539,7 +539,7 @@ ensures result == 42u64
 {
     mutable updated_e: Entry = e;
     let f: Op = holder.op;
-    f(@mutable updated_e, 5u64);
+    invoke f(@mutable updated_e, 5u64);
     updated_e.owner
 }
 
@@ -575,7 +575,7 @@ ensures result == 42u64
 {
     mutable updated_e: Entry = e;
     let f: PreservingOp = holder.op;
-    f(@mutable updated_e, 5u64);
+    invoke f(@mutable updated_e, 5u64);
     updated_e.owner
 }
 

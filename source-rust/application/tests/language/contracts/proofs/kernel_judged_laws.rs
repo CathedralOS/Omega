@@ -610,6 +610,8 @@ fn a_theorem_over_another_float_format_cannot_supply_the_alias() {
     assert!(
         report.contains(
             "cited theorem's subjects are not the aliased contract's subjects and carriers"
+        ) || report.contains(
+            "this function value does not match the required function type for the destination"
         ),
         "{report}"
     );

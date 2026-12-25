@@ -42,7 +42,7 @@ fn assert_source_silent_return(source: &str) {
 fn carrier_exact_membership_for_record_generic_and_indexed_carriers() {
     let positive = r#"
 data A [copy] { x: u32; }
-data B [copy] { x: u32; }
+public data B [copy] { x: u32; }
 data Box<T> [copy] { value: T; }
 
 domain A::Positive requires self.x > 0u32;
@@ -101,7 +101,7 @@ machine main() crashes? Trap {
             "record_contract_wrong_carrier",
             r#"
 data A [copy] { x: u32; }
-data B [copy] { x: u32; }
+public data B [copy] { x: u32; }
 domain A::Positive requires self.x > 0u32;
 machine bad(b: B) -> u32 requires b in A::Positive { b.x }
 machine main() { let _x: u32 = bad(B { x: 1u32 }); }
@@ -111,7 +111,7 @@ machine main() { let _x: u32 = bad(B { x: 1u32 }); }
             "record_compound_clause_wrong_carrier",
             r#"
 data A [copy] { x: u32; }
-data B [copy] { x: u32; }
+public data B [copy] { x: u32; }
 domain A::Positive requires self.x > 0u32;
 machine bad(b: B) -> u32 requires (b in A::Positive) || true { b.x }
 machine main() { let _x: u32 = bad(B { x: 1u32 }); }
@@ -121,7 +121,7 @@ machine main() { let _x: u32 = bad(B { x: 1u32 }); }
             "record_exec_test_wrong_carrier",
             r#"
 data A [copy] { x: u32; }
-data B [copy] { x: u32; }
+public data B [copy] { x: u32; }
 domain A::Positive requires self.x > 0u32;
 machine bad(b: B) -> bool8 { b in A::Positive }
 machine main() { let _x: bool8 = bad(B { x: 1u32 }); }
@@ -131,7 +131,7 @@ machine main() { let _x: bool8 = bad(B { x: 1u32 }); }
             "record_type_annotation_wrong_carrier",
             r#"
 data A [copy] { x: u32; }
-data B [copy] { x: u32; }
+public data B [copy] { x: u32; }
 domain A::Positive requires self.x > 0u32;
 machine bad(b: B in A::Positive) -> u32 { b.x }
 machine main() {}
@@ -149,7 +149,7 @@ machine main() { let _x: bool8 = bad(7u8); }
             "indexed_record_wrong_carrier",
             r#"
 data A [copy] { x: u32; }
-data B [copy] { x: u32; }
+public data B [copy] { x: u32; }
 domain<const N: u32> A::Cap<N> requires self.x <= N;
 machine bad(b: B) -> bool8 { b in A::Cap::<10u32> }
 machine main() { let _x: bool8 = bad(B { x: 4u32 }); }
