@@ -111,15 +111,22 @@ fn classify_structural_type_depth(
             match &only_field.field_type {
                 StructuralFieldType::Scalar(scalar) => {
                     let (byte_size, alignment) = scalar_layout(*scalar);
-                    (byte_size, alignment, PlaceRegisterClass::Scalar(*scalar))
+                    (byte_size, alignment, PlaceRegisterClass::Aggregate)
                 }
                 StructuralFieldType::IeeeFloat(format) => {
                     let scalar = ScalarType::IeeeFloat(*format);
                     let (byte_size, alignment) = scalar_layout(scalar);
-                    (byte_size, alignment, PlaceRegisterClass::Scalar(scalar))
+                    (byte_size, alignment, PlaceRegisterClass::Aggregate)
                 }
                 StructuralFieldType::Structural(inner_id) => {
-                    classify_structural_type_depth(structural_types, *inner_id, depth + 1)
+                    let (byte_size, alignment, inner_class) =
+                        classify_structural_type_depth(structural_types, *inner_id, depth + 1);
+                    let reg_class = if inner_class.is_vector() {
+                        inner_class
+                    } else {
+                        PlaceRegisterClass::Aggregate
+                    };
+                    (byte_size, alignment, reg_class)
                 }
                 StructuralFieldType::Atomic(_)
                 | StructuralFieldType::AtomicBoundedInteger(_)
@@ -341,25 +348,36 @@ pub fn compute_function_place_facts(
                     ..
                 } => {
                     register(result.place, result.structural_type, false);
-                    let is_shared_borrow = storage.is_none()
-                        && find_structural_type(structural_types, result.structural_type)
-                            .is_some_and(|decl| {
-                                matches!(
-                                    decl.shape,
-                                    StructuralTypeShape::Reference {
-                                        access: StructuralAccess::SharedBorrow,
-                                        ..
-                                    }
-                                )
-                            });
-                    if is_shared_borrow && source.path.is_empty() {
-                        shared_ref_sources.push((result.place, source.place));
-                    } else if is_shared_borrow
-                        && source.path.iter().all(|segment| {
+                    let shared_borrow_referent = if storage.is_none() {
+                        find_structural_type(structural_types, result.structural_type).and_then(
+                            |decl| {
+                                if let StructuralTypeShape::Reference {
+                                    referent,
+                                    access: StructuralAccess::SharedBorrow,
+                                } = decl.shape
+                                {
+                                    Some(referent)
+                                } else {
+                                    None
+                                }
+                            },
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some(referent) = shared_borrow_referent {
+                        if source.path.is_empty() {
+                            shared_ref_sources.push((result.place, source.place));
+                        } else if source.path.iter().all(|segment| {
                             matches!(segment, terminal_psi::StructuralPathSegment::Field(_))
-                        })
-                    {
-                        field_shared_ref_sources.push((result.place, source.place));
+                        }) && !classify_structural_type(structural_types, referent)
+                            .2
+                            .is_float()
+                        {
+                            field_shared_ref_sources.push((result.place, source.place));
+                        } else {
+                            escaped_places.push(source.place);
+                        }
                     } else {
                         escaped_places.push(source.place);
                     }

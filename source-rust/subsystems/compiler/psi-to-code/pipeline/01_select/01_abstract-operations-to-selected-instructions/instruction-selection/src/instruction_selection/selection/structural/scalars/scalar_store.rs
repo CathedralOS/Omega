@@ -462,14 +462,31 @@ pub(crate) fn emit(
     let mut values = Vec::with_capacity(indices.len() + 1);
     values.extend(indices.iter().map(|index| index.operand.value));
     values.push(value.value);
-    if let Some((store_kind, store_key, float_reg)) = try_direct_float_store(
-        builder,
-        value.value,
-        value.scalar_type,
-        storage_scalar,
-        codec,
-        displacement,
-    )? {
+    // Non-escaping unindexed local aggregate slots are read back via scalar
+    // `Load32`/`Load64` and eliminated by Stage 01 `local_slot_forwarding` +
+    // dead-store elimination; keep their writes on the matching scalar `Store`
+    // path so local float wrapper slots are forwarded and removed before the
+    // Stage 01 register residency verifier runs.
+    let non_escaping_local_slot = leaf_indices.is_empty()
+        && !reference_destination
+        && pointer_slots.is_empty()
+        && builder.transport.local_slots.iter().any(|slot| {
+            slot.id.structural_place() == Some(destination.place())
+                && matches!(
+                    slot.reason,
+                    selected_instructions::StackSlotReason::NonRegisterAggregate(_)
+                )
+        });
+    if !non_escaping_local_slot
+        && let Some((store_kind, store_key, float_reg)) = try_direct_float_store(
+            builder,
+            value.value,
+            value.scalar_type,
+            storage_scalar,
+            codec,
+            displacement,
+        )?
+    {
         builder.emit(
             store_kind,
             store_key,
