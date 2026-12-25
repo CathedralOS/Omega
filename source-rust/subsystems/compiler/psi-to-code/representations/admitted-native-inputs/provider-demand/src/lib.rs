@@ -139,10 +139,7 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
                     logical,
                     bodies,
                     has_bound_applications,
-                    labels: labels
-                        .into_iter()
-                        .map(|(id, label)| (id, Arc::from(label)))
-                        .collect(),
+                    labels,
                     origins,
                     review,
                 }

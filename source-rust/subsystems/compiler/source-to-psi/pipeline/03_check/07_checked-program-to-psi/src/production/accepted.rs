@@ -845,7 +845,9 @@ fn publication_failure(error: checked_program::PublicationError) -> Vec<Diagnost
         PublicationError::InstallationReachRefinement => {
             "an installation reach refinement cannot be executed".to_owned()
         }
-        PublicationError::GenericCheckForm(detail) | PublicationError::Semantic(detail) => detail,
+        PublicationError::GenericCheckForm(detail) | PublicationError::Semantic(detail) => {
+            detail.into_string()
+        }
         PublicationError::Undeclared(machine, reason) => {
             format!("machine {} has no declaration: {reason}", machine.get())
         }

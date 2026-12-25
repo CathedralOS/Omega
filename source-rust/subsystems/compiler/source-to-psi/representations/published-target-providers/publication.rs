@@ -44,7 +44,7 @@ pub enum SourceProviderDemand {
     },
     Target {
         closed: ClosedLogicalProviderReach,
-        labels: Vec<(BoundaryMachineId, String)>,
+        labels: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
         bindings: Vec<SourceNativeBinding>,
         review: Option<SourcePackageReviewRequirements>,
     },
@@ -84,7 +84,7 @@ impl SourceProviderDemand {
     /// Assemble the reachable bindings and optional package-wide review for this target.
     pub fn for_target(
         closed: ClosedLogicalProviderReach,
-        labels: Vec<(BoundaryMachineId, String)>,
+        labels: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
         bindings: Vec<NativeBindingMaterialization>,
         review_paths: Option<Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>>,
         applications: Vec<(BoundaryMachineId, NativeBindingMaterialization)>,
@@ -110,7 +110,7 @@ impl SourceProviderDemand {
 #[derive(Clone)]
 pub struct PublishedTargetProviders {
     manifest: TerminalArtifactIdentity, // Manifest-level digest, not just semantic identity, so debug/manifest drift is caught.
-    target: String,
+    target: Box<str>,
     demand: SourceProviderDemand,
 }
 
@@ -121,7 +121,7 @@ pub fn issue_target_provider_demand(
 ) -> PublishedTargetProviders {
     PublishedTargetProviders {
         manifest: artifact.manifest().identity(),
-        target: target.to_owned(),
+        target: Box::from(target),
         demand,
     }
 }
@@ -138,7 +138,7 @@ impl PublishedTargetProviders {
         artifact: &CanonicalTerminalArtifact,
         target: &str,
     ) -> Result<SourceProviderDemand, Vec<Diagnostic>> {
-        if self.manifest != artifact.manifest().identity() || self.target != target {
+        if self.manifest != artifact.manifest().identity() || self.target.as_ref() != target {
             return Err(vec![
                 Diagnostic::error(
                     "source provider publication names a different program or deployment target",

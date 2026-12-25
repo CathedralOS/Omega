@@ -497,16 +497,14 @@ impl CompletedProductSource {
             &self.summary,
             audit,
         )?;
-        let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = module
+        let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)> = module
             .interfaces
             .boundary_machines
             .iter()
             .map(|header| {
-                let label = module
-                    .identities
-                    .text(header.identity)
-                    .unwrap_or_default()
-                    .to_owned();
+                let label = std::sync::Arc::from(
+                    module.identities.text(header.identity).unwrap_or_default(),
+                );
                 (header.id, label)
             })
             .collect();

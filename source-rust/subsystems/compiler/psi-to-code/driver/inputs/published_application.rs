@@ -490,7 +490,7 @@ fn close_program_demand(
         if let Some(boundary) = module.boundary_machine(*id)
             && let Some(text) = module.identities.text(boundary.identity)
         {
-            labels.push((*id, text.to_owned()));
+            labels.push((*id, Arc::from(text)));
         }
     }
     Ok((
