@@ -251,7 +251,7 @@ pub(crate) fn resolve_gpr64_code(
     }
     // `rsp` (hardware code 4) is intentionally absent: it is not allocatable as
     // a general-purpose operand and is reserved for stack/frame addressing.
-    match view.name.as_str() {
+    match view.name.as_ref() {
         "rax" => Ok(0),
         "rcx" => Ok(1),
         "rdx" => Ok(2),
@@ -283,7 +283,10 @@ pub(crate) fn resolve_scalar_registers(
         kind,
         Kind::ReturnScalar | Kind::ReturnAggregate { fragment_count: 1 }
     ) && let &[id] = operands
-        && physical.model().view(id).is_some_and(|v| v.name == "xmm0")
+        && physical
+            .model()
+            .view(id)
+            .is_some_and(|v| v.name.as_ref() == "xmm0")
     {
         return Ok(vec![0]);
     }

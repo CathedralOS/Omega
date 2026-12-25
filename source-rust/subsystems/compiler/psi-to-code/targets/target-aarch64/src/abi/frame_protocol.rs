@@ -167,7 +167,7 @@ pub fn register(
     let name = model
         .model()
         .view(view)
-        .map(|row| row.name.as_str())
+        .map(|row| row.name.as_ref())
         .ok_or(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view))?;
     let (prefix, number) = name.split_at(1);
     let number = number

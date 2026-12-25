@@ -76,14 +76,14 @@ fn prepared_constraints_require_the_exact_isa_model() {
         Err(target_aarch64::Aarch64RegisterConstraintCatalogValidationError::PhysicalModelArchitectureMismatch)));
 
     let mut changed = x86.model().clone();
-    changed.conventions[0].name.push_str(".different-model");
+    changed.conventions[0].name = format!("{}.different-model", changed.conventions[0].name).into();
     let changed = validate_physical_register_model(changed).unwrap();
     assert!(matches!(
         target_x86_64::prepare_x86_64_register_constraint_catalog(&changed),
         Err(target_x86_64::X86_64RegisterConstraintCatalogValidationError::NonCanonicalPhysicalModel)
     ));
     let mut changed = arm.model().clone();
-    changed.conventions[0].name.push_str(".different-model");
+    changed.conventions[0].name = format!("{}.different-model", changed.conventions[0].name).into();
     let changed = validate_physical_register_model(changed).unwrap();
     assert!(matches!(
         target_aarch64::prepare_aarch64_register_constraint_catalog(&changed),
@@ -109,9 +109,8 @@ fn prepared_constraints_cannot_cross_environment_roots() {
     );
 
     let mut changed_model = environment.physical().model().clone();
-    changed_model.conventions[0]
-        .name
-        .push_str(".different-model");
+    changed_model.conventions[0].name =
+        format!("{}.different-model", changed_model.conventions[0].name).into();
     let changed_model = validate_physical_register_model(changed_model).unwrap();
     let other_root = register_model::produce_register_constraint_catalog(&changed_model, |_| {
         environment.constraints().catalog().clone()
@@ -211,7 +210,7 @@ fn baseline_profile_is_exact_conservative_and_platform_applicable() {
             .profile()
             .active_overlays
             .iter()
-            .any(|name| name == target_aarch64::AARCH64_PLATFORM_RESERVATION_OVERLAY)
+            .any(|name| &**name == target_aarch64::AARCH64_PLATFORM_RESERVATION_OVERLAY)
     );
     assert!(
         macos
@@ -219,7 +218,7 @@ fn baseline_profile_is_exact_conservative_and_platform_applicable() {
             .profile()
             .active_overlays
             .iter()
-            .any(|name| name == target_aarch64::AARCH64_PLATFORM_RESERVATION_OVERLAY)
+            .any(|name| &**name == target_aarch64::AARCH64_PLATFORM_RESERVATION_OVERLAY)
     );
     assert_ne!(
         linux.reservations().identity(),
@@ -257,7 +256,7 @@ fn x18_is_reserved_on_macos_and_windows_arm64_but_not_linux_arm64() {
             .profile()
             .active_overlays
             .iter()
-            .any(|name| name == target_aarch64::AARCH64_PLATFORM_RESERVATION_OVERLAY);
+            .any(|name| &**name == target_aarch64::AARCH64_PLATFORM_RESERVATION_OVERLAY);
         let units_reserved = x18.units.iter().all(|unit| reserved.contains(unit));
         assert_eq!(overlay_active, units_reserved, "{target:?}");
         units_reserved

@@ -464,7 +464,7 @@ impl UnitRegisterTable {
                 max_unit = max_unit.max(unit.0 as usize);
                 any_unit = true;
             }
-            let name = view.name.as_str();
+            let name = view.name.as_ref();
             if let Some(i) = parse_numbered_reg(name, "x", 31) {
                 aarch64_x[i].get_or_insert(vidx);
             } else if let Some(i) = parse_numbered_reg(name, "q", 32) {
@@ -745,7 +745,7 @@ mod tests {
         for i in 0..=260u16 {
             units.push(RegisterUnit {
                 id: RegisterUnitId(i),
-                name: format!("u{i}"),
+                name: format!("u{i}").into(),
                 bits: 64,
                 kind: RegisterUnitKind::IntegerLane,
             });

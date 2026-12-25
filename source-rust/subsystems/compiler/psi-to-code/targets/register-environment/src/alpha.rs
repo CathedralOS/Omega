@@ -22,8 +22,12 @@ pub fn validated_alpha_physical_register_model() -> &'static ValidatedPhysicalRe
     static MODEL: LazyLock<ValidatedPhysicalRegisterModel> = LazyLock::new(|| {
         let mut builder = PhysicalModelBuilder::with_classes(&["gpr64"]);
         for number in 0..=u8::MAX {
-            let name = format!("r{number}");
-            let unit = builder.unit(name.clone(), 64, RegisterUnitKind::IntegerLane);
+            let name: std::sync::Arc<str> = format!("r{number}").into();
+            let unit = builder.unit(
+                std::sync::Arc::clone(&name),
+                64,
+                RegisterUnitKind::IntegerLane,
+            );
             builder.view(
                 name,
                 RegisterClassId(0),

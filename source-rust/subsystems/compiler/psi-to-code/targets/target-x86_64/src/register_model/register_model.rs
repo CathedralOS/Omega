@@ -44,7 +44,7 @@ pub fn view_of(name: &str) -> &'static RegisterView {
     let id = physical_model::canonical_view_id_named(name)
         .unwrap_or_else(|| panic!("canonical x86-64 model declares {name}"));
     let view = &model.views[usize::from(id.0)];
-    debug_assert_eq!(view.name, name);
+    debug_assert_eq!(view.name.as_ref(), name);
     view
 }
 

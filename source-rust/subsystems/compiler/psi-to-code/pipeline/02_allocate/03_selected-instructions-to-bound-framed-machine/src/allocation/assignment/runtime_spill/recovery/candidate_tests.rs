@@ -1347,7 +1347,7 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
     let physical = environment.physical();
     let model = physical.model();
     let views = ["xmm31", "rax", "ymm31", "xmm30"]
-        .map(|name| model.views.iter().find(|view| view.name == name).unwrap());
+        .map(|name| model.views.iter().find(|view| &*view.name == name).unwrap());
     assert!(model.units.len() >= 162 && views[0].id.0 >= 128);
     assert!(views[0].units.iter().any(|unit| unit.0 >= 128));
     let machine = MachineId::new(1).unwrap();
@@ -1431,7 +1431,7 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
         model
             .views
             .iter()
-            .find(|view| view.name == name)
+            .find(|view| &*view.name == name)
             .unwrap_or_else(|| panic!("missing AArch64 view `{name}`"))
             .id
     };
@@ -1587,7 +1587,7 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
         model
             .views
             .iter()
-            .find(|view| view.name == name)
+            .find(|view| &*view.name == name)
             .unwrap_or_else(|| panic!("missing AArch64 view `{name}`"))
             .id
     };

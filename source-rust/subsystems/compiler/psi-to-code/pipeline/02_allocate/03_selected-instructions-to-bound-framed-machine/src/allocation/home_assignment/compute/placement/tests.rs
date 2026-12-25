@@ -50,7 +50,7 @@ fn x86_high_evex_copy_group_coalesces_into_the_only_shared_view() {
             .model()
             .views
             .iter()
-            .find(|view| view.name == name)
+            .find(|view| &*view.name == name)
             .unwrap()
     };
     let first = find_view("xmm31");
@@ -1140,7 +1140,7 @@ fn aarch64_mla_and_umlal_coalesce_accumulator_and_avoid_source_aliasing() {
         .model()
         .views
         .iter()
-        .find(|v| v.name == "q0")
+        .find(|v| &*v.name == "q0")
         .unwrap()
         .class;
     let views = &env.physical().model().class(vec_class).unwrap().views;

@@ -81,12 +81,12 @@ pub fn x86_64_preservation_storage_catalog(
     let mut groups = Vec::with_capacity(group_specs.len());
     for (index, &(name, view_id, vector)) in group_specs.iter().enumerate() {
         let view = &views[usize::from(view_id.0)];
-        debug_assert_eq!(view.name, name);
+        debug_assert_eq!(view.name.as_ref(), name);
         groups.push(PreservationStorageGroup {
             id: PreservationStorageGroupId(
                 u16::try_from(index).expect("x86 preservation group id fits u16"),
             ),
-            name: name.to_owned(),
+            name: std::sync::Arc::clone(&view.name),
             storage_view: view.id,
             preserved_units: view.units.clone(),
             size_bytes: if vector { 16 } else { 8 },
@@ -125,10 +125,7 @@ mod tests {
             x86_64_preservation_storage_catalog(model, NativeTarget::linux_x64()).unwrap();
         let groups = &catalog.catalog().groups;
         assert_eq!(
-            groups
-                .iter()
-                .map(|group| group.name.as_str())
-                .collect::<Vec<_>>(),
+            groups.iter().map(|group| &*group.name).collect::<Vec<_>>(),
             ["rbx", "rbp", "r12", "r13", "r14", "r15"]
         );
         assert_eq!(groups.len(), 6);
@@ -155,14 +152,14 @@ mod tests {
         assert_eq!(
             groups[..8]
                 .iter()
-                .map(|group| group.name.as_str())
+                .map(|group| &*group.name)
                 .collect::<Vec<_>>(),
             ["rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15"]
         );
         assert_eq!(
             groups[8..]
                 .iter()
-                .map(|group| group.name.as_str())
+                .map(|group| &*group.name)
                 .collect::<Vec<_>>(),
             [
                 "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
@@ -185,7 +182,7 @@ mod tests {
             .model()
             .conventions
             .iter()
-            .find(|row| row.name == "microsoft-x64")
+            .find(|row| &*row.name == "microsoft-x64")
             .unwrap();
         assert_eq!(
             groups
@@ -217,7 +214,7 @@ mod tests {
         );
 
         let mut changed = x86_64_physical_register_model();
-        changed.units[0].name.push_str(".changed");
+        changed.units[0].name = format!("{}.changed", changed.units[0].name).into();
         let changed = validate_physical_register_model(changed).unwrap();
         assert_eq!(
             x86_64_preservation_storage_catalog(&changed, NativeTarget::linux_x64()),

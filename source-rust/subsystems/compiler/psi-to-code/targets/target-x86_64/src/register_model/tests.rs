@@ -174,8 +174,8 @@ fn preservation_convention_is_selected_by_exact_target_policy() {
         x86_64_preservation_convention_for_target(model, NativeTarget::linux_x64()).unwrap();
     let microsoft =
         x86_64_preservation_convention_for_target(model, NativeTarget::windows_x64()).unwrap();
-    assert_eq!(system_v.name, "system-v-amd64");
-    assert_eq!(microsoft.name, "microsoft-x64");
+    assert_eq!(&*system_v.name, "system-v-amd64");
+    assert_eq!(&*microsoft.name, "microsoft-x64");
     let rsi = model.model().view_named("rsi").unwrap().units[0];
     assert!(!system_v.callee_saved.contains(&rsi));
     assert!(microsoft.callee_saved.contains(&rsi));

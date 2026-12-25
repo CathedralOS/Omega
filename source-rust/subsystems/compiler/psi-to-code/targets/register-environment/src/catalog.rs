@@ -77,7 +77,7 @@ pub(super) fn conservative_baseline_reservation_profile(
                     register_model::ReservationReason::FramePointer
                         | register_model::ReservationReason::Dispatch
                         | register_model::ReservationReason::Metering
-                ) && (overlay.name != AARCH64_PLATFORM_RESERVATION_OVERLAY
+                ) && (overlay.name.as_ref() != AARCH64_PLATFORM_RESERVATION_OVERLAY
                     || aarch64_reserves_platform_register(target))
             }
             Architecture::X86_64 => !matches!(
