@@ -4325,62 +4325,30 @@ public machine bi_spill_write_decimal(
                     true -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
                     _ -> {
                         let max_fit_chunks: u64 = ((digits_avail - 1u64) / 9u64) + 1u64;
-                        let max_val_chunks: u64 = match source_len <= 6148914691236517205u64 {
-                            true -> source_len * 3u64,
-                            _ -> max_fit_chunks
-                        };
+                        let max_val_chunks: u64 = source_len * 3u64;
                         let chunk_cap: u64 = match max_val_chunks <= max_fit_chunks {
                             true -> max_val_chunks,
                             _ -> max_fit_chunks
                         };
-                        transition chunk_cap <= 18446744073709551615u64 - source_len {
-                            false -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+                        let saved_used: u64 = pool.used_limbs;
+                        let total_scratch: u64 = source_len + chunk_cap;
+                        let outcome: SpillReserve = reserve_limbs(storage.length, pool, total_scratch);
+                        let work_offset: u64 = outcome.offset;
+                        transition outcome.ok && work_offset <= storage.length && total_scratch <= storage.length - work_offset && source_len <= storage.length - work_offset {
+                            false -> {
+                                pool.used_limbs = saved_used;
+                                |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                            },
                             true -> {
-                                let saved_used: u64 = pool.used_limbs;
-                                let total_scratch: u64 = source_len + chunk_cap;
-                                let outcome: SpillReserve = reserve_limbs(storage.length, pool, total_scratch);
-                                transition outcome.ok && outcome.offset <= storage.length && total_scratch <= storage.length - outcome.offset {
-                                    false -> {
-                                        pool.used_limbs = saved_used;
-                                        |bt|::BignumWriteResult { ok: false, out_len: write_pos }
-                                    },
-                                    true -> {
-                                        let work_offset: u64 = outcome.offset;
-                                        transition source_len <= storage.length - work_offset {
-                                            false -> {
-                                                pool.used_limbs = saved_used;
-                                                |bt|::BignumWriteResult { ok: false, out_len: write_pos }
-                                            },
-                                            true -> {
-                                                let chunks_offset: u64 = work_offset + source_len;
-                                                transition chunks_offset <= storage.length && chunk_cap <= storage.length - chunks_offset {
-                                                    false -> {
-                                                        pool.used_limbs = saved_used;
-                                                        |bt|::BignumWriteResult { ok: false, out_len: write_pos }
-                                                    },
-                                                    true -> {
-                                                        copy_mag_to_work(value, storage, work_offset, 0u64, source_len);
-                                                        let split: SpillChunksOutcome = collect_chunks(
-                                                            storage,
-                                                            work_offset,
-                                                            source_len,
-                                                            chunks_offset,
-                                                            0u64,
-                                                            chunk_cap
-                                                        );
-                                                        let result: |bt|::BignumWriteResult = match split.ok && split.count >= 1u64 && split.count <= chunk_cap
-                                                                && split.count <= storage.length - chunks_offset {
-                                                            true -> emit_chunks(storage, chunks_offset, split.count, sign_len, out, write_pos, digits_avail),
-                                                            _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
-                                                        };
-                                                        pool.used_limbs = saved_used;
-                                                        result
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                let chunks_offset: u64 = work_offset + source_len;
+                                copy_mag_to_work(value, storage, work_offset, 0u64, source_len);
+                                let split: SpillChunksOutcome = collect_chunks(storage, work_offset, source_len, chunks_offset, 0u64, chunk_cap);
+                                let result: |bt|::BignumWriteResult = match split.ok && split.count >= 1u64 && split.count <= chunk_cap && split.count <= storage.length - chunks_offset {
+                                    true -> emit_chunks(storage, chunks_offset, split.count, sign_len, out, write_pos, digits_avail),
+                                    _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                                };
+                                pool.used_limbs = saved_used;
+                                result
                             }
                         }
                     }
