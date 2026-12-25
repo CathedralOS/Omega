@@ -549,26 +549,21 @@ public machine copies_meet_into(
                                     false -> 0u64,
                                     true -> {
                                         let first: u64 = find_matching_pair(key_l, key_r, present, li, kl, kr, 0u64);
-                                        let next_groups: u64 = match first < li {
-                                            false -> {
+                                        let next_groups: u64 = match {
+                                            !(first < li) -> {
                                                 key_l[li] = kl;
                                                 key_r[li] = kr;
                                                 present[li] = true;
                                                 groups
                                             },
-                                            true -> {
-                                                let lbl: u64 = out_lbl[first];
-                                                match lbl == 0u64 {
-                                                    true -> {
-                                                        out_lbl[first] = groups + 1u64;
-                                                        out_lbl[li] = groups + 1u64;
-                                                        groups + 1u64
-                                                    },
-                                                    false -> {
-                                                        out_lbl[li] = lbl;
-                                                        groups
-                                                    }
-                                                }
+                                            out_lbl[first] == 0u64 -> {
+                                                out_lbl[first] = groups + 1u64;
+                                                out_lbl[li] = groups + 1u64;
+                                                groups + 1u64
+                                            },
+                                            _ -> {
+                                                out_lbl[li] = out_lbl[first];
+                                                groups
                                             }
                                         };
                                         merge_match(

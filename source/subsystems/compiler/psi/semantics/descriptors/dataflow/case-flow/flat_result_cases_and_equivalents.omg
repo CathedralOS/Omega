@@ -366,92 +366,64 @@ machine join_facts_slice_loop(
                                     )
                             },
                         false ->
-                            match ordering > 0i8 {
-                                true ->
-                                    match flat_result_cases_excludes_payload_slices(root_type, left_facts, left_count, root_type, second.path) {
-                                        true ->
-                                            match written < joined.length {
-                                                true -> {
-                                                    joined[written] = second;
-                                                    join_facts_slice_loop(
-                                                        left_facts,
-                                                        left_count,
-                                                        right_facts,
-                                                        right_count,
-                                                        root_type,
-                                                        joined,
-                                                        left_index,
-                                                        right_index + 1u64,
-                                                        written + 1u64,
-                                                        steps_left - 1u64
-                                                    )
-                                                },
-                                                false -> FactJoinLoopResult { ok: false, written: written }
-                                            },
-                                        false ->
-                                            join_facts_slice_loop(
-                                                left_facts,
-                                                left_count,
-                                                right_facts,
-                                                right_count,
-                                                root_type,
-                                                joined,
-                                                left_index,
-                                                right_index + 1u64,
-                                                written,
-                                                steps_left - 1u64
-                                            )
-                                    },
-                                false ->
-                                    match written < joined.length {
-                                        true -> {
-                                            joined[written] = ResultFactEntry {
-                                                path: first.path,
-                                                case_mask: first.case_mask | second.case_mask
-                                            };
-                                            join_facts_slice_loop(
-                                                left_facts,
-                                                left_count,
-                                                right_facts,
-                                                right_count,
-                                                root_type,
-                                                joined,
-                                                left_index + 1u64,
-                                                right_index + 1u64,
-                                                written + 1u64,
-                                                steps_left - 1u64
-                                            )
-                                        },
-                                        false -> FactJoinLoopResult { ok: false, written: written }
-                                    }
+                            match {
+                                ordering > 0i8 && !flat_result_cases_excludes_payload_slices(root_type, left_facts, left_count, root_type, second.path) ->
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written,
+                                        steps_left - 1u64
+                                    ),
+                                ordering > 0i8 && written < joined.length -> {
+                                    joined[written] = second;
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written + 1u64,
+                                        steps_left - 1u64
+                                    )
+                                },
+                                ordering > 0i8 -> FactJoinLoopResult { ok: false, written: written },
+                                written < joined.length -> {
+                                    joined[written] = ResultFactEntry {
+                                        path: first.path,
+                                        case_mask: first.case_mask | second.case_mask
+                                    };
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index + 1u64,
+                                        right_index + 1u64,
+                                        written + 1u64,
+                                        steps_left - 1u64
+                                    )
+                                },
+                                _ -> FactJoinLoopResult { ok: false, written: written }
                             }
                     }
                 },
                 false ->
-                    match left_index < left_count {
-                        true -> {
+                    match {
+                        left_index < left_count -> {
                             let first: ResultFactEntry = left_facts[left_index];
-                            match flat_result_cases_excludes_payload_slices(root_type, right_facts, right_count, root_type, first.path) {
-                                true ->
-                                    match written < joined.length {
-                                        true -> {
-                                            joined[written] = first;
-                                            join_facts_slice_loop(
-                                                left_facts,
-                                                left_count,
-                                                right_facts,
-                                                right_count,
-                                                root_type,
-                                                joined,
-                                                left_index + 1u64,
-                                                right_index,
-                                                written + 1u64,
-                                                steps_left - 1u64
-                                            )
-                                        },
-                                        false -> FactJoinLoopResult { ok: false, written: written }
-                                    },
-                                false ->
+                            match {
+                                !flat_result_cases_excludes_payload_slices(root_type, right_facts, right_count, root_type, first.path) ->
                                     join_facts_slice_loop(
                                         left_facts,
                                         left_count,
@@ -463,50 +435,60 @@ machine join_facts_slice_loop(
                                         right_index,
                                         written,
                                         steps_left - 1u64
+                                    ),
+                                written < joined.length -> {
+                                    joined[written] = first;
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index + 1u64,
+                                        right_index,
+                                        written + 1u64,
+                                        steps_left - 1u64
                                     )
+                                },
+                                _ -> FactJoinLoopResult { ok: false, written: written }
                             }
                         },
-                        false ->
-                            match right_index < right_count {
-                                true -> {
-                                    let second: ResultFactEntry = right_facts[right_index];
-                                    match flat_result_cases_excludes_payload_slices(root_type, left_facts, left_count, root_type, second.path) {
-                                        true ->
-                                            match written < joined.length {
-                                                true -> {
-                                                    joined[written] = second;
-                                                    join_facts_slice_loop(
-                                                        left_facts,
-                                                        left_count,
-                                                        right_facts,
-                                                        right_count,
-                                                        root_type,
-                                                        joined,
-                                                        left_index,
-                                                        right_index + 1u64,
-                                                        written + 1u64,
-                                                        steps_left - 1u64
-                                                    )
-                                                },
-                                                false -> FactJoinLoopResult { ok: false, written: written }
-                                            },
-                                        false ->
-                                            join_facts_slice_loop(
-                                                left_facts,
-                                                left_count,
-                                                right_facts,
-                                                right_count,
-                                                root_type,
-                                                joined,
-                                                left_index,
-                                                right_index + 1u64,
-                                                written,
-                                                steps_left - 1u64
-                                            )
-                                    }
+                        right_index < right_count -> {
+                            let second: ResultFactEntry = right_facts[right_index];
+                            match {
+                                !flat_result_cases_excludes_payload_slices(root_type, left_facts, left_count, root_type, second.path) ->
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written,
+                                        steps_left - 1u64
+                                    ),
+                                written < joined.length -> {
+                                    joined[written] = second;
+                                    join_facts_slice_loop(
+                                        left_facts,
+                                        left_count,
+                                        right_facts,
+                                        right_count,
+                                        root_type,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written + 1u64,
+                                        steps_left - 1u64
+                                    )
                                 },
-                                false -> FactJoinLoopResult { ok: true, written: written }
+                                _ -> FactJoinLoopResult { ok: false, written: written }
                             }
+                        },
+                        _ -> FactJoinLoopResult { ok: true, written: written }
                     }
             }
         }

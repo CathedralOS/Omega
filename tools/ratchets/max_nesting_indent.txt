@@ -730,12 +730,6 @@
 72 source/subsystems/compiler/psi/semantics/access/referent/access_referent.omg
 60 source/subsystems/compiler/psi/semantics/access/view-plans/access_view_plans.omg
 72 source/subsystems/compiler/psi/semantics/descriptors/contents/incoming_memberships.omg
-60 source/subsystems/compiler/psi/semantics/descriptors/dataflow/analysis/storage_and_results.omg
-56 source/subsystems/compiler/psi/semantics/descriptors/dataflow/case-flow/copies_and_result.omg
-56 source/subsystems/compiler/psi/semantics/descriptors/dataflow/case-flow/flat_result_cases_and_equivalents.omg
-72 source/subsystems/compiler/psi/semantics/descriptors/dataflow/case-flow/zeroed_subtree.omg
-64 source/subsystems/compiler/psi/semantics/descriptors/dataflow/states-summaries/pending_ranks_and_edges.omg
-52 source/subsystems/compiler/psi/semantics/descriptors/dataflow/summaries/module_summaries.omg
 56 source/subsystems/compiler/psi/semantics/descriptors/invocations/descriptor_invocations.omg
 52 source/subsystems/compiler/psi/semantics/descriptors/lifetimes/loan-choices/loan_choices.omg
 56 source/subsystems/compiler/psi/semantics/descriptors/lifetimes/residences/residences.omg

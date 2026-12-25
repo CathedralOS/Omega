@@ -197,28 +197,24 @@ public machine build_rank_block_offsets(
                         true -> scaled,
                         false -> 64u64
                     };
-                    match last_block < 4294967295u64 {
+                    match last_block < 4294967295u64 && max_slot < dense_limit {
                         false -> 0u64,
-                        true ->
-                            match max_slot < dense_limit {
+                        true -> {
+                            let needed: u64 = last_block + 1u64;
+                            match last_block < offsets_out.length && needed <= offsets_out.length && last_block < needed {
                                 false -> 0u64,
                                 true -> {
-                                    let needed: u64 = last_block + 1u64;
-                                    match last_block < offsets_out.length && needed <= offsets_out.length && last_block < needed {
+                                    zero_u32(offsets_out, 0u64, needed);
+                                    match count_rows(rows, offsets_out, last_block, needed, 0u64) {
                                         false -> 0u64,
                                         true -> {
-                                            zero_u32(offsets_out, 0u64, needed);
-                                            match count_rows(rows, offsets_out, last_block, needed, 0u64) {
-                                                false -> 0u64,
-                                                true -> {
-                                                    prefix_sum(offsets_out, 0u64, last_block);
-                                                    needed
-                                                }
-                                            }
+                                            prefix_sum(offsets_out, 0u64, last_block);
+                                            needed
                                         }
                                     }
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -297,49 +293,42 @@ public machine lookup_rank_row(
     offset_len: u64,
     target: FlowPositionKey
 ) -> RankLookupResult {
-    match offset_len >= 2u64 && offset_len <= block_offsets.length {
-        true ->
-            match target.block_id == 0u64 {
+    match {
+        !(offset_len >= 2u64 && offset_len <= block_offsets.length) -> bsearch_global(rows, 0u64, rows.length, target),
+        target.block_id == 0u64 -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+        _ -> {
+            let slot: u64 = target.block_id - 1u64;
+            match slot + 1u64 >= offset_len {
                 true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
                 false -> {
-                    let slot: u64 = target.block_id - 1u64;
-                    match slot + 1u64 >= offset_len {
-                        true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
-                        false -> {
-                            let start: u64 = block_offsets[slot] as u64;
-                            let end: u64 = block_offsets[slot + 1u64] as u64;
-                            match start <= rows.length {
+                    let start: u64 = block_offsets[slot] as u64;
+                    let end: u64 = block_offsets[slot + 1u64] as u64;
+                    match start <= rows.length && end <= rows.length && start <= end {
+                        false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                        true -> {
+                            let span: u64 = end - start;
+                            let avail: u64 = rows.length - start;
+                            match span <= avail {
                                 false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
-                                true ->
-                                    match end <= rows.length && start <= end {
-                                        false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
+                                true -> {
+                                    let ord_u64: u64 = target.ordinal as u64;
+                                    match ord_u64 < span {
                                         true -> {
-                                            let span: u64 = end - start;
-                                            let avail: u64 = rows.length - start;
-                                            match span <= avail {
-                                                false -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
-                                                true -> {
-                                                    let ord_u64: u64 = target.ordinal as u64;
-                                                    match ord_u64 < span {
-                                                        true -> {
-                                                            let direct: u64 = start + ord_u64;
-                                                            match direct < rows.length && position_eq(rows[direct], target) {
-                                                                true -> RankLookupResult { found: true, row: direct, used_direct_probe: true },
-                                                                false -> bsearch_ordinal(rows, start, span, target.ordinal)
-                                                            }
-                                                        },
-                                                        false -> bsearch_ordinal(rows, start, span, target.ordinal)
-                                                    }
-                                                }
+                                            let direct: u64 = start + ord_u64;
+                                            match direct < rows.length && position_eq(rows[direct], target) {
+                                                true -> RankLookupResult { found: true, row: direct, used_direct_probe: true },
+                                                false -> bsearch_ordinal(rows, start, span, target.ordinal)
                                             }
-                                        }
+                                        },
+                                        false -> bsearch_ordinal(rows, start, span, target.ordinal)
                                     }
+                                }
                             }
                         }
                     }
                 }
-            },
-        false -> bsearch_global(rows, 0u64, rows.length, target)
+            }
+        }
     }
 
     machine bsearch_ordinal(
