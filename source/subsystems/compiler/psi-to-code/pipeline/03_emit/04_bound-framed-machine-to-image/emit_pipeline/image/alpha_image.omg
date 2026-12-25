@@ -3,6 +3,8 @@ use {backend_isa_alpha}/encoding.omg as alpha;
 use {backend_isa_alpha}/link.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine copy_alpha_tape_bytes(
     destination: @mutable [u8],
@@ -23,6 +25,7 @@ machine copy_alpha_tape_bytes(
 const ALPHA_LABELS_SMALL: u64 = 64u64;
 const ALPHA_LABELS_MEDIUM: u64 = 512u64;
 const ALPHA_FUNCTIONS_SMALL: u64 = 16u64;
+const ALPHA_FUNCTIONS_MEDIUM: u64 = 128u64;
 
 machine append_alpha_small(
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -93,7 +96,7 @@ machine append_alpha_medium(
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
-    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    mutable alpha_functions: [u64; ALPHA_FUNCTIONS_MEDIUM];
     |link|::append(
         bound,
         bf_functions,
@@ -136,27 +139,43 @@ machine append_alpha_large(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    |link|::append(
-        bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
-        bf_trapping,
-        bf_arg_rows,
-        first,
-        total,
-        prior,
-        text_store,
-        alpha_symbols,
-        alpha_patches,
-        @mutable alpha_labels[..],
-        @mutable alpha_functions[..]
-    )
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
+        |dyn|::CreateOutcome::Failed -> |link|::Outcome::BufferTooSmall { site: 0u64, required: |bound_ir|::MAX_BOUND_BLOCKS },
+        |dyn|::CreateOutcome::Ok { buffer as raw_labels } ->
+            match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move raw_labels);
+                    |link|::Outcome::BufferTooSmall { site: 0u64, required: |bound_ir|::MAX_BOUND_FUNCTIONS }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as raw_funcs } -> {
+                    mutable alpha_labels_buf: |dyn|::DynamicBuffer<u64> = move raw_labels;
+                    mutable alpha_functions_buf: |dyn|::DynamicBuffer<u64> = move raw_funcs;
+                    let result: |link|::Outcome = |link|::append(
+                        bound,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        first,
+                        total,
+                        prior,
+                        text_store,
+                        alpha_symbols,
+                        alpha_patches,
+                        |dyn|::as_mut_slice::<u64>(@mutable alpha_labels_buf),
+                        |dyn|::as_mut_slice::<u64>(@mutable alpha_functions_buf)
+                    );
+                    |dyn|::release::<u64>(move alpha_functions_buf);
+                    |dyn|::release::<u64>(move alpha_labels_buf);
+                    result
+                }
+            }
+    }
 }
 
 public machine emit_alpha_batched_image(
@@ -183,7 +202,8 @@ public machine emit_alpha_batched_image(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     // A hosted batch may be resumed with a different output buffer.
     // Keep the unfinished tape in the caller's persistent text store.
     let prior: |link|::Progress = |link|::Progress {
@@ -209,7 +229,7 @@ public machine emit_alpha_batched_image(
                 alpha_symbols,
                 alpha_patches
             ),
-        bound.block_count <= ALPHA_LABELS_MEDIUM ->
+        bound.block_count <= ALPHA_LABELS_MEDIUM && bound.function_count <= ALPHA_FUNCTIONS_MEDIUM ->
             append_alpha_medium(
                 bound,
                 bf_functions,
