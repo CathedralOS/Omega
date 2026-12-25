@@ -129,6 +129,38 @@ public machine register_access_test(
     |ra|::register_map_operands_add(@mutable port_w32, 3u64);
     let pw_in: |ra|::RegInputs2 = |ra|::register_inputs(port_w32);
     require_true(pw_in.len == 2u64 && pw_in.v0 == 33u64 && pw_in.v1 == 43u64);
+
+    mutable pause_event: |ra|::RegisterAccessEvent;
+    pause_event.kind = |ra|::REG_CPU_PAUSE;
+    require_true(|ra|::register_kind_is_valid(pause_event.kind));
+    require_true(|ra|::register_operation_kind(pause_event) == |ra|::REG_CPU_PAUSE);
+    require_true(|ra|::register_inputs(pause_event).len == 0u64);
+    |ra|::register_map_operands_add(@mutable pause_event, 9u64);
+    require_true(pause_event.op0 == 0u64 && pause_event.op1 == 0u64);
+
+    mutable prefetch_event: |ra|::RegisterAccessEvent;
+    prefetch_event.kind = |ra|::REG_PREFETCH_READ;
+    prefetch_event.imm = 1u32;
+    prefetch_event.op0 = 42u64;
+    require_true(|ra|::register_kind_is_valid(prefetch_event.kind));
+    require_true(|ra|::register_operation_kind(prefetch_event) == |ra|::REG_PREFETCH_READ);
+    require_true(|ra|::register_inputs(prefetch_event).len == 0u64);
+    // `source` is a `PlaceId`, not an operand, so `register_map_operands_add` must preserve it and `streaming`.
+    |ra|::register_map_operands_add(@mutable prefetch_event, 7u64);
+    require_true(prefetch_event.op0 == 42u64 && prefetch_event.imm == 1u32);
+
+    mutable probe_event: |ra|::RegisterAccessEvent;
+    probe_event.kind = |ra|::REG_CPU_FEATURE_PROBE;
+    probe_event.imm = 3u32;
+    require_true(|ra|::register_kind_is_valid(probe_event.kind));
+    require_true(|ra|::register_operation_kind(probe_event) == |ra|::REG_CPU_FEATURE_PROBE);
+    require_true(|ra|::register_inputs(probe_event).len == 0u64);
+    |ra|::register_map_operands_add(@mutable probe_event, 5u64);
+    require_true(probe_event.imm == 3u32 && probe_event.op0 == 0u64);
+
+    require_true(|ra|::register_kind_is_valid(|ra|::REG_TSC_READ));
+    require_true(!|ra|::register_kind_is_valid(20u8));
+    require_true(!|ra|::register_kind_is_valid(255u8));
 }
 
 // Test 3: FloatResultPolicy and TrappingIntegerOperation shapes, types, and mapping.

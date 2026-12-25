@@ -203,6 +203,15 @@ public machine test_application_subjects_and_recorded_roles()
         proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
         conclusion_digest: 33
     };
+    require_true(|tc|::PROOF_SYSTEM_CURRENT == 12u64);
+    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_OK);
+    derivs[2].proof_system_marker = 1u64;
+    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    derivs[2].proof_system_marker = 11u64;
+    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    derivs[2].proof_system_marker = 13u64;
+    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    derivs[2].proof_system_marker = 12u64;
     require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_OK);
     derivs[2].conclusion_digest = 99;
     require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);

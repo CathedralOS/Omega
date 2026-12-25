@@ -5,6 +5,7 @@
 // - `conformance_identity.omg`: machine application commitment helpers
 // - `encoding.omg`: identity byte writer primitives
 // - `opaque_representations.omg`: selected opaque representation commitments
+// - `system_boundary.omg`: reserved toolchain system-boundary entry identities
 // - `const_and_framing/`, `display_and_package_apps/`, `type_identity_grammar/`,
 //   `type_identity_index/`: subpackages for framing, display, grammar, and indexing
 
@@ -18,6 +19,7 @@ use closed_callables.omg as closed;
 use conformance_identity.omg as ci;
 use encoding.omg as enc;
 use opaque_representations.omg as orep;
+use system_boundary.omg as sb;
 
 public machine framing_is_canonical_decimal(
     spelling: @[u8]
@@ -104,4 +106,13 @@ public machine apps_selected_application_commitment(
     origin: u8
 ) -> |orep|::OpaqueCommitmentResult {
     |orep|::selected_application_commitment(encoder, conformance_commitment, lifecycle, copy_disposition, origin)
+}
+
+// 6. system_boundary.omg
+public machine apps_system_boundary_entry(
+    output: @mutable [u8],
+    writer: @mutable |enc|::Writer,
+    boundary: |sb|::SystemBoundary
+) {
+    |sb|::system_boundary_entry(output, writer, boundary);
 }

@@ -18,6 +18,9 @@ public const REG_MSR_READ: u8 = 13u8;
 public const REG_MSR_WRITE: u8 = 14u8;
 public const REG_MSR_ENTRY_WRITE: u8 = 15u8;
 public const REG_TSC_READ: u8 = 16u8;
+public const REG_CPU_PAUSE: u8 = 17u8;
+public const REG_PREFETCH_READ: u8 = 18u8;
+public const REG_CPU_FEATURE_PROBE: u8 = 19u8;
 
 public data RegisterAccessEvent [copy] {
     kind: u8;
@@ -33,23 +36,67 @@ public data RegInputs2 [copy] {
 }
 
 public machine register_operation_kind(
-    ev: RegisterAccessEvent
+    event: RegisterAccessEvent
 ) -> u8 {
-    ev.kind
+    event.kind
 }
 
+// Fail closed on unknown register-access event tags.
+public machine register_kind_is_valid(
+    kind: u8
+) -> bool8 {
+    match {
+        kind == REG_PROCESSOR_HALT -> true,
+        kind == REG_SWAP_GS_BASE -> true,
+        kind == REG_SOFTWARE_INTERRUPT -> true,
+        kind == REG_MEMORY_FENCE -> true,
+        kind == REG_INTERRUPT_CONTROL -> true,
+        kind == REG_SYSTEM_READ -> true,
+        kind == REG_SYSTEM_WRITE -> true,
+        kind == REG_PORT_READ -> true,
+        kind == REG_PORT_WRITE -> true,
+        kind == REG_PORT_READ16 -> true,
+        kind == REG_PORT_WRITE16 -> true,
+        kind == REG_PORT_READ32 -> true,
+        kind == REG_PORT_WRITE32 -> true,
+        kind == REG_MSR_READ -> true,
+        kind == REG_MSR_WRITE -> true,
+        kind == REG_MSR_ENTRY_WRITE -> true,
+        kind == REG_TSC_READ -> true,
+        kind == REG_CPU_PAUSE -> true,
+        kind == REG_PREFETCH_READ -> true,
+        kind == REG_CPU_FEATURE_PROBE -> true,
+        _ -> false
+    }
+}
+
+// Operand count for `RegisterAccessEvent::inputs()` (excludes `PrefetchRead::source`, which is a `PlaceId`,
+// and `CpuFeatureProbe`'s feature tag, matching Rust `register_access.rs`).
 public machine register_input_count(
     kind: u8
 ) -> u64 {
-    transition kind == REG_PORT_WRITE || kind == REG_PORT_WRITE16 || kind == REG_PORT_WRITE32 || kind == REG_MSR_WRITE {
-        true -> 2u64,
-        false -> {
-            transition kind == REG_SYSTEM_WRITE || kind == REG_PORT_READ || kind == REG_PORT_READ16 || kind == REG_PORT_READ32 || kind == REG_MSR_READ
-                    || kind == REG_MSR_ENTRY_WRITE {
-                true -> 1u64,
-                false -> 0u64
-            }
-        }
+    match {
+        kind == REG_PROCESSOR_HALT -> 0u64,
+        kind == REG_SWAP_GS_BASE -> 0u64,
+        kind == REG_SOFTWARE_INTERRUPT -> 0u64,
+        kind == REG_MEMORY_FENCE -> 0u64,
+        kind == REG_INTERRUPT_CONTROL -> 0u64,
+        kind == REG_SYSTEM_READ -> 0u64,
+        kind == REG_TSC_READ -> 0u64,
+        kind == REG_CPU_PAUSE -> 0u64,
+        kind == REG_PREFETCH_READ -> 0u64,
+        kind == REG_CPU_FEATURE_PROBE -> 0u64,
+        kind == REG_SYSTEM_WRITE -> 1u64,
+        kind == REG_PORT_READ -> 1u64,
+        kind == REG_PORT_READ16 -> 1u64,
+        kind == REG_PORT_READ32 -> 1u64,
+        kind == REG_MSR_READ -> 1u64,
+        kind == REG_MSR_ENTRY_WRITE -> 1u64,
+        kind == REG_PORT_WRITE -> 2u64,
+        kind == REG_PORT_WRITE16 -> 2u64,
+        kind == REG_PORT_WRITE32 -> 2u64,
+        kind == REG_MSR_WRITE -> 2u64,
+        _ -> 0u64
     }
 }
 

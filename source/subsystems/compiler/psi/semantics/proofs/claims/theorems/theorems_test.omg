@@ -210,7 +210,26 @@ public machine test_returns_application_subjects_and_citations()
             proof_system_marker: |thm|::PROOF_SYSTEM_CURRENT
         }
     ];
+    assert_true(|thm|::PROOF_SYSTEM_CURRENT == 12u32);
     assert_true(|thm|::validate_citation_derivations(@derivs[..]) == |thm|::ERR_OK);
+    let bad_derivs_v1: [|thm|::DerivationHeader; 3] = [
+        derivs[0u64],
+        derivs[1u64],
+        |thm|::DerivationHeader { identity: 3u64, proof_system_marker: 1u32 }
+    ];
+    let bad_derivs_v11: [|thm|::DerivationHeader; 3] = [
+        derivs[0u64],
+        derivs[1u64],
+        |thm|::DerivationHeader { identity: 3u64, proof_system_marker: 11u32 }
+    ];
+    let bad_derivs_v13: [|thm|::DerivationHeader; 3] = [
+        derivs[0u64],
+        derivs[1u64],
+        |thm|::DerivationHeader { identity: 3u64, proof_system_marker: 13u32 }
+    ];
+    assert_true(|thm|::validate_citation_derivations(@bad_derivs_v1[..]) == |thm|::ERR_CITE_DERIVATION_ROLE);
+    assert_true(|thm|::validate_citation_derivations(@bad_derivs_v11[..]) == |thm|::ERR_CITE_DERIVATION_ROLE);
+    assert_true(|thm|::validate_citation_derivations(@bad_derivs_v13[..]) == |thm|::ERR_CITE_DERIVATION_ROLE);
 
     mutable indices: [u64; 2] = [0u64, 3u64];
     assert_true(|thm|::weaken_assumption_indices(@mutable indices[..], 0u64));

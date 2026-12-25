@@ -480,6 +480,292 @@ public machine test_published_entry_wire_and_validation(
     bufs.pub_b.reloc_count = saved_reloc_count;
 }
 
+public machine test_exported_machine_extension_wire_and_validation(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap {
+    let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    let empty_u32: [u32; 0] = [];
+    let known: [u64; 2] = [1u64, 2u64];
+    let unknown: [u64; 1] = [9u64];
+    let target_linux: @[u8] = "linux_x86_64";
+    let target_win: @[u8] = "windows_x86_64";
+    let path_add: @[u8] = "|math|::add";
+    let path_other: @[u8] = "|other|::add";
+    let path_bare: @[u8] = "add";
+    let path_unclosed: @[u8] = "|unclosed";
+    let path_data: @[u8] = "CLAP_ENTRY";
+    let payload: [u8; 16] = [
+        1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+
+    // Capture canonical empty prefix.
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(bufs.writer.pos <= 4000u64);
+    let empty_len: u64 = match bufs.writer.pos <= 4000u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+
+    // Non-canonical empty tag 2 extension (tag 2 + length 0) must be rejected.
+    bufs.wire_a[empty_len] = |pe|::EXPORTED_MACHINE_EXTENSION_TAG;
+    bufs.wire_a[empty_len + 1u64] = 0u8;
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 2u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 2u64], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+
+    // 1. Tag 2 alone (no tag 1): canonical wire prefix + tag 2, roundtrip, exact lookup, replay, and validation.
+    let linux_span_1: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, target_linux);
+    let add_span_1: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, path_add);
+    require_true(|pe|::pub_push_exported_machine(
+        @mutable bufs.pub_a,
+        |pe|::ExportedMachine {
+            target: linux_span_1,
+            declaration_path: add_span_1,
+            machine: 1u64
+        }
+    ));
+    |pe|::pub_canonicalize(@mutable bufs.pub_a);
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(bufs.writer.pos > empty_len && bufs.writer.pos <= 16384u64);
+    let tag2_only_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(bytes_eq_slice(@bufs.wire_b[0u64..empty_len], @bufs.wire_a[0u64..empty_len]));
+    require_true(bufs.wire_b[empty_len] == |pe|::EXPORTED_MACHINE_EXTENSION_TAG);
+
+    require_true(|rr|::rr_init(@mutable bufs.reader, tag2_only_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..tag2_only_len], @mutable bufs.pub_b).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..tag2_only_len]).code == |rlim|::REC_OK);
+    require_true(bufs.pub_b.exported_data_count == 0u64 && bufs.pub_b.exported_machine_count == 1u64);
+
+    let hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@bufs.pub_b, target_linux, path_add);
+    require_true(hit.found && hit.machine == 1u64);
+    require_true(!|pe|::pub_exported_machine(@bufs.pub_b, target_linux, path_bare).found);
+    require_true(!|pe|::pub_exported_machine(@bufs.pub_b, target_linux, path_other).found);
+    require_true(!|pe|::pub_exported_machine(@bufs.pub_b, target_linux, "other::add").found);
+    require_true(!|pe|::pub_exported_machine(@bufs.pub_b, target_linux, path_unclosed).found);
+    require_true(!|pe|::pub_exported_machine(@bufs.pub_b, target_win, path_add).found);
+
+    require_true(|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @unknown[..]));
+
+    // Byte-identical replay of tag 2 alone.
+    require_true(|rr|::rr_init(@mutable bufs.reader, tag2_only_len, limit).code == |rlim|::REC_OK);
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_replay_declarations(
+        @mutable bufs.reader,
+        @bufs.wire_b[0u64..tag2_only_len],
+        @mutable bufs.writer,
+        @mutable bufs.wire_a[..],
+        @mutable bufs.pub_b
+    ).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..tag2_only_len]).code == |rlim|::REC_OK);
+    require_true(bufs.writer.pos == tag2_only_len && bytes_eq_slice(@bufs.wire_a[0u64..tag2_only_len], @bufs.wire_b[0u64..tag2_only_len]));
+
+    // Trailing tag 1 after tag 2 must leave unread bytes rejected by rr_finish.
+    bufs.wire_b[tag2_only_len] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
+    require_true(|rr|::rr_init(@mutable bufs.reader, tag2_only_len + 1u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..tag2_only_len + 1u64], @mutable bufs.pub_b).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..tag2_only_len + 1u64]).code != |rlim|::REC_OK);
+
+    // 2. Tag 1 + Tag 2 together (in ascending tag order), plus replay and validation.
+    let data_span: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, path_data);
+    let pay_span: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @payload[..]);
+    require_true(|pe|::pub_push_reloc(@mutable bufs.pub_a, |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }));
+    require_true(|pe|::pub_push_export(
+        @mutable bufs.pub_a,
+        |pe|::ExportedDataObject {
+            target: linux_span_1,
+            declaration_path: data_span,
+            bytes: pay_span,
+            align: 8u64,
+            reloc_start: 0u32,
+            reloc_len: 1u32
+        }
+    ));
+    let win_span_1: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, target_win);
+    // Insert out of order to verify pub_canonicalize sorts exported_machines by (target, declaration_path).
+    require_true(|pe|::pub_push_exported_machine(@mutable bufs.pub_a, |pe|::ExportedMachine { target: win_span_1, declaration_path: add_span_1, machine: 2u64 }));
+    require_true(|pe|::pub_push_exported_machine(
+        @mutable bufs.pub_a,
+        |pe|::ExportedMachine {
+            target: linux_span_1,
+            declaration_path: add_span_1,
+            machine: 1u64
+        }
+    ));
+    // Reset to two cleanly ordered distinct machines (drop the duplicate first entry).
+    bufs.pub_a.exported_machines[0] = bufs.pub_a.exported_machines[1];
+    bufs.pub_a.exported_machines[1] = bufs.pub_a.exported_machines[2];
+    bufs.pub_a.exported_machine_count = 2u64;
+    |pe|::pub_canonicalize(@mutable bufs.pub_a);
+    let first_hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@bufs.pub_a, target_linux, path_add);
+    let second_hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@bufs.pub_a, target_win, path_add);
+    require_true(first_hit.found && first_hit.machine == 1u64 && second_hit.found && second_hit.machine == 2u64);
+
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    let both_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(both_len > empty_len && bufs.wire_b[empty_len] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
+
+    require_true(|rr|::rr_init(@mutable bufs.reader, both_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..both_len], @mutable bufs.pub_b).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..both_len]).code == |rlim|::REC_OK);
+    require_true(bufs.pub_b.exported_data_count == 1u64 && bufs.pub_b.exported_machine_count == 2u64);
+    require_true(|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+
+    // Byte-identical replay of tag 1 + tag 2.
+    require_true(|rr|::rr_init(@mutable bufs.reader, both_len, limit).code == |rlim|::REC_OK);
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_replay_declarations(
+        @mutable bufs.reader,
+        @bufs.wire_b[0u64..both_len],
+        @mutable bufs.writer,
+        @mutable bufs.wire_a[..],
+        @mutable bufs.pub_b
+    ).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..both_len]).code == |rlim|::REC_OK);
+    require_true(bufs.writer.pos == both_len && bytes_eq_slice(@bufs.wire_a[0u64..both_len], @bufs.wire_b[0u64..both_len]));
+
+    // 3. Tag 1 followed by duplicate tag 1 or unknown tag 3 must fail closed on decode.
+    bufs.pub_a.exported_machine_count = 0u64;
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    let tag1_only_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    bufs.wire_a[tag1_only_len] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
+    require_true(|rr|::rr_init(@mutable bufs.reader, tag1_only_len + 1u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..tag1_only_len + 1u64], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    bufs.wire_a[tag1_only_len] = 3u8;
+    require_true(|rr|::rr_init(@mutable bufs.reader, tag1_only_len + 1u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..tag1_only_len + 1u64], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    bufs.wire_a[tag1_only_len] = |pe|::EXPORTED_MACHINE_EXTENSION_TAG;
+    bufs.wire_a[tag1_only_len + 1u64] = 0u8;
+    require_true(|rr|::rr_init(@mutable bufs.reader, tag1_only_len + 2u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..tag1_only_len + 2u64], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+
+    // 4. Malformed tables rejected on BOTH pub_read and pub_validate_declarations:
+    // (a) duplicate exported_machines
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+    let linux_dup: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, target_linux);
+    let path_dup: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, path_add);
+    require_true(|pe|::pub_push_exported_machine(@mutable bufs.pub_a, |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 }));
+    require_true(|pe|::pub_push_exported_machine(@mutable bufs.pub_a, |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 }));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    let dup_wire_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(dup_wire_len > 0u64);
+    require_true(|rr|::rr_init(@mutable bufs.reader, dup_wire_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..dup_wire_len], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+
+    // (b) zero machine id rejected on both encode and decode with REC_ERR_ZERO_NONZERO
+    bufs.pub_a.exported_machine_count = 1u64;
+    bufs.pub_a.exported_machines[0].
+
+    machine = 0u64;
+
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_ERR_ZERO_NONZERO);
+    bufs.pub_a.exported_machines[0].
+
+    machine = 1u64;
+
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    let zero_machine_len: u64 = match bufs.writer.pos >= 8u64 && bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    match zero_machine_len >= 8u64 && zero_machine_len <= 16384u64 {
+        true -> {
+            bufs.wire_b[zero_machine_len - 8u64] = 0u8;
+        },
+        _ -> require_true(false)
+    };
+    require_true(|rr|::rr_init(@mutable bufs.reader, zero_machine_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..zero_machine_len], @mutable bufs.pub_b).code == |rlim|::REC_ERR_ZERO_NONZERO);
+
+    // (c) unsorted exported_machines rejected on decode and validate
+    let win_unsorted: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, target_win);
+    bufs.pub_a.exported_machines[0] = |pe|::ExportedMachine {
+        target: win_unsorted,
+        declaration_path: path_dup,
+        machine: 2u64
+    };
+    bufs.pub_a.exported_machines[1] = |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 };
+    bufs.pub_a.exported_machine_count = 2u64;
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    let unsorted_wire_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(unsorted_wire_len > 0u64);
+    require_true(|rr|::rr_init(@mutable bufs.reader, unsorted_wire_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..unsorted_wire_len], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+
+    // (d) empty declaration_path rejected on decode and validate
+    bufs.pub_a.exported_machines[0] = |pe|::ExportedMachine {
+        target: linux_dup,
+        declaration_path: |mp|::text_span_empty(),
+        machine: 1u64
+    };
+    bufs.pub_a.exported_machine_count = 1u64;
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    let empty_path_wire_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(empty_path_wire_len > 0u64);
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_path_wire_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..empty_path_wire_len], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+
+    // (e) exported_machine colliding with exported_data rejected on decode and validate
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+    let linux_col: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, target_linux);
+    let shared_col: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, "SHARED");
+    let pay_col: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @payload[..]);
+    require_true(|pe|::pub_push_export(
+        @mutable bufs.pub_a,
+        |pe|::ExportedDataObject {
+            target: linux_col,
+            declaration_path: shared_col,
+            bytes: pay_col,
+            align: 8u64,
+            reloc_start: 0u32,
+            reloc_len: 0u32
+        }
+    ));
+    require_true(|pe|::pub_push_exported_machine(@mutable bufs.pub_a, |pe|::ExportedMachine { target: linux_col, declaration_path: shared_col, machine: 1u64 }));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    |rw|::rw_init(@mutable bufs.writer, limit);
+    require_true(|pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    let collision_wire_len: u64 = match bufs.writer.pos <= 16384u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(collision_wire_len > 0u64);
+    require_true(|rr|::rr_init(@mutable bufs.reader, collision_wire_len, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..collision_wire_len], @mutable bufs.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+}
+
 machine make_digest(
     fill_byte: u8
 ) -> [u8; 32] {
