@@ -867,7 +867,7 @@ mod tests {
                     owner: "linux_x86_64",
                     slot_name: "ProgramEntry",
                     schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-                    semantic_arrival_requirement: "core::ProgramEntry::run",
+                    semantic_arrival_requirement: "HostedProgramEntry::enter",
                     visible_parameters: &[],
                 },
                 boundary_schema: None,
@@ -1215,16 +1215,17 @@ public boundary trait Clock {
 public machine main() -> u64 { 42u64 }
 public machine start() { }
 ";
+        let installed_root = std::path::PathBuf::from("toolchain/linux_x86_64");
         let core_text =
-            "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
+            "public boundary trait HostedProgramEntry {\n    machine enter() reaches none;\n}\n";
         let mut files = SourceMap::default();
         let core_file = files
             .add_checked_instance(
-                Path::new("core").join("entry.omg"),
+                installed_root.join("entry/entry_shapes.omg"),
                 core_text,
-                "core".into(),
+                installed_root.clone(),
                 None,
-                SourceOrigin::Toolchain,
+                SourceOrigin::ToolchainContract,
                 SourceResolutionStratum::Base,
                 DependencyScope::Product,
             )
@@ -1251,7 +1252,6 @@ public machine start() { }
                 DependencyScope::Product,
             )
             .clone();
-        let installed_root = std::path::PathBuf::from("toolchain/linux_x86_64");
         let relative_source = "entry.omg";
         let manifest_identity = "linux_x86_64";
         let schema = "public boundary trait EntryBoundary { machine run() reaches none; }";
