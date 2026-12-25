@@ -5,6 +5,7 @@ use spec_compliance_test.omg as spec_tests;
 use installed_providers_test.omg as installed;
 use callable_dispatch_test.omg as computed;
 use record_requests_test.omg as request_tests;
+use private_fs_engine_test.omg as pfs_tests;
 use memory/initial_contents_test.omg as contents;
 use memory/initial_scalar_fields_test.omg as initial;
 use memory/opaque_identity_test.omg as opaque;
@@ -35,6 +36,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/atomics-and-call-args" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/element-views" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/native-worker" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "host/filesystem" }), @memory_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/scalar-array-init-loans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory/memory-references" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "embedding/boundary-effects" }));
@@ -54,6 +56,7 @@ machine build(
     _ = builder.tests.group::<|spec_tests|::SpecComplianceTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|computed|::CallableDispatchTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|request_tests|::RecordRequestTests::run, |etest|::with_engine_bufs>();
+    _ = builder.tests.group::<|pfs_tests|::PrivateFsEngineTests::run, |etest|::with_engine_bufs>();
     let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
     TestGroup::tag(dispatch_tests, "psisync");
 }

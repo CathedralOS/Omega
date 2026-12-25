@@ -4331,6 +4331,7 @@ public machine test_owned_argument_keeps_all_schema_cases(
         ..
     };
     bufs.vm.frame_depth = 1;
+    set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
     require_ok(seed(@mutable bufs.vm, root, parent, count));
     bufs.vm.cell_count = count;
     bufs.vm.case_count = count;

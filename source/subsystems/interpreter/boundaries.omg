@@ -27,6 +27,39 @@ public const HOST_BOUNDARY_STDERR_WRITE_BYTE: u8 = 6u8;
 public const HOST_BOUNDARY_POSIX_WRITE_FD: u8 = 7u8;
 public const HOST_BOUNDARY_POSIX_WRITE_SLICE_FD: u8 = 8u8;
 public const HOST_BOUNDARY_STDIN_READ_LINE: u8 = 9u8;
+public const HOST_BOUNDARY_FS_OPENAT: u8 = 10u8;
+public const HOST_BOUNDARY_FS_CLOSE: u8 = 11u8;
+public const HOST_BOUNDARY_FS_DUP: u8 = 12u8;
+public const HOST_BOUNDARY_FS_LSEEK: u8 = 13u8;
+public const HOST_BOUNDARY_FS_READ: u8 = 14u8;
+public const HOST_BOUNDARY_FS_PREAD64: u8 = 15u8;
+public const HOST_BOUNDARY_FS_WRITE: u8 = 16u8;
+public const HOST_BOUNDARY_FS_PWRITE64: u8 = 17u8;
+public const HOST_BOUNDARY_FS_MKDIRAT: u8 = 18u8;
+public const HOST_BOUNDARY_FS_UNLINKAT: u8 = 19u8;
+public const HOST_BOUNDARY_FS_RENAMEAT: u8 = 20u8;
+public const HOST_BOUNDARY_FS_LINKAT: u8 = 21u8;
+public const HOST_BOUNDARY_FS_SYMLINKAT: u8 = 22u8;
+public const HOST_BOUNDARY_FS_READLINKAT: u8 = 23u8;
+public const HOST_BOUNDARY_FS_FSTAT: u8 = 24u8;
+public const HOST_BOUNDARY_FS_NEWFSTATAT: u8 = 25u8;
+public const HOST_BOUNDARY_FS_FCHMOD: u8 = 26u8;
+public const HOST_BOUNDARY_FS_FCHMODAT: u8 = 27u8;
+public const HOST_BOUNDARY_FS_FCHOWN: u8 = 28u8;
+public const HOST_BOUNDARY_FS_FCHOWNAT: u8 = 29u8;
+public const HOST_BOUNDARY_FS_FTRUNCATE: u8 = 30u8;
+public const HOST_BOUNDARY_FS_FSYNC: u8 = 31u8;
+public const HOST_BOUNDARY_FS_FDATASYNC: u8 = 32u8;
+public const HOST_BOUNDARY_FS_FLOCK: u8 = 33u8;
+public const HOST_BOUNDARY_FS_GETDENTS64: u8 = 34u8;
+public const HOST_BOUNDARY_FS_REALPATH: u8 = 35u8;
+
+public machine is_private_fs_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none {
+    host_kind >= HOST_BOUNDARY_FS_OPENAT && host_kind <= HOST_BOUNDARY_FS_REALPATH
+}
 
 public const HOST_C_NUMERIC_NONE: u8 = 0u8;
 public const HOST_C_NUMERIC_ABS: u8 = 1u8;
