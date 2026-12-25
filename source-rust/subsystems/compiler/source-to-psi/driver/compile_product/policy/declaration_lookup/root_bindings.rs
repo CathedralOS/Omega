@@ -202,7 +202,10 @@ pub fn collect_root_bindings_from_side_tables(
                 }
             }
         };
-        if let Some(existing) = bindings.iter().find(|binding| binding.slot == slot) {
+        if let Some(existing) = bindings
+            .iter()
+            .find(|binding| binding.slot.as_ref() == slot)
+        {
             let message = format!(
                 "root slot `{slot}` is already bound to `{}`; it cannot also bind `{implementation}`",
                 existing.implementation
@@ -215,8 +218,8 @@ pub fn collect_root_bindings_from_side_tables(
             continue;
         }
         bindings.push(SideTableRootBinding {
-            slot: slot.to_owned(),
-            implementation: implementation.to_owned(),
+            slot: Box::from(slot),
+            implementation: Box::from(implementation),
             implementation_symbol,
             source_span: Some(binding.source_span),
         });

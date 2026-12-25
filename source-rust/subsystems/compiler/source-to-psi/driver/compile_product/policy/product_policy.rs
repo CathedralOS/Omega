@@ -208,7 +208,7 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
             .map_err(|error| vec![error])?;
             native_export_constants.push(SideTableAdmittedNativeExportConstant {
                 symbol,
-                declaration_path: path.clone(),
+                declaration_path: Box::from(path.as_str()),
                 target: export.target,
                 source_span,
             });

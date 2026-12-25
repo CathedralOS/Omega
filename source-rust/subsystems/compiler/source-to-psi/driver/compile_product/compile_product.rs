@@ -193,7 +193,7 @@ pub struct ProductSourceInputs<'a> {
 }
 
 struct LoweredExport {
-    declaration_path: String,
+    declaration_path: Box<str>,
     target: semantic_vocabulary::source_selections::ProductTarget,
     machine: semantic_vocabulary::MachineId,
 }
@@ -220,7 +220,7 @@ pub struct SideTableCompiledProduct {
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
     // Verdicts already reached beside publication, one per calling target.
     // Empty when the caller did not ask for them or they had to wait.
-    settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)>,
+    settled_admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)>,
     // Exact provider reach closures settled during dependency admission, handed
     // linearly to `Native 00 demand` to avoid recomputing the same fixpoint.
     settled_reaches: Vec<SettledTargetReach>,
@@ -230,7 +230,7 @@ pub struct SideTableCompiledProduct {
 /// `Product/admit dependencies` for one target and canonical artifact identity.
 pub struct SettledTargetReach {
     pub identity: terminal_psi::TerminalPsiIdentity,
-    pub target: String,
+    pub target: Box<str>,
     pub demand_roots: Vec<semantic_vocabulary::MachineId>,
     pub selected_requirements: Vec<semantic_vocabulary::BoundaryMachineId>,
     pub selected_covered_by_entries: bool,
@@ -277,7 +277,7 @@ impl ReviewedProduct {
         let published = &self.completed.exclusions;
         authored.len() == published.len()
             && (authored.is_empty()
-                || matches!(self.completed.deployments.as_slice(), [selected] if selected == target))
+                || matches!(self.completed.deployments.as_slice(), [selected] if selected.as_ref() == target))
             && authored.iter().zip(published).all(|(request, retained)| {
                 publication::publish_side_table_behavior_exclusion(request) == *retained
             })
@@ -288,7 +288,7 @@ impl ReviewedProduct {
         target: &str,
         boundary: semantic_vocabulary::BoundaryMachineId,
     ) -> bool {
-        matches!(self.completed.deployments.as_slice(), [selected] if selected == target)
+        matches!(self.completed.deployments.as_slice(), [selected] if selected.as_ref() == target)
             && self
                 .other_target_declarations
                 .binary_search(&boundary)
@@ -447,7 +447,7 @@ pub fn compile_product_for_review(
         let mut active = Vec::new();
         for row in &completed.native_supplies {
             let selection = &row.supply.selection;
-            if selection.target.canonical_name() == target {
+            if selection.target.canonical_name() == target.as_ref() {
                 active.extend_from_slice(&row.boundaries);
             } else if selection.supplier_package == subject {
                 other_target_declarations.extend_from_slice(&row.boundaries);
@@ -457,7 +457,8 @@ pub fn compile_product_for_review(
         other_target_declarations.sort_unstable();
         other_target_declarations.dedup();
         other_target_declarations.retain(|boundary| active.binary_search(boundary).is_err());
-        completed.retain_package_review_bindings(subject, &target.clone())?;
+        let target = target.clone();
+        completed.retain_package_review_bindings(subject, &target)?;
     }
     let summary = Arc::clone(&completed.summary);
     Ok((
@@ -505,7 +506,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) native_supplies: Vec<CompletedNativeSupply>,
     pub(crate) runtime_declarations: crate::RuntimePermissionDeclarations,
     pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
-    pub(crate) deployments: Vec<String>,
+    pub(crate) deployments: Vec<Box<str>>,
     pub(crate) numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities>,
     pub(crate) reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     pub(crate) unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,

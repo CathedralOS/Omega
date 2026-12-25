@@ -816,7 +816,7 @@ impl Program<'_> {
             .settled_target_reach(target.profile.target_name())
             .map(|settled| native_compiler::PrecomputedProgramReach {
                 identity: settled.identity,
-                target: std::sync::Arc::from(settled.target.as_str()),
+                target: std::sync::Arc::from(settled.target.as_ref()),
                 demand_roots: settled.demand_roots.clone(),
                 selected_requirements: settled.selected_requirements.clone(),
                 selected_covered_by_entries: settled.selected_covered_by_entries,
@@ -1314,7 +1314,7 @@ public machine start() { }
             source_compiler::compile_product::source_targets::SourceEntryContract {
                 manifest_identity,
                 relative_source,
-                installed_root,
+                installed_root: installed_root.into_boxed_path(),
                 package_owner: None,
                 source_digest: source_provenance::entry_contract_digest(
                     manifest_identity,

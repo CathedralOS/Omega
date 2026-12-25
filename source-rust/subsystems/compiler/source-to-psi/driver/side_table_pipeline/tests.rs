@@ -8347,8 +8347,8 @@ public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
     )
     .expect("explicit satisfies callback must pass");
     assert_eq!(bindings.len(), 1);
-    assert_eq!(bindings[0].slot_path, "InitSlot");
-    assert_eq!(bindings[0].implementation_path, "valid_init");
+    assert_eq!(bindings[0].slot_path.as_ref(), "InitSlot");
+    assert_eq!(bindings[0].implementation_path.as_ref(), "valid_init");
 
     // Negative twin: structural signature coincidence without `satisfies` must fail closed.
     let invalid_req = vec![ProductEntryBinding {

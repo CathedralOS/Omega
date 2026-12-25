@@ -183,7 +183,7 @@ fn native_supply_requires_exact_formation_and_service_commitments() {
     formation.source_occurrence_digest = [12; 32];
     selection.origin = NativeBindingOrigin::Captured {
         source: formation.seal(package).unwrap(),
-        requirement_identity: local.requirement_identity.clone(),
+        requirement_identity: Box::from(local.requirement_identity.as_str()),
         service_declaration: commitment,
     };
     let captured = native_supply_selection(&selection, &[], None).unwrap();
@@ -558,7 +558,10 @@ fn prepare_product_from_side_tables_runs_end_to_end_without_typed_trees() {
     assert_eq!(prepared.root_bindings.len(), 1);
     assert_eq!(prepared.roster.external_roots.len(), 1);
     assert_eq!(prepared.roster.entry_shapes.len(), 1);
-    assert_eq!(prepared.roster.entry_shapes[0].requirement_name, "run");
+    assert_eq!(
+        prepared.roster.entry_shapes[0].requirement_name.as_ref(),
+        "run"
+    );
     assert_eq!(prepared.roster.layout_scopes.len(), 1);
     assert_eq!(prepared.roster.provider_choices.selections.len(), 1);
 

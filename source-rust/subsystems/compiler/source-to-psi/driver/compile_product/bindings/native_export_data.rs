@@ -14,7 +14,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedNativeExportConstant {
     pub symbol: SymbolId,
-    pub declaration_path: String,
+    pub declaration_path: Box<str>,
     pub target: ProductTarget,
     pub source_span: SourceSpan,
 }
@@ -22,9 +22,9 @@ pub struct SideTableAdmittedNativeExportConstant {
 /// Private callback slot binding keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTablePrivateCallbackSlotBinding {
-    pub slot_path: String,
+    pub slot_path: Box<str>,
     pub slot_symbol: SymbolId,
-    pub implementation_path: String,
+    pub implementation_path: Box<str>,
     pub implementation_symbol: SymbolId,
     pub source_span: SourceSpan,
 }
@@ -429,9 +429,9 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
             continue;
         }
         bindings.push(SideTablePrivateCallbackSlotBinding {
-            slot_path: slot_path.to_owned(),
+            slot_path: Box::from(slot_path),
             slot_symbol,
-            implementation_path: implementation_path.to_owned(),
+            implementation_path: Box::from(implementation_path),
             implementation_symbol,
             source_span: request.source_span,
         });
@@ -674,7 +674,7 @@ pub fn materialize_exported_data_objects_from_side_tables(
         let target_name = export.target.canonical_name().to_owned();
         if objects.iter().any(|existing| {
             existing.target.as_ref() == target_name
-                && existing.declaration_path.as_ref() == export.declaration_path
+                && existing.declaration_path.as_ref() == export.declaration_path.as_ref()
         }) {
             continue;
         }
@@ -770,7 +770,7 @@ pub fn materialize_exported_data_objects_from_side_tables(
         let align = layout_entry.byte_alignment.max(1);
         objects.push(checked_program_to_psi::ExportedDataObject {
             target: target_name.into(),
-            declaration_path: export.declaration_path.as_str().into(),
+            declaration_path: export.declaration_path.as_ref().into(),
             bytes,
             align,
             relocations,
@@ -877,7 +877,7 @@ fn encode_laid_out_value(
         {
             (
                 binding.implementation_symbol,
-                binding.implementation_path.clone(),
+                binding.implementation_path.to_string(),
             )
         } else if let Some(found) = resolve_private_slot_from_provider(
             typed,

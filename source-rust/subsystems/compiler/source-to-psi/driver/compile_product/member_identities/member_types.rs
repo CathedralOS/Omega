@@ -53,18 +53,21 @@ struct Encoder<'program> {
     files: &'program SourceMap,
     qualification: Qualification,
     exact_toolchain: bool,
-    lifetimes: RefCell<Vec<String>>, // First-seen region table assigning stable ordinals; elided callable regions push synthetic `#elided:{pos}` names so they never alias user regions.
+    lifetimes: RefCell<Vec<Box<str>>>, // First-seen region table assigning stable ordinals; elided callable regions push synthetic `#elided:{pos}` names so they never alias user regions.
     in_callable: Cell<bool>, // True inside callable signatures, where elided reference lifetimes become fresh numbered schema regions rather than bare/elided markers.
 }
 
 impl Encoder<'_> {
     fn region_ordinal(&self, name: &str) -> usize {
         let mut lifetimes = self.lifetimes.borrow_mut();
-        if let Some(position) = lifetimes.iter().position(|existing| existing == name) {
+        if let Some(position) = lifetimes
+            .iter()
+            .position(|existing| existing.as_ref() == name)
+        {
             position
         } else {
             let position = lifetimes.len();
-            lifetimes.push(name.to_owned());
+            lifetimes.push(Box::from(name));
             position
         }
     }
@@ -72,7 +75,7 @@ impl Encoder<'_> {
     fn fresh_region_ordinal(&self) -> usize {
         let mut lifetimes = self.lifetimes.borrow_mut();
         let position = lifetimes.len();
-        lifetimes.push(format!("#elided:{position}"));
+        lifetimes.push(format!("#elided:{position}").into_boxed_str());
         position
     }
 

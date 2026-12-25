@@ -48,17 +48,6 @@
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_binding_declarations.rs
-3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_export_data.rs
-3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/compile_product.rs
-3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_contracts.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_roots.rs
-3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_shapes.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/source_targets.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities/member_types.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/pipeline/execution.rs
-9 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/selection/product_members.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs

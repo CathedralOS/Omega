@@ -53,7 +53,7 @@ impl RetainedProductMemberMount {
         request: &ProductDeclarationRequest,
         selecting_machine: SourceSpan,
         static_environment: Option<&ProductStaticEnvironment>,
-        dependency_aliases: &[(String, PackageKeyIdentity)],
+        dependency_aliases: &[(Box<str>, PackageKeyIdentity)],
     ) -> Result<CheckedProductMember, Vec<Diagnostic>> {
         let invalid = |reason| {
             refusal(
@@ -108,7 +108,7 @@ impl RetainedProductMemberMount {
             };
             let Some((_, package)) = dependency_aliases
                 .iter()
-                .find(|(alias, _)| alias == dep_alias)
+                .find(|(alias, _)| alias.as_ref() == dep_alias)
             else {
                 return Err(invalid(
                     "Product description requires a file-qualified name".to_owned(),
@@ -205,7 +205,7 @@ impl SideTablePipelineRequest {
         request: &ProductDeclarationRequest,
         selecting_machine: SourceSpan,
         static_environment: Option<&ProductStaticEnvironment>,
-        dependency_aliases: &[(String, PackageKeyIdentity)],
+        dependency_aliases: &[(Box<str>, PackageKeyIdentity)],
     ) -> Result<CheckedProductMember, Vec<Diagnostic>> {
         let invalid = |reason| {
             refusal(
@@ -266,7 +266,7 @@ impl SideTablePipelineRequest {
             };
             let Some((_, package)) = dependency_aliases
                 .iter()
-                .find(|(alias, _)| alias == dep_alias)
+                .find(|(alias, _)| alias.as_ref() == dep_alias)
             else {
                 return Err(invalid(
                     "Product description requires a file-qualified name".to_owned(),
@@ -375,21 +375,21 @@ enum SelectedKind {
     },
     RecordField {
         position: usize,
-        applied_lifetimes: Vec<String>,
-        applied_types: Vec<String>,
-        substituted_type: Option<String>,
+        applied_lifetimes: Vec<Box<str>>,
+        applied_types: Vec<Box<str>>,
+        substituted_type: Option<Box<str>>,
     },
     VariantCase {
         variant_index: usize,
-        applied_lifetimes: Vec<String>,
-        applied_types: Vec<String>,
+        applied_lifetimes: Vec<Box<str>>,
+        applied_types: Vec<Box<str>>,
     },
     VariantField {
         variant_index: usize,
         field_index: usize,
-        applied_lifetimes: Vec<String>,
-        applied_types: Vec<String>,
-        substituted_type: Option<String>,
+        applied_lifetimes: Vec<Box<str>>,
+        applied_types: Vec<Box<str>>,
+        substituted_type: Option<Box<str>>,
     },
 }
 
@@ -406,7 +406,7 @@ struct MemberFrontier<'program> {
     author_source: SourceId,
     selecting_machine: SourceSpan,
     target_scope: TargetScope,
-    dependency_aliases: &'program [(String, PackageKeyIdentity)],
+    dependency_aliases: &'program [(Box<str>, PackageKeyIdentity)],
 }
 
 impl MemberFrontier<'_> {
@@ -599,7 +599,7 @@ impl MemberFrontier<'_> {
             &crate::declaration_selection::product_operands::ProductStaticApplication,
         )>,
         static_environment: Option<&ProductStaticEnvironment>,
-    ) -> Result<(Vec<String>, Vec<String>), String> {
+    ) -> Result<(Vec<Box<str>>, Vec<Box<str>>), String> {
         let expected_types = declaration.type_parameters.len();
         let expected_lifetimes = declaration.lifetime_parameters.len();
         let Some((graph, app)) = app_info else {
@@ -667,10 +667,13 @@ impl MemberFrontier<'_> {
                 .and_then(|file| canonical_source_entry(file).ok())
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default();
-            encoded_lifetimes.push(format!(
-                "helper_region({author_entry}:{}:{ordinal})",
-                self.selecting_machine.span.start
-            ));
+            encoded_lifetimes.push(
+                format!(
+                    "helper_region({author_entry}:{}:{ordinal})",
+                    self.selecting_machine.span.start
+                )
+                .into_boxed_str(),
+            );
         }
 
         let mut encoded_types = Vec::with_capacity(supplied_type_handles.len());
@@ -685,7 +688,7 @@ impl MemberFrontier<'_> {
                 static_environment,
                 0,
             )?;
-            encoded_types.push(encoded);
+            encoded_types.push(encoded.into_boxed_str());
         }
         Ok((encoded_lifetimes, encoded_types))
     }
@@ -788,7 +791,7 @@ impl MemberFrontier<'_> {
             && let Some((_, pkg)) = self
                 .dependency_aliases
                 .iter()
-                .find(|(alias, _)| alias == dep_alias)
+                .find(|(alias, _)| alias.as_ref() == dep_alias)
         {
             TargetScope::Package(*pkg)
         } else {
@@ -997,7 +1000,7 @@ impl MemberFrontier<'_> {
             self.resolve_application(syntax, declaration, supplier, app_info, static_environment)?;
 
         let substitute_type_param =
-            |field_ref: syntax_trees::types::TypeReferenceHandle| -> Option<String> {
+            |field_ref: syntax_trees::types::TypeReferenceHandle| -> Option<Box<str>> {
                 if applied_types.is_empty() {
                     return None;
                 }
