@@ -553,43 +553,37 @@ public machine decode_origin_root(
 ) -> DecodeOriginRoot {
     let fallback: OriginRootRecord = OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
-        false -> DecodeOriginRoot { code: first_value.code, offset: offset, value: fallback },
-        true ->
-            match first_value.value == TAG_ORIGIN_ROOT_RESULT {
-                true ->
-                    DecodeOriginRoot {
-                        code: OK,
-                        offset: first_value.offset,
-                        value: OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 }
-                    },
-                false ->
-                    match first_value.value == TAG_ORIGIN_ROOT_PARAMETER {
-                        false -> DecodeOriginRoot { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                        true -> {
-                            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-                            match second_value.code == OK {
-                                false -> DecodeOriginRoot { code: second_value.code, offset: offset, value: fallback },
-                                true -> {
-                                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
-                                    match r2.code == OK {
-                                        false -> DecodeOriginRoot { code: r2.code, offset: offset, value: fallback },
-                                        true ->
-                                            DecodeOriginRoot {
-                                                code: OK,
-                                                offset: r2.offset,
-                                                value: OriginRootRecord {
-                                                    tag: TAG_ORIGIN_ROOT_PARAMETER,
-                                                    position: second_value.value,
-                                                    identity: r2.value
-                                                }
-                                            }
-                                    }
+    transition {
+        first_value.code != OK -> DecodeOriginRoot { code: first_value.code, offset: offset, value: fallback },
+        first_value.value == TAG_ORIGIN_ROOT_RESULT ->
+            DecodeOriginRoot {
+                code: OK,
+                offset: first_value.offset,
+                value: OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 }
+            },
+        first_value.value != TAG_ORIGIN_ROOT_PARAMETER -> DecodeOriginRoot { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+        _ -> {
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code == OK {
+                false -> DecodeOriginRoot { code: second_value.code, offset: offset, value: fallback },
+                true -> {
+                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
+                    match r2.code == OK {
+                        false -> DecodeOriginRoot { code: r2.code, offset: offset, value: fallback },
+                        true ->
+                            DecodeOriginRoot {
+                                code: OK,
+                                offset: r2.offset,
+                                value: OriginRootRecord {
+                                    tag: TAG_ORIGIN_ROOT_PARAMETER,
+                                    position: second_value.value,
+                                    identity: r2.value
                                 }
                             }
-                        }
                     }
+                }
             }
+        }
     }
 }
 

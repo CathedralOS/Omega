@@ -1,0 +1,430 @@
+use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+
+pub(super) fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Option<&T> {
+    let first = rows.first()?;
+    let first_key = key(first);
+    if id < first_key {
+        return None;
+    }
+    if id == first_key {
+        return (!rows.get(1).is_some_and(|next| key(next) == id)).then_some(first);
+    }
+    let last_index = rows.len() - 1;
+    let last = &rows[last_index];
+    let last_key = key(last);
+    if id > last_key {
+        return None;
+    }
+    if id == last_key {
+        return (key(&rows[last_index - 1]) != id).then_some(last);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    let position = 1 + rows[1..last_index].partition_point(|row| key(row) < id);
+    let row = &rows[position];
+    (key(row) == id && !rows.get(position + 1).is_some_and(|next| key(next) == id)).then_some(row)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DenseTypeSlot<'a> {
+    Empty,
+    Unique(&'a terminal_psi::StructuralTypeDeclaration),
+    Duplicate,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DenseCarrierSlot {
+    Empty,
+    Unique(Option<StructuralTypeId>),
+    Duplicate,
+}
+
+pub(super) enum MachineValueTypes<'a> {
+    Dense(&'a [Option<semantic_vocabulary::ScalarType>]),
+    Sorted(terminal_semantics::SortedValueTypes),
+}
+
+impl terminal_semantics::ValueTypes for MachineValueTypes<'_> {
+    #[inline]
+    fn value_type(
+        &self,
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<semantic_vocabulary::ScalarType> {
+        match self {
+            Self::Dense(slots) => slots.get(value.get() as usize).copied().flatten(),
+            Self::Sorted(sorted) => sorted.value_type(value),
+        }
+    }
+}
+
+pub(super) enum MachineCarrierLookup<'a> {
+    Dense(&'a [DenseCarrierSlot]),
+    Sorted(&'a [(PlaceId, Option<StructuralTypeId>)]),
+}
+
+impl MachineCarrierLookup<'_> {
+    #[inline]
+    pub(super) fn lookup(&self, place: PlaceId) -> Option<StructuralTypeId> {
+        match self {
+            Self::Dense(slots) => match slots.get(place.get() as usize).copied() {
+                Some(DenseCarrierSlot::Unique(ty)) => ty,
+                Some(DenseCarrierSlot::Empty | DenseCarrierSlot::Duplicate) | None => None,
+            },
+            Self::Sorted(rows) => unique_by_id(rows, place, |(id, _)| *id).and_then(|(_, ty)| *ty),
+        }
+    }
+}
+
+const MAX_DENSE_VALUE_ID: u64 = 65_536;
+const MAX_DENSE_PLACE_ID: u64 = 65_536;
+const MAX_DENSE_TYPE_ID: u64 = 65_536;
+
+pub(super) fn build_dense_structural_types<'a>(
+    rows: &[&'a terminal_psi::StructuralTypeDeclaration],
+) -> Vec<DenseTypeSlot<'a>> {
+    let max_id = rows
+        .iter()
+        .map(|row| row.id.get())
+        .filter(|&raw| raw <= MAX_DENSE_TYPE_ID)
+        .max()
+        .unwrap_or(0) as usize;
+    if max_id == 0 {
+        return Vec::new();
+    }
+    let mut dense = vec![DenseTypeSlot::Empty; max_id + 1];
+    for &row in rows {
+        let raw = row.id.get() as usize;
+        if raw < dense.len() {
+            dense[raw] = match dense[raw] {
+                DenseTypeSlot::Empty => DenseTypeSlot::Unique(row),
+                DenseTypeSlot::Unique(_) | DenseTypeSlot::Duplicate => DenseTypeSlot::Duplicate,
+            };
+        }
+    }
+    dense
+}
+
+pub(super) fn populate_machine_value_types<'a>(
+    machine: &terminal_psi::TerminalMachine,
+    dense_buf: &'a mut Vec<Option<semantic_vocabulary::ScalarType>>,
+    dirty_buf: &mut Vec<usize>,
+) -> Option<MachineValueTypes<'a>> {
+    for idx in dirty_buf.drain(..) {
+        dense_buf[idx] = None;
+    }
+    let mut overflow = false;
+    for value in crate::foundation_validation::values(machine) {
+        let raw = value.id.get();
+        if raw > MAX_DENSE_VALUE_ID {
+            overflow = true;
+            break;
+        }
+        let slot = raw as usize;
+        if slot >= dense_buf.len() {
+            dense_buf.resize(slot + 1, None);
+        }
+        if dense_buf[slot].is_some() {
+            for idx in dirty_buf.drain(..) {
+                dense_buf[idx] = None;
+            }
+            return None;
+        }
+        dense_buf[slot] = Some(value.scalar_type);
+        dirty_buf.push(slot);
+    }
+    if overflow {
+        for idx in dirty_buf.drain(..) {
+            dense_buf[idx] = None;
+        }
+        return terminal_semantics::SortedValueTypes::new(
+            crate::foundation_validation::values(machine)
+                .map(|value| (value.id, value.scalar_type))
+                .collect(),
+        )
+        .map(MachineValueTypes::Sorted);
+    }
+    Some(MachineValueTypes::Dense(dense_buf.as_slice()))
+}
+
+pub(super) fn populate_machine_places<'a>(
+    machine: &terminal_psi::TerminalMachine,
+    dense_buf: &'a mut Vec<DenseCarrierSlot>,
+    dirty_buf: &mut Vec<usize>,
+    sorted_buf: &'a mut Vec<(PlaceId, Option<StructuralTypeId>)>,
+) -> MachineCarrierLookup<'a> {
+    for idx in dirty_buf.drain(..) {
+        dense_buf[idx] = DenseCarrierSlot::Empty;
+    }
+    let max_place = machine
+        .structural_places
+        .iter()
+        .map(|place| place.id.get())
+        .max()
+        .unwrap_or(0);
+    if max_place == 0 || max_place > MAX_DENSE_PLACE_ID {
+        *sorted_buf = machine_place_types(machine);
+        return MachineCarrierLookup::Sorted(sorted_buf.as_slice());
+    }
+    let needs_params = machine.structural_places.iter().any(|place| {
+        matches!(
+            place.kind,
+            StructuralPlaceKind::Parameter { .. } | StructuralPlaceKind::BlockParameter { .. }
+        )
+    });
+    let mut parameters = Vec::new();
+    if needs_params {
+        parameters.reserve(machine.structural_parameters.len());
+        for parameter in &machine.structural_parameters {
+            parameters.push((
+                parameter.place,
+                StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+                Some(parameter.structural_type),
+            ));
+        }
+        for block in &machine.blocks {
+            for (position, parameter) in block.structural_parameters.iter().enumerate() {
+                parameters.push((
+                    parameter.place,
+                    StructuralPlaceKind::BlockParameter {
+                        block: block.id,
+                        position: parameter.position,
+                    },
+                    (usize::try_from(parameter.position).ok() == Some(position))
+                        .then_some(parameter.structural_type),
+                ));
+            }
+        }
+        if parameters.len() > 1 && !parameters.is_sorted_by_key(|(place, _, _)| *place) {
+            parameters.sort_unstable_by_key(|(place, _, _)| *place);
+        }
+    }
+    let needed_len = max_place as usize + 1;
+    if dense_buf.len() < needed_len {
+        dense_buf.resize(needed_len, DenseCarrierSlot::Empty);
+    }
+    for place in &machine.structural_places {
+        let declaration = match place.kind {
+            StructuralPlaceKind::Parameter { .. } | StructuralPlaceKind::BlockParameter { .. } => {
+                unique_by_id(&parameters, place.id, |(id, _, _)| *id)
+                    .filter(|(_, kind, _)| *kind == place.kind)
+                    .and_then(|(_, _, ty)| *ty)
+            }
+            StructuralPlaceKind::Result => machine
+                .result
+                .structural()
+                .filter(|result| result.place == place.id)
+                .map(|result| result.structural_type),
+            StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => {
+                place.kind.produced_structural_type()
+            }
+        };
+        let slot = place.id.get() as usize;
+        match dense_buf[slot] {
+            DenseCarrierSlot::Empty => {
+                dense_buf[slot] = DenseCarrierSlot::Unique(declaration);
+                dirty_buf.push(slot);
+            }
+            DenseCarrierSlot::Unique(_) | DenseCarrierSlot::Duplicate => {
+                dense_buf[slot] = DenseCarrierSlot::Duplicate;
+            }
+        }
+    }
+    MachineCarrierLookup::Dense(dense_buf.as_slice())
+}
+
+// Evidence queries share one sorted declaration roster across machines. Each
+// view resolves only its result and element before checking their relation.
+pub(super) fn structural_types_by_id<'types, 'index>(
+    types: &'types [terminal_psi::StructuralTypeDeclaration],
+    index: &'index std::sync::OnceLock<Vec<&'types terminal_psi::StructuralTypeDeclaration>>,
+) -> &'index [&'types terminal_psi::StructuralTypeDeclaration] {
+    index.get_or_init(|| {
+        let mut rows = types.iter().collect::<Vec<_>>();
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.id) {
+            rows.sort_unstable_by_key(|row| row.id);
+        }
+        rows
+    })
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct IndexedStructuralTypes<'a> {
+    pub(super) rows: &'a [&'a terminal_psi::StructuralTypeDeclaration],
+    pub(super) dense: &'a [DenseTypeSlot<'a>],
+}
+
+impl<'a> IndexedStructuralTypes<'a> {
+    #[inline]
+    pub(super) fn unique_row(
+        self,
+        id: StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let raw = id.get() as usize;
+        if let Some(&slot) = self.dense.get(raw) {
+            return match slot {
+                DenseTypeSlot::Unique(row) => Some(row),
+                DenseTypeSlot::Empty | DenseTypeSlot::Duplicate => None,
+            };
+        }
+        if let Ok(position) = usize::try_from(id.get() - 1)
+            && let Some(&row) = self.rows.get(position)
+            && row.id == id
+        {
+            let prev_dup = position > 0 && self.rows[position - 1].id == id;
+            let next_dup = self
+                .rows
+                .get(position + 1)
+                .is_some_and(|next| next.id == id);
+            return (!prev_dup && !next_dup).then_some(row);
+        }
+        unique_by_id(self.rows, id, |row| row.id).copied()
+    }
+}
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for IndexedStructuralTypes<'a> {
+    fn find_declaration(
+        &self,
+        id: StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let Ok(position) = usize::try_from(id.get() - 1)
+            && let Some(&row) = self.rows.get(position)
+            && row.id == id
+            && (position == 0 || self.rows[position - 1].id != id)
+        {
+            return Some(row);
+        }
+        let start = self.rows.partition_point(|row| row.id < id);
+        self.rows.get(start).filter(|row| row.id == id).copied()
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&terminal_psi::StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        if let Ok(position) = usize::try_from(id.get() - 1)
+            && let Some(&row) = self.rows.get(position)
+            && row.id == id
+            && (position == 0 || self.rows[position - 1].id != id)
+            && !self
+                .rows
+                .get(position + 1)
+                .is_some_and(|next| next.id == id)
+        {
+            return predicate(row);
+        }
+        let start = self.rows.partition_point(|row| row.id < id);
+        self.rows[start..]
+            .iter()
+            .take_while(|row| row.id == id)
+            .any(|row| predicate(row))
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        self.unique_row(id)
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<semantic_vocabulary::ScalarType>,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        terminal_psi::types::representation_views::declaration(
+            self.rows.iter().copied(),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let carrier = field.inline_carrier?;
+        let row = self.unique_row(carrier)?;
+        terminal_semantics::inline_carrier_declaration(std::iter::once(row), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &terminal_psi::StructuralFieldType,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let terminal_psi::StructuralFieldType::Structural(id) = field_type {
+            let row = self.unique_row(*id)?;
+            return field_type.leaf_declaration(std::iter::once(row));
+        }
+        field_type.leaf_declaration(self.rows.iter().copied())
+    }
+}
+
+pub(super) fn machine_place_types(
+    machine: &terminal_psi::TerminalMachine,
+) -> Vec<(PlaceId, Option<StructuralTypeId>)> {
+    let mut parameters = machine
+        .structural_parameters
+        .iter()
+        .map(|parameter| {
+            (
+                parameter.place,
+                StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+                Some(parameter.structural_type),
+            )
+        })
+        .collect::<Vec<_>>();
+    for block in &machine.blocks {
+        parameters.extend(block.structural_parameters.iter().enumerate().map(
+            |(position, parameter)| {
+                (
+                    parameter.place,
+                    StructuralPlaceKind::BlockParameter {
+                        block: block.id,
+                        position: parameter.position,
+                    },
+                    (usize::try_from(parameter.position).ok() == Some(position))
+                        .then_some(parameter.structural_type),
+                )
+            },
+        ));
+    }
+    if parameters.len() > 1 && !parameters.is_sorted_by_key(|(place, _, _)| *place) {
+        parameters.sort_unstable_by_key(|(place, _, _)| *place);
+    }
+    let mut places = machine
+        .structural_places
+        .iter()
+        .map(|place| {
+            let declaration = match place.kind {
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::BlockParameter { .. } => {
+                    unique_by_id(&parameters, place.id, |(id, _, _)| *id)
+                        .filter(|(_, kind, _)| *kind == place.kind)
+                        .and_then(|(_, _, ty)| *ty)
+                }
+                StructuralPlaceKind::Result => machine
+                    .result
+                    .structural()
+                    .filter(|result| result.place == place.id)
+                    .map(|result| result.structural_type),
+                StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => {
+                    place.kind.produced_structural_type()
+                }
+            };
+            (place.id, declaration)
+        })
+        .collect::<Vec<_>>();
+    if places.len() > 1 && !places.is_sorted_by_key(|(place, _)| *place) {
+        places.sort_unstable_by_key(|(place, _)| *place);
+    }
+    places
+}

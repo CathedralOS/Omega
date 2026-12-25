@@ -416,37 +416,31 @@ public machine decode_plan_flags(
         machine_count: 0u32
     };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
-        false -> DecodePlanFlags { code: first_value.code, offset: offset, value: fallback },
-        true ->
-            match first_value.value > 1u8 {
-                true -> DecodePlanFlags { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
-                false -> {
-                    let second_value: ReadU8 = read_u8(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodePlanFlags { code: second_value.code, offset: offset, value: fallback },
+    transition {
+        first_value.code != OK -> DecodePlanFlags { code: first_value.code, offset: offset, value: fallback },
+        first_value.value > 1u8 -> DecodePlanFlags { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
+        _ -> {
+            let second_value: ReadU8 = read_u8(buffer, first_value.offset);
+            transition {
+                second_value.code != OK -> DecodePlanFlags { code: second_value.code, offset: offset, value: fallback },
+                second_value.value > 1u8 -> DecodePlanFlags { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
+                _ -> {
+                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, MIN_PLAN_MACHINE_BYTES);
+                    match r2.code == OK {
+                        false -> DecodePlanFlags { code: r2.code, offset: offset, value: fallback },
                         true ->
-                            match second_value.value > 1u8 {
-                                true -> DecodePlanFlags { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
-                                false -> {
-                                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, MIN_PLAN_MACHINE_BYTES);
-                                    match r2.code == OK {
-                                        false -> DecodePlanFlags { code: r2.code, offset: offset, value: fallback },
-                                        true ->
-                                            DecodePlanFlags {
-                                                code: OK,
-                                                offset: r2.offset,
-                                                value: PlanFlags {
-                                                    has_obligations: first_value.value == 1u8,
-                                                    unscoped_recipe: second_value.value == 1u8,
-                                                    machine_count: r2.value
-                                                }
-                                            }
-                                    }
+                            DecodePlanFlags {
+                                code: OK,
+                                offset: r2.offset,
+                                value: PlanFlags {
+                                    has_obligations: first_value.value == 1u8,
+                                    unscoped_recipe: second_value.value == 1u8,
+                                    machine_count: r2.value
                                 }
                             }
                     }
                 }
             }
+        }
     }
 }

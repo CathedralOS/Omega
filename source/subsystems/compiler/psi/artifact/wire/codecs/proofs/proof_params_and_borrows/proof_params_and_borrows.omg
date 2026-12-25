@@ -444,92 +444,65 @@ public machine read_hypothesis_header_into(
     requires offset <= byte_length
     ensures result.offset <= byte_length {
     let param_read: ReadU32 = read_u32_le(buffer, byte_length, offset);
-    match param_read.code != OK {
-        true ->
-            ReadHypothesisHeader {
-                code: param_read.code,
-                offset: param_read.offset,
-                param_count: 0u32,
-                subject_count: 0u64,
-                requires_count: 0u32,
-                ensures_count: 0u32
-            },
+    transition {
+        param_read.code != OK -> hypothesis_header_error(param_read.code, param_read.offset),
         _ -> {
             let count_read: ReadU32 = read_u32_le(buffer, byte_length, param_read.offset);
-            match count_read.code != OK {
-                true ->
-                    ReadHypothesisHeader {
-                        code: count_read.code,
-                        offset: count_read.offset,
-                        param_count: 0u32,
-                        subject_count: 0u64,
-                        requires_count: 0u32,
-                        ensures_count: 0u32
-                    },
+            let subject_count: u64 = count_read.value as u64;
+            transition {
+                count_read.code != OK -> hypothesis_header_error(count_read.code, count_read.offset),
+                subject_count > out_subjects.length -> hypothesis_header_error(ERR_LIST_TOO_LONG, count_read.offset),
                 _ -> {
-                    let subject_count: u64 = count_read.value as u64;
-                    match subject_count > out_subjects.length {
-                        true ->
-                            ReadHypothesisHeader {
-                                code: ERR_LIST_TOO_LONG,
-                                offset: count_read.offset,
-                                param_count: 0u32,
-                                subject_count: 0u64,
-                                requires_count: 0u32,
-                                ensures_count: 0u32
-                            },
-                        _ -> {
-                            let subjects_cursor: WireCursor = read_subjects_loop(buffer, byte_length, count_read.offset, out_subjects, 0u64, subject_count);
-                            match subjects_cursor.code != OK {
-                                true ->
-                                    ReadHypothesisHeader {
-                                        code: subjects_cursor.code,
-                                        offset: subjects_cursor.offset,
-                                        param_count: 0u32,
-                                        subject_count: 0u64,
-                                        requires_count: 0u32,
-                                        ensures_count: 0u32
-                                    },
-                                _ -> {
-                                    let req_read: ReadU32 = read_u32_le(buffer, byte_length, subjects_cursor.offset);
-                                    match req_read.code != OK {
-                                        true ->
-                                            ReadHypothesisHeader {
-                                                code: req_read.code,
-                                                offset: req_read.offset,
-                                                param_count: 0u32,
-                                                subject_count: 0u64,
-                                                requires_count: 0u32,
-                                                ensures_count: 0u32
-                                            },
-                                        _ -> {
-                                            let ens_read: ReadU32 = read_u32_le(buffer, byte_length, req_read.offset);
-                                            match ens_read.code != OK {
-                                                true ->
-                                                    ReadHypothesisHeader {
-                                                        code: ens_read.code,
-                                                        offset: ens_read.offset,
-                                                        param_count: 0u32,
-                                                        subject_count: 0u64,
-                                                        requires_count: 0u32,
-                                                        ensures_count: 0u32
-                                                    },
-                                                _ ->
-                                                    ReadHypothesisHeader {
-                                                        code: OK,
-                                                        offset: ens_read.offset,
-                                                        param_count: param_read.value,
-                                                        subject_count: subject_count,
-                                                        requires_count: req_read.value,
-                                                        ensures_count: ens_read.value
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let subjects_cursor: WireCursor = read_subjects_loop(buffer, byte_length, count_read.offset, out_subjects, 0u64, subject_count);
+                    transition {
+                        subjects_cursor.code != OK -> hypothesis_header_error(subjects_cursor.code, subjects_cursor.offset),
+                        _ -> finish_hypothesis_counts(buffer, byte_length, subjects_cursor.offset, param_read.value, subject_count)
                     }
+                }
+            }
+        }
+    }
+
+    machine hypothesis_header_error(
+        code: u32,
+        offset: u64
+    ) -> ReadHypothesisHeader
+        ensures result.offset == offset {
+        ReadHypothesisHeader {
+            code: code,
+            offset: offset,
+            param_count: 0u32,
+            subject_count: 0u64,
+            requires_count: 0u32,
+            ensures_count: 0u32
+        }
+    }
+
+    machine finish_hypothesis_counts(
+        buffer: @[u8],
+        byte_length: u64,
+        offset: u64,
+        param_count: u32,
+        subject_count: u64
+    ) -> ReadHypothesisHeader
+        requires byte_length <= buffer.length && offset <= byte_length
+        ensures result.offset <= byte_length {
+        let req_read: ReadU32 = read_u32_le(buffer, byte_length, offset);
+        transition {
+            req_read.code != OK -> hypothesis_header_error(req_read.code, req_read.offset),
+            _ -> {
+                let ens_read: ReadU32 = read_u32_le(buffer, byte_length, req_read.offset);
+                transition {
+                    ens_read.code != OK -> hypothesis_header_error(ens_read.code, ens_read.offset),
+                    _ ->
+                        ReadHypothesisHeader {
+                            code: OK,
+                            offset: ens_read.offset,
+                            param_count: param_count,
+                            subject_count: subject_count,
+                            requires_count: req_read.value,
+                            ensures_count: ens_read.value
+                        }
                 }
             }
         }

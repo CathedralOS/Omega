@@ -1,0 +1,395 @@
+use semantic_vocabulary::{MachineId, Proposition};
+
+use crate::CodecError;
+use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
+use crate::wire_fields::Field;
+use crate::wire_fields::wire::{bounded_count, decode_canonical};
+
+use super::{
+    DOMAIN, EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError,
+    EvidenceSealValidator, EvidenceSeals, ObligationEvidenceSeal, PrecheckedIntact, ProofEvidence,
+};
+
+const OPERATION_EVIDENCE_MAGIC: &[u8; 8] = b"PSIOEVD\0";
+const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 1;
+
+pub(super) fn write_operation_evidence_seal_parts(
+    writer: &mut Writer,
+    seal: &ObligationEvidenceSeal,
+) -> Result<(), CodecError> {
+    writer.id(seal.machine);
+    writer.id(seal.obligation);
+    encode_proposition(writer, &seal.goal)?;
+    for list in [&seal.assumptions, &seal.axioms] {
+        writer.len("evidence hypotheses", list.len())?;
+        for proposition in list {
+            encode_proposition(writer, proposition)?;
+        }
+    }
+    ProofEvidence::write(writer, &seal.proof_evidence)
+}
+
+/// Encodes operation evidence as a separate companion to the semantic module.
+/// The fingerprints bind recorded parts; they grant no truth or execution
+/// authority. This record does not change the semantic module's bytes.
+pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
+    let header_bytes = OPERATION_EVIDENCE_MAGIC.len() + 2 + 2 + 32 + 4;
+    let estimated_bytes = header_bytes.saturating_add(evidence.seals.len().saturating_mul(128));
+    let mut writer = Writer::with_capacity(estimated_bytes);
+    encode_operation_evidence_into(evidence, &mut writer)?;
+    Ok(writer.finish())
+}
+
+/// Estimates encoded bytes for one evidence seal including its proof tree so
+/// parallel chunking avoids heavy stragglers and chunk buffers avoid reallocs.
+fn encode_and_verify_seal(
+    out: &mut Writer,
+    seal: &ObligationEvidenceSeal,
+) -> Result<(), CodecError> {
+    let start = out.as_bytes().len();
+    write_operation_evidence_seal_parts(out, seal)?;
+    let bytes = &out.as_bytes()[start..];
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+    let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    digest.raw(&length.to_le_bytes());
+    digest.raw(bytes);
+    if digest.finish() != seal.fingerprint {
+        return Err(CodecError::MalformedMathematicalProofEvidence(
+            "operation evidence seal fingerprint mismatch",
+        ));
+    }
+    out.bytes(&seal.fingerprint);
+    Ok(())
+}
+
+fn encode_operation_evidence_into(
+    evidence: &EvidenceSeals,
+    writer: &mut Writer,
+) -> Result<(), CodecError> {
+    writer.bytes(OPERATION_EVIDENCE_MAGIC);
+    writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
+    writer.u16(evidence.module.vocabulary_marker.get());
+    writer.bytes(evidence.module.program_fingerprint.as_bytes());
+    writer.len("operation evidence seals", evidence.seals.len())?;
+    for seal in evidence.seals.as_slice() {
+        encode_and_verify_seal(writer, seal)?;
+    }
+    Ok(())
+}
+
+/// Decodes canonical companion data and checks its recorded fingerprints.
+/// Receipt does not require proof-kernel replay (`wiki/spec/terminal-psi/product.md`,
+/// "Publication and separate consumption") and does not authorize the artifact.
+/// The receiving owner must separately authorize that artifact and validate
+/// the seals against its exact module, execution sites and goals.
+pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecError> {
+    decode_canonical(
+        bytes,
+        |reader| {
+            if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
+                return Err(CodecError::InvalidMagic);
+            }
+            let marker = reader.u16()?;
+            if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
+                return Err(CodecError::UnsupportedFormatMarker(marker));
+            }
+            let marker = reader.u16()?;
+            let vocabulary_marker = terminal_psi::VocabularyMarker::new(marker)
+                .ok_or(CodecError::UnsupportedVocabularyMarker(marker))?;
+            let module = crate::TerminalPsiIdentity {
+                vocabulary_marker,
+                program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
+            };
+            // Each row has two u64 identities and a 32-byte fingerprint, before
+            // any goal, hypotheses or proof evidence bytes. Bound allocation by
+            // that minimum, just as the shared term-table decoder does.
+            let count = bounded_count(reader, 8 + 8 + 32)?;
+            let mut seals = Vec::with_capacity(count);
+            for _ in 0..count {
+                seals.push(ObligationEvidenceSeal {
+                    machine: reader.id("operation evidence machine")?,
+                    obligation: reader.id("operation evidence obligation")?,
+                    goal: decode_proposition(reader)?,
+                    assumptions: read_operation_evidence_hypotheses(reader)?,
+                    axioms: read_operation_evidence_hypotheses(reader)?,
+                    proof_evidence: ProofEvidence::read(reader)?,
+                    fingerprint: reader.array()?,
+                });
+            }
+            let evidence = EvidenceSeals {
+                module,
+                seals: EvidenceSealList::new(seals),
+            };
+            Ok(evidence)
+        },
+        encode_operation_evidence,
+    )
+}
+
+fn read_operation_evidence_hypotheses(
+    reader: &mut Reader<'_>,
+) -> Result<Vec<Proposition>, CodecError> {
+    // A proposition has at least its u32 term count and one row tag.
+    let count = bounded_count(reader, 5)?;
+    (0..count).map(|_| decode_proposition(reader)).collect()
+}
+
+/// Why in-memory evidence cannot be attached to the requested module or scope.
+impl EncodedOperationEvidence {
+    pub fn encode(evidence: std::sync::Arc<EvidenceSeals>) -> Result<(Self, Vec<u8>), CodecError> {
+        let bytes = encode_operation_evidence(&evidence)?;
+        Ok((
+            Self {
+                evidence,
+                validated_module: std::sync::Arc::new(std::sync::OnceLock::new()),
+            },
+            bytes,
+        ))
+    }
+
+    pub fn encode_into_bytes(
+        evidence: std::sync::Arc<EvidenceSeals>,
+        out: &mut Vec<u8>,
+    ) -> Result<Self, CodecError> {
+        let mut writer = Writer::with_bytes(std::mem::take(out));
+        let result = encode_operation_evidence_into(&evidence, &mut writer);
+        *out = writer.finish();
+        result?;
+        Ok(Self {
+            evidence,
+            validated_module: std::sync::Arc::new(std::sync::OnceLock::new()),
+        })
+    }
+
+    /// Rebinds an already-verified seal bundle to a new `TerminalPsiIdentity`
+    /// in O(1) when both bundles share the exact immutable seal storage.
+    pub fn rebind_module(&self, new_evidence: std::sync::Arc<EvidenceSeals>) -> Option<Self> {
+        self.evidence
+            .seals
+            .shares_storage(&new_evidence.seals)
+            .then(|| Self {
+                evidence: new_evidence,
+                validated_module: std::sync::Arc::new(std::sync::OnceLock::new()),
+            })
+    }
+
+    pub fn evidence(&self) -> &std::sync::Arc<EvidenceSeals> {
+        &self.evidence
+    }
+
+    /// Validates every seal in this immutable bundle against the canonical
+    /// module identified by `identity`, running the full streaming validation
+    /// at most once for this bundle.
+    pub fn validate_all(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        identity: crate::TerminalPsiIdentity,
+    ) -> Result<(), EvidenceSealValidationError> {
+        if self.evidence.module != identity {
+            return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
+        }
+        self.validated_module
+            .get_or_init(|| {
+                EvidenceSealValidator::validate_all_seals(module, &self.evidence.seals, true)
+            })
+            .clone()
+    }
+
+    pub fn validator<'module, 'seals>(
+        &'seals self,
+        module: &'module terminal_psi::TerminalModule,
+    ) -> EvidenceSealValidator<'module, 'seals> {
+        let mut validator = EvidenceSealValidator::new(module, &self.evidence.seals);
+        validator.prechecked_intact = PrecheckedIntact::AllIntact;
+        validator
+    }
+
+    pub fn project_for_machines(
+        &self,
+        identity: crate::TerminalPsiIdentity,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+    ) -> Result<std::sync::Arc<EvidenceSeals>, EvidenceSealValidationError> {
+        let selected =
+            self.evidence
+                .validate_projection_scope(identity, module, selected, || {
+                    self.validate_all(module, identity)
+                })?;
+        Ok(EvidenceSeals::project_validated(&self.evidence, &selected))
+    }
+}
+
+pub(super) fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
+    let Some(&first) = sorted_ids.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = sorted_ids.len() - 1;
+    let last = sorted_ids[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_ids.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted_ids[1..last_index].binary_search(&target).is_ok()
+}
+
+fn contains_machine_in_slice(
+    sorted_machines: &[terminal_psi::TerminalMachine],
+    target: MachineId,
+) -> bool {
+    let Some(first) = sorted_machines.first() else {
+        return false;
+    };
+    if target <= first.id {
+        return target == first.id;
+    }
+    let last_index = sorted_machines.len() - 1;
+    let last = &sorted_machines[last_index];
+    if target >= last.id {
+        return target == last.id;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_machines
+            .get(slot)
+            .is_some_and(|candidate| candidate.id == target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.id.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_machines
+            .get(offset)
+            .is_some_and(|candidate| candidate.id == target)
+    {
+        return true;
+    }
+    sorted_machines[1..last_index]
+        .binary_search_by_key(&target, |machine| machine.id)
+        .is_ok()
+}
+
+impl EvidenceSeals {
+    fn validate_projection_scope(
+        &self,
+        module_identity: crate::TerminalPsiIdentity,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+        validate: impl FnOnce() -> Result<(), EvidenceSealValidationError>,
+    ) -> Result<Vec<MachineId>, EvidenceSealValidationError> {
+        if self.module != module_identity {
+            return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
+        }
+        validate()?;
+        if selected.is_empty() {
+            return Ok(Vec::new());
+        }
+        if module.machines.is_sorted_by_key(|machine| machine.id) {
+            for &machine in selected {
+                if !contains_machine_in_slice(&module.machines, machine) {
+                    return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
+                }
+            }
+        } else {
+            let mut available = module
+                .machines
+                .iter()
+                .map(|machine| machine.id)
+                .collect::<Vec<_>>();
+            available.sort_unstable();
+            for &machine in selected {
+                if !contains_machine_id(&available, machine) {
+                    return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
+                }
+            }
+        }
+        let mut selected = selected.to_vec();
+        if selected.len() > 1 {
+            if !selected.is_sorted() {
+                selected.sort_unstable();
+            }
+            selected.dedup();
+        }
+        Ok(selected)
+    }
+
+    fn clone_retained_seals(&self, selected: &[MachineId]) -> Vec<ObligationEvidenceSeal> {
+        self.seals
+            .iter()
+            .filter(|seal| contains_machine_id(selected, seal.machine))
+            .cloned()
+            .collect()
+    }
+
+    /// Validates the complete bundle before selecting one native machine scope.
+    /// Dormant evidence must be valid too: filtering cannot hide a damaged,
+    /// duplicated or foreign seal. Projection preserves the original module
+    /// identity and all retained seal coordinates and fingerprints.
+    pub fn project_for_machines(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+    ) -> Result<Self, EvidenceSealValidationError> {
+        let identity = crate::terminal_psi_identity(module)?;
+        let selected = self.validate_projection_scope(identity, module, selected, || {
+            EvidenceSealValidator::validate_all_seals(module, &self.seals, false)
+        })?;
+        let seals = if self
+            .seals
+            .iter()
+            .all(|seal| contains_machine_id(&selected, seal.machine))
+        {
+            self.seals.clone()
+        } else {
+            EvidenceSealList::new(self.clone_retained_seals(&selected))
+        };
+        Ok(Self {
+            module: self.module,
+            seals,
+        })
+    }
+
+    fn project_validated(
+        evidence: &std::sync::Arc<Self>,
+        selected: &[MachineId],
+    ) -> std::sync::Arc<Self> {
+        if evidence
+            .seals
+            .iter()
+            .all(|seal| contains_machine_id(selected, seal.machine))
+        {
+            return std::sync::Arc::clone(evidence);
+        }
+        std::sync::Arc::new(Self {
+            module: evidence.module,
+            seals: EvidenceSealList::new(evidence.clone_retained_seals(selected)),
+        })
+    }
+}
