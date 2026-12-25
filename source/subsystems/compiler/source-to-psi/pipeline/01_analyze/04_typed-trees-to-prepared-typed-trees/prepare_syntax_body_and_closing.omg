@@ -578,7 +578,8 @@ machine caller_type(
             index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
             _ -> {
                 let ty: u32 = match {
-                    |pside|::spec_has_const_value_get(specs, index) -> |tside|::intern_u64_argument(@mutable typed.pool, |pside|::spec_const_values_get(specs, index)),
+                    |pside|::spec_has_const_value_get(specs, index) ->
+                        |tside|::intern_u64_argument(@mutable typed.pool, |pside|::spec_const_values_get(specs, index)),
                     callback != 0 && |pside|::spec_type_args_get(specs, index) == callback -> signature,
                     _ -> |pside|::argument_type(specs, index, |tside|::sym_types_slice(typed))
                 };
@@ -1025,8 +1026,16 @@ public machine close_type(
                 has_const: false,
                 const_value: 0u64
             },
-        |rside|::symbol_parent_get(resolved, id - 1) != caller && (generic_owner == |rside|::SYMBOL_NONE || |rside|::symbol_parent_get(resolved, id - 1) != generic_owner) -> missing,
-        _ -> close_binder_argument(resolved, specs, cursor, |rside|::symbol_parent_get(resolved, id - 1) as u64, |rside|::symbol_decl_index_get(resolved, id - 1) as u64)
+        |rside|::symbol_parent_get(resolved, id - 1) != caller && (generic_owner == |rside|::SYMBOL_NONE || |rside|::symbol_parent_get(resolved, id - 1) != generic_owner) ->
+            missing,
+        _ ->
+            close_binder_argument(
+                resolved,
+                specs,
+                cursor,
+                |rside|::symbol_parent_get(resolved, id - 1) as u64,
+                |rside|::symbol_decl_index_get(resolved, id - 1) as u64
+            )
     }
 }
 
@@ -1302,6 +1311,10 @@ machine close_specialized_types(
     close_specs(resolved, typed, specs, 0u64, spec_limit);
     mutable open_bits: [u64; TYPE_BITSET_WORDS];
     close_data_fields(resolved, typed, 0u64, @mutable open_bits);
+    match (typed.pool.count as u64) >= |tside|::MAX_TYPES || (typed.pool.args_count as u64) >= |tside|::MAX_TYPE_ARGS {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, typed.pool.count, typed.pool.args_count),
+        false -> {}
+    };
 
     machine has_bit(
         bits: @[u64; TYPE_BITSET_WORDS],
@@ -1379,7 +1392,8 @@ machine close_specialized_types(
                         left > 0u32 && (left as u64) <= slot && has_bit(bits, (left as u64) - 1u64),
                     kind == |tside|::TY_KIND_ARRAY ->
                         (left > 0u32 && (left as u64) <= slot && has_bit(bits, (left as u64) - 1u64)) || array_len_owned(resolved, pool, slot, owner),
-                    kind == |tside|::TY_KIND_GENERIC_INSTANCE -> args_depend(pool, bits, slot, |tside|::pool_data_b_get(pool, slot) as u64, |tside|::pool_data_c_get(pool, slot) as u64),
+                    kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
+                        args_depend(pool, bits, slot, |tside|::pool_data_b_get(pool, slot) as u64, |tside|::pool_data_c_get(pool, slot) as u64),
                     _ -> false
                 };
                 match hit {
@@ -1576,8 +1590,10 @@ machine close_specialized_types(
                 let parent: u32 = |rside|::symbol_parent_get(resolved, slot);
                 let kind: u8 = |rside|::symbol_kind_get(resolved, slot);
                 let direct_field: bool8 = kind == |rside|::KIND_FIELD && parent == owner;
-                let variant_field: bool8 = kind == |rside|::KIND_FIELD && parent > 0u32 && (parent as u64) <= limit && |rside|::symbol_kind_get(resolved, (parent - 1u32) as u64) == |rside|::KIND_VARIANT
-                    && |rside|::symbol_parent_get(resolved, (parent - 1u32) as u64) == owner;
+                let variant_field: bool8 = kind == |rside|::KIND_FIELD && parent > 0u32 && (parent as u64) <= limit && |rside|::symbol_kind_get(
+                    resolved,
+                    (parent - 1u32) as u64
+                ) == |rside|::KIND_VARIANT && |rside|::symbol_parent_get(resolved, (parent - 1u32) as u64) == owner;
                 match direct_field || variant_field {
                     true -> retain_field(resolved, typed, receiver, (slot + 1u64) as u32),
                     false -> {}
@@ -1614,7 +1630,13 @@ machine close_specialized_types(
                             (slot + 1u64) as u32
                         ) in |tside|::FixedArrayLength::ConstParameter),
                     kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
-                        args_depend(@typed.pool, open_bits, slot, |tside|::pool_data_b_get(@typed.pool, slot) as u64, |tside|::pool_data_c_get(@typed.pool, slot) as u64),
+                        args_depend(
+                            @typed.pool,
+                            open_bits,
+                            slot,
+                            |tside|::pool_data_b_get(@typed.pool, slot) as u64,
+                            |tside|::pool_data_c_get(@typed.pool, slot) as u64
+                        ),
                     _ -> false
                 };
                 match is_open {

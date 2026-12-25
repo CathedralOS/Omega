@@ -4,7 +4,7 @@ use publication_facts.omg as publication;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
 public const MAX_TYPES: u64 = 65535u64;
-public const MAX_TYPE_ARGS: u64 = 131072u64;
+public const MAX_TYPE_ARGS: u64 = 524288u64;
 public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
 public const MAX_ERASED_DATA: u64 = 256u64;
 

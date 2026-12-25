@@ -19,7 +19,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // All selected files share one type pool. Keep type IDs within u16 (1..=65535)
 // while scaling to full compiler self-hosting closures.
 public const MAX_TYPES: u64 = 65535u64;
-public const MAX_TYPE_ARGS: u64 = 131072u64;
+public const MAX_TYPE_ARGS: u64 = 524288u64;
 public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
 public const MAX_EMPTY_DATA: u64 = 256u64;
 public const MAX_ERASED_DATA: u64 = 1024u64;
