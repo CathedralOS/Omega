@@ -1,6 +1,14 @@
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use {syntax_trees_text}/storage/string_pool.omg as strings;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use read/proofs/parameter_bounds.omg as pbounds;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg as references;
 use {stage05_array_storage}/extents.omg;
@@ -215,4 +223,413 @@ public machine test_private_progress_refuses_malformed_graph_before_publishing()
     offsets[1] = 2;
     require_ok(!|private_progress|::settle(@mutable rows[..], @offsets[..], @targets[..]));
     require_ok(rows[0].progress.may_diverge && !rows[1].progress.may_diverge);
+}
+
+machine s05_make_handle(
+    index: u64
+) -> |rel|::PageHandle
+    requires index <= 4294967295u64 {
+    |rel|::PageHandle { arena_index: index as u32, generation: 1u32 }
+}
+
+machine s05_make_span(
+    start: u64,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires start <= 4294967295u64 && count <= 4294967295u64 {
+    |rel|::PageHandleSpan { start: s05_make_handle(start), count: count as u32 }
+}
+
+machine s05_make_name(
+    table: @mutable |exprs|::ExpressionTable
+) -> |exprs|::ExpressionNode {
+    |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(table, |ids|::ident_missing(), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    }
+}
+
+public machine test_shared_ref_depth2_capacity_and_swap_buffer_lowering_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            |rside|::init_side_table(@mutable resolved);
+            let inner_name: u32 = |rside|::intern_name(@mutable resolved.names, "Inner");
+            let buf_name: u32 = |rside|::intern_name(@mutable resolved.names, "Buf");
+            let count_name: u32 = |rside|::intern_name(@mutable resolved.names, "count");
+            let run_name: u32 = |rside|::intern_name(@mutable resolved.names, "run");
+            let length_name: u32 = |rside|::intern_name(@mutable resolved.names, "length");
+            let cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "capacity");
+            let swap_name: u32 = |rside|::intern_name(@mutable resolved.names, "swap_buffer");
+            let buf_param_name: u32 = |rside|::intern_name(@mutable resolved.names, "buffer");
+            let slot_param_name: u32 = |rside|::intern_name(@mutable resolved.names, "slot");
+            let rep_param_name: u32 = |rside|::intern_name(@mutable resolved.names, "replacement");
+            let mut_other_name: u32 = |rside|::intern_name(@mutable resolved.names, "other_mut");
+
+            let inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, inner_name, true, 0u32, 0u64, 1u64);
+            let buf_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, buf_name, true, 0u32, 1u64, 2u64);
+            let count_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, inner_sym, count_name, true, 0u32, 2u64, 3u64);
+            let run_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, buf_sym, run_name, true, 0u32, 3u64, 4u64);
+            let length_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, buf_sym, length_name, true, 0u32, 4u64, 5u64);
+            let cap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, cap_name, true, 0u32, 5u64, 6u64);
+            let swap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, swap_name, true, 0u32, 6u64, 7u64);
+            let buf_param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, cap_sym, buf_param_name, false, 0u32, 7u64, 8u64);
+            let slot_param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, swap_sym, slot_param_name, false, 0u32, 8u64, 9u64);
+            let rep_param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, swap_sym, rep_param_name, false, 0u32, 9u64, 10u64);
+            let mut_other_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, swap_sym, mut_other_name, false, 0u32, 10u64, 11u64);
+
+            match |tside|::typed_syntax_side_table_create() {
+                |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                    |tside|::init_typed_side_table(@mutable typed);
+                    let inner_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+                    let buf_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
+                    let shared_buf_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, buf_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+                    let mut_buf_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, buf_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+
+                    match |pside|::prepared_syntax_side_table_create() {
+                        |pside|::PreparedCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                            mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                            |pside|::init_prepared_side_table(@mutable prepared);
+                            |pside|::sym_field_offset_set(@mutable prepared, (run_sym -| 1u32) as u64, 0u32);
+                            |pside|::sym_field_offset_set(@mutable prepared, (length_sym -| 1u32) as u64, 1u32);
+                            |pside|::sym_field_offset_set(@mutable prepared, (count_sym -| 1u32) as u64, 0u32);
+
+                            match |trees|::syntax_tree_tables_create() {
+                                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                    |trees|::clear(@mutable tables);
+                                    tables.text.sources[0].generation = 1u32;
+
+                                    // 0: result (cap_sym)
+                                    let n0: |exprs|::ExpressionNode = s05_make_name(@mutable tables.expressions);
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, n0);
+                                    |rside|::result_owner_set(@mutable resolved, 0u64, cap_sym);
+                                    |tside|::expr_types_set(@mutable typed, 0u64, |tside|::TYPE_U64);
+
+                                    // 1: buffer (@Buf), 2: buffer.run, 3: buffer.run.count, 4: result == buffer.run.count
+                                    let n1: |exprs|::ExpressionNode = s05_make_name(@mutable tables.expressions);
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, n1);
+                                    |rside|::expr_syms_set(@mutable resolved, 1u64, buf_param_sym);
+                                    |tside|::expr_types_set(@mutable typed, 1u64, shared_buf_ty);
+
+                                    let m0: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(2u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Member { slot: m0 });
+                                    |tside|::member_fields_set(@mutable typed, 2u64, run_sym);
+                                    |tside|::expr_types_set(@mutable typed, 2u64, inner_ty);
+
+                                    let m1: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(3u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Member { slot: m1 });
+                                    |tside|::member_fields_set(@mutable typed, 3u64, count_sym);
+                                    |tside|::expr_types_set(@mutable typed, 3u64, |tside|::TYPE_U64);
+
+                                    |exprs|::expr_nodes_set(
+                                        @mutable tables.expressions,
+                                        4u64,
+                                        |exprs|::ExpressionNode::Binary {
+                                            expression: |exprs|::TableBinaryExpression {
+                                                operator: |exprs|::BinaryOperator::Equal,
+                                                left: s05_make_handle(1u64),
+                                                right: s05_make_handle(4u64),
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    |tside|::expr_types_set(@mutable typed, 4u64, |tside|::TYPE_BOOL);
+
+                                    // 5: slot (@mutable Buf), 6: slot.run, 7: slot.run.count
+                                    let n5: |exprs|::ExpressionNode = s05_make_name(@mutable tables.expressions);
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 5u64, n5);
+                                    |rside|::expr_syms_set(@mutable resolved, 5u64, slot_param_sym);
+                                    |tside|::expr_types_set(@mutable typed, 5u64, mut_buf_ty);
+
+                                    let m2: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(6u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 6u64, |exprs|::ExpressionNode::Member { slot: m2 });
+                                    |tside|::member_fields_set(@mutable typed, 6u64, run_sym);
+                                    |tside|::expr_types_set(@mutable typed, 6u64, inner_ty);
+
+                                    let m3: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(7u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 7u64, |exprs|::ExpressionNode::Member { slot: m3 });
+                                    |tside|::member_fields_set(@mutable typed, 7u64, count_sym);
+                                    |tside|::expr_types_set(@mutable typed, 7u64, |tside|::TYPE_U64);
+
+                                    // 8: replacement (Buf), 9: replacement.run, 10: replacement.run.count, 11: slot.run.count == replacement.run.count
+                                    let n8: |exprs|::ExpressionNode = s05_make_name(@mutable tables.expressions);
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 8u64, n8);
+                                    |rside|::expr_syms_set(@mutable resolved, 8u64, rep_param_sym);
+                                    |tside|::expr_types_set(@mutable typed, 8u64, buf_ty);
+
+                                    let m4: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(9u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 9u64, |exprs|::ExpressionNode::Member { slot: m4 });
+                                    |tside|::member_fields_set(@mutable typed, 9u64, run_sym);
+                                    |tside|::expr_types_set(@mutable typed, 9u64, inner_ty);
+
+                                    let m5: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(10u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 10u64, |exprs|::ExpressionNode::Member { slot: m5 });
+                                    |tside|::member_fields_set(@mutable typed, 10u64, count_sym);
+                                    |tside|::expr_types_set(@mutable typed, 10u64, |tside|::TYPE_U64);
+
+                                    |exprs|::expr_nodes_set(
+                                        @mutable tables.expressions,
+                                        11u64,
+                                        |exprs|::ExpressionNode::Binary {
+                                            expression: |exprs|::TableBinaryExpression {
+                                                operator: |exprs|::BinaryOperator::Equal,
+                                                left: s05_make_handle(8u64),
+                                                right: s05_make_handle(11u64),
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    |tside|::expr_types_set(@mutable typed, 11u64, |tside|::TYPE_BOOL);
+
+                                    // 12: replacement.length, 13: slot.run.count == replacement.length
+                                    let m6: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(9u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 12u64, |exprs|::ExpressionNode::Member { slot: m6 });
+                                    |tside|::member_fields_set(@mutable typed, 12u64, length_sym);
+                                    |tside|::expr_types_set(@mutable typed, 12u64, |tside|::TYPE_U64);
+
+                                    |exprs|::expr_nodes_set(
+                                        @mutable tables.expressions,
+                                        13u64,
+                                        |exprs|::ExpressionNode::Binary {
+                                            expression: |exprs|::TableBinaryExpression {
+                                                operator: |exprs|::BinaryOperator::Equal,
+                                                left: s05_make_handle(8u64),
+                                                right: s05_make_handle(13u64),
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    |tside|::expr_types_set(@mutable typed, 13u64, |tside|::TYPE_BOOL);
+
+                                    // 14: other_mut (@mutable Buf), 15: other_mut.run, 16: other_mut.run.count, 17: slot.run.count == other_mut.run.count
+                                    let n14: |exprs|::ExpressionNode = s05_make_name(@mutable tables.expressions);
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 14u64, n14);
+                                    |rside|::expr_syms_set(@mutable resolved, 14u64, mut_other_sym);
+                                    |tside|::expr_types_set(@mutable typed, 14u64, mut_buf_ty);
+
+                                    let m7: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(15u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 15u64, |exprs|::ExpressionNode::Member { slot: m7 });
+                                    |tside|::member_fields_set(@mutable typed, 15u64, run_sym);
+                                    |tside|::expr_types_set(@mutable typed, 15u64, inner_ty);
+
+                                    let m8: u32 = |exprs|::store_member(
+                                        @mutable tables.expressions,
+                                        |exprs|::TableMemberExpression { receiver: s05_make_handle(16u64), .. }
+                                    );
+                                    |exprs|::expr_nodes_set(@mutable tables.expressions, 16u64, |exprs|::ExpressionNode::Member { slot: m8 });
+                                    |tside|::member_fields_set(@mutable typed, 16u64, count_sym);
+                                    |tside|::expr_types_set(@mutable typed, 16u64, |tside|::TYPE_U64);
+
+                                    |exprs|::expr_nodes_set(
+                                        @mutable tables.expressions,
+                                        17u64,
+                                        |exprs|::ExpressionNode::Binary {
+                                            expression: |exprs|::TableBinaryExpression {
+                                                operator: |exprs|::BinaryOperator::Equal,
+                                                left: s05_make_handle(8u64),
+                                                right: s05_make_handle(17u64),
+                                                ..
+                                            }
+                                        }
+                                    );
+                                    |tside|::expr_types_set(@mutable typed, 17u64, |tside|::TYPE_BOOL);
+                                    tables.expressions.count = 18u64;
+
+                                    match |machines|::clause_page_create() {
+                                        |machines|::ClausePageCreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                            mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            |machines|::clause_facts_set(
+                                                @mutable clauses,
+                                                0u64,
+                                                |machines|::ProofFact::Expression { value: s05_make_handle(5u64) }
+                                            );
+                                            |machines|::clause_facts_set(
+                                                @mutable clauses,
+                                                1u64,
+                                                |machines|::ProofFact::Expression { value: s05_make_handle(12u64) }
+                                            );
+                                            |machines|::clause_facts_set(
+                                                @mutable clauses,
+                                                2u64,
+                                                |machines|::ProofFact::Expression { value: s05_make_handle(14u64) }
+                                            );
+                                            |machines|::clause_facts_set(
+                                                @mutable clauses,
+                                                3u64,
+                                                |machines|::ProofFact::Expression { value: s05_make_handle(18u64) }
+                                            );
+                                            clauses.fact_count = 4u32;
+                                            |tside|::fact_values_set(@mutable typed, 0u64, s05_make_handle(5u64));
+                                            |tside|::fact_values_set(@mutable typed, 1u64, s05_make_handle(12u64));
+                                            |tside|::fact_values_set(@mutable typed, 2u64, s05_make_handle(14u64));
+                                            |tside|::fact_values_set(@mutable typed, 3u64, s05_make_handle(18u64));
+
+                                            match |ir|::lowered_program_create() {
+                                                |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+                                                    mutable program: |ir|::LoweredProgram = move program_init;
+                                                    |ir|::init_lowered_program(@mutable program);
+                                                    let cap_param_local: u32 = |ir|::append_local(@mutable program, buf_param_sym, shared_buf_ty, true, false);
+                                                    let slot_local: u32 = |ir|::append_local(@mutable program, slot_param_sym, mut_buf_ty, true, false);
+                                                    let rep_local: u32 = |ir|::append_local(@mutable program, rep_param_sym, buf_ty, true, false);
+                                                    let mut_other_local: u32 = |ir|::append_local(@mutable program, mut_other_sym, mut_buf_ty, true, false);
+                                                    _ = |ir|::set_machines_at(
+                                                        @mutable program,
+                                                        0u64,
+                                                        |ir|::LoweredMachine {
+                                                            sym_id: cap_sym,
+                                                            spec_id: 1u32,
+                                                            param_start: 0u32,
+                                                            param_count: 1u32,
+                                                            local_start: 0u32,
+                                                            local_count: 1u32,
+                                                            return_type: |tside|::TYPE_U64,
+                                                            ..
+                                                        }
+                                                    );
+                                                    _ = |ir|::set_machines_at(
+                                                        @mutable program,
+                                                        1u64,
+                                                        |ir|::LoweredMachine {
+                                                            sym_id: swap_sym,
+                                                            spec_id: 2u32,
+                                                            param_start: 1u32,
+                                                            param_count: 3u32,
+                                                            local_start: 1u32,
+                                                            local_count: 3u32,
+                                                            return_type: buf_ty,
+                                                            ..
+                                                        }
+                                                    );
+                                                    program.machine_count = 2u32;
+
+                                                    // 1. Positive: `capacity(buffer: @Buf)` lowers `ensures result == buffer.run.count`.
+                                                    |pbounds|::lower(
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @clauses,
+                                                        s05_make_span(0u64, 1u64),
+                                                        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+                                                        @mutable program
+                                                    );
+                                                    require_ok(!|ir|::residual_ensures_at(@program, 0u64));
+                                                    require_ok(program.result_upper_bound_count == 1u64);
+                                                    let rub: |ir|::ResultUpperBound = |ir|::result_upper_bounds_at(@program, 0u64);
+                                                    require_ok(rub.owner == 0u64 && rub.param_local == cap_param_local && rub.equal && !rub.strict
+                                                        && rub.field_offset == 1u32 && rub.field_offset_inner == 1u32);
+
+                                                    // 2. Positive: `swap_buffer(slot: @mutable Buf, replacement: Buf)` lowers same-path equality.
+                                                    |pbounds|::lower(
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @clauses,
+                                                        s05_make_span(1u64, 1u64),
+                                                        |pbounds|::Target::Machine { machine_index: 1u64, postcondition: true },
+                                                        @mutable program
+                                                    );
+                                                    require_ok(!|ir|::residual_ensures_at(@program, 1u64));
+                                                    require_ok(program.ensures_field_bound_count == 1u64);
+                                                    let efb: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(@program, 0u64);
+                                                    require_ok(efb.owner == 1u64 && efb.param_local == slot_local && efb.value_param == rep_local
+                                                        && efb.value_param_same_path && efb.prefix_depth == 2u64 && efb.prefix_offsets[0] == 0u32
+                                                        && efb.prefix_offsets[1] == 0u32 && !efb.lower && !efb.upper && !efb.strict);
+
+                                                    // 3. Negative twin: mismatched field paths (`slot.run.count == replacement.length`) fail closed.
+                                                    |pbounds|::lower(
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @clauses,
+                                                        s05_make_span(2u64, 1u64),
+                                                        |pbounds|::Target::Machine { machine_index: 1u64, postcondition: true },
+                                                        @mutable program
+                                                    );
+                                                    require_ok(|ir|::residual_ensures_at(@program, 1u64));
+                                                    require_ok(program.ensures_field_bound_count == 1u64);
+
+                                                    // 4. Negative twin: `@mutable` RHS (`slot.run.count == other_mut.run.count`) fails closed.
+                                                    _ = |ir|::set_residual_ensures(@mutable program, 1u64, false);
+                                                    require_ok(mut_other_local != 0u32);
+                                                    |pbounds|::lower(
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @clauses,
+                                                        s05_make_span(3u64, 1u64),
+                                                        |pbounds|::Target::Machine { machine_index: 1u64, postcondition: true },
+                                                        @mutable program
+                                                    );
+                                                    require_ok(|ir|::residual_ensures_at(@program, 1u64));
+                                                    require_ok(program.ensures_field_bound_count == 1u64);
+
+                                                    |ir|::lowered_program_release(move program);
+                                                }
+                                            };
+                                            |machines|::clause_page_release(move clauses);
+                                        }
+                                    };
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                }
+                            };
+                            |pside|::prepared_syntax_side_table_release(move prepared);
+                        }
+                    };
+                    |tside|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }

@@ -1809,6 +1809,24 @@ machine reverse_offsets_8(
     }
 }
 
+machine same_prefix_offsets_8(
+    left: @[u32; 8],
+    right: @[u32; 8],
+    index: u64,
+    depth: u64
+) -> bool8
+    requires index <= depth && depth <= 8u64
+    terminates by depth - index {
+    transition index >= depth {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                true -> same_prefix_offsets_8(left, right, index + 1u64, depth),
+                false -> false
+            }
+    }
+}
+
 // Walk from leaf to root once. Fields above a constant subscript
 // form the suffix. Without a subscript every field is in the prefix.
 machine extract_ensures_field_path(
@@ -1822,8 +1840,37 @@ machine extract_ensures_field_path(
     allow_index: bool8,
     out: @mutable |ir|::EnsuresFieldBound
 ) -> bool8 {
+    extract_ensures_field_path_mode(tables, resolved, typed, prepared, slot, machine_row, program, allow_index, false, out)
+}
+
+public machine extract_param_field_path(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_row: |ir|::LoweredMachine,
+    program: @|ir|::LoweredProgram,
+    allow_index: bool8,
+    out: @mutable |ir|::EnsuresFieldBound
+) -> bool8 {
+    extract_ensures_field_path_mode(tables, resolved, typed, prepared, slot, machine_row, program, allow_index, true, out)
+}
+
+machine extract_ensures_field_path_mode(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_row: |ir|::LoweredMachine,
+    program: @|ir|::LoweredProgram,
+    allow_index: bool8,
+    allow_shared_or_value: bool8,
+    out: @mutable |ir|::EnsuresFieldBound
+) -> bool8 {
     mutable reversed: [u32; 8];
-    let ok: bool8 = walk(tables, resolved, typed, prepared, slot, machine_row, program, @mutable reversed, 0u64, allow_index, out);
+    let ok: bool8 = walk(tables, resolved, typed, prepared, slot, machine_row, program, @mutable reversed, 0u64, allow_index, allow_shared_or_value, out);
     transition ok {
         false -> false,
         true -> {
@@ -1849,6 +1896,7 @@ machine extract_ensures_field_path(
         reversed: @mutable [u32; 8],
         depth: u64,
         allow_index: bool8,
+        allow_shared_or_value: bool8,
         out: @mutable |ir|::EnsuresFieldBound
     ) -> bool8
         terminates by slot {
@@ -1872,16 +1920,34 @@ machine extract_ensures_field_path(
                                     |rside|::expr_syms_get(resolved, slot)
                                 );
                                 let lid: u64 = local_id as u64;
-                                match lid > 0u64 && lid <= program.locals.length && |ir|::locals_at(program, lid - 1u64).is_param && |tside|::type_kind(
-                                        @typed.pool,
-                                        |ir|::locals_at(program, lid - 1u64).type_id as u32
-                                    ) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, |ir|::locals_at(program, lid - 1u64).type_id as u32) == |tside|::REF_ACCESS_MUTABLE {
+                                transition lid > 0u64 && lid <= program.locals.length && |ir|::locals_at(program, lid - 1u64).is_param {
+                                    false -> false,
                                     true -> {
-                                        out.param_local = local_id;
-                                        out.prefix_depth = depth;
-                                        true
-                                    },
-                                    false -> false
+                                        let local_row: |ir|::LoweredLocal = |ir|::locals_at(program, lid - 1u64);
+                                        let local_ty: u32 = local_row.type_id as u32;
+                                        let local_kind: u8 = |tside|::type_kind(@typed.pool, local_ty);
+                                        let access_ok: bool8 = match allow_shared_or_value {
+                                            false ->
+                                                local_kind == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, local_ty) == |tside|::REF_ACCESS_MUTABLE,
+                                            true ->
+                                                match local_kind == |tside|::TY_KIND_REFERENCE {
+                                                    true -> {
+                                                        let ref_access: u32 = |tside|::type_data_b(@typed.pool, local_ty);
+                                                        ref_access == |tside|::REF_ACCESS_MUTABLE || ref_access == |tside|::REF_ACCESS_SHARED
+                                                    },
+                                                    false ->
+                                                        !local_row.is_mutable && (local_kind == |tside|::TY_KIND_DATA || local_kind == |tside|::TY_KIND_GENERIC_INSTANCE)
+                                                }
+                                        };
+                                        match access_ok {
+                                            true -> {
+                                                out.param_local = local_id;
+                                                out.prefix_depth = depth;
+                                                true
+                                            },
+                                            false -> false
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -1898,7 +1964,7 @@ machine extract_ensures_field_path(
                                 out.index_const = |pside|::expr_const_get(prepared, idx_idx - 1u64).u64_val;
                                 out.suffix_depth = depth;
                                 reverse_offsets_8(reversed, @mutable out.suffix_offsets, 0, depth);
-                                walk(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, reversed, 0, false, out)
+                                walk(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, reversed, 0, false, allow_shared_or_value, out)
                             }
                         }
                     },
@@ -1913,7 +1979,20 @@ machine extract_ensures_field_path(
                             false -> false,
                             true -> {
                                 reversed[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
-                                walk(tables, resolved, typed, prepared, recv - 1u64, machine_row, program, reversed, depth + 1u64, allow_index, out)
+                                walk(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    recv - 1u64,
+                                    machine_row,
+                                    program,
+                                    reversed,
+                                    depth + 1u64,
+                                    allow_index,
+                                    allow_shared_or_value,
+                                    out
+                                )
                             }
                         }
                     },
@@ -1967,6 +2046,69 @@ public machine retain_ensures_field_bound_param(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, variable, input, lower, upper, strict, false, program)
+}
+
+machine retain_ensures_same_path_param_field(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    row: |ir|::LoweredMachine,
+    machine_index: u64,
+    variable: u64,
+    input: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let type_ok: bool8 = variable < typed.expr_types.length && input < typed.expr_types.length && |tside|::type_kind(
+        @typed.pool,
+        |tside|::expr_types_get(typed, variable)
+    ) == |tside|::TY_KIND_INT && |pb_root|::substituted_expr_type(resolved, typed, prepared, row, |tside|::expr_types_get(typed, variable)) == |pb_root|::substituted_expr_type(
+        resolved,
+        typed,
+        prepared,
+        row,
+        |tside|::expr_types_get(typed, input)
+    );
+    transition type_ok {
+        false -> false,
+        true -> {
+            mutable lhs_bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, value_param_same_path: true, .. };
+            mutable rhs_probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
+            let lhs_ok: bool8 = extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, false, @mutable lhs_bound)
+                && lhs_bound.param_local != 0u32 && !lhs_bound.has_index && lhs_bound.suffix_depth == 0u64 && lhs_bound.prefix_depth >= 1u64 && lhs_bound.prefix_depth <= 8u64;
+            let rhs_ok: bool8 = lhs_ok && extract_param_field_path(tables, resolved, typed, prepared, input, row, program, false, @mutable rhs_probe)
+                && rhs_probe.param_local != 0u32 && rhs_probe.param_local != lhs_bound.param_local && !rhs_probe.has_index && rhs_probe.suffix_depth == 0u64
+                && rhs_probe.prefix_depth == lhs_bound.prefix_depth && same_prefix_offsets_8(
+                @lhs_bound.prefix_offsets,
+                @rhs_probe.prefix_offsets,
+                0u64,
+                lhs_bound.prefix_depth
+            );
+            let rpid: u64 = rhs_probe.param_local as u64;
+            let rhs_immutable: bool8 = rhs_ok && rpid > 0u64 && rpid <= program.locals.length && rpid <= (program.local_count as u64) && |ir|::locals_at(
+                program,
+                rpid - 1u64
+            ).is_param && !|ir|::locals_at(program, rpid - 1u64).is_mutable && (|tside|::type_kind(
+                @typed.pool,
+                |ir|::locals_at(program, rpid - 1u64).type_id as u32
+            ) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, |ir|::locals_at(program, rpid - 1u64).type_id as u32) == |tside|::REF_ACCESS_SHARED);
+            transition rhs_immutable {
+                false -> false,
+                true -> {
+                    lhs_bound.value_param = rhs_probe.param_local;
+                    let appended: bool8 = |ir|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
+                    match appended && machine_index < |ir|::MAX_LOWERED_MACHINES {
+                        true -> {
+                            _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
+                        },
+                        false -> {}
+                    };
+                    appended
+                }
+            }
+        }
+    }
 }
 
 machine retain_ensures_field_bound_param_mode(
@@ -2041,7 +2183,18 @@ machine retain_ensures_field_bound_param_mode(
                         @mutable peer
                     ) && peer.param_local == 0 && peer.prefix_depth == 1 && peer.prefix_offsets[0] < 4294967295;
                     transition !valid_param && !sibling {
-                        true -> false,
+                        true ->
+                            !lower && !upper && !strict && !is_name && !is_length && retain_ensures_same_path_param_field(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                row,
+                                machine_index,
+                                variable,
+                                input,
+                                program
+                            ),
                         false -> {
                             mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
                                 owner: machine_index,

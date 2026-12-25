@@ -781,6 +781,7 @@ public data EnsuresFieldBound [copy] {
     suffix_depth: u64;
     value_param: u32;
     value_param_is_length: bool8;
+    value_param_same_path: bool8;
     lower: bool8;
     upper: bool8;
     strict: bool8;
@@ -10842,7 +10843,10 @@ public machine set_machines_at(
     transition slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<LoweredMachine>(@mutable program.machines, slot + 1u64) {
+            transition |dyn|::ensure_len_zeroed_in_place::<LoweredMachine>(@mutable program.machines, slot + 1u64) && |dyn|::ensure_len_zeroed_in_place::<MachineContractRow>(
+                    @mutable program.machine_meta,
+                    slot + 1u64
+                ) {
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredMachine] = |dyn|::as_mut_slice::<LoweredMachine>(@mutable program.machines);

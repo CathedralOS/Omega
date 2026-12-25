@@ -12970,3 +12970,114 @@ public machine test_mod_projected_divisor_precond_twins()
     |checks|::verdict_release(move verdict);
     |ir|::lowered_program_release(move program);
 }
+
+public machine test_ensures_field_bound_value_param_same_path_twins()
+    satisfies ResultProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    run_case(0u8, true);
+    run_case(1u8, false);
+    run_case(2u8, false);
+    run_case(3u8, false);
+
+    machine run_case(
+        mode: u8,
+        expect_admit: bool8
+    )
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+        run_case_inner(@mutable program, @mutable verdict, mode, expect_admit);
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+    }
+
+    machine run_case_inner(
+        program: @mutable |ir|::LoweredProgram,
+        verdict: @mutable |checks|::CheckedProgramVerdict,
+        mode: u8,
+        expect_admit: bool8
+    )
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        |fixture_types|::seed(@mutable program.types);
+        let inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+        let outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 11u32, 0u32, 0u32);
+        let mut_outer_ref: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, outer, 1u32, 0u32);
+        |ir|::init_lowered_program(program);
+        |ir|::set_record_at(program, 9u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+        |ir|::set_record_at(program, 10u64, |ir|::SourceRecord::Fields { first: 1u32, count: 2u32 });
+        _ = |ir|::set_fields_at(program, 0u64, |ir|::SourceField { symbol: 12u32, type_id: |types|::TYPE_U64,.. });
+        _ = |ir|::set_fields_at(program, 1u64, |ir|::SourceField { symbol: 13u32, type_id: inner,.. });
+        _ = |ir|::set_fields_at(program, 2u64, |ir|::SourceField { symbol: 14u32, type_id: |types|::TYPE_U64,.. });
+        _ = |types|::set_sym_type(@mutable program.types, 11u64, |types|::TYPE_U64);
+        _ = |types|::set_sym_type(@mutable program.types, 12u64, inner);
+        _ = |types|::set_sym_type(@mutable program.types, 13u64, |types|::TYPE_U64);
+        program.field_count = 3u64;
+
+        let slot_param: u32 = |ir|::append_local(program, 1u32, mut_outer_ref, true, false);
+        let rep_param: u32 = |ir|::append_local(program, 2u32, outer, true, false);
+        let other_param: u32 = |ir|::append_local(program, 3u32, outer, true, false);
+        let entry: u32 = |ir|::append_block(program);
+        _ = |ir|::append_inst(program, entry, |ir|::OP_PARAM, mut_outer_ref, slot_param, 0u32, 0u64);
+        let rep_val: u32 = |ir|::append_inst(program, entry, |ir|::OP_PARAM, outer, rep_param, 0u32, 0u64);
+        let other_val: u32 = |ir|::append_inst(program, entry, |ir|::OP_PARAM, outer, other_param, 0u32, 0u64);
+        match {
+            mode == 0u8 -> {
+                _ = |ir|::append_inst(program, entry, |ir|::OP_STORE_LOCAL, outer, slot_param, rep_val, 0u64);
+            },
+            mode == 1u8 -> {
+                // Missing store to slot_param.
+            },
+            mode == 2u8 -> {
+                // Wrong source param stored into slot_param.
+                _ = |ir|::append_inst(program, entry, |ir|::OP_STORE_LOCAL, outer, slot_param, other_val, 0u64);
+            },
+            _ -> {
+                // Intervening field write after storing rep_val into slot_param.
+                _ = |ir|::append_inst(program, entry, |ir|::OP_STORE_LOCAL, outer, slot_param, rep_val, 0u64);
+                let slot_ref: u32 = |ir|::append_inst(program, entry, |ir|::OP_LOAD_LOCAL, mut_outer_ref, slot_param, 0u32, 0u64);
+                let zero_u64: u32 = |ir|::append_inst(program, entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+                _ = |ir|::append_inst(program, entry, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, slot_ref, zero_u64, 1u64);
+            }
+        };
+        |ir|::set_block_terminator(program, entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |ir|::set_machines_at(
+            program,
+            0u64,
+            |ir|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 3u32,
+                local_start: 0u32,
+                local_count: 3u32,
+                return_type: |types|::TYPE_UNIT,
+                entry_block: entry,
+                block_start: 0u32,
+                block_count: 1u32,
+                ..
+            }
+        );
+        program.machine_count = 1u32;
+        mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+            owner: 0u64,
+            param_local: slot_param,
+            prefix_depth: 2u64,
+            value_param: rep_param,
+            value_param_same_path: true,
+            ..
+        };
+        bound.prefix_offsets[0] = 0u32;
+        bound.prefix_offsets[1] = 0u32;
+        require_ok(|ir|::append_ensures_field_bound(program, bound, 20u32));
+        _ = |ir|::set_guarantee(program, 0u64, |ir|::ScalarGuarantee::Other);
+
+        |checker|::check_lowered_program(program, verdict);
+        match expect_admit {
+            true -> require_ok(|checker|::is_admitted(verdict)),
+            false -> require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION)
+        };
+    }
+}

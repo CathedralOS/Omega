@@ -960,7 +960,7 @@ public machine retain_result_upper_param(
                 false -> {
                     mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
                     let mrow: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
-                    let ok: bool8 = |pb_lin|::extract_ensures_field_path(tables, resolved, typed, prepared, idx - 1u64, mrow, program, false, @mutable probe);
+                    let ok: bool8 = |pb_lin|::extract_param_field_path(tables, resolved, typed, prepared, idx - 1u64, mrow, program, false, @mutable probe);
                     let pid: u64 = probe.param_local as u64;
                     transition ok && probe.param_local != 0u32 && probe.prefix_depth == 2u64 && !probe.has_index && probe.suffix_depth == 0u64
                             && pid <= (program.local_count as u64) && pid <= program.locals.length && |ir|::locals_at(program, pid - 1u64).is_param
