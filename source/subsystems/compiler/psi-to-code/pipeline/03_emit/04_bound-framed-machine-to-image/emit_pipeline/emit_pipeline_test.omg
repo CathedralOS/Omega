@@ -11518,6 +11518,86 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
     require_ok(c2.status == |emitter|::EMIT_OK && c2.text_len == 2u64);
     require_ok(code[0u64] == 137u8 && code[1u64] == 248u8);
 
+    // 2b. OP_SHL_RR dst=rax(0), lhs=rcx(1), rhs=rdx(2) MUST preserve live %rcx via pushq/popq %rcx:
+    // [0x51, 0x48, 0x89, 0xD1, 0x48, 0x8B, 0x04, 0x24, 0x48, 0xD3, 0xE0, 0x59] (12 bytes).
+    let shl_save_rcx: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RR,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        ..
+    };
+    let c2b: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @shl_save_rcx,
+        3u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c2b.status == |emitter|::EMIT_OK && c2b.text_len == 12u64);
+    require_ok(code[0u64] == 81u8 && code[4u64] == 72u8 && code[5u64] == 139u8 && code[6u64] == 4u8 && code[7u64] == 36u8 && code[11u64] == 89u8);
+
+    // 2c. OP_SHL_RR dst=rcx(1), lhs=r8(8), rhs=rdx(2) shifts (%rsp) in-place without clobbering %r11:
+    // [0x41, 0x50, 0x48, 0x89, 0xD1, 0x48, 0xD3, 0x24, 0x24, 0x59] (10 bytes).
+    let shl_dst_rcx: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RR,
+        destination_preg: 1u8,
+        source_left_preg: 8u8,
+        source_right_preg: 2u8,
+        ..
+    };
+    let c2c: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @shl_dst_rcx,
+        4u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c2c.status == |emitter|::EMIT_OK && c2c.text_len == 10u64);
+    require_ok(code[0u64] == 65u8 && code[1u64] == 80u8 && code[5u64] == 72u8 && code[6u64] == 211u8 && code[7u64] == 36u8 && code[8u64] == 36u8
+        && code[9u64] == 89u8);
+
+    // 2d. Negative twin: OP_SHL_RR targeting %rsp (4) fails closed with EMIT_REFUSAL_INVALID_PREG.
+    let shl_bad_rsp: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RR,
+        destination_preg: 4u8,
+        source_left_preg: 0u8,
+        source_right_preg: 2u8,
+        ..
+    };
+    let c2d: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @shl_bad_rsp,
+        5u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c2d.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+
     // 3. OP_ZEXT_U32 r9 (9) -> r8 (8): 3-byte `movl %r9d, %r8d` = [0x45, 0x89, 0xC8].
     let z32_hi: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_ZEXT_U32,

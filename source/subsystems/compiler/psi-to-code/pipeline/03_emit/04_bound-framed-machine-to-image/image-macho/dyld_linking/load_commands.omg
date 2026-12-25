@@ -111,12 +111,19 @@ machine write_zero_bytes(
         requires base <= out.length && count <= out.length - base && index <= count
         reaches none
         terminates by count - index {
-        transition index < count {
+        transition count >= 8u64 && index <= count - 8u64 && out.length >= 8u64 && base <= out.length - 8u64 && index <= out.length - base - 8u64 {
             true -> {
-                out[base + index] = 0u8;
-                loop (out, base, index + 1u64, count)
+                |byte_obs|::store_u64_le(out, base + index, 0u64);
+                loop (out, base, index + 8u64, count)
             },
-            false -> {}
+            false ->
+                match index < count {
+                    true -> {
+                        out[base + index] = 0u8;
+                        loop (out, base, index + 1u64, count)
+                    },
+                    false -> {}
+                }
         }
     }
 }

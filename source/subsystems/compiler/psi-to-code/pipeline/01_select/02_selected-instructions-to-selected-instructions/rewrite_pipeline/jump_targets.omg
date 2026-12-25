@@ -2,15 +2,11 @@
 // The reachability pass has already mapped successor IDs to local slots.
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
-public data Visit [copy] {
-    case Fresh;
-    case Active;
-    case Done;
-}
+// Visit states for Route.state: 0u8 = Fresh, 1u8 = Active, 2u8 = Done.
 
 public data Route [copy] {
     block_id: u64;
-    state: Visit;
+    state: u8;
 }
 
 public machine resolve(
@@ -46,9 +42,9 @@ public machine resolve(
             false -> {},
             true -> {
                 let block: @|selected_ir|::SelectedBlockEntry = @blocks[slot];
-                let state: Visit = match block.block_id != entry && block.instructions_len == 0 && terms[slot].terminator_kind == |selected_ir|::SEL_TERM_JUMP {
-                    true -> Visit::Fresh,
-                    false -> Visit::Done
+                let state: u8 = match block.block_id != entry && block.instructions_len == 0 && terms[slot].terminator_kind == |selected_ir|::SEL_TERM_JUMP {
+                    true -> 0u8,
+                    false -> 2u8
                 };
                 routes[slot] = Route { block_id: block.block_id, state: state };
                 initialize(blocks, terms, entry, routes, slot + 1)
@@ -85,19 +81,20 @@ public machine resolve(
             true -> {
                 let route: Route = routes[slot];
                 transition route.state {
-                    Visit::Done -> finish(routes, path, depth, slot, route.block_id, false),
-                    Visit::Active -> finish(routes, path, depth, slot, route.block_id, true),
-                    Visit::Fresh -> {
+                    2u8 -> finish(routes, path, depth, slot, route.block_id, false),
+                    1u8 -> finish(routes, path, depth, slot, route.block_id, true),
+                    0u8 -> {
                         let edge: u64 = slot * 2;
                         transition depth < path.length && edge < targets.length {
                             false -> false,
                             true -> {
-                                routes[slot].state = Visit::Active;
+                                routes[slot].state = 1u8;
                                 path[depth] = slot as u32;
                                 walk(routes, path, targets, targets[edge] as u64, depth + 1)
                             }
                         }
-                    }
+                    },
+                    _ -> false
                 }
             }
         }
@@ -122,7 +119,7 @@ public machine resolve(
                 transition slot < routes.length {
                     false -> false,
                     true -> {
-                        routes[slot].state = Visit::Done;
+                        routes[slot].state = 2u8;
                         match in_cycle {
                             true -> {},
                             false -> {

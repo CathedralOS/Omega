@@ -48,6 +48,7 @@ public data BlockSelectionState {
     machine_id: u64;
     current_block: u32;
     highest_vreg: u64;
+    scratch_ring: u8;
 }
 
 public data BlockFusionScratch {
@@ -79,7 +80,11 @@ machine alloc_scratch_vreg(
             state.highest_vreg = current + 1u64;
             current
         },
-        false -> current
+        false -> {
+            let slot_offset: u64 = (state.scratch_ring & 3u8) as u64;
+            state.scratch_ring = (state.scratch_ring +% 1u8) & 3u8;
+            limit + slot_offset
+        }
     }
 }
 

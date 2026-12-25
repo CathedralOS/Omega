@@ -1,7 +1,9 @@
 // Hosted compilers retain page-backed scratch across batches. The stage receives
 // the same typed slices from this adapter and from call-local storage.
+// Packs both register-allocator scratch AND home-assignment placement scratch
+// into a single 1-mmap zeroed page slab (`AllocMainRoot` + `extra_u64`).
 use allocate_pipeline.omg as allocation;
-use {home_assignment}/hosted_storage.omg as placement;
+use {home_assignment}/production.omg;
 use {home_assignment}/solver/recolor.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
@@ -9,7 +11,6 @@ use {home_assignment}/solver/exact_home_solver.omg as exact;
 use {home_assignment}/page_slab.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// Dynamic page-backed scratch for `allocate_with_buffers` (reusable across batches).
 data AllocLoA [linear]
     requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
     base: address;
@@ -34,12 +35,36 @@ data AllocLo [linear]
     b: AllocLoB;
 }
 
-data AllocRoot [linear]
+data AllocHiLo [linear]
+    requires self.preg.base == self.base, self.preg.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.preg.base) + embed(self.preg.byte_length), embed(self.preg.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    preg: |page_slab|::SlabChunk<u8>;
+    u16s: |page_slab|::ChunkSplit4<u16>;
+}
+
+data AllocHi [linear]
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    lo: AllocHiLo;
+    hi: |page_slab|::Chunk2<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>;
+}
+
+data AllocMainRoot [linear]
     requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
     base: address;
     byte_length: u64;
     lo: AllocLo;
-    hi: |page_slab|::Chunk4<u8, u16, u8, u8>;
+    hi: AllocHi;
+}
+
+data AllocRoot [linear]
+    requires self.main.base == self.base, self.main.byte_length > 0u64, self.extra_u64.byte_length > 0u64, embed(self.extra_u64.base) == embed(self.main.base) + embed(self.main.byte_length), embed(self.main.byte_length) + embed(self.extra_u64.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    main: AllocMainRoot;
+    extra_u64: |page_slab|::SlabChunk<u64>;
 }
 
 public data AllocBuffers [linear]
@@ -49,15 +74,14 @@ public data AllocBuffers [linear]
     ticket: |vm|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
     root: AllocRoot;
-    placement: |placement|::PlacementBuffers;
 }
 
 public data AllocBuffersOutcome {
-    case Ok(buffers: AllocBuffers);
     case Failed;
+    case Ok(buffers: AllocBuffers);
 }
 
-machine retire_alloc_loa(
+machine retire_alloc_lo_a(
     a: AllocLoA
 ) -> |page_slab|::Extent
     ensures result.base == a.base, result.length == a.byte_length
@@ -68,7 +92,7 @@ machine retire_alloc_loa(
     |page_slab|::merge_extents(move e0, move e1)
 }
 
-machine retire_alloc_lob(
+machine retire_alloc_lo_b(
     b: AllocLoB
 ) -> |page_slab|::Extent
     ensures result.base == b.base, result.length == b.byte_length
@@ -85,8 +109,41 @@ machine retire_alloc_lo(
     ensures result.base == lo.base, result.length == lo.byte_length
     reaches none {
     let AllocLo { base as _, byte_length as _, a, b } = move lo;
-    let e0: |page_slab|::Extent = retire_alloc_loa(move a);
-    let e1: |page_slab|::Extent = retire_alloc_lob(move b);
+    let e0: |page_slab|::Extent = retire_alloc_lo_a(move a);
+    let e1: |page_slab|::Extent = retire_alloc_lo_b(move b);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_alloc_hi_lo(
+    lo: AllocHiLo
+) -> |page_slab|::Extent
+    ensures result.base == lo.base, result.length == lo.byte_length
+    reaches none {
+    let AllocHiLo { base as _, byte_length as _, preg, u16s } = move lo;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move preg);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split4::<u16>(move u16s);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_alloc_hi(
+    hi: AllocHi
+) -> |page_slab|::Extent
+    ensures result.base == hi.base, result.length == hi.byte_length
+    reaches none {
+    let AllocHi { base as _, byte_length as _, lo, hi as hhi } = move hi;
+    let e0: |page_slab|::Extent = retire_alloc_hi_lo(move lo);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk2::<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>(move hhi);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_alloc_main_root(
+    main: AllocMainRoot
+) -> |page_slab|::Extent
+    ensures result.base == main.base, result.length == main.byte_length
+    reaches none {
+    let AllocMainRoot { base as _, byte_length as _, lo, hi } = move main;
+    let e0: |page_slab|::Extent = retire_alloc_lo(move lo);
+    let e1: |page_slab|::Extent = retire_alloc_hi(move hi);
     |page_slab|::merge_extents(move e0, move e1)
 }
 
@@ -95,9 +152,9 @@ machine retire_alloc_root(
 ) -> |page_slab|::Extent
     ensures result.base == root.base, result.length == root.byte_length
     reaches none {
-    let AllocRoot { base as _, byte_length as _, lo, hi } = move root;
-    let e0: |page_slab|::Extent = retire_alloc_lo(move lo);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<u8, u16, u8, u8>(move hi);
+    let AllocRoot { base as _, byte_length as _, main, extra_u64 } = move root;
+    let e0: |page_slab|::Extent = retire_alloc_main_root(move main);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move extra_u64);
     |page_slab|::merge_extents(move e0, move e1)
 }
 
@@ -105,129 +162,284 @@ public machine release_alloc_buffers(
     bufs: AllocBuffers
 )
     reaches |vm|::OsPageMemory {
-    let AllocBuffers { maps_initialized as _, ticket, tail_slack, root, placement } = move bufs;
-    |placement|::release_placement_buffers(move placement);
+    let AllocBuffers { maps_initialized as _, ticket, tail_slack, root } = move bufs;
     let prefix: |page_slab|::Extent = retire_alloc_root(move root);
     let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
     |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
+data AllocMainPlan [copy]
+    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(((|allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))) * embed(size_of::<u64>()) <= embed(self.b0), embed((((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |allocation|::MAX_FLOW_EDGES) + ((|allocation|::MAX_FLOW_EDGES + 1u64) + 8192u64))) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::MAX_TRACKED_VREGS) * embed(size_of::<bool8>()) <= embed(self.b2), embed(|allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES) * embed(size_of::<|exact|::SolverEdge>()) <= embed(self.lo - self.llo - self.b2), embed(|allocation|::MAX_TRACKED_VREGS) * embed(size_of::<u8>()) <= embed(self.b4), embed(|allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64) * embed(size_of::<u16>()) <= embed(self.hlo - self.b4), embed(|production|::DOMAIN_LIMIT) * embed(size_of::<|recolor|::RecolorDomain>()) <= embed(self.b6), embed(2048u64) * embed(size_of::<|recolor|::WeightedAffinity>()) <= embed(self.total - self.lo - self.hlo - self.b6) {
+    total: u64;
+    lo: u64;
+    llo: u64;
+    b0: u64;
+    b2: u64;
+    hlo: u64;
+    b4: u64;
+    b6: u64;
+}
+
+data AllocMainPlanOutcome [copy] {
+    case Failed;
+    case Ok(plan: AllocMainPlan);
+}
+
+machine plan_alloc_main(
+) -> AllocMainPlanOutcome
+    reaches none {
+    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
+    let d: u64 = |allocation|::MAX_DOMAINS;
+    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
+    let se: u64 = |allocation|::MAX_SOLVER_EDGES;
+    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
+    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
+    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
+    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let dw: u64 = |allocation|::DOMAIN_WORDS;
+    let pdom: u64 = |production|::DOMAIN_LIMIT;
+    let u64_tot: u64 = ((d + d + d + v) + (d + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
+    let u32_tot: u64 = (((bl + 1u64) + bl) + (fe + bl)) + (((bl + 1u64) + fe) + ((fe + 1u64) + 8192u64));
+    let u16_tot: u64 = v + pdom + pdom + 2048u64;
+    let b0: u64 = |page_slab|::chunk_bytes::<u64>(u64_tot);
+    let b1: u64 = |page_slab|::chunk_bytes::<u32>(u32_tot);
+    let b2: u64 = |page_slab|::chunk_bytes::<bool8>(bl + v);
+    let b3: u64 = |page_slab|::chunk_bytes::<|exact|::SolverEdge>(sc + se);
+    let b4: u64 = |page_slab|::chunk_bytes::<u8>(v);
+    let b5: u64 = |page_slab|::chunk_bytes::<u16>(u16_tot);
+    let b6: u64 = |page_slab|::chunk_bytes::<|recolor|::RecolorDomain>(pdom);
+    let b7: u64 = |page_slab|::chunk_bytes::<|recolor|::WeightedAffinity>(2048u64);
+    let llo: u64 = b0 + b1;
+    let lhi: u64 = b2 + b3;
+    let lo: u64 = llo + lhi;
+    let hlo: u64 = b4 + b5;
+    let hhi: u64 = b6 + b7;
+    let total: u64 = lo + hlo + hhi;
+    transition total > 1073741840u64 || lo >= total || b2 >= lo - llo || hlo >= total - lo || b6 >= total - lo - hlo {
+        true -> AllocMainPlanOutcome::Failed,
+        false -> AllocMainPlanOutcome::Ok {
+                plan: AllocMainPlan {
+                    total: total,
+                    lo: lo,
+                    llo: llo,
+                    b0: b0,
+                    b2: b2,
+                    hlo: hlo,
+                    b4: b4,
+                    b6: b6
+                }
+            }
+    }
+}
+
+machine build_alloc_main_root(
+    chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>
+) -> AllocMainRoot
+    requires chunk.lo.lo.a.page_run.run.count == ((|allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))
+    requires chunk.lo.lo.b.page_run.run.count == (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |allocation|::MAX_FLOW_EDGES) + ((|allocation|::MAX_FLOW_EDGES + 1u64) + 8192u64))
+    requires chunk.lo.hi.a.page_run.run.count == |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::MAX_TRACKED_VREGS
+    requires chunk.lo.hi.b.page_run.run.count == |allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES
+    requires chunk.hi.lo.b.page_run.run.count == |allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64
+    ensures result.base == chunk.base, result.byte_length == chunk.byte_length
+    reaches none {
+    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
+    let d: u64 = |allocation|::MAX_DOMAINS;
+    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
+    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
+    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
+    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
+    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let dw: u64 = |allocation|::DOMAIN_WORDS;
+    let pdom: u64 = |production|::DOMAIN_LIMIT;
+    let u64_lo: u64 = (d + d + d + v) + (d + sm + sm + bl);
+    let u32_lo: u64 = ((bl + 1u64) + bl) + (fe + bl);
+    let |page_slab|::Chunk8 {
+        base as root_base,
+        byte_length as root_len,
+        lo as lo_c,
+        hi as hi_c
+    } = move chunk;
+    let |page_slab|::Chunk4 {
+        base as lo_base,
+        byte_length as lo_len,
+        lo as lo_a,
+        hi as lo_b
+    } = move lo_c;
+    let |page_slab|::Chunk2 {
+        base as loa_base,
+        byte_length as loa_len,
+        a as c_u64,
+        b as c_u32
+    } = move lo_a;
+    let |page_slab|::Chunk2 {
+        base as lob_base,
+        byte_length as lob_len,
+        a as c_bool,
+        b as c_edges
+    } = move lo_b;
+    let |page_slab|::Chunk4 {
+        base as hi_base,
+        byte_length as hi_len,
+        lo as hi_lo,
+        hi as hi_hi
+    } = move hi_c;
+    let |page_slab|::Chunk2 {
+        base as hilo_base,
+        byte_length as hilo_len,
+        a as c_preg,
+        b as c_u16
+    } = move hi_lo;
+    let s_u64: |page_slab|::ChunkSplit16<u64> = |page_slab|::chunk_to_split16::<u64>(
+        move c_u64,
+        u64_lo,
+        d + d + d + v,
+        d + d,
+        d,
+        d,
+        d + sm,
+        d,
+        sm,
+        bl + bl + bl + cm,
+        bl + bl,
+        bl,
+        bl,
+        dw + dw,
+        dw,
+        192u64
+    );
+    let s_u32: |page_slab|::ChunkSplit8<u32> = |page_slab|::chunk_to_split8::<u32>(
+        move c_u32,
+        u32_lo,
+        (bl + 1u64) + bl,
+        bl + 1u64,
+        fe,
+        (bl + 1u64) + fe,
+        bl + 1u64,
+        fe + 1u64
+    );
+    let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, bl);
+    let s_edges: |page_slab|::ChunkSplit2<|exact|::SolverEdge> = |page_slab|::chunk_to_split2::<|exact|::SolverEdge>(move c_edges, sc);
+    let s_u16: |page_slab|::ChunkSplit4<u16> = |page_slab|::chunk_to_split4::<u16>(move c_u16, v + pdom, v, pdom);
+    let loa: AllocLoA = AllocLoA {
+        base: loa_base,
+        byte_length: loa_len,
+        u64s: move s_u64,
+        u32s: move s_u32
+    };
+    let lob: AllocLoB = AllocLoB {
+        base: lob_base,
+        byte_length: lob_len,
+        bools: move s_bool,
+        edges: move s_edges
+    };
+    let lo: AllocLo = AllocLo { base: lo_base, byte_length: lo_len, a: move loa, b: move lob };
+    let hilo: AllocHiLo = AllocHiLo {
+        base: hilo_base,
+        byte_length: hilo_len,
+        preg: move c_preg,
+        u16s: move s_u16
+    };
+    let hi: AllocHi = AllocHi {
+        base: hi_base,
+        byte_length: hi_len,
+        lo: move hilo,
+        hi: move hi_hi
+    };
+    AllocMainRoot {
+        base: root_base,
+        byte_length: root_len,
+        lo: move lo,
+        hi: move hi
+    }
+}
+
+machine adopt_alloc_main(
+    storage: |page_slab|::ZeroedExtent,
+    plan: AllocMainPlan
+) -> AllocMainRoot
+    requires storage.length == plan.total, embed(storage.base) % 16 == 0, embed(storage.length) % 16 == 0
+    ensures result.base == storage.base, result.byte_length == storage.length
+    reaches none {
+    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
+    let d: u64 = |allocation|::MAX_DOMAINS;
+    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
+    let se: u64 = |allocation|::MAX_SOLVER_EDGES;
+    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
+    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
+    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
+    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let dw: u64 = |allocation|::DOMAIN_WORDS;
+    let pdom: u64 = |production|::DOMAIN_LIMIT;
+    let u64_tot: u64 = ((d + d + d + v) + (d + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
+    let u32_tot: u64 = (((bl + 1u64) + bl) + (fe + bl)) + (((bl + 1u64) + fe) + ((fe + 1u64) + 8192u64));
+    let u16_tot: u64 = v + pdom + pdom + 2048u64;
+    let chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity> = |page_slab|::split_chunk8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>(
+        move storage,
+        plan.lo,
+        plan.llo,
+        plan.b0,
+        plan.b2,
+        plan.hlo,
+        plan.b4,
+        plan.b6,
+        u64_tot,
+        u32_tot,
+        bl + v,
+        sc + se,
+        v,
+        u16_tot,
+        pdom,
+        2048u64
+    );
+    build_alloc_main_root(move chunk)
+}
+
 public machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    let d: u64 = |allocation|::MAX_DOMAINS;
-    let v: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
-    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-    let dw: u64 = |allocation|::DOMAIN_WORDS;
-    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
-    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
-    let se: u64 = |allocation|::MAX_SOLVER_EDGES;
-    let u64_lo: u64 = d + d + d + v + d + sm + sm + bl;
-    let u64_hi: u64 = bl + bl + bl + cm + dw + dw + 1u64 + 1u64;
-    let u64_tot: u64 = u64_lo + u64_hi;
-    let u32_lo: u64 = (bl + 1u64) + bl + fe + bl;
-    let u32_hi: u64 = (bl + 1u64) + fe + (fe + 1u64) + 1u64;
-    let u32_tot: u64 = u32_lo + u32_hi;
-    match |page_slab|::alloc_hetero8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, u8, u8>(u64_tot, u32_tot, bl + v, sc + se, v, v, 1u64, 1u64) {
-        |page_slab|::PageHetero8Outcome::Failed -> AllocBuffersOutcome::Failed,
-        |page_slab|::PageHetero8Outcome::Ok { slab } -> {
-            transition slab.tree.lo.lo.a.page_run.run.count == u64_tot && slab.tree.lo.lo.b.page_run.run.count == u32_tot && slab.tree.lo.hi.a.page_run.run.count == bl + v
-                    && slab.tree.lo.hi.b.page_run.run.count == sc + se {
-                false -> {
-                    |page_slab|::release_hetero8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, u8, u8>(move slab);
-                    AllocBuffersOutcome::Failed
-                },
-                true -> {
-                    match |placement|::alloc_placement_buffers() {
-                        |placement|::PlacementBuffersOutcome::Failed -> {
-                            |page_slab|::release_hetero8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, u8, u8>(move slab);
-                            AllocBuffersOutcome::Failed
-                        },
-                        |placement|::PlacementBuffersOutcome::Ok { buffers as v_placement } -> {
-                            let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
-                            let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
-                            let |page_slab|::Chunk4 {
-                                base as lo_base,
-                                byte_length as lo_len,
-                                lo as c_loa,
-                                hi as c_lob
-                            } = move lo;
-                            let |page_slab|::Chunk2 {
-                                base as loa_base,
-                                byte_length as loa_len,
-                                a as c_u64,
-                                b as c_u32
-                            } = move c_loa;
-                            let |page_slab|::Chunk2 {
-                                base as lob_base,
-                                byte_length as lob_len,
-                                a as c_bool,
-                                b as c_edge
-                            } = move c_lob;
-                            let s_u64: |page_slab|::ChunkSplit16<u64> = |page_slab|::chunk_to_split16::<u64>(
-                                move c_u64,
-                                u64_lo,
-                                d + d + d + v,
-                                d + d,
-                                d,
-                                d,
-                                d + sm,
-                                d,
-                                sm,
-                                bl + bl + bl + cm,
-                                bl + bl,
-                                bl,
-                                bl,
-                                dw + dw,
-                                dw,
-                                1u64
-                            );
-                            let s_u32: |page_slab|::ChunkSplit8<u32> = |page_slab|::chunk_to_split8::<u32>(
-                                move c_u32,
-                                u32_lo,
-                                (bl + 1u64) + bl,
-                                bl + 1u64,
-                                fe,
-                                (bl + 1u64) + fe,
-                                bl + 1u64,
-                                fe + 1u64
-                            );
-                            let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, bl);
-                            let s_edge: |page_slab|::ChunkSplit2<|exact|::SolverEdge> = |page_slab|::chunk_to_split2::<|exact|::SolverEdge>(move c_edge, sc);
-                            AllocBuffersOutcome::Ok {
-                                buffers: AllocBuffers {
-                                    maps_initialized: false,
-                                    ticket: move ticket,
-                                    tail_slack: move tail_slack,
-                                    root: AllocRoot {
+    match plan_alloc_main() {
+        AllocMainPlanOutcome::Failed -> AllocBuffersOutcome::Failed,
+        AllocMainPlanOutcome::Ok { plan } -> {
+            let pdom: u64 = |production|::DOMAIN_LIMIT;
+            let extra_bytes: u64 = |page_slab|::chunk_bytes::<u64>(pdom);
+            let total_bytes: u64 = plan.total + extra_bytes;
+            transition total_bytes > 1073741824u64 {
+                true -> AllocBuffersOutcome::Failed,
+                false ->
+                    match |page_slab|::alloc_zeroed_slab(total_bytes) {
+                        |page_slab|::ZeroedSlabOutcome::Failed -> AllocBuffersOutcome::Failed,
+                        |page_slab|::ZeroedSlabOutcome::Ok { slab as raw_slab } -> {
+                            transition raw_slab.storage.length != total_bytes {
+                                true -> {
+                                    |page_slab|::release_zeroed_slab(move raw_slab);
+                                    AllocBuffersOutcome::Failed
+                                },
+                                false -> {
+                                    let |page_slab|::ZeroedSlab { ticket, tail_slack, storage } = move raw_slab;
+                                    let root_base: address = storage.base;
+                                    let root_len: u64 = storage.length;
+                                    let parts: |page_slab|::ZeroedExtentParts = |page_slab|::split_zeroed_pair(move storage, plan.total, extra_bytes);
+                                    let { taken as z_main, rest as z_extra } = move parts;
+                                    let main: AllocMainRoot = adopt_alloc_main(move z_main, plan);
+                                    let extra_u64: |page_slab|::SlabChunk<u64> = |page_slab|::adopt_chunk::<u64>(move z_extra, pdom);
+                                    let root: AllocRoot = AllocRoot {
                                         base: root_base,
                                         byte_length: root_len,
-                                        lo: AllocLo {
-                                            base: lo_base,
-                                            byte_length: lo_len,
-                                            a: AllocLoA {
-                                                base: loa_base,
-                                                byte_length: loa_len,
-                                                u64s: move s_u64,
-                                                u32s: move s_u32
-                                            },
-                                            b: AllocLoB {
-                                                base: lob_base,
-                                                byte_length: lob_len,
-                                                bools: move s_bool,
-                                                edges: move s_edge
-                                            }
-                                        },
-                                        hi: move hi
-                                    },
-                                    placement: move v_placement
+                                        main: move main,
+                                        extra_u64: move extra_u64
+                                    };
+                                    AllocBuffersOutcome::Ok {
+                                        buffers: AllocBuffers {
+                                            maps_initialized: false,
+                                            ticket: move ticket,
+                                            tail_slack: move tail_slack,
+                                            root: move root
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -288,41 +500,41 @@ public machine allocate_with_buffers(
         bf_arg_rows,
         vstate,
         @mutable bufs.maps_initialized,
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.lo.ab.right),
-        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.lo.b.edges.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.lo.ab.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.lo.ab.right),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.lo.cd.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.lo.b.bools.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.lo.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.hi.ab.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.lo.b.bools.tree.right),
-        |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.root.hi.lo.a),
-        |page_slab|::as_chunk_mut_slice::<u16>(@mutable bufs.root.hi.lo.b),
-        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.lo.b.edges.tree.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.hi.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.hi.cd.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.hi.ab.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.hi.ab.right),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.hi.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.hi.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.lo.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.lo.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.hi.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.hi.ab.right),
-        |page_slab|::as_chunk_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.placement.root.hi.lo.a),
-        |page_slab|::as_chunk_mut_slice::<u32>(@mutable bufs.placement.root.hi.lo.b),
-        |page_slab|::as_chunk_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.placement.root.hi.hi.a),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.placement.root.lo.a.u64s.tree.ab.left),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.placement.root.lo.a.u16s.tree.ab.left),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.placement.root.lo.a.u16s.tree.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.placement.root.lo.a.u64s.tree.ab.right),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.placement.root.lo.a.u16s.tree.c),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.placement.root.lo.a.u64s.tree.c)
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.ab.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.ab.right),
+        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.main.lo.b.edges.tree.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.ab.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.ab.right),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.cd.left),
+        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.main.lo.b.bools.tree.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.ab.left),
+        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.main.lo.b.bools.tree.right),
+        |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.root.main.hi.lo.preg),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.ab.left),
+        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.main.lo.b.edges.tree.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.ab.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.cd.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.ab.left),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.ab.right),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.ab.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.ab.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.cd.right),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.ab.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.ab.right),
+        |page_slab|::as_chunk_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.root.main.hi.hi.a),
+        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.cd.right),
+        |page_slab|::as_chunk_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.root.main.hi.hi.b),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.left),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.ab.right),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.left),
+        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.right),
+        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.right),
+        |page_slab|::as_chunk_mut_slice::<u64>(@mutable bufs.root.extra_u64)
     )
 }
