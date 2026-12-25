@@ -22,6 +22,9 @@ use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
 use codecs/values/semantic_prefix.omg as names;
 use {wire}/cursor.omg;
 use {wire}/codec_bytes.omg;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
@@ -652,6 +655,8 @@ public data ScalarBodyResult [copy] {
     has_empty_write_frame: bool8;
     frame: |frames|::Frame;
     cyclic: bool8;
+    has_ranked_scc: bool8;
+    has_blocking_tail: bool8;
     termination_guaranteed: bool8;
     declared_must_crash: bool8;
     crash_mask: u8;
@@ -1764,6 +1769,24 @@ public machine read_with_records_and_exits_into(
     );
 }
 
+machine read_ranked_scc(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    has_ranked_scc: @mutable bool8
+) -> bool8 {
+    let present: bool8 = cursor_position.offset < bytes.length && bytes[cursor_position.offset] != 0u8;
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: cursor_position.offset };
+    let status: u8 = |mb_fields|::decode_ranked_scc(@mutable reader, bytes);
+    match status == |decl_err|::CODEC_OK {
+        true -> {
+            $has_ranked_scc = present;
+            cursor_position.offset = reader.offset;
+            true
+        },
+        false -> false
+    }
+}
+
 public machine read_with_records_and_exits_reusing(
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
@@ -1825,6 +1848,8 @@ public machine read_with_records_and_exits_reusing(
     body.has_empty_write_frame = false;
     body.frame = |frames|::Frame { .. };
     body.cyclic = false;
+    body.has_ranked_scc = false;
+    body.has_blocking_tail = false;
     body.termination_guaranteed = false;
     body.declared_must_crash = false;
     body.crash_mask = 0u8;
@@ -1856,8 +1881,8 @@ public machine read_with_records_and_exits_reusing(
     transition {
         decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
-        // Any target, unattached, unranked, no entry claims.
-        !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|signatures|::record_declarations(bytes, @mutable cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters) || !|row_fields|::empty_lists(bytes, @mutable cursor_position, 1) -> {},
+        // Any target, unattached, optional ranked_scc, no entry claims.
+        !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !read_ranked_scc(bytes, @mutable cursor_position, @mutable body.has_ranked_scc) || !|signatures|::record_declarations(bytes, @mutable cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters) || !|row_fields|::empty_lists(bytes, @mutable cursor_position, 1) -> {},
         !native_admission && locals.count != 0 -> {},
         !|field_layout|::field_layout(locals, @mutable body.layout) || !|field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) -> {},
         _ -> {
@@ -2132,7 +2157,7 @@ machine read_body_after_formations(
     mutable tail_owner_edge: u64 = 0u64;
     mutable runtime_count: u64 = 0u64;
     transition {
-        !|formations|::read_formations_with_exits_slices(bytes, cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, runtime_ids, @mutable runtime_count, native_admission) || !|row_fields|::empty_lists(bytes, cursor_position, 3) -> {},
+        !|formations|::read_formations_with_exits_slices(bytes, cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, runtime_ids, @mutable runtime_count, native_admission) || !|row_fields|::empty_lists(bytes, cursor_position, 3) -> {},
         !|contracts|::entry_requirements(bytes, contract.requirements, locals, body) -> {},
         _ -> {
             mutable peek: |cursor|::Cursor = $cursor_position;
@@ -2440,7 +2465,7 @@ machine read_body_blocks_core(
         locals.ordered && !|block_rows|::ordered_homes(@block_rows[..], body.first_block, body.entry_block, body.block_count) -> {},
         !|signatures|::signature(native_admission, operations, qualifications, contract, bytes, identities, cursor_position, decl_start, decl_end, parameter_types, parameters, @table.records, @record_rows[..], @mutable table.selections, selection_rows, locals, records, body) -> {},
         !native_admission && (body.has_guarded_call || !|crash_routes|::unconditional(body.routes)) -> {},
-        !|flow_analysis|::prepare_flow(table, block_rows, body) || (locals.count != 0 && body.cyclic) -> {},
+        !|flow_analysis|::prepare_flow(table, block_rows, body) || (locals.count != 0 && body.cyclic && !|local_records|::cyclic_safe_locals(locals)) -> {},
         body.operation_count > operations.length || body.parameter_count > parameters.length -> {},
         runtime_count > runtime_ids.length || !|formations|::matches_runtime_sites(@operations[..body.operation_count], @runtime_ids[..runtime_count], 0, 0, native_admission) -> {},
         !|contracts|::begin_clauses(bytes, cursor_position, @mutable body.result_bound) -> {},
@@ -2449,9 +2474,9 @@ machine read_body_blocks_core(
         !|policies|::resolve(bytes, identities, qualifications, machine_id, bindings) -> {},
         !|value_checks|::check_values_with_scratch(bindings, bytes, locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @block_transfers[..], body, parameters, operations, arguments, native_admission, definitions, 0) || !|policies|::complete(bindings) -> {},
         !|contracts|::normal_clauses(locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], bytes, cursor_position, body) || !|row_fields|::count_is(bytes, cursor_position, 0) -> {},
-        tail_count != 0 && body.layout.parameters.span.count != 0 -> {},
+        tail_count != 0 && body.layout.parameters.span.count != 0 && !|local_records|::cyclic_safe_locals(locals) -> {},
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> {},
-        !|formations|::validate_tails_slices(table, @block_rows[..], @block_params[..], body, parameters, tail_edges, tail_callees, tail_count, tail_owner_edge, machine_id, heads) -> {},
+        !|formations|::validate_tails_slices_with_records(table, @block_rows[..], @block_params[..], @record_rows[..], @block_transfers[..], body, parameters, tail_edges, tail_callees, tail_count, tail_owner_edge, machine_id, heads) -> {},
         _ -> {
             match locals.count != 0 {
                 true -> |array_reads|::copy_frame_required_prefix(@arrays.storage[..], @mutable body.layout.frame_required[..], locals.count),

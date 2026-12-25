@@ -3279,16 +3279,47 @@ machine move_fields(
         source == 0 || source > homes_buf.length || destination == 0 || destination > homes_buf.length || source == destination -> false,
         homes_buf[destination - 1].count != 0 -> false,
         _ -> {
-            homes_buf[destination - 1] = homes_buf[source - 1];
-            // Reference moves are linear, including after a block parameter.
-            // Other moves can leave the source live on a sibling path.
-            match homes_buf[source - 1].reference {
+            let count: u64 = homes_buf[source - 1].count;
+            let src_base: u64 = locals.layout.first[source - 1] as u64;
+            let dst_base: u64 = locals.layout.first[destination - 1] as u64;
+            transition src_base <= fields_buf.length && count <= fields_buf.length - src_base && dst_base <= fields_buf.length && count <= fields_buf.length - dst_base {
+                false -> false,
                 true -> {
-                    homes_buf[source - 1] = RecordHome { .. };
-                },
-                false -> {}
-            };
-            true
+                    copy_field_bytes(fields_buf, src_base, dst_base, count, 0u64);
+                    homes_buf[destination - 1] = homes_buf[source - 1];
+                    // Reference moves are linear, including after a block parameter.
+                    // Other moves can leave the source live on a sibling path.
+                    match homes_buf[source - 1].reference {
+                        true -> {
+                            homes_buf[source - 1] = RecordHome { .. };
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+
+    machine copy_field_bytes(
+        fields_buf: @mutable [FieldBytes],
+        src_base: u64,
+        dst_base: u64,
+        count: u64,
+        index: u64
+    )
+        requires index <= count
+            && src_base <= fields_buf.length
+            && count <= fields_buf.length - src_base
+            && dst_base <= fields_buf.length
+            && count <= fields_buf.length - dst_base
+        terminates by count - index {
+        transition index < count {
+            true -> {
+                fields_buf[dst_base + index] = fields_buf[src_base + index];
+                copy_field_bytes(fields_buf, src_base, dst_base, count, index + 1u64)
+            },
+            false -> {}
         }
     }
 }

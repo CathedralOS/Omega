@@ -8,6 +8,9 @@ use codecs/layout/native_record_places.omg as local_records;
 use codecs/values/semantic_prefix.omg as names;
 use {wire}/record_views.omg as views;
 use {wire}/cursor.omg;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as origins;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
@@ -94,6 +97,83 @@ public machine record_parameters(
     }
 }
 
+machine skip_formal_qualifications(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor
+) -> bool8 {
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: cursor_position.offset };
+    let dom_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable reader, bytes, 8u64);
+    transition dom_count.status == |decl_err|::CODEC_OK && skip_ids(@mutable reader, bytes, dom_count.value) {
+        false -> false,
+        true -> {
+            let proj_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable reader, bytes, 12u64);
+            transition proj_count.status == |decl_err|::CODEC_OK && skip_proj_rows(@mutable reader, bytes, proj_count.value) {
+                false -> false,
+                true -> {
+                    cursor_position.offset = reader.offset;
+                    true
+                }
+            }
+        }
+    }
+
+    machine skip_ids(
+        reader: @mutable |decl_wire|::WireReader,
+        bytes: @[u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> true,
+            false ->
+                match |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK {
+                    true -> skip_ids(reader, bytes, remaining - 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine skip_segments(
+        reader: @mutable |decl_wire|::WireReader,
+        bytes: @[u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> true,
+            false -> {
+                let tag: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
+                transition tag.status == |decl_err|::CODEC_OK {
+                    false -> false,
+                    true ->
+                        match |places|::decode_path_segment_with_tag(reader, bytes, tag.value).status == |decl_err|::CODEC_OK {
+                            true -> skip_segments(reader, bytes, remaining - 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine skip_proj_rows(
+        reader: @mutable |decl_wire|::WireReader,
+        bytes: @[u8],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> true,
+            false -> {
+                let seg_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(reader, bytes, 1u64);
+                transition seg_count.status == |decl_err|::CODEC_OK && skip_segments(reader, bytes, seg_count.value) && |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK {
+                    true -> skip_proj_rows(reader, bytes, remaining - 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine read_record_formals(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -116,7 +196,7 @@ public machine read_record_formals(
                 !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE && multiplicity.value != |tags|::MULTIPLICITY_LINEAR) ->
                     false,
                 !access.ok || (access.value != |tags|::ACCESS_OWNED && !|inputs|::borrowed(access.value)) -> false,
-                !|row_fields|::empty_lists(bytes, cursor_position, 3) -> false,
+                !skip_formal_qualifications(bytes, cursor_position) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
                 _ -> {
                     let value: |inputs|::Input = |inputs|::Input {
                         multiplicity: multiplicity.value,

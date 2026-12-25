@@ -630,7 +630,11 @@ public machine test_shared_byte_parameter_layout_and_access()
     cursor_position.offset = 30;
     parameters[0].access = 1;
     require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
-    bytes[29] = 3;
+    bytes[29] = 3; // Mutable borrowed byte view (`@mutable [u8]`) is admitted in natural inventory.
+    require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    bytes[29] = 4; // Write-only byte view access remains refused.
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    bytes[29] = 1; // Owned access tag on borrowed view carrier remains refused.
     require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
     bytes[29] = 2;
     bytes[28] = 2;

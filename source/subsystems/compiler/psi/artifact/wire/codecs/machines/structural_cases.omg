@@ -53,7 +53,7 @@ public machine read(
             let home: |homes|::Place = locals.slots[source - 1];
             let dispatch: Dispatch = Dispatch { source: source, first: first, count: count };
             locals.closed = true;
-            transition home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && count == home.case_count && arms(
+            transition home.multiplicity != |tags|::MULTIPLICITY_LINEAR && count == home.case_count && arms(
                     bytes,
                     cursor_position,
                     locals,

@@ -84,7 +84,7 @@ machine published_writes(
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
     let ok: bool8 = |frames|::read(bytes, cursor_position, locals, @mutable body.frame);
-    body.has_empty_write_frame = ok && body.frame.precise && body.frame.fields == 0;
+    body.has_empty_write_frame = ok && body.frame.precise && body.frame.fields == 0 && body.frame.roots == 0;
     ok
 }
 
@@ -972,6 +972,7 @@ public machine contract_tail(
     // Explicit crash routes with checked guards and explicit
     // non-suspending promises. The blocking ceiling must match publication.
     transition {
+        body.has_blocking_tail && !header.published_may_block -> false,
         !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
         !service_list(bytes, cursor_position, contract.services, true) || !service_list(bytes, cursor_position, contract.synchronous, true) -> false,
         !|row_fields|::byte_is(bytes, cursor_position, 1) -> false,

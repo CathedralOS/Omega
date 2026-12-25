@@ -46,7 +46,7 @@ public machine read(
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
             count.ok && count.value <= 64 && !locals.written_beyond_64 && read_paths(bytes, cursor_position, locals, frame, count.value as u64)
-                && (frame.fields & locals.written_parameters) == locals.written_parameters
+                && (frame.fields & locals.written_parameters) == locals.written_parameters && (frame.roots & locals.written_beyond_64_roots) == locals.written_beyond_64_roots
         }
     }
 }
@@ -70,16 +70,20 @@ machine read_paths(
                 _ -> {
                     let home: |homes|::Place = locals.slots[place - 1];
                     mutable path: |homes|::FieldPath;
-                    let fields: u64 = match count.value == 0 {
+                    let whole_formal: bool8 = count.value == 0;
+                    let root_bit: u64 = 1u64 <<% (formal.value as u64);
+                    let fields: u64 = match whole_formal {
                         true -> range_mask(home.first, home.count),
                         false -> read_field(bytes, cursor_position, locals, place, @mutable path, count.value as u64)
                     };
-                    transition fields == 0 || (fields & frame.fields) != 0 {
+                    let whole_ok: bool8 = whole_formal && (home.count != 0 || home.extent != 0) && (frame.roots & root_bit) == 0 && (fields & frame.fields) == 0;
+                    let path_ok: bool8 = !whole_formal && fields != 0 && (fields & frame.fields) == 0;
+                    transition !whole_ok && !path_ok {
                         true -> false,
                         false -> {
-                            match count.value == 0 {
+                            match whole_formal {
                                 true -> {
-                                    frame.roots = frame.roots | (1u64 <<% (formal.value as u64));
+                                    frame.roots = frame.roots | root_bit;
                                 },
                                 false -> {
                                     frame.has_paths = true;
@@ -162,7 +166,6 @@ public machine covers_call(
             _ -> {
                 let row: |inputs|::Input = record_rows[index];
                 transition {
-                    row.count == 0 || first >= 64 || row.count > 64 -| first -> false,
                     !covers_argument(table, record_rows, parameters, row, caller, callee, first, starts) -> false,
                     _ -> walk(table, record_rows, index + 1, parameters, caller, callee, starts, first +| row.count, remaining - 1)
                 }
@@ -186,6 +189,8 @@ public machine covers_call(
             !|inputs|::writable(row.access) || place >(parameters.count as u64) -> true,
             place == 0 || place > starts.length || slot >= table.count || slot >= record_rows.length -> false,
             !|inputs|::writable(record_rows[slot].access) -> true,
+            place <= 64 && (caller.roots & (1u64 <<% (place - 1))) != 0 -> true,
+            row.count == 0 || first >= 64 || row.count > 64 -| first -> false,
             _ -> covered(caller, callee, first, (starts[place - 1] as u64) +| (row.projection.position -| 1), row.count)
         }
     }

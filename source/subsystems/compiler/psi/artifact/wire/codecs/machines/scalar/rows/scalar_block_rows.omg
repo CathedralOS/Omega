@@ -77,6 +77,7 @@ machine edge_cleanup(
             let straight: bool8 = jump && !locals.closed;
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, cursor_position, locals, count.value as u64, jump);
             locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
+            |local_records|::close_shared_immutable_views(locals);
             transition {
                 !result.ok || |local_records|::has_open_views(locals) -> false,
                 locals.open_reference != 0 && !jump -> false,
@@ -139,6 +140,38 @@ machine read_successor(
     }
 }
 
+machine edge_view_loans_only(
+    locals: @|local_records|::Locals,
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    span: @|inputs|::Span
+) -> bool8 {
+    check(locals, records, record_rows, span.first as u64, span.count as u64)
+
+    machine check(
+        locals: @|local_records|::Locals,
+        records: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            slot >= records.count || slot >= record_rows.length -> false,
+            _ -> {
+                let row: |inputs|::Input = record_rows[slot];
+                let place: u64 = row.place;
+                let ok: bool8 = !|inputs|::borrowed(row.access) || (place > 0 && place <= locals.slots.length && locals.slots[place - 1].byte_view);
+                transition ok {
+                    true -> check(locals, records, record_rows, slot + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 machine edge_arguments(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -149,7 +182,7 @@ machine edge_arguments(
 ) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     transition {
-        !count.ok || count.value > 64 || |local_records|::has_open_views(locals) -> false,
+        !count.ok || count.value > 64 || (|local_records|::has_open_views(locals) && !|local_records|::only_shared_immutable_views(locals)) -> false,
         locals.open_reference != 0 && count.value != 0 -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             mutable argument: |operands|::StructuralArgument;
@@ -165,7 +198,7 @@ machine edge_arguments(
         },
         _ ->
             |call_operands|::read_record_arguments(bytes, cursor_position, records, record_rows, span, locals, count.value as u64, |inputs|::Uses { .. })
-                && span.loans == 0
+                && (span.loans == 0 || edge_view_loans_only(locals, records, @record_rows[..], span))
     }
 }
 
@@ -208,13 +241,18 @@ public machine ordered_homes(
         _ -> {
             let row: |scalar|::ScalarBlock = block_rows[slot];
             match row.exit {
-                |scalar|::ScalarExit::Jump { successor } -> ordered_homes(block_rows, slot + 1, successor.target, remaining - 1),
+                |scalar|::ScalarExit::Jump { successor } ->
+                    match successor.target != expected +| 1 {
+                        true -> true,
+                        false -> ordered_homes(block_rows, slot + 1, successor.target, remaining - 1)
+                    },
                 |scalar|::ScalarExit::Return { .. } -> remaining == 1,
                 |scalar|::ScalarExit::ReturnUnit { .. } -> remaining == 1,
                 |scalar|::ScalarExit::ReturnStructural { .. } -> remaining == 1,
+                |scalar|::ScalarExit::ExternalCompletion { .. } -> remaining == 1,
+                |scalar|::ScalarExit::Crash { .. } -> remaining == 1,
                 |scalar|::ScalarExit::Conditional { .. } -> true,
-                |scalar|::ScalarExit::StructuralCase { .. } -> true,
-                _ -> false
+                |scalar|::ScalarExit::StructuralCase { .. } -> true
             }
         }
     }
@@ -667,7 +705,8 @@ machine read_exit(
     let offset: u64 = cursor_position.offset;
     let index: u64 = body.site_count;
     transition {
-        offset >= bytes.length || end > ops.length || |local_records|::has_open_views(locals) -> false,
+        offset >= bytes.length || end > ops.length || (|local_records|::has_open_views(locals) && !|local_records|::only_shared_immutable_views(locals)) ->
+            false,
         bytes[offset] == |terminator|::TAG_CRASH ->
             |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, cursor_position, body, row, guards),
         bytes[offset] == |terminator|::TAG_EXTERNAL_COMPLETION ->
@@ -854,6 +893,12 @@ machine read_ordinary_exit(
                 @mutable transfers.taken
             );
             row.exit = |scalar|::ScalarExit::Jump { successor: jump };
+            match !locals.closed && jump.target != row.id +| 1 {
+                true -> {
+                    locals.closed = true;
+                },
+                false -> {}
+            };
             edge_cleanup(bytes, cursor_position, locals, jump, true) && |row_fields|::byte_is(bytes, cursor_position, 0)
         },
         head.tag == |terminator|::TAG_CONDITIONAL -> {
