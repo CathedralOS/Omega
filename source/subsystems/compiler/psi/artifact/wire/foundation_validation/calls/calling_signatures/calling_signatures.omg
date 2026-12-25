@@ -447,38 +447,33 @@ public machine validate_telescope(
         true -> ERR_TELESCOPE_ORDER,
         false -> {
             let b_err: u32 = check_binders_unique_and_req(binders, 0u64);
-            match b_err != ERR_OK {
-                true -> b_err,
-                false ->
-                    match direct_callbacks.length == 0u64 {
-                        true -> check_params_contiguous_and_unique(params, 0u64),
-                        false -> {
-                            let cb_err: u32 = check_direct_callbacks(binders, direct_callbacks, 0u64);
-                            match cb_err != ERR_OK {
-                                true -> cb_err,
-                                false ->
-                                    match params.length > scratch_positions.length || direct_callbacks.length > scratch_positions.length - params.length {
-                                        true -> ERR_TELESCOPE_POSITIONS,
-                                        false -> {
-                                            let total: u64 = params.length + direct_callbacks.length;
-                                            fill_params(params, scratch_positions, 0u64);
-                                            fill_callbacks(direct_callbacks, scratch_positions, 0u64, params.length);
-                                            sort_positions_by_ordinal(scratch_positions, total);
-                                            match check_positions_contiguous(@scratch_positions[..], total, 0u64) {
-                                                false -> ERR_TELESCOPE_POSITIONS,
-                                                true -> {
-                                                    sort_positions_by_identity(scratch_positions, total);
-                                                    match total <= 1u64 || check_positions_unique_ids(@scratch_positions[..], total, 1u64) {
-                                                        true -> ERR_OK,
-                                                        false -> ERR_TELESCOPE_POSITIONS
-                                                    }
-                                                }
-                                            }
-                                        }
+            transition {
+                b_err != ERR_OK -> b_err,
+                direct_callbacks.length == 0u64 -> check_params_contiguous_and_unique(params, 0u64),
+                _ -> {
+                    let cb_err: u32 = check_direct_callbacks(binders, direct_callbacks, 0u64);
+                    transition {
+                        cb_err != ERR_OK -> cb_err,
+                        params.length > scratch_positions.length || direct_callbacks.length > scratch_positions.length - params.length ->
+                            ERR_TELESCOPE_POSITIONS,
+                        _ -> {
+                            let total: u64 = params.length + direct_callbacks.length;
+                            fill_params(params, scratch_positions, 0u64);
+                            fill_callbacks(direct_callbacks, scratch_positions, 0u64, params.length);
+                            sort_positions_by_ordinal(scratch_positions, total);
+                            match check_positions_contiguous(@scratch_positions[..], total, 0u64) {
+                                false -> ERR_TELESCOPE_POSITIONS,
+                                true -> {
+                                    sort_positions_by_identity(scratch_positions, total);
+                                    match total <= 1u64 || check_positions_unique_ids(@scratch_positions[..], total, 1u64) {
+                                        true -> ERR_OK,
+                                        false -> ERR_TELESCOPE_POSITIONS
                                     }
+                                }
                             }
                         }
                     }
+                }
             }
         }
     }

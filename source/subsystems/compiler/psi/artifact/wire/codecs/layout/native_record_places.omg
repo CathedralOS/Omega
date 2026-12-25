@@ -871,48 +871,59 @@ machine describe_record_view(
                     },
                     |fields|::FieldType::Structural { type_id } -> {
                         let child_idx: u64 = record_index(records, type_id, false);
-                        transition field.header.has_inline_carrier || depth + 1u64 >= 8u64 || child_idx >= records.length {
-                            true -> 0,
-                            false -> {
+                        transition {
+                            field.header.has_inline_carrier || depth + 1u64 >= 8u64 || child_idx >= records.length -> 0,
+                            _ -> {
                                 let child_row: |catalog|::StructuralRow = records[child_idx];
-                                transition {
-                                    child_row.payload_end > module_bytes.length -> 0,
-                                    !packed_record(@child_row) || child_row.header.shape.declares_requires || child_row.clause_count != 0 || child_row.field_count == 0 || child_row.header.shape.offset > child_row.payload_end ->
-                                        0,
-                                    _ -> {
-                                        mutable child_reader: |wire|::WireReader = |wire|::WireReader { offset: child_row.header.shape.offset };
-                                        let child_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable child_reader, @module_bytes[..child_row.payload_end]);
-                                        transition child_count.status != |codec|::CODEC_OK || (child_count.value as u64) != child_row.field_count {
-                                            true -> 0,
-                                            false -> {
-                                                parents[depth] = next_cursor;
-                                                prefix[depth] = field.header.identity as u64;
-                                                let child_cursor: ViewFieldCursor = ViewFieldCursor {
-                                                    offset: child_reader.offset,
-                                                    end: child_row.payload_end,
-                                                    remaining: child_row.field_count,
-                                                    previous_id: 0u64
-                                                };
-                                                walk_view_fields(
-                                                    module_bytes,
-                                                    records,
-                                                    locals,
-                                                    parents,
-                                                    prefix,
-                                                    depth + 1u64,
-                                                    child_cursor,
-                                                    byte_end,
-                                                    max_alignment,
-                                                    budget - 1u64
-                                                )
-                                            }
-                                        }
+                                let child_cursor: ViewFieldCursor = open_structural_view_child(module_bytes, @child_row);
+                                transition child_cursor.remaining == 0 {
+                                    true -> 0,
+                                    false -> {
+                                        parents[depth] = next_cursor;
+                                        prefix[depth] = field.header.identity as u64;
+                                        walk_view_fields(
+                                            module_bytes,
+                                            records,
+                                            locals,
+                                            parents,
+                                            prefix,
+                                            depth + 1u64,
+                                            child_cursor,
+                                            byte_end,
+                                            max_alignment,
+                                            budget - 1u64
+                                        )
                                     }
                                 }
                             }
                         }
                     },
                     _ -> 0
+                }
+            }
+        }
+    }
+
+    machine open_structural_view_child(
+        module_bytes: @[u8],
+        child_row: @|catalog|::StructuralRow
+    ) -> ViewFieldCursor {
+        let empty: ViewFieldCursor = ViewFieldCursor { offset: 0u64, end: 0u64, remaining: 0u64, previous_id: 0u64 };
+        transition {
+            child_row.payload_end > module_bytes.length -> empty,
+            !packed_record(child_row) || child_row.header.shape.declares_requires || child_row.clause_count != 0 || child_row.field_count == 0 || child_row.header.shape.offset > child_row.payload_end ->
+                empty,
+            _ -> {
+                mutable child_reader: |wire|::WireReader = |wire|::WireReader { offset: child_row.header.shape.offset };
+                let child_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable child_reader, @module_bytes[..child_row.payload_end]);
+                match child_count.status != |codec|::CODEC_OK || (child_count.value as u64) != child_row.field_count {
+                    true -> empty,
+                    false -> ViewFieldCursor {
+                            offset: child_reader.offset,
+                            end: child_row.payload_end,
+                            remaining: child_row.field_count,
+                            previous_id: 0u64
+                        }
                 }
             }
         }

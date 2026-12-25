@@ -1737,14 +1737,12 @@ public machine scan_machine_body_sync(
                                                 sync_write_slice(st, destination, ",?");
                                                 |codec|::CODEC_OK
                                             },
-                                            _ -> {
+                                            has_assembly_exit -> {
                                                 let obs: u8 = sync_observe_terminator(bytes, term_offset, scan_mode, st, destination);
-                                                match has_assembly_exit {
-                                                    true -> sync_observe_row(st, destination, scan_mode, 142u8),
-                                                    false -> {}
-                                                };
+                                                sync_observe_row(st, destination, scan_mode, 142u8);
                                                 obs
-                                            }
+                                            },
+                                            _ -> sync_observe_terminator(bytes, term_offset, scan_mode, st, destination)
                                         }
                                     }
                                 }
