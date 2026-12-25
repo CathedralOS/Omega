@@ -1,4 +1,4 @@
-// Stage 06's public publication gate (`judge_publication*`). We take a lowered
+// Stage 06's public publication gate (`judge_publication`). We take a lowered
 // `CompilationForPublication`, run Pass 1 judgment over the root closure, generic
 // forms, conformance witnesses, callable arrivals, and mathematical laws, and
 // issue a `CheckedPublication` plus lazy `AcceptedAdvisories` only when every
@@ -30,7 +30,7 @@ pub(crate) mod prior_proof_reuse;
 pub use accepted_closure::AcceptedClosure;
 pub use advisories::AcceptedAdvisories;
 pub use checked_program::CheckedPublication;
-pub use prelude_reuse::VerifiedBuildPreludes;
+pub use prelude_reuse::{VerifiedBuildPreludes, VerifiedPreludeRequest};
 pub use prior_proof_reuse::{
     ModularReuseDecision, PriorProofRequest, PriorProofReuseStats, PriorVerifiedProofSet,
 };
@@ -63,9 +63,37 @@ impl PublicationRejection {
             failing_witnesses: None,
         }
     }
+
+    pub fn into_diagnostics(self) -> Vec<Diagnostic> {
+        self.diagnostics
+    }
 }
 
-/// Judge the whole lowered compilation under `policy`.
+impl From<PublicationRejection> for Vec<Diagnostic> {
+    fn from(rejection: PublicationRejection) -> Self {
+        rejection.diagnostics
+    }
+}
+
+/// Options governing a single Stage 06 [`judge_publication`] call.
+#[derive(Default)]
+pub struct PublicationJudgmentRequest<'a> {
+    pub selections: ::optimization::PsiOptimizationSelections,
+    pub policy: crate::ProofWorkPolicy,
+    /// Materialize branch warnings inline per machine during discharge so
+    /// per-machine checking tables and branch-warning inputs are released
+    /// immediately instead of staying live until `AcceptedAdvisories::get`.
+    pub eager_advisories: bool,
+    /// Record accepted Stage 06 semantic facts at the publication boundary
+    /// before proof trees are released (default `false`: zero overhead).
+    pub fact_accounting: bool,
+    /// Borrow frozen results from matching Build preludes when available.
+    pub verified_prelude: Option<VerifiedPreludeRequest<'a>>,
+    /// Optional prior-proof reuse request for incremental rebuilds.
+    pub prior_proof: Option<PriorProofRequest<'a>>,
+}
+
+/// Judge the whole lowered compilation under `request`.
 /// An accepted compilation returns the source of `input` beside the checked root
 /// program, and the advisories of every accepted part for whoever reports the
 /// compilation.
@@ -84,110 +112,24 @@ impl PublicationRejection {
 /// ```
 pub fn judge_publication<Input: CompilationForPublication>(
     input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-    policy: crate::ProofWorkPolicy,
-    prior_proof: Option<PriorProofRequest<'_>>,
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
-    judge_publication_inner(
-        input,
+    request: PublicationJudgmentRequest<'_>,
+) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
+    let PublicationJudgmentRequest {
         selections,
         policy,
-        CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
-        None,
+        eager_advisories,
+        fact_accounting,
+        verified_prelude,
         prior_proof,
-    )
-    .map_err(|rejection| rejection.diagnostics)
-}
-
-/// Judge a lowered Build compilation, borrowing the frozen results in `preludes`
-/// when everything outside its entry matches one, and freezing its own otherwise.
-pub fn judge_publication_with_verified_prelude<Input: CompilationForPublication>(
-    input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-    policy: crate::ProofWorkPolicy,
-    preludes: &VerifiedBuildPreludes,
-    prelude_source_mask: &[bool],
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
-    judge_publication_inner(
-        input,
-        selections,
-        policy,
-        CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
-        Some(prelude_reuse::VerifiedPreludeContext {
-            preludes,
-            prelude_source_mask,
-        }),
-        None,
-    )
-    .map_err(|rejection| rejection.diagnostics)
-}
-
-/// Judge the whole lowered compilation under `policy` and report whether a
-/// rejection was confined strictly to conformance witnesses (so the driver may
-/// retry only those witnesses with concrete mutable callees).
-pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
-    input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-    policy: crate::ProofWorkPolicy,
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
-    judge_publication_inner(
-        input,
-        selections,
-        policy,
-        CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
-        None,
-        None,
-    )
-}
-
-/// Same as [`judge_publication_with_retry_info`], but materializes branch
-/// warnings inline per machine during discharge so per-machine checking tables
-/// and branch-warning inputs are released immediately instead of staying live
-/// across all machines until `AcceptedAdvisories::get`.
-pub fn judge_publication_with_retry_info_eager_advisories<Input: CompilationForPublication>(
-    input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-    policy: crate::ProofWorkPolicy,
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
-    judge_publication_inner(
-        input,
-        selections,
-        policy,
-        CompilationJudgmentOptions::PRODUCTION_EAGER_ADVISORIES,
-        None,
-        None,
-    )
-}
-
-/// Opt-in Stage 06 judgment with full semantic fact boundary accounting enabled.
-///
-/// Records accepted Stage 06 facts before proof trees are released so Stage 07
-/// can verify them against the published artifact. Default builds never run
-/// this path and pay zero accounting overhead.
-pub fn judge_publication_with_fact_accounting<Input: CompilationForPublication>(
-    input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-    policy: crate::ProofWorkPolicy,
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
-    judge_publication_inner(
-        input,
-        selections,
-        policy,
-        CompilationJudgmentOptions::PRODUCTION_FACT_ACCOUNTING,
-        None,
-        None,
-    )
-    .map_err(|rejection| rejection.diagnostics)
-}
-
-fn judge_publication_inner<Input: CompilationForPublication>(
-    input: Input,
-    selections: ::optimization::PsiOptimizationSelections,
-    policy: crate::ProofWorkPolicy,
-    options: CompilationJudgmentOptions,
-    verified_prelude: Option<prelude_reuse::VerifiedPreludeContext<'_>>,
-    prior_proof: Option<PriorProofRequest<'_>>,
-) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
+    } = request;
+    let options = CompilationJudgmentOptions::production(
+        eager_advisories,
+        if fact_accounting {
+            crate::FactAccountingMode::AccountPublicationBoundary
+        } else {
+            crate::FactAccountingMode::Disabled
+        },
+    );
     let (program, source) = input.into_program_and_source();
     // Preserve only the unsealed root closure when there is a transformation to run.
     // Generic forms, witnesses, arrivals, and laws are invariant under closure-only
@@ -1300,9 +1242,7 @@ machine pause() suspends? {}
         // 1. Default `judge_publication`: collects NO semantic facts (zero default overhead).
         let (default_pub, _) = judge_publication(
             lower_source_for_publication(program_source),
-            PsiOptimizationSelections::default(),
-            Default::default(),
-            None,
+            PublicationJudgmentRequest::default(),
         )
         .expect("valid program must pass default judge_publication");
         assert!(
@@ -1310,13 +1250,15 @@ machine pause() suspends? {}
             "default judge_publication must not allocate CheckedSemanticFacts"
         );
 
-        // 2. Opt-in `judge_publication_with_fact_accounting`: records facts with honest evidence kinds.
-        let (audited_pub, _) = judge_publication_with_fact_accounting(
+        // 2. Opt-in `fact_accounting`: records facts with honest evidence kinds.
+        let (audited_pub, _) = judge_publication(
             lower_source_for_publication(program_source),
-            PsiOptimizationSelections::default(),
-            Default::default(),
+            PublicationJudgmentRequest {
+                fact_accounting: true,
+                ..Default::default()
+            },
         )
-        .expect("valid program must pass judge_publication_with_fact_accounting");
+        .expect("valid program must pass judge_publication with fact accounting");
         let audited_facts = audited_pub
             .program()
             .semantic_facts()
@@ -1353,10 +1295,13 @@ machine pause() suspends? {}
         // Pass-2 builds fresh facts from scratch with zero PsiOptimize references.
         let opt_selections =
             PsiOptimizationSelections::new([PsiOptimization::ControlFlowCleanup]).unwrap();
-        let (opt_pub, _) = judge_publication_with_fact_accounting(
+        let (opt_pub, _) = judge_publication(
             lower_source_for_publication(program_source),
-            opt_selections,
-            Default::default(),
+            PublicationJudgmentRequest {
+                selections: opt_selections,
+                fact_accounting: true,
+                ..Default::default()
+            },
         )
         .expect("optimized publication with fact accounting must succeed");
         let opt_facts = opt_pub
@@ -1380,10 +1325,12 @@ machine pause() suspends? {}
             }
         ";
         assert!(
-            judge_publication_with_fact_accounting(
+            judge_publication(
                 lower_source_for_publication(invalid_source),
-                PsiOptimizationSelections::default(),
-                Default::default(),
+                PublicationJudgmentRequest {
+                    fact_accounting: true,
+                    ..Default::default()
+                },
             )
             .is_err(),
             "invalid program must still be rejected by Stage 06 verdict"

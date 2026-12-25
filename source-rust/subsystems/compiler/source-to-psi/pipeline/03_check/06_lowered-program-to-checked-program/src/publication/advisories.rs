@@ -224,9 +224,7 @@ mod tests {
             Some("main"),
         );
 
-        let (_, advisories) =
-            crate::judge_publication(lowered, Default::default(), Default::default(), None)
-                .unwrap();
+        let (_, advisories) = crate::judge_publication(lowered, Default::default()).unwrap();
         advisories
     }
 
@@ -266,9 +264,7 @@ requires count >= 10u64
                 },
             ),
         };
-        let (_, advisories) =
-            crate::judge_publication(compilation, Default::default(), Default::default(), None)
-                .unwrap();
+        let (_, advisories) = crate::judge_publication(compilation, Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
         assert!(!advisories.pending.lock().unwrap().additional.is_empty());
         let diagnostics = advisories.get();
@@ -307,9 +303,7 @@ requires count >= 10u64
     fn specialization_only_advisories_remain_quiet_after_a_lazy_read() {
         let root = crate::test_pipeline::lower_entry_with_core("machine entry() {}");
         let compilation = crate::SideTableTestCompilation::from_elaboration(root);
-        let (_, advisories) =
-            crate::judge_publication(compilation, Default::default(), Default::default(), None)
-                .unwrap();
+        let (_, advisories) = crate::judge_publication(compilation, Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
         let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
         budget.run(|| {
@@ -367,9 +361,8 @@ requires count >= 10u64
                     },
                 ),
             };
-            let (_, advisories) =
-                crate::judge_publication(compilation, Default::default(), Default::default(), None)
-                    .expect("valid large sum match should pass Stage 06");
+            let (_, advisories) = crate::judge_publication(compilation, Default::default())
+                .expect("valid large sum match should pass Stage 06");
             advisories.get().to_vec()
         };
 

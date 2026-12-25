@@ -98,7 +98,7 @@ pub(super) fn examine_with_retention_and_reuse(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     retention: crate::discharge::DischargeRetention,
     pass_one_reuse: crate::PassOneDischargeReuse<'_>,
-    verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
+    verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
     prior_ctx: Option<PriorProofExamination<'_>>,
     policy: crate::ProofWorkPolicy,
     pending_prelude: &mut Option<crate::publication::prelude_reuse::PendingPrelude>,

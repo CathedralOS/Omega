@@ -494,20 +494,14 @@ fn judge_publication_accepts_valid_side_table_compilation_and_rejects_unproved()
         lower_entry_with_core("machine entry(x: u32) -> u32 requires x <= 10u32 { x + 1u32 }");
     let compilation = crate::SideTableTestCompilation::from_elaboration(valid);
     assert!(
-        judge_publication(compilation, Default::default(), Default::default(), None).is_ok(),
+        judge_publication(compilation, Default::default()).is_ok(),
         "valid side-table compilation must publish"
     );
 
     let invalid = lower_entry_with_core("machine entry(x: u32) -> u32 { x + 1u32 }");
     let bad_compilation = crate::SideTableTestCompilation::from_elaboration(invalid);
     assert!(
-        judge_publication(
-            bad_compilation,
-            Default::default(),
-            Default::default(),
-            None
-        )
-        .is_err(),
+        judge_publication(bad_compilation, Default::default()).is_err(),
         "unproved arithmetic overflow must fail publication"
     );
 }

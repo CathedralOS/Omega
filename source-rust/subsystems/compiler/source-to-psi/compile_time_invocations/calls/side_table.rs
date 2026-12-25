@@ -3,8 +3,7 @@
 use artifacts::compile_timings::CompileTimings;
 use checked_program_to_psi::publish_checked_program;
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
-use optimization::PsiOptimizationSelections;
+use lowered_program_to_checked_program::judge_publication;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
 use prepared_typed_trees_to_lowered_program::{
@@ -124,12 +123,7 @@ impl CompiledSideTableInvocation {
     fn from_elaboration(elaboration: Elaboration) -> Result<Self, Vec<Diagnostic>> {
         let compilation = SideTableInvocationCompilation::from_elaboration(elaboration);
         artifacts::compile_timings::counters::record_compile_time_judgment();
-        let (checked, _advisories) = judge_publication(
-            compilation,
-            PsiOptimizationSelections::default(),
-            ProofWorkPolicy::default(),
-            None,
-        )?;
+        let (checked, _advisories) = judge_publication(compilation, Default::default())?;
         let mut timings = CompileTimings::default();
         let produced = publish_checked_program(
             checked.program(),
