@@ -36,12 +36,189 @@ machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address
     }
 }
 
+// Return 1 when evaluating `expression` never invokes another machine and
+// therefore never clobbers r198 or memory at/above the outgoing frame r198.
+machine OmegaScalarCompiler::place_is_call_free(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Projection -> self.place_is_call_free(row.payload0)
+        OmegaExpressionKind::Indexed -> indexed_place(self.index_plans[expression])
+        _ -> 1
+    }
+    machine indexed_place(plan: OmegaIndexPlan) {
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::SliceLength -> self.expr_is_call_free(plan.selector)
+            _ -> (self.place_is_call_free(plan.collection) == 1) && (self.expr_is_call_free(plan.selector) == 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::expr_is_call_free(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> 1
+        OmegaCheckedValueKind::WideLiteral -> 1
+        OmegaCheckedValueKind::Wide128Literal -> 1
+        OmegaCheckedValueKind::NegativeI32Literal -> 1
+        OmegaCheckedValueKind::NullaryCase -> 1
+        OmegaCheckedValueKind::ConstantBorrow -> 1
+        OmegaCheckedValueKind::ConstantArray -> 1
+        OmegaCheckedValueKind::ConstantElement -> self.expr_is_call_free(self.index_plans[expression].selector)
+        OmegaCheckedValueKind::ConstantField -> 1
+        OmegaCheckedValueKind::QuotedBytes -> 1
+        OmegaCheckedValueKind::ZeroValue -> 1
+        OmegaCheckedValueKind::ForwardedReference -> 1
+        OmegaCheckedValueKind::Place -> self.place_is_call_free(expression)
+        OmegaCheckedValueKind::IndexedRead -> self.place_is_call_free(expression)
+        OmegaCheckedValueKind::Borrow -> self.place_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
+        OmegaCheckedValueKind::SliceRead -> self.expr_is_call_free(
+            self.parser.indexed_expressions[self.parser.expressions[expression].payload0].index)
+        OmegaCheckedValueKind::ProjectedRead -> projected()
+        OmegaCheckedValueKind::RepresentationCast -> self.expr_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::LogicalNot -> self.expr_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::UnsignedComplement -> self.expr_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::SignedNegation -> self.expr_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::LowBits -> self.expr_is_call_free(self.value_payloads[expression])
+        OmegaCheckedValueKind::BooleanBinary -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::SignedComparison -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::NullarySumComparison -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactSubtraction -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactSignedArithmetic -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactAddition -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::TrappingArithmetic -> binary_row(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> binary_row(
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> binary_row(
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WrappingArithmetic -> binary_row(
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WrappingPrimitive -> binary_row(
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::SaturatingPrimitive -> binary_row(
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WordOperation -> binary_row(
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        _ -> 0
+    }
+    machine slice_range(range: OmegaSliceRange) {
+        transition range.constant_image >= 0 {
+            true -> 1
+            _ -> self.place_is_call_free(range.collection)
+        }
+    }
+    machine projected() {
+        let base: i32 = self.parser.expressions[expression].payload0;
+        transition self.value_kinds[base] {
+            OmegaCheckedValueKind::Unchecked -> self.place_is_call_free(expression)
+            _ -> self.expr_is_call_free(base)
+        }
+    }
+    machine binary_row(row: OmegaBinaryExpressionSyntax) {
+        return (self.expr_is_call_free(row.left) == 1) && (self.expr_is_call_free(row.right) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::invocation_can_stage_direct(
+    @mutable self, first_argument: i32, count: i32, target: i32, kind: OmegaInvocationKind
+) -> i32 {
+    transition kind {
+        OmegaInvocationKind::Transfer -> 0
+        _ -> check_worthwhile()
+    }
+    machine check_worthwhile() {
+        transition (count > 1) || (omega_value_is_indirect(self.parameter_types[self.state_first_parameter(target)]) == 1) {
+            true -> check_arg(0)
+            _ -> 0
+        }
+    }
+    machine check_arg(offset: i32) {
+        transition offset < count {
+            true -> test_arg(offset)
+            _ -> 1
+        }
+    }
+    machine test_arg(offset: i32) {
+        transition self.expr_is_call_free(self.parser.call_arguments[first_argument + offset]) {
+            1 -> check_arg(offset + 1)
+            _ -> 0
+        }
+    }
+}
+
+// For dynamic-frame calls whose arguments are all call-free, the outgoing
+// frame at r198 is strictly disjoint from the caller's frame and never touched
+// during argument evaluation, so each argument writes straight to [r198 + param]
+// without snapshot store/reload traffic.
+machine OmegaScalarCompiler::emit_direct_invocation(
+    @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind
+) -> i32 {
+    transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) {
+        1 -> step(0, 0)
+        _ -> 0
+    }
+    machine step(offset: i32, stride: i32) {
+        transition offset < count {
+            true -> store_arg(offset, stride, first_argument + offset)
+            _ -> ready(stride)
+        }
+    }
+    machine store_arg(offset: i32, stride: i32, slot: i32) {
+        transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
+            (self.emit_parameter_store(target, offset, 198) == 1) {
+            true -> element(offset, stride, 278528 + slot)
+            _ -> 0
+        }
+    }
+    machine element(offset: i32, stride: i32, snapshot: i32) {
+        transition omega_slice_element(self.parameter_types[self.state_first_parameter(target) + offset]) == omega_copy_element() {
+            true -> actual(offset, stride, self.cell_types[snapshot])
+            _ -> step(offset + 1, stride)
+        }
+    }
+    machine actual(offset: i32, stride: i32, view: i32) {
+        let size: i32 = self.slice_element_stride(view);
+        transition ((stride == 0) || (stride == size)) &&
+            ((size == 1) || ((size > 0) && (size % 8 == 0)) ||
+                ((omega_slice_element(view) == omega_copy_element()) && (target == self.emit_current_state))) {
+            true -> step(offset + 1, size)
+            _ -> self.tape.fail_internal(target)
+        }
+    }
+    machine ready(stride: i32) {
+        transition (stride <= 0) || (self.tape.emit_imm(197, stride, 0) == 1) {
+            true -> invoke()
+            _ -> 0
+        }
+    }
+    machine invoke() {
+        transition kind {
+            OmegaInvocationKind::ReturningCall -> framed_call()
+            OmegaInvocationKind::NonreturningCall -> framed_jump()
+            _ -> 0
+        }
+    }
+    machine framed_call() {
+        return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(19, label) == 1) &&
+            (self.tape.emit_imm(1, self.frame_sizes[self.state_owners[self.emit_current_state]], 0) == 1) &&
+            (self.tape.emit_rr(4, 199, 1) == 1);
+    }
+    machine framed_jump() {
+        return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(12, label) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::emit_arguments(
     @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind
 ) -> i32 {
     transition count > 0 {
-        true -> layout(self.parameter_types[self.state_first_parameter(target) + count - 1])
+        true -> dispatch()
         _ -> self.emit_staged_invocation(first_argument, count, target, label, kind, 0)
+    }
+    machine dispatch() {
+        transition (self.dynamic_frames == 1) && (self.invocation_can_stage_direct(first_argument, count, target, kind) == 1) {
+            true -> self.emit_direct_invocation(first_argument, count, target, label, kind)
+            _ -> layout(self.parameter_types[self.state_first_parameter(target) + count - 1])
+        }
     }
     machine layout(last_type: i32) {
         transition omega_value_is_indirect(last_type) {

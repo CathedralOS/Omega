@@ -5740,7 +5740,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine reset_state_node(index: i32) {
         self.state_owners[index] = -1;
         self.copy_binders[index].end = 0;
-        self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
+        self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index) | self.state_has_terminates(index);
         self.provider_effects[index] = 0;
         self.provider_reach_first[index] = -1;
         self.terminal_calls[index] = -1;

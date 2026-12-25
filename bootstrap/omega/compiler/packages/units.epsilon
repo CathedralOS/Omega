@@ -59,6 +59,7 @@ data OmegaConstructionState {
     parameter_count: i32;
     block_bound: i32;
     may_diverge: i32;
+    has_terminates: i32;
     name_start: i32;
 }
 
@@ -546,6 +547,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.states[global].parameter_count = row.parameter_count;
         self.construction.states[global].block_bound = row.block_bound;
         self.construction.states[global].may_diverge = row.may_diverge;
+        self.construction.states[global].has_terminates = row.has_terminates;
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
             true -> root_parameters(unit, index, row.parameter_count)
@@ -823,6 +825,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         self.construction.states[g].parameter_count = st.parameter_count;
         self.construction.states[g].block_bound = st.block_bound;
         self.construction.states[g].may_diverge = st.may_diverge;
+        self.construction.states[g].has_terminates = st.has_terminates;
         self.construction.states[g].name_start = st.name.start;
         transition st.lexical_parent >= 0 {
             true -> expand_copy_states(headers, new_base, full_states, row + 1, nested_params + st.parameter_count)
@@ -1266,6 +1269,13 @@ machine OmegaScalarCompiler::state_may_diverge(@mutable self, index: i32) -> i32
     transition self.construction.active {
         1 -> self.construction.states[index].may_diverge
         _ -> self.parser.machine_states[index].may_diverge
+    }
+}
+
+machine OmegaScalarCompiler::state_has_terminates(@mutable self, index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> self.construction.states[index].has_terminates
+        _ -> self.parser.machine_states[index].has_terminates
     }
 }
 

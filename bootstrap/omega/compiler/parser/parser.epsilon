@@ -645,6 +645,7 @@ machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_sta
     self.state_block_bound = -1;
     self.crash_guard_first = 0;
     self.state_may_diverge = 0;
+    self.state_has_terminates = 0;
     self.machine_parameter_has_more = 0;
     self.machine_path_member_count = 0;
     self.machine_is_public = 0;
@@ -2415,6 +2416,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
         self.state_may_diverge = 0;
+        self.state_has_terminates = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
         self.state_is_explicit = 0;
@@ -3972,6 +3974,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_termination_by() {
+        self.state_has_terminates = 1;
         self.machine_clauses[self.machine_clause_count].by_keyword.start =
             self.scan.token_start;
         self.machine_clauses[self.machine_clause_count].by_keyword.end =
@@ -5270,6 +5273,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
         self.state_may_diverge = 0;
+        self.state_has_terminates = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
         self.state_has_return_type = 0;
@@ -13241,6 +13245,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.machine_states[self.machine_state_count].header_clause_count = 0;
         self.machine_states[self.machine_state_count].block_bound = -1;
         self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
+        self.machine_states[self.machine_state_count].has_terminates = self.state_has_terminates;
         self.machine_states[self.machine_state_count].name.start = 0;
         self.machine_states[self.machine_state_count].name.end = 0;
         self.machine_states[self.machine_state_count].first_parameter =
@@ -13294,6 +13299,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.machine_states[self.machine_state_count].header_clause_count = self.machine_clause_count - self.state_first_header_clause;
         self.machine_states[self.machine_state_count].block_bound = self.state_block_bound;
         self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
+        self.machine_states[self.machine_state_count].has_terminates = self.state_has_terminates;
         self.machine_states[self.machine_state_count].name_kind =
             OmegaMachineStateNameKind::Authored;
         self.machine_states[self.machine_state_count].name.start =

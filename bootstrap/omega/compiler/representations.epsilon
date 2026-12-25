@@ -1339,6 +1339,7 @@ data OmegaMachineStateSyntax {
     // An explicit nested ceiling is independent of the enclosing machine.
     block_bound: i32;
     may_diverge: i32;
+    has_terminates: i32;
     name_kind: OmegaMachineStateNameKind;
     name: OmegaRelativeSpan;
     first_static_parameter: i32;
@@ -1958,6 +1959,7 @@ data OmegaParser {
     crash_modality: OmegaMachineClauseKind;
     crash_guard_first: i32;
     state_may_diverge: i32;
+    state_has_terminates: i32;
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
     machine_is_public: i32;
