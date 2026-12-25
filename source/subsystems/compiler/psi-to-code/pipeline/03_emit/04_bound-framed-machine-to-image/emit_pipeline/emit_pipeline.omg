@@ -10,6 +10,7 @@ use {backend_isa_alpha}/encoding.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image}/imports_and_thunks.omg as thk;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_NOT_ADMITTED: u32 = 400u32;
@@ -400,7 +401,8 @@ public machine emit_batch(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
@@ -516,7 +518,8 @@ public machine emit_single_function(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     transition {
         !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),

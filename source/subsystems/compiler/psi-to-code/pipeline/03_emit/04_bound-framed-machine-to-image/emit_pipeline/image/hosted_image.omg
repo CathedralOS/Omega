@@ -21,6 +21,8 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
 use {encoding_and_layout_aarch64_opt}/arithmetic.omg as a64_opt;
 use {encoding_and_layout_aarch64_opt}/ldpstp.omg as a64_ldp;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine emit_hosted_image(
     text_store: @mutable [u8],
@@ -62,7 +64,8 @@ machine emit_hosted_image(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     emit_hosted_image_impl(
         text_store,
         bound,
@@ -141,7 +144,8 @@ machine emit_single_function_raw(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     workspace.pending_length = text_start;
     workspace.pending_encoded = encoded_start;
     mutable dummy_sig: [u8; 1] = [0u8];
@@ -313,7 +317,8 @@ machine emit_hosted_image_impl(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
         selected_profile,
         |target_profile_mod|::target_linux_x64()
@@ -523,7 +528,8 @@ machine emit_hosted_image_impl(
         requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
         transition prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 {
             true -> {
                 mutable unused_events: [u8; 1];
@@ -596,38 +602,51 @@ machine emit_hosted_image_impl(
                         )
                     },
                     false -> {
-                        mutable full_events: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-                        encode_all_functions(
-                            text_store,
-                            prog,
-                            bf_functions,
-                            bf_parameter_moves,
-                            bf_blocks,
-                            bf_instructions,
-                            bf_terminators,
-                            bf_trapping,
-                            bf_arg_rows,
-                            profile,
-                            probe_interval,
-                            0u64,
-                            fn_count,
-                            base,
-                            cursor,
-                            @mutable full_events[..],
-                            ws,
-                            functions,
-                            function_offsets,
-                            slot_calls,
-                            call_patch_offsets,
-                            calls,
-                            block_ids,
-                            block_offsets,
-                            patch_text_offsets,
-                            patch_target_blocks,
-                            patch_kinds,
-                            patch_cond_codes,
-                            flags_dead_after_cache
-                        )
+                        match |dyn|::allocate_zeroed::<u8>(prog.instruction_count) {
+                            |dyn|::CreateOutcome::Failed ->
+                                |text|::EncodeCursor {
+                                    status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                    site: prog.instruction_count,
+                                    text_len: cursor.text_len,
+                                    encoded_count: cursor.encoded_count
+                                },
+                            |dyn|::CreateOutcome::Ok { buffer as raw_events } -> {
+                                mutable full_events: |dyn|::DynamicBuffer<u8> = move raw_events;
+                                let result: |text|::EncodeCursor = encode_all_functions(
+                                    text_store,
+                                    prog,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    profile,
+                                    probe_interval,
+                                    0u64,
+                                    fn_count,
+                                    base,
+                                    cursor,
+                                    |dyn|::as_mut_slice::<u8>(@mutable full_events),
+                                    ws,
+                                    functions,
+                                    function_offsets,
+                                    slot_calls,
+                                    call_patch_offsets,
+                                    calls,
+                                    block_ids,
+                                    block_offsets,
+                                    patch_text_offsets,
+                                    patch_target_blocks,
+                                    patch_kinds,
+                                    patch_cond_codes,
+                                    flags_dead_after_cache
+                                );
+                                |dyn|::release::<u8>(move full_events);
+                                result
+                            }
+                        }
                     }
                 }
             }

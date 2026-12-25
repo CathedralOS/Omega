@@ -28,7 +28,7 @@ public const MAX_MACHO_DYLIB_PATH_LEN: u64 = 1048576u64;
 public const MAX_MACHO_DYLIB_COMMANDS_SIZE: u64 = 16777216u64;
 public const MAX_MACHO_IDENTITY_COMMAND_SIZE: u64 = 1048608u64;
 
-const MAX_PLAN_EXTENT: u64 = 67108864u64;
+const MAX_PLAN_EXTENT: u64 = 268435456u64;
 
 public data MachOPlanInputs [copy] {
     text_len: u64;
