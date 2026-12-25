@@ -90,7 +90,7 @@ enum CompileTimeDemandKind {
     Const {
         symbol_id: u32,
         item_handle: syntax_trees::item::ItemHandle,
-        name: String,
+        name: Box<str>,
     },
     TypeArgCall {
         expression_handle: syntax_trees::expression::ExpressionHandle,
@@ -102,7 +102,7 @@ enum CompileTimeDemandKind {
 
 struct CompileTimeDemand {
     kind: CompileTimeDemandKind,
-    description: String,
+    description: Box<str>,
     span: source_text::SourceSpan,
     root_expression: syntax_trees::expression::ExpressionHandle,
 }
@@ -381,7 +381,7 @@ fn discover_type_arg_call_demands(
                                 callee_symbol: callee_sym.raw(),
                                 enclosing_machine_symbol: enclosing_symbol,
                             },
-                            description: format!("the array extent in `{enclosing_name}`"),
+                            description: format!("the array extent in `{enclosing_name}`").into(),
                             span: syntax.expressions.source_span(expr),
                             root_expression: expr,
                         });
@@ -448,7 +448,7 @@ fn discover_type_arg_call_demands(
                                     callee_symbol: callee_sym.raw(),
                                     enclosing_machine_symbol: enclosing_symbol,
                                 },
-                                description,
+                                description: description.into(),
                                 span: syntax.expressions.source_span(expr),
                                 root_expression: expr,
                             });
@@ -713,14 +713,14 @@ pub fn prepare_constants_from_side_tables(
         if prepared.symbol_const_value(symbol_id).is_some() {
             continue;
         }
-        let name = constant.name.as_str(syntax).to_owned();
+        let name = constant.name.as_str(syntax);
         demands.push(CompileTimeDemand {
             kind: CompileTimeDemandKind::Const {
                 symbol_id,
                 item_handle,
-                name: name.clone(),
+                name: Box::from(name),
             },
-            description: format!("constant `{name}`"),
+            description: format!("constant `{name}`").into(),
             span: constant.name.source_span(),
             root_expression: constant.value(),
         });
@@ -991,12 +991,12 @@ type ConstantProviderPlan = (
     Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection>,
 );
 
-struct BoundaryMemberLookup {
+struct BoundaryMemberLookup<'a> {
     member_symbol: u32,
     trait_symbol: u32,
     trait_handle: syntax_trees::item::ItemHandle,
-    trait_name: String,
-    method_name: String,
+    trait_name: &'a str,
+    method_name: &'a str,
 }
 
 fn collect_constant_provider_plan(
@@ -1017,7 +1017,7 @@ fn collect_constant_provider_plan(
     use syntax_trees::item::ConformanceMember;
     use syntax_trees::visit::{visit_expression_tree, visit_machine_expressions};
 
-    let mut boundary_members: Vec<BoundaryMemberLookup> = Vec::new();
+    let mut boundary_members: Vec<BoundaryMemberLookup<'_>> = Vec::new();
     for &handle in &syntax.roots.items {
         let Item::Trait(definition) = syntax.items.item(handle) else {
             continue;
@@ -1028,22 +1028,17 @@ fn collect_constant_provider_plan(
         let Some(trait_symbol) = resolved.item_symbol(dense_index, handle) else {
             continue;
         };
-        let trait_name = definition.name.as_str(syntax).to_owned();
+        let trait_name = definition.name.as_str(syntax);
         for &sig_handle in syntax.items.state_signatures(definition.machines) {
             let Some(member_symbol) = resolved.boundary_member(sig_handle) else {
                 continue;
             };
-            let method_name = syntax
-                .items
-                .state_signature(sig_handle)
-                .name
-                .as_str(syntax)
-                .to_owned();
+            let method_name = syntax.items.state_signature(sig_handle).name.as_str(syntax);
             boundary_members.push(BoundaryMemberLookup {
                 member_symbol: member_symbol.raw(),
                 trait_symbol: trait_symbol.raw(),
                 trait_handle: handle,
-                trait_name: trait_name.clone(),
+                trait_name,
                 method_name,
             });
         }
@@ -1299,7 +1294,7 @@ fn collect_constant_provider_plan(
         prepared_provider_selections.push(PreparedProviderSelection {
             composition_mode: chosen.composition_mode,
             target_name: std::sync::Arc::from(anchor_target),
-            schema_name: std::sync::Arc::from(lookup.trait_name.as_str()),
+            schema_name: std::sync::Arc::from(lookup.trait_name),
             schema_application: None,
             trait_symbol_id: lookup.trait_symbol,
             provider_name: std::sync::Arc::from(provider_name),

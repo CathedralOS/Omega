@@ -16,7 +16,7 @@ use semantic_vocabulary::{TerminalAuthorityDisposition, provider_identity::Servi
 /// so review and locked execution can match `AcceptedSemanticBinding` without `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedServiceCandidate {
-    pub declaration_path: String, // Canonical path matched against `AcceptedSemanticBinding::declaration_path()`.
+    pub declaration_path: Box<str>, // Canonical path matched against `AcceptedSemanticBinding::declaration_path()`.
     pub is_boundary: bool, // Non-boundary traits are never eligible for locked runtime bindings.
     pub in_product_scope: bool, // Excludes Build-only declarations from Product runtime consent.
     pub is_process_exit_service: bool, // Matches `ProcessExitExitProcessI32` regardless of owning package.
@@ -35,7 +35,7 @@ pub fn reviewed_service_declaration_from<T>(
         .filter(|(_, candidate)| {
             candidate.is_boundary
                 && candidate.in_product_scope
-                && candidate.declaration_path == path
+                && &*candidate.declaration_path == path
                 && if binding.role() == AcceptedSemanticBindingRole::ProcessExitExitProcessI32 {
                     candidate.is_process_exit_service
                 } else {
@@ -361,7 +361,7 @@ mod source_free_tests {
             (
                 1u32,
                 ReviewedServiceCandidate {
-                    declaration_path: "system::Clock".to_owned(),
+                    declaration_path: "system::Clock".into(),
                     is_boundary: true,
                     in_product_scope: true,
                     is_process_exit_service: false,
@@ -371,7 +371,7 @@ mod source_free_tests {
             (
                 2u32,
                 ReviewedServiceCandidate {
-                    declaration_path: "system::Clock".to_owned(),
+                    declaration_path: "system::Clock".into(),
                     is_boundary: true,
                     in_product_scope: true,
                     is_process_exit_service: false,

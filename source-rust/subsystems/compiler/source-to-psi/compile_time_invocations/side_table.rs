@@ -70,7 +70,7 @@ pub enum SideTableExecutionRequest {
         data_symbol_id: u32,
         policy_specialization: SpecId,
         schema: LayoutSchema,
-        field_names: Vec<String>, // Parallel to `schema.fields`; maps validated field keys back to source field names.
+        field_names: Vec<std::sync::Arc<str>>, // Parallel to `schema.fields`; maps validated field keys back to source field names.
         prerequisites: Vec<u32>, // Holder symbol IDs that must settle before this layout policy runs.
     },
     /// Domain access-policy machine receiving its subject schema argument and
@@ -637,8 +637,8 @@ mod tests {
 
         let domains = discover_domain_access_plans_from_side_tables(&context);
         assert_eq!(domains.len(), 1);
-        assert_eq!(domains[0].domain_name, "Sealed");
-        assert_eq!(domains[0].policy_name, "SealPolicy");
+        assert_eq!(&*domains[0].domain_name, "Sealed");
+        assert_eq!(&*domains[0].policy_name, "SealPolicy");
         let returned_access = BuildTimeValue::Struct {
             type_name: "AccessPlan".into(),
             fields: vec![
@@ -938,7 +938,10 @@ machine compute_extent() -> i64 {
         let (outer_schema, outer_names) =
             reflect_data_layout_schema_from_side_tables(&context, outer_item, &target)
                 .expect("nested record layout reflection should succeed");
-        assert_eq!(outer_names, vec!["inner", "tail"]);
+        assert_eq!(
+            outer_names,
+            vec![std::sync::Arc::from("inner"), std::sync::Arc::from("tail")]
+        );
         assert_eq!(outer_schema.fields[0].byte_size, 16);
         assert_eq!(outer_schema.fields[0].byte_alignment, 8);
         assert_eq!(outer_schema.fields[1].byte_size, 1);

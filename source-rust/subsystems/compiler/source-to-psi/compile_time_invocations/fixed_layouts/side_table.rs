@@ -120,7 +120,7 @@ pub fn reflect_data_layout_schema_from_side_tables(
     context: &SideTableContext<'_>,
     data_item: ItemHandle,
     target: &LayoutTargetFacts,
-) -> Result<(LayoutSchema, Vec<String>), String> {
+) -> Result<(LayoutSchema, Vec<std::sync::Arc<str>>), String> {
     reflect_data_layout_schema_with_args(context, data_item, &[], target)
 }
 
@@ -136,7 +136,7 @@ pub fn build_schema_argument_from_side_tables(
 /// `placements::field_plan` with zero `TypedTrees` reads.
 pub fn validate_returned_layout_from_side_tables(
     layout_schema: &LayoutSchema,
-    field_names: &[String],
+    field_names: &[std::sync::Arc<str>],
     result: &BuildTimeValue,
 ) -> Result<SideTableEvaluatedLayout, String> {
     validate_returned_layout_from_side_tables_with_endianness(
@@ -149,7 +149,7 @@ pub fn validate_returned_layout_from_side_tables(
 
 pub fn validate_returned_layout_from_side_tables_with_endianness(
     layout_schema: &LayoutSchema,
-    field_names: &[String],
+    field_names: &[std::sync::Arc<str>],
     result: &BuildTimeValue,
     little_endian: bool,
 ) -> Result<SideTableEvaluatedLayout, String> {
@@ -166,9 +166,9 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
             let field_name = field_names
                 .get(schema_idx)
                 .cloned()
-                .unwrap_or_else(|| format!("field_{schema_idx}"));
+                .unwrap_or_else(|| std::sync::Arc::from(format!("field_{schema_idx}")));
             entries.push(SideTableFieldLayoutEntry {
-                field_name: field_name.into(),
+                field_name,
                 key: source_field.key,
                 placement: LayoutPlacementReport::At {
                     offset: placed.common[decl_idx].offset,
@@ -271,7 +271,7 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
         let group = groups.get(field_index).copied().flatten();
         let field_name: std::sync::Arc<str> = field_names
             .get(field_index)
-            .map(|name| std::sync::Arc::from(name.as_str()))
+            .cloned()
             .unwrap_or_else(|| std::sync::Arc::from(format!("field_{field_index}")));
         while fe_cursor < field_entries.len() && field_entries[fe_cursor].0 == field_index {
             let placement = field_entries[fe_cursor].1;
@@ -902,7 +902,7 @@ fn reflect_data_layout_schema_with_args(
     data_item: ItemHandle,
     type_args: &[u32],
     target: &LayoutTargetFacts,
-) -> Result<(LayoutSchema, Vec<String>), String> {
+) -> Result<(LayoutSchema, Vec<std::sync::Arc<str>>), String> {
     let Item::Data(data) = context.syntax.items.item(data_item) else {
         return Err("fixed-layout side-table reflection requires a data declaration".into());
     };
@@ -918,7 +918,7 @@ fn reflect_data_layout_schema_with_args(
         Ok::<_, String>(last_key)
     };
     let mut raw_retired = Vec::new();
-    let mut fields_with_names: Vec<(PlanLaidSchemaField, String)> = Vec::new();
+    let mut fields_with_names: Vec<(PlanLaidSchemaField, std::sync::Arc<str>)> = Vec::new();
     let mut cases = Vec::new();
     let mut live_field_pos = 0u32;
     for member in context.syntax.items.data_members(data.members) {
@@ -951,8 +951,10 @@ fn reflect_data_layout_schema_with_args(
                 live_field_pos = live_field_pos
                     .checked_add(1)
                     .ok_or("layout field position exceeds u32")?;
-                fields_with_names
-                    .push((schema_field, field.name.as_str(context.syntax).to_owned()));
+                fields_with_names.push((
+                    schema_field,
+                    std::sync::Arc::from(field.name.as_str(context.syntax)),
+                ));
             }
             DataMember::Variant(variant) => {
                 let key = next_key()?;
@@ -1035,7 +1037,7 @@ fn validate_to_prepared_entry(
     policy_identity: String,
     plan_identity: String,
     layout_schema: &LayoutSchema,
-    field_names: &[String],
+    field_names: &[std::sync::Arc<str>],
     target: &LayoutTargetFacts,
     result: &BuildTimeValue,
 ) -> Result<PreparedFixedLayoutEntry, String> {
@@ -1070,7 +1072,7 @@ fn validate_to_prepared_entry(
     };
     let mut field_storages = Vec::with_capacity(layout_schema.fields.len());
     for (index, source_field) in layout_schema.fields.iter().enumerate() {
-        let name = field_names.get(index).map(String::as_str).unwrap_or("");
+        let name = field_names.get(index).map(AsRef::as_ref).unwrap_or("");
         let storage = source_field
             .record_storage(&report, name)
             .map_err(str::to_owned)?;
