@@ -439,9 +439,14 @@ machine run_one_psi_test(
 ) -> |diagnostic|::Failure
     reaches |vmem|::OsPageMemory
     terminates? {
-    let prepared: bool8 = |private_fs_host|::prepare_vm(vm, target, use_private_fs);
-    match prepared {
-        false -> |diagnostic|::Failure::PsiFailed,
+    mutable host_slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
+    let prepared: bool8 = |private_fs_host|::prepare_slot(@mutable host_slot, vm, target, use_private_fs);
+    transition prepared {
+        false -> {
+            |storage|::set_private_fs_active(vm, false);
+            |private_fs_host|::release_slot(move host_slot);
+            |diagnostic|::Failure::PsiFailed
+        },
         true -> {
             vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
             let captured: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
@@ -460,6 +465,7 @@ machine run_one_psi_test(
                 stderr
             );
             |storage|::set_private_fs_active(vm, false);
+            |private_fs_host|::release_slot(move host_slot);
             |stream_expectations|::psi(groups_streams, registration, captured, stdout, stderr)
         }
     }

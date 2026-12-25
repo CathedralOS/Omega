@@ -241,6 +241,44 @@ public machine rollback_settle(
     }
 }
 
+public machine rollback_disabled_defaults(
+    rollback: OptimizationRollback,
+    default_enabled: |osel|::OptimizationSelections
+) -> |osel|::OptimizationSelections {
+    |osel|::OptimizationSelections {
+        mask: default_enabled.mask & rollback.requested_disabled.mask
+    }
+}
+
+// Formats stderr warnings matching `compile.rs:180-194` when default
+// optimizations are disabled. Returns empty (`ok: true, len: 0`) when none
+// are disabled, and fails closed (`ok: false`) on out-of-catalog bits or
+// insufficient output buffer capacity.
+public machine format_disabled_default_warning(
+    disabled: |osel|::OptimizationSelections,
+    default_enabled: |osel|::OptimizationSelections,
+    output: @mutable [u8]
+) -> DisplayFormatResult {
+    let valid_masks: bool8 = mask_is_in_catalog(disabled.mask) && mask_is_in_catalog(default_enabled.mask);
+    transition {
+        !valid_masks -> DisplayFormatResult { ok: false, len: 0u64 },
+        disabled.mask == 0u128 -> DisplayFormatResult { ok: true, len: 0u64 },
+        disabled.mask == default_enabled.mask -> append_bytes(output, 0u64, "warning: all default optimizations disabled"),
+        _ -> {
+            let prefix: @[u8] = "warning: default optimizations disabled: ";
+            let names_len: u64 = measure_selections(disabled.mask, 1u8, false, 0u64);
+            let total_len: u64 = prefix.length + names_len;
+            transition total_len > output.length {
+                true -> DisplayFormatResult { ok: false, len: 0u64 },
+                false -> {
+                    let after_prefix: DisplayFormatResult = append_bytes(output, 0u64, prefix);
+                    append_selections(output, after_prefix, disabled)
+                }
+            }
+        }
+    }
+}
+
 // Formats `"requested=[...]; applied=[...]; effective=[...]"` into `output` (`rollback/receipt.rs:Display`).
 // Rejects out-of-catalog bits and pre-checks formatted length before mutating `output`.
 public machine rollback_receipt_format_display(
@@ -270,184 +308,184 @@ public machine rollback_receipt_format_display(
             }
         }
     }
+}
 
-    machine measure_selections(
-        mask: u128,
-        tag: u8,
-        emitted: bool8,
-        accumulator: u64
-    ) -> u64
-        requires tag >= 1u8 && tag <= PAST_RULES && accumulator <= 1000000u64
-        ensures result <= 1000000u64
-        terminates by PAST_RULES - tag {
-        transition tag <= LAST_RULE {
-            true -> {
-                transition (mask & |cat|::opt_bit(tag)) != 0u128 {
-                    true -> {
-                        let sep_len: u64 = match emitted {
-                            true -> 2u64,
-                            false -> 0u64
-                        };
-                        let name_len: u64 = |cat|::opt_name_len(tag);
-                        transition name_len <= 1024u64 && accumulator + sep_len + name_len <= 1000000u64 {
-                            true -> measure_selections(mask, tag + 1u8, true, accumulator + sep_len + name_len),
-                            false -> 1000000u64
-                        }
-                    },
-                    false -> measure_selections(mask, tag + 1u8, emitted, accumulator)
-                }
-            },
-            false -> accumulator
-        }
-    }
-
-    machine append_literal(
-        output: @mutable [u8],
-        current: DisplayFormatResult,
-        literal_bytes: @[u8]
-    ) -> DisplayFormatResult {
-        transition !current.ok {
-            true -> current,
-            false -> append_bytes(output, current.len, literal_bytes)
-        }
-    }
-
-    machine append_bytes(
-        output: @mutable [u8],
-        write_offset: u64,
-        source_bytes: @[u8]
-    ) -> DisplayFormatResult {
-        transition write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
-            true -> copy_literal(output, write_offset, source_bytes),
-            false -> DisplayFormatResult { ok: false, len: write_offset }
-        }
-    }
-
-    machine copy_literal(
-        output: @mutable [u8],
-        write_offset: u64,
-        source_bytes: @[u8]
-    ) -> DisplayFormatResult
-        requires write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
-        transition write_offset + source_bytes.length <= output.length {
-            true -> {
-                copy_loop(output, write_offset, source_bytes, 0u64);
-                DisplayFormatResult { ok: true, len: write_offset + source_bytes.length }
-            },
-            false -> DisplayFormatResult { ok: false, len: write_offset }
-        }
-    }
-
-    machine copy_loop(
-        output: @mutable [u8],
-        write_offset: u64,
-        source_bytes: @[u8],
-        byte_index: u64
-    )
-        requires byte_index <= source_bytes.length
-            && write_offset <= 1000000000u64
-            && source_bytes.length <= 1000000u64
-            && write_offset + source_bytes.length <= output.length
-        terminates by source_bytes.length - byte_index {
-        copy_words(@mutable output[write_offset..write_offset + source_bytes.length], source_bytes, byte_index)
-
-        machine copy_words(
-            destination: @mutable [u8],
-            source: @[u8],
-            offset: u64
-        )
-            requires source.length <= destination.length && offset <= source.length
-            terminates by source.length - offset {
-            transition offset < source.length {
-                false -> {},
+machine measure_selections(
+    mask: u128,
+    tag: u8,
+    emitted: bool8,
+    accumulator: u64
+) -> u64
+    requires tag >= 1u8 && tag <= PAST_RULES && accumulator <= 1000000u64
+    ensures result <= 1000000u64
+    terminates by PAST_RULES - tag {
+    transition tag <= LAST_RULE {
+        true -> {
+            transition (mask & |cat|::opt_bit(tag)) != 0u128 {
                 true -> {
-                    transition {
-                        source.length >= 8u64 && offset <= source.length - 8u64 -> {
-                            |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
-                            copy_words(destination, source, offset + 8u64)
-                        },
-                        source.length >= 4u64 && offset <= source.length - 4u64 -> {
-                            |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
-                            copy_words(destination, source, offset + 4u64)
-                        },
-                        _ -> {
-                            destination[offset] = source[offset];
-                            copy_words(destination, source, offset + 1u64)
-                        }
+                    let sep_len: u64 = match emitted {
+                        true -> 2u64,
+                        false -> 0u64
+                    };
+                    let name_len: u64 = |cat|::opt_name_len(tag);
+                    transition name_len <= 1024u64 && accumulator + sep_len + name_len <= 1000000u64 {
+                        true -> measure_selections(mask, tag + 1u8, true, accumulator + sep_len + name_len),
+                        false -> 1000000u64
+                    }
+                },
+                false -> measure_selections(mask, tag + 1u8, emitted, accumulator)
+            }
+        },
+        false -> accumulator
+    }
+}
+
+machine append_literal(
+    output: @mutable [u8],
+    current: DisplayFormatResult,
+    literal_bytes: @[u8]
+) -> DisplayFormatResult {
+    transition !current.ok {
+        true -> current,
+        false -> append_bytes(output, current.len, literal_bytes)
+    }
+}
+
+machine append_bytes(
+    output: @mutable [u8],
+    write_offset: u64,
+    source_bytes: @[u8]
+) -> DisplayFormatResult {
+    transition write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
+        true -> copy_literal(output, write_offset, source_bytes),
+        false -> DisplayFormatResult { ok: false, len: write_offset }
+    }
+}
+
+machine copy_literal(
+    output: @mutable [u8],
+    write_offset: u64,
+    source_bytes: @[u8]
+) -> DisplayFormatResult
+    requires write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
+    transition write_offset + source_bytes.length <= output.length {
+        true -> {
+            copy_loop(output, write_offset, source_bytes, 0u64);
+            DisplayFormatResult { ok: true, len: write_offset + source_bytes.length }
+        },
+        false -> DisplayFormatResult { ok: false, len: write_offset }
+    }
+}
+
+machine copy_loop(
+    output: @mutable [u8],
+    write_offset: u64,
+    source_bytes: @[u8],
+    byte_index: u64
+)
+    requires byte_index <= source_bytes.length
+        && write_offset <= 1000000000u64
+        && source_bytes.length <= 1000000u64
+        && write_offset + source_bytes.length <= output.length
+    terminates by source_bytes.length - byte_index {
+    copy_words(@mutable output[write_offset..write_offset + source_bytes.length], source_bytes, byte_index)
+
+    machine copy_words(
+        destination: @mutable [u8],
+        source: @[u8],
+        offset: u64
+    )
+        requires source.length <= destination.length && offset <= source.length
+        terminates by source.length - offset {
+        transition offset < source.length {
+            false -> {},
+            true -> {
+                transition {
+                    source.length >= 8u64 && offset <= source.length - 8u64 -> {
+                        |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                        copy_words(destination, source, offset + 8u64)
+                    },
+                    source.length >= 4u64 && offset <= source.length - 4u64 -> {
+                        |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                        copy_words(destination, source, offset + 4u64)
+                    },
+                    _ -> {
+                        destination[offset] = source[offset];
+                        copy_words(destination, source, offset + 1u64)
                     }
                 }
             }
         }
     }
+}
 
-    machine append_selections(
-        output: @mutable [u8],
-        current: DisplayFormatResult,
-        selections: |osel|::OptimizationSelections
-    ) -> DisplayFormatResult {
-        transition !current.ok {
-            true -> current,
-            false -> walk_tags(output, current, selections.mask, 1u8, false)
-        }
+machine append_selections(
+    output: @mutable [u8],
+    current: DisplayFormatResult,
+    selections: |osel|::OptimizationSelections
+) -> DisplayFormatResult {
+    transition !current.ok {
+        true -> current,
+        false -> walk_tags(output, current, selections.mask, 1u8, false)
     }
+}
 
-    machine walk_tags(
-        output: @mutable [u8],
-        current: DisplayFormatResult,
-        mask: u128,
-        tag: u8,
-        emitted: bool8
-    ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= PAST_RULES
-        terminates by PAST_RULES - tag {
-        transition tag <= LAST_RULE && current.ok {
-            true -> {
-                transition (mask & |cat|::opt_bit(tag)) != 0u128 {
-                    true -> {
-                        let after_separator: DisplayFormatResult = match emitted {
-                            true -> append_literal(output, current, ", "),
-                            false -> current
-                        };
-                        let after_name: DisplayFormatResult = append_optimization_name(output, after_separator, tag);
-                        walk_tags(output, after_name, mask, tag + 1u8, true)
-                    },
-                    false -> walk_tags(output, current, mask, tag + 1u8, emitted)
-                }
-            },
-            false -> current
-        }
+machine walk_tags(
+    output: @mutable [u8],
+    current: DisplayFormatResult,
+    mask: u128,
+    tag: u8,
+    emitted: bool8
+) -> DisplayFormatResult
+    requires tag >= 1u8 && tag <= PAST_RULES
+    terminates by PAST_RULES - tag {
+    transition tag <= LAST_RULE && current.ok {
+        true -> {
+            transition (mask & |cat|::opt_bit(tag)) != 0u128 {
+                true -> {
+                    let after_separator: DisplayFormatResult = match emitted {
+                        true -> append_literal(output, current, ", "),
+                        false -> current
+                    };
+                    let after_name: DisplayFormatResult = append_optimization_name(output, after_separator, tag);
+                    walk_tags(output, after_name, mask, tag + 1u8, true)
+                },
+                false -> walk_tags(output, current, mask, tag + 1u8, emitted)
+            }
+        },
+        false -> current
     }
+}
 
-    machine append_optimization_name(
-        output: @mutable [u8],
-        current: DisplayFormatResult,
-        tag: u8
-    ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= LAST_RULE {
-        let write_offset: u64 = current.len;
-        let name_length: u64 = |cat|::opt_name_len(tag);
-        transition current.ok && write_offset <= 1000000000u64 && name_length <= 1024u64 {
-            true -> write_name(output, write_offset, name_length, tag),
-            false -> DisplayFormatResult { ok: false, len: write_offset }
-        }
+machine append_optimization_name(
+    output: @mutable [u8],
+    current: DisplayFormatResult,
+    tag: u8
+) -> DisplayFormatResult
+    requires tag >= 1u8 && tag <= LAST_RULE {
+    let write_offset: u64 = current.len;
+    let name_length: u64 = |cat|::opt_name_len(tag);
+    transition current.ok && write_offset <= 1000000000u64 && name_length <= 1024u64 {
+        true -> write_name(output, write_offset, name_length, tag),
+        false -> DisplayFormatResult { ok: false, len: write_offset }
     }
+}
 
-    machine write_name(
-        output: @mutable [u8],
-        write_offset: u64,
-        name_length: u64,
-        tag: u8
-    ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= LAST_RULE && write_offset <= 1000000000u64 && name_length <= 1024u64 {
-        transition write_offset + name_length <= output.length {
-            true -> {
-                let wrote: u64 = |cat|::opt_name_copy(tag, @mutable output[write_offset..write_offset + name_length]);
-                match wrote == name_length {
-                    true -> DisplayFormatResult { ok: true, len: write_offset + name_length },
-                    false -> DisplayFormatResult { ok: false, len: write_offset }
-                }
-            },
-            false -> DisplayFormatResult { ok: false, len: write_offset }
-        }
+machine write_name(
+    output: @mutable [u8],
+    write_offset: u64,
+    name_length: u64,
+    tag: u8
+) -> DisplayFormatResult
+    requires tag >= 1u8 && tag <= LAST_RULE && write_offset <= 1000000000u64 && name_length <= 1024u64 {
+    transition write_offset + name_length <= output.length {
+        true -> {
+            let wrote: u64 = |cat|::opt_name_copy(tag, @mutable output[write_offset..write_offset + name_length]);
+            match wrote == name_length {
+                true -> DisplayFormatResult { ok: true, len: write_offset + name_length },
+                false -> DisplayFormatResult { ok: false, len: write_offset }
+            }
+        },
+        false -> DisplayFormatResult { ok: false, len: write_offset }
     }
 }

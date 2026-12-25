@@ -271,14 +271,19 @@ machine run_psi_capture(
         |storage|::CreateStateOutcome::Failed -> |results|::Psi::Disabled,
         |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
             mutable vm: |storage|::InterpreterState = move live_vm;
-            transition |private_fs_host|::prepare_vm(@mutable vm, target, private_filesystem) {
+            mutable host_slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
+            transition |private_fs_host|::prepare_slot(@mutable host_slot, @mutable vm, target, private_filesystem) {
                 false -> {
+                    |storage|::set_private_fs_active(@mutable vm, false);
+                    |private_fs_host|::release_slot(move host_slot);
                     |storage|::release_interpreter_state(move vm);
                     |results|::Psi::Disabled
                 },
                 true -> {
                     transition |storage|::create_catalog_buffers() {
                         |storage|::CatalogBuffersOutcome::Failed -> {
+                            |storage|::set_private_fs_active(@mutable vm, false);
+                            |private_fs_host|::release_slot(move host_slot);
                             |storage|::release_interpreter_state(move vm);
                             |results|::Psi::Disabled
                         },
@@ -301,6 +306,8 @@ machine run_psi_capture(
                                 psi_stderr
                             );
                             |storage|::release_catalog_buffers(move catalog_bufs);
+                            |storage|::set_private_fs_active(@mutable vm, false);
+                            |private_fs_host|::release_slot(move host_slot);
                             |storage|::release_interpreter_state(move vm);
                             |results|::Psi::Ran { capture: capture }
                         }
@@ -335,6 +342,37 @@ machine inspect_native_admission(
             );
             |storage|::release_catalog_buffers(move catalog_bufs);
             inspected
+        }
+    }
+}
+
+machine run_native_with_stdin(
+    groups_streams: @|group_streams|::Expectations,
+    registration: u64,
+    directory: @|output|::Directory,
+    target: u8,
+    published: |frontend|::ApplicationPublication,
+    emission: @mutable |executable|::Workspace,
+    artifact_buf: @[u8],
+    stdout: @mutable [u8],
+    stderr: @mutable [u8]
+) -> |results|::Native
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let stdin_view: |group_streams|::View = |group_streams|::lookup_stdin(groups_streams, registration);
+    transition stdin_view {
+        |group_streams|::View::Invalid -> |results|::Native::Incomplete,
+        |group_streams|::View::Omitted -> blocks? |native_test|::run_with_stdin(directory, target, published, emission, artifact_buf, "", stdout, stderr),
+        |group_streams|::View::Present { start, length } -> {
+            let bytes: @[u8] = |group_streams|::bytes_slice(groups_streams);
+            transition start <= bytes.length && length <= bytes.length - start {
+                false -> |results|::Native::Incomplete,
+                true ->
+                    blocks? |native_test|::run_with_stdin(directory, target, published, emission, artifact_buf, @bytes[start..start + length], stdout, stderr)
+            }
         }
     }
 }
@@ -410,7 +448,18 @@ machine run_single_entry<'a>(
                 !plan.native || (target != host && !|targets|::profile_is_wasm(target)) -> |results|::Native::Unavailable,
                 // A native-only invocation still needs service and exit
                 // checks when comparison was requested but Psi is disabled.
-                compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, @artifact_buf[..], native_stdout, native_stderr),
+                compare && plan.psi ->
+                    blocks? run_native_with_stdin(
+                        groups_streams,
+                        registration,
+                        directory,
+                        target,
+                        published,
+                        emission,
+                        @artifact_buf[..],
+                        native_stdout,
+                        native_stderr
+                    ),
                 _ -> {
                     let admission: |native_admission|::Result = inspect_native_admission(
                         @artifact_buf[..published.written],
@@ -423,7 +472,17 @@ machine run_single_entry<'a>(
                         |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
                         |native_admission|::Result::Unsupported -> |results|::Native::Unsupported,
                         |native_admission|::Result::Direct ->
-                            blocks? |native_test|::run(directory, target, published, emission, @artifact_buf[..], native_stdout, native_stderr)
+                            blocks? run_native_with_stdin(
+                                groups_streams,
+                                registration,
+                                directory,
+                                target,
+                                published,
+                                emission,
+                                @artifact_buf[..],
+                                native_stdout,
+                                native_stderr
+                            )
                     }
                 }
             };
