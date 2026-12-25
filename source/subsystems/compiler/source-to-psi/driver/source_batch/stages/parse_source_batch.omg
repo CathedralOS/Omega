@@ -5,16 +5,11 @@ use {symbol_table}/source_selection.omg as sources;
 use {compiler_driver_parsed_files}/batch_paging.omg as paging;
 use source-syntax/source_syntax.omg as syntax;
 
+use driver/source_batch/stages/parse_scalar_source_batch.omg as scalar_batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
 
-public data ParsedSource = |packed|::Block;
-
-public data BatchResult [copy] {
-    case Complete(count: u64);
-    case InvalidSource;
-    case PageCapacity;
-    case Refused(source_id: u64, error: |syntax|::ParseResult);
-}
+public data ParsedSource = |scalar_batch|::ParsedSource;
+public data BatchResult = |scalar_batch|::BatchResult;
 
 // The caller retains the byte pool and owns the output pages. Only Complete
 // publishes a prefix. All selected files participate, including files whose
@@ -95,17 +90,14 @@ public machine parse_selected(
     }
 }
 
-public const RANGES_PER_BLOCK: u64 = 32u64;
+public const RANGES_PER_BLOCK: u64 = |scalar_batch|::RANGES_PER_BLOCK;
 
 // Leave room for a full file even in small batches. The row budget is
 // shared by the batch, independent of how expressions split across files.
 public machine block_count(
     files: u64
 ) -> u64 {
-    transition {
-        files <= 1 -> files,
-        _ -> 2 + (files - 2) / RANGES_PER_BLOCK
-    }
+    |scalar_batch|::block_count(files)
 }
 
 // Product discovery appends consecutive additional files. Reuse the token

@@ -2,23 +2,11 @@
 // The caller owns the stream so parsing and source editing share its spans.
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
-use {psi_tokens}/compact.omg as tokens;
+use source-syntax/scalar_syntax.omg as scalar;
 
-public data ParsedText {
-    tokens: |tokens|::CompactTokenStream;
-    roots: |parser|::ParsedRootItems;
-}
-
-public data ParseScratch = |parser|::ParseScratch;
-
-public data ParseResult [copy] {
-    case Complete;
-    case Lex(error: |lexer|::LexResult);
-    case Parse(error: |expected|::ParseError);
-    case TokenCapacity;
-    case Incomplete;
-}
+public data ParsedText = |scalar|::ParsedText;
+public data ParseScratch = |scalar|::ParseScratch;
+public data ParseResult = |scalar|::ParseResult;
 
 public machine parse_text(
     text: @[u8],
@@ -51,7 +39,7 @@ public machine parse_page_reusing(
     crashes? Trap {
     |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
-    finish_page_reusing(text, source_id, generation, parsed, scratch, lexed)
+    |scalar|::finish_page_reusing(text, source_id, generation, parsed, scratch, lexed)
 }
 
 // The Alpha request driver uses this entry for the root and every import.
@@ -62,8 +50,7 @@ public machine parse_scalar_page(
     parsed: @mutable ParsedText
 ) -> ParseResult
     crashes? Trap {
-    mutable scratch: |parser|::ParseScratch;
-    parse_scalar_page_reusing(text, source_id, generation, parsed, @mutable scratch)
+    |scalar|::parse_scalar_page(text, source_id, generation, parsed)
 }
 
 public machine parse_scalar_page_reusing(
@@ -74,29 +61,5 @@ public machine parse_scalar_page_reusing(
     scratch: @mutable ParseScratch
 ) -> ParseResult
     crashes? Trap {
-    |parser|::clear(@mutable parsed.roots);
-    let lexed: |lexer|::LexResult = |lexer|::lex_unit_scalar(text, @mutable parsed.tokens);
-    finish_page_reusing(text, source_id, generation, parsed, scratch, lexed)
-}
-
-machine finish_page_reusing(
-    text: @[u8],
-    source_id: u32,
-    generation: u32,
-    parsed: @mutable ParsedText,
-    scratch: @mutable ParseScratch,
-    lexed: |lexer|::LexResult
-) -> ParseResult
-    crashes? Trap {
-    transition lexed.status {
-        |lexer|::OK -> {
-            transition |parser|::parse_into_reusing(text, @parsed.tokens, source_id, generation, @mutable parsed.roots, scratch) {
-                |parser|::ParseResult::Complete -> ParseResult::Complete,
-                |parser|::ParseResult::Refused { error } -> ParseResult::Parse { error: error },
-                |parser|::ParseResult::Incomplete -> ParseResult::Incomplete
-            }
-        },
-        |lexer|::STREAM_FULL -> ParseResult::TokenCapacity,
-        _ -> ParseResult::Lex { error: lexed }
-    }
+    |scalar|::parse_scalar_page_reusing(text, source_id, generation, parsed, scratch)
 }

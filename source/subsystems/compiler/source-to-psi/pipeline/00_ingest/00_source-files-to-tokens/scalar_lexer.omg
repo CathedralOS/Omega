@@ -1,0 +1,333 @@
+// Pure-scalar Omega lexer (Stage 00) shared by the Alpha bootstrap path and
+// the hosted SIMD lexer (`lexer.omg`). Scans one token at a time using the
+// exact spelling, decoding, publication, and refusal paths of `lexer.omg`
+// without importing `{hardware}` or `simd_scan/`.
+use {omega_source_text}/source_text.omg as src;
+use {source_lexer_literals}/identifiers.omg;
+use {source_lexer_literals}/numbers.omg;
+use {psi_tokens}/compact.omg as tokens_ir;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+use {source_lexer_literals}/quoted_bytes.omg as quoted;
+use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as tables;
+
+public const OK: u8 = |quoted|::QUOTED_OK;
+public const OUTSIDE_LEXICAL_PROFILE: u8 = |quoted|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE;
+public const UNTERMINATED_BLOCK_COMMENT: u8 = 7u8;
+public const STREAM_FULL: u8 = 8u8;
+public const MISSING_REQUIRED_SIMD: u8 = 9u8;
+
+public data LexResult [copy] {
+    status: u8;
+    span_start: u64;
+    span_end: u64;
+}
+
+// Match ByteScanner::new. Skip one UTF-8 signature at byte zero while
+// keeping all token starts, refusals and EOF relative to the full file.
+public machine first_token_offset(
+    source: @[u8]
+) -> u64
+    ensures result <= source.length {
+    match source.length >= 3 && source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF {
+        true -> 3,
+        false -> 0
+    }
+}
+
+public machine finish_lexing(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    result: LexResult
+) -> LexResult {
+    match result.status == OK {
+        true -> {
+            |tokens_ir|::stream_finish(tokens);
+        },
+        false -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+        }
+    };
+    result
+}
+
+// Alpha has no vector instructions. Scan one token at a time using the
+// same spelling, decoding, publication and error paths as the hosted lexer.
+public machine lex_unit_scalar(
+    source: @[u8],
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult {
+    transition source.length > 4294967295u64 {
+        true -> {
+            |tokens_ir|::stream_init(tokens, 0u32);
+            LexResult {
+                status: OUTSIDE_LEXICAL_PROFILE,
+                span_start: 0u64,
+                span_end: 0u64
+            }
+        },
+        false -> {
+            |tokens_ir|::stream_init(tokens, source.length as u32);
+            let result: LexResult = fill(source, first_token_offset(source), tokens);
+            finish_lexing(tokens, result)
+        }
+    }
+
+    machine fill(
+        source: @[u8],
+        position: u64,
+        tokens: @mutable |tokens_ir|::CompactTokenStream
+    ) -> LexResult
+        requires position <= source.length, source.length <= 4294967295u64
+        terminates by source.length - position {
+        transition position < source.length {
+            false -> LexResult { status: OK, span_start: 0u64, span_end: position },
+            true -> {
+                let step: LexResult = scalar_token(source, position, tokens);
+                let after: u64 = step.span_end;
+                transition {
+                    step.status != OK -> step,
+                    after > position && after <= source.length -> fill(source, after, tokens),
+                    _ -> LexResult {
+                            status: OUTSIDE_LEXICAL_PROFILE,
+                            span_start: position,
+                            span_end: position + 1u64
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine identifier_kind(
+    word: @[u8]
+) -> u8 {
+    let keyword: |keywords|::KeywordMatch = |keywords|::keyword_from_lexeme(word);
+    match keyword.found {
+        true -> |tokens_ir|::compact_encode_keyword(keyword.kind),
+        false -> |tokens_ir|::KIND_IDENTIFIER
+    }
+}
+
+public machine push(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    code: u8,
+    start: u64,
+    end: u64
+) -> LexResult
+    requires start <= 4294967295u64 {
+    let ok: bool8 = |tokens_ir|::stream_push_raw(tokens, code, start as u32);
+    LexResult {
+        status: match ok {
+            true -> OK,
+            false -> STREAM_FULL
+        },
+        span_start: start,
+        span_end: end
+    }
+}
+
+machine scalar_token(
+    source: @[u8],
+    start: u64,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    requires start < source.length, source.length <= 4294967295u64 {
+    let first: u8 = source[start];
+    let position: u64 = start + 1u64;
+    transition {
+        first == 47u8 && position < source.length && source[position] == 47u8 ->
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, line_end(source, position + 1u64)),
+        first == 47u8 && position < source.length && source[position] == 42u8 -> {
+            let after: u64 = nested_comment_end(source, position + 1u64, 1u64);
+            push_block(tokens, start, after, source.length)
+        },
+        _ -> ordinary_token(source, start, tokens)
+    }
+
+    machine line_end(
+        source: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= source.length
+        terminates by source.length - position {
+        transition position < source.length && source[position] != 10u8 {
+            true -> line_end(source, position + 1u64),
+            false -> position
+        }
+    }
+}
+
+public machine push_block(
+    tokens: @mutable |tokens_ir|::CompactTokenStream,
+    start: u64,
+    after: u64,
+    length: u64
+) -> LexResult
+    requires start <= 4294967295u64 {
+    transition after == 0u64 {
+        true -> LexResult {
+                status: UNTERMINATED_BLOCK_COMMENT,
+                span_start: start,
+                span_end: length
+            },
+        false -> push(tokens, |tokens_ir|::KIND_COMMENT_BLOCK, start, after)
+    }
+}
+
+public machine ordinary_token(
+    source: @[u8],
+    start: u64,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    requires start < source.length, source.length <= 4294967295u64 {
+    let first: u8 = source[start];
+    let byte_class: u8 = |tables|::BYTE_CLASS[first as u64];
+    let position: u64 = start + 1u64;
+    transition {
+        first == 34u8 -> {
+            let base: u64 = tokens.decoded_byte_len;
+            transition base <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
+                false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
+                true -> {
+                    let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted(source, start, @mutable tokens.decoded_bytes[base..]);
+                    transition {
+                        literal.status != OK -> LexResult {
+                                status: literal.status,
+                                span_start: literal.span_start,
+                                span_end: literal.span_end
+                            },
+                        |tokens_ir|::stream_finish_string_literal(tokens, start as u32, literal.decoded_len) ->
+                            LexResult { status: OK, span_start: start, span_end: literal.span_end },
+                        _ -> LexResult {
+                                status: STREAM_FULL,
+                                span_start: start,
+                                span_end: literal.span_end
+                            }
+                    }
+                }
+            }
+        },
+        byte_class == 2u8 -> push(tokens, |tokens_ir|::KIND_WHITESPACE, start, whitespace_end(source, position)),
+        byte_class == 0u8 -> {
+            let raw: u64 = match first == 114u8 {
+                true -> raw_quote_end(source, position),
+                false -> 0u64
+            };
+            transition raw != 0u64 {
+                true -> LexResult {
+                        status: OUTSIDE_LEXICAL_PROFILE,
+                        span_start: start,
+                        span_end: raw
+                    },
+                false -> {
+                    let end: u64 = |identifiers|::identifier_end(source, position);
+                    let code: u8 = identifier_kind(@source[start..end]);
+                    push(tokens, code, start, end)
+                }
+            }
+        },
+        byte_class == 1u8 || (first == 46u8 && position < source.length && |identifiers|::is_digit(source[position])) -> {
+            let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
+            let suffix: bool8 = number.suffix_start < number.end_offset;
+            let base: u8 = match number.radix {
+                2u8 -> |tokens_ir|::NUM_BASE_BINARY,
+                8u8 -> |tokens_ir|::NUM_BASE_OCTAL,
+                16u8 -> |tokens_ir|::NUM_BASE_HEXADECIMAL,
+                _ -> |tokens_ir|::NUM_BASE_DECIMAL
+            };
+            let code: u8 = match number.is_float {
+                true -> |tokens_ir|::compact_encode_float(number.has_exponent, number.empty_exponent, suffix),
+                false -> |tokens_ir|::compact_encode_int(base, number.empty_digits, suffix)
+            };
+            push(tokens, code, start, number.end_offset)
+        },
+        _ -> {
+            let punctuation_match: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(@source[start..]);
+            transition punctuation_match.found && punctuation_match.len <= source.length - start {
+                true -> push(tokens, |tokens_ir|::compact_encode_punctuation(punctuation_match.kind), start, start + punctuation_match.len),
+                false -> LexResult {
+                        status: OUTSIDE_LEXICAL_PROFILE,
+                        span_start: start,
+                        span_end: |quoted|::character_end(source, start)
+                    }
+            }
+        }
+    }
+}
+
+public machine whitespace_end(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result >= position, result <= source.length
+    terminates by source.length - position {
+    transition position < source.length && |tables|::BYTE_CLASS[source[position] as u64] == 2u8 {
+        true -> whitespace_end(source, position + 1u64),
+        false -> position
+    }
+}
+
+machine raw_quote_end(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    terminates by source.length - position {
+    transition {
+        position < source.length && source[position] == 35u8 -> raw_quote_end(source, position + 1u64),
+        position < source.length && source[position] == 34u8 -> position + 1u64,
+        _ -> 0u64
+    }
+}
+
+// A delimiter consumes two bytes even if the next pair overlaps it.
+public machine nested_comment_end(
+    source: @[u8],
+    position: u64,
+    depth: u64
+) -> u64
+    requires position <= source.length, depth <= position, depth > 0u64
+    terminates by source.length - position {
+    transition position < source.length && position + 1u64 < source.length {
+        false -> 0u64,
+        true -> {
+            let opens: bool8 = source[position] == 47u8 && source[position + 1u64] == 42u8;
+            let closes: bool8 = source[position] == 42u8 && source[position + 1u64] == 47u8;
+            transition {
+                opens -> nested_comment_end(source, position + 2u64, depth + 1u64),
+                closes && depth == 1u64 -> position + 2u64,
+                closes && depth > 1u64 -> nested_comment_end(source, position + 2u64, depth - 1u64),
+                _ -> nested_comment_end(source, position + 1u64, depth)
+            }
+        }
+    }
+}
+
+// Keep the refusal text with the lexer, including the authored escape.
+public machine error_message(
+    source: @[u8],
+    error: LexResult,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length {
+    transition {
+        error.status == OUTSIDE_LEXICAL_PROFILE -> |src|::append_bytes(output, 0, "token is not valid in Omega syntax"),
+        error.status == UNTERMINATED_BLOCK_COMMENT -> |src|::append_bytes(output, 0, "unterminated block comment"),
+        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_STRING -> |src|::append_bytes(output, 0, "unterminated string literal"),
+        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_ESCAPE -> |src|::append_bytes(output, 0, "unterminated string escape"),
+        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_HEX_ESCAPE -> |src|::append_bytes(output, 0, "unterminated hex escape"),
+        error.status == |quoted|::QUOTED_ERR_INVALID_HEX_DIGIT -> |src|::append_bytes(output, 0, "invalid hex escape digit"),
+        error.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE -> {
+            let position: u64 = |src|::append_bytes(output, 0, "unsupported escape sequence `");
+            transition error.span_start <= error.span_end && error.span_end <= source.length {
+                true -> {
+                    let end: u64 = |src|::append_bytes(output, position, @source[error.span_start..error.span_end]);
+                    |src|::append_bytes(output, end, "`")
+                },
+                false -> 0
+            }
+        },
+        _ -> 0
+    }
+}

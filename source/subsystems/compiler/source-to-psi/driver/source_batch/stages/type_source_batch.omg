@@ -1,8 +1,8 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use {omega}/language/core/collections/slice.omg;
-use source-syntax/source_syntax.omg as syntax;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use source-syntax/scalar_syntax.omg as syntax;
+use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/support/byte_domains.omg;
 use driver/source_batch/semantics/trait_arguments.omg;

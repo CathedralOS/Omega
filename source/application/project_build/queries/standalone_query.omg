@@ -25,9 +25,9 @@ use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg as members;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
@@ -1296,7 +1296,7 @@ public machine check_once(
             reset_query_request_headers(@mutable work.inputs);
             transition {
                 !|local_sources|::begin(@work_product_pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> Attempt::Refused,
-                !(|syntax|::parse_page(@work_product_pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
+                !(|syntax|::parse_scalar_page(@work_product_pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
                     Attempt::Refused,
                 _ -> {
                     let entry_imports_ok: bool8 = match use_deps {
@@ -1443,7 +1443,7 @@ machine check_batch_loaded(
     transition {
         !|local_sources|::begin(entry_path, @mutable work.inputs.requests) -> Attempt::Refused,
         !queue_private_targets(directory_bytes, target_members, 1u64, target_count, @mutable work.inputs.requests) -> Attempt::Refused,
-        !(|syntax|::parse_page(@work_product_pool[0u64..body_len], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> Attempt::Refused,
+        !(|syntax|::parse_scalar_page(@work_product_pool[0u64..body_len], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> Attempt::Refused,
         _ -> {
             let entry_imports_ok: bool8 = match use_deps {
                 true ->

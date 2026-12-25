@@ -17,13 +17,13 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use driver/source_batch/support/import_path.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
 use driver/source_batch/support/adapter_requests.omg;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 
 public const MULTI_FILE_OK: u8 = 0u8;
 public const MULTI_FILE_ERR_PARSE: u8 = 1u8;

@@ -3,7 +3,7 @@
 // and nested declarations using the parameters from that first demand.
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_to_checked_program}/check_lowered.omg as checker;
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as bindings;
 use driver/source_batch/stages/type_source_batch.omg as pages;
 use driver/source_batch/stages/prepare_source_batch.omg as preparation;
@@ -663,7 +663,7 @@ public machine bind_shapes(
             // prepare_with_entry visits additional sources in increasing
             // generation order. The provider owns the first page.
             let next: u32 = generation + 1;
-            transition |syntax|::parse_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+            transition |syntax|::parse_scalar_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
                     let entry_source: @[u8] = @input[position..position + size];

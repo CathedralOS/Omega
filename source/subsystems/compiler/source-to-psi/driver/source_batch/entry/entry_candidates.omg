@@ -1,7 +1,7 @@
 // driver/compile_product/entries/entry_contracts.rs::select_program_entry_contract.
 // The selected syntax and its Stage 02 trait symbols stay together. The
 // symbol is local to this page, prior to applied trait or ABI projection.
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
@@ -51,7 +51,7 @@ public machine select_owned_entry(
                 _ -> {
                     let source: @[u8] = @input[start..start + size];
                     workspace.file_index = file_index;
-                    transition |syntax|::parse_page(source, file.source_id as u32, generation, @mutable workspace.page) {
+                    transition |syntax|::parse_scalar_page(source, file.source_id as u32, generation, @mutable workspace.page) {
                         |syntax|::ParseResult::Complete -> {
                             let leaf: u64 = schema_leaf(@input[manifest_start..manifest_start + manifest_size], schema);
                             transition leaf < schema.length {

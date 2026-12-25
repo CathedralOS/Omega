@@ -3,7 +3,7 @@
 use {omega}/language/core/collections/slice.omg;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;

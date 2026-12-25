@@ -1,0 +1,92 @@
+// Pure-scalar batch parsing types and helpers shared by the Alpha bootstrap
+// path and hosted `parse_source_batch.omg` without importing `{hardware}` or
+// `simd_scan/`.
+use {source_admission}/custody.omg;
+use {compiler_driver_parsed_files}/batch_paging.omg as paging;
+use source-syntax/scalar_syntax.omg as syntax;
+use driver/source_batch/support/packed_syntax.omg as packed;
+
+public data ParsedSource = |packed|::Block;
+
+public data BatchResult [copy] {
+    case Complete(count: u64);
+    case InvalidSource;
+    case PageCapacity;
+    case Refused(source_id: u64, error: |syntax|::ParseResult);
+}
+
+public const RANGES_PER_BLOCK: u64 = 32u64;
+
+// Leave room for a full file even in small batches. The row budget is
+// shared by the batch, independent of how expressions split across files.
+public machine block_count(
+    files: u64
+) -> u64 {
+    transition {
+        files <= 1 -> files,
+        _ -> 2 + (files - 2) / RANGES_PER_BLOCK
+    }
+}
+
+// Each parse clears the page before use, so the caller can keep one page for
+// all of its batches. Its previous contents do not matter.
+public machine parse_scalar_range_with_scratch(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first: u64,
+    blocks: @mutable [ParsedSource],
+    scratch: @mutable |syntax|::ParsedText
+) -> BatchResult
+    crashes? Trap {
+    transition {
+        first == 0 || first > files.length -> BatchResult::InvalidSource,
+        files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
+        _ -> {
+            mutable parse_scratch: |syntax|::ParseScratch;
+            scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 })
+        }
+    }
+
+    machine scan(
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        index: u64,
+        blocks: @mutable [ParsedSource],
+        scratch: @mutable |syntax|::ParsedText,
+        parse_scratch: @mutable |syntax|::ParseScratch,
+        prior: BatchResult
+    ) -> BatchResult
+        crashes? Trap
+        requires index > 0 && index <= files.length
+        terminates by files.length - index {
+        transition {
+            index == files.length -> prior,
+            index >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
+            _ -> {
+                let file: |custody|::SourceFile = files[index];
+                let start: u64 = file.source.start;
+                let byte_length: u64 = file.source.len;
+                transition {
+                    file.source_id.index != index || start > bytes.length || byte_length > bytes.length - start -> BatchResult::InvalidSource,
+                    _ -> {
+                        let result: |syntax|::ParseResult = |syntax|::parse_scalar_page_reusing(
+                            @bytes[start..start + byte_length],
+                            index as u32,
+                            (index + 1) as u32,
+                            scratch,
+                            parse_scratch
+                        );
+                        let failed: BatchResult = BatchResult::Refused { source_id: index, error: result };
+                        transition {
+                            result in |syntax|::ParseResult::Lex || result in |syntax|::ParseResult::TokenCapacity -> failed,
+                            prior in BatchResult::Refused -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, prior),
+                            !(result in |syntax|::ParseResult::Complete) -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, failed),
+                            !|packed|::append(blocks, index - 1, file, scratch) -> BatchResult::PageCapacity,
+                            _ -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, BatchResult::Complete { count: index })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
