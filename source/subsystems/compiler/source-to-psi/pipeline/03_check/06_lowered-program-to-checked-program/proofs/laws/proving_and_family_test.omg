@@ -5,13 +5,14 @@
 use judgment.omg as judg;
 use arena.omg as ar;
 use family.omg as fam;
+use pointwise.omg as pw;
 use proving_and_family.omg as pf;
 
 public data ProvingFamilyWorkspace [copy] {
     nodes: [|ar|::LawTermNode; 256];
     walk_stack: [|ar|::TermWalkFrame; 64];
     eq_scratch: [|ar|::EqWorkItem; 64];
-    wrappers: [|pf|::PointwiseWrapper; 32];
+    wrappers: [|pw|::PointwiseWrapper; 32];
     spine_left: [u64; 16];
     spine_right: [u64; 16];
     pending: [u64; 64];
@@ -70,8 +71,8 @@ machine read_u64_checked(
 }
 
 machine make_empty_entry(
-) -> |pf|::ExtendedEntrySpec {
-    |pf|::ExtendedEntrySpec {
+) -> |pw|::ExtendedEntrySpec {
+    |pw|::ExtendedEntrySpec {
         strict_conditions: 0u64,
         data_case_count: 0u64,
         data_member_index: 0u64,
@@ -655,10 +656,10 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     workspace.context_domains[1u64] = box_q.handle;
     workspace.hypotheses[0u64] = hyp_zero_var.handle;
     workspace.hypotheses[1u64] = hyp_one_var.handle;
-    let type_bindings: [|pf|::TermTypeBinding; 1] = [|pf|::TermTypeBinding { term_handle: row_const.handle, type_handle: row_ty.handle }];
-    let search_entries: [|pf|::PremiseSearchEntry; 1] = [|pf|::PremiseSearchEntry { goal_handle: type_r.handle, proof_handle: r_proof_const.handle, search_error_kind: |judg|::SEARCH_ERR_NO_PROOF, budget_kind: |judg|::BUDGET_NONE, proved: true }];
+    let type_bindings: [|pw|::TermTypeBinding; 1] = [|pw|::TermTypeBinding { term_handle: row_const.handle, type_handle: row_ty.handle }];
+    let search_entries: [|pw|::PremiseSearchEntry; 1] = [|pw|::PremiseSearchEntry { goal_handle: type_r.handle, proof_handle: r_proof_const.handle, search_error_kind: |judg|::SEARCH_ERR_NO_PROOF, budget_kind: |judg|::BUDGET_NONE, proved: true }];
 
-    let pw_res: |pf|::PointwiseResult = |pf|::pointwise_lift(
+    let pw_res: |pw|::PointwiseResult = |pw|::pointwise_lift(
         @mutable workspace.nodes[..],
         hyp_one_var.next_length,
         @mutable workspace.context_domains[..],
@@ -692,7 +693,7 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     let decl_prems_perm: [u64; 3] = [type_r.handle, type_p.handle, type_q.handle];
     let decl_prems_bad: [u64; 3] = [type_r.handle, type_a.handle, type_q.handle];
 
-    let eq_ok: |pf|::DeclaredEquivalenceResult = |pf|::check_declared_statement_equivalence(
+    let eq_ok: |pw|::DeclaredEquivalenceResult = |pw|::check_declared_statement_equivalence(
         @workspace.nodes[..],
         alias_goal.next_length,
         @alias_rules[..],
@@ -708,7 +709,7 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     );
     assert_true(eq_ok.agrees && !eq_ok.budget_exhausted);
 
-    let eq_bad: |pf|::DeclaredEquivalenceResult = |pf|::check_declared_statement_equivalence(
+    let eq_bad: |pw|::DeclaredEquivalenceResult = |pw|::check_declared_statement_equivalence(
         @workspace.nodes[..],
         alias_goal.next_length,
         @alias_rules[..],
@@ -724,7 +725,7 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     );
     assert_true(!eq_bad.agrees && !eq_bad.budget_exhausted);
 
-    let eq_budget: |pf|::DeclaredEquivalenceResult = |pf|::check_declared_statement_equivalence(
+    let eq_budget: |pw|::DeclaredEquivalenceResult = |pw|::check_declared_statement_equivalence(
         @workspace.nodes[..],
         alias_goal.next_length,
         @alias_rules[..],
@@ -741,9 +742,9 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     assert_true(!eq_budget.agrees && eq_budget.budget_exhausted);
 
     // Theorem retention, under-premises peeling, fuel actuals, and floor policy.
-    let empty_e: |pf|::ExtendedEntrySpec = make_empty_entry();
-    let entries: [|pf|::ExtendedEntrySpec; 3] = [
-        |pf|::ExtendedEntrySpec {
+    let empty_e: |pw|::ExtendedEntrySpec = make_empty_entry();
+    let entries: [|pw|::ExtendedEntrySpec; 3] = [
+        |pw|::ExtendedEntrySpec {
             strict_conditions: 0u64,
             data_case_count: 0u64,
             data_member_index: 0u64,
@@ -760,7 +761,7 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
             data_has_set_proof: false
         },
         empty_e,
-        |pf|::ExtendedEntrySpec {
+        |pw|::ExtendedEntrySpec {
             strict_conditions: 0u64,
             data_case_count: 0u64,
             data_member_index: 0u64,
@@ -773,21 +774,21 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
             quotient_law_reflexive: 0u64,
             quotient_law_symmetric: 0u64,
             quotient_law_transitive: 0u64,
-            entry_kind: |pf|::ENTRY_BODY_GUARANTEE,
+            entry_kind: |pw|::ENTRY_BODY_GUARANTEE,
             data_has_set_proof: false
         }
     ];
-    assert_true(|pf|::law_retains_theorem(@entries[..], 1u64, true));
-    assert_true(!|pf|::law_retains_theorem(@entries[..], 1u64, false));
-    assert_true(|pf|::law_retains_theorem(@entries[..], 2u64, false));
-    assert_true(|pf|::effective_index_expansion_terms(true, 16u64) == 0u64);
-    assert_true(|pf|::effective_index_expansion_terms(false, 16u64) == 16u64);
+    assert_true(|pw|::law_retains_theorem(@entries[..], 1u64, true));
+    assert_true(!|pw|::law_retains_theorem(@entries[..], 1u64, false));
+    assert_true(|pw|::law_retains_theorem(@entries[..], 2u64, false));
+    assert_true(|pw|::effective_index_expansion_terms(true, 16u64) == 0u64);
+    assert_true(|pw|::effective_index_expansion_terms(false, 16u64) == 16u64);
 
-    assert_true(|pf|::peel_under_premises_domains(@workspace.nodes[..], alias_goal.next_length, row_ty.handle, @mutable workspace.scratch_b[..], 4u64));
+    assert_true(|pw|::peel_under_premises_domains(@workspace.nodes[..], alias_goal.next_length, row_ty.handle, @mutable workspace.scratch_b[..], 4u64));
     assert_true(read_u64_checked(@workspace.scratch_b[..], 0u64) == type_a.handle);
     assert_true(read_u64_checked(@workspace.scratch_b[..], 3u64) == type_r.handle);
 
-    let fuel_act: |ar|::TermWriteResult = |pf|::build_fuel_actuals(
+    let fuel_act: |ar|::TermWriteResult = |pw|::build_fuel_actuals(
         @mutable workspace.nodes[..],
         alias_goal.next_length,
         2u64,
@@ -801,7 +802,7 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_c[..], 1u64)).left == 2u64);
     assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_c[..], 3u64)).left == 0u64);
 
-    let stmt_int: |pf|::StatementKindResult = |pf|::classify_failure_statement(
+    let stmt_int: |pw|::StatementKindResult = |pw|::classify_failure_statement(
         @mutable workspace.nodes[..],
         fuel_act.next_length,
         |judg|::LAW_PROOF_INTEGERS,
@@ -818,7 +819,7 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
         @mutable workspace.walk_stack[..],
         @mutable workspace.eq_scratch[..]
     );
-    assert_true(stmt_int.template_kind == |pf|::STATEMENT_INTEGERS && !stmt_int.has_case_name);
+    assert_true(stmt_int.template_kind == |pw|::STATEMENT_INTEGERS && !stmt_int.has_case_name);
 }
 
 public machine test_proving_held_lift_points_and_fallback_precedence()
@@ -850,8 +851,8 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
         |ar|::make_constant_node(|pf|::DECL_QUOTIENT_LIFT, 0u64)
     );
 
-    let entries: [|pf|::ExtendedEntrySpec; 3] = [
-        |pf|::ExtendedEntrySpec {
+    let entries: [|pw|::ExtendedEntrySpec; 3] = [
+        |pw|::ExtendedEntrySpec {
             strict_conditions: 2u64,
             data_case_count: 0u64,
             data_member_index: 0u64,
@@ -867,7 +868,7 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
             entry_kind: |judg|::ENTRY_RECORD,
             data_has_set_proof: false
         },
-        |pf|::ExtendedEntrySpec {
+        |pw|::ExtendedEntrySpec {
             strict_conditions: 0u64,
             data_case_count: 0u64,
             data_member_index: 0u64,
@@ -883,7 +884,7 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
             entry_kind: |judg|::ENTRY_QUOTIENT,
             data_has_set_proof: false
         },
-        |pf|::ExtendedEntrySpec {
+        |pw|::ExtendedEntrySpec {
             strict_conditions: 0u64,
             data_case_count: 2u64,
             data_member_index: 0u64,
@@ -1024,8 +1025,8 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
         |ar|::make_binder_node(|ar|::TERM_PI, id_data_ab.handle, inner_mere.handle)
     );
 
-    let empty_bindings: [|pf|::TermTypeBinding; 1] = [|pf|::TermTypeBinding { term_handle: |ar|::NO_TERM, type_handle: |ar|::NO_TERM }];
-    let empty_search: [|pf|::PremiseSearchEntry; 1] = [|pf|::PremiseSearchEntry { goal_handle: |ar|::NO_TERM, proof_handle: |ar|::NO_TERM, search_error_kind: |judg|::SEARCH_ERR_NO_PROOF, budget_kind: |judg|::BUDGET_NONE, proved: false }];
+    let empty_bindings: [|pw|::TermTypeBinding; 1] = [|pw|::TermTypeBinding { term_handle: |ar|::NO_TERM, type_handle: |ar|::NO_TERM }];
+    let empty_search: [|pw|::PremiseSearchEntry; 1] = [|pw|::PremiseSearchEntry { goal_handle: |ar|::NO_TERM, proof_handle: |ar|::NO_TERM, search_error_kind: |judg|::SEARCH_ERR_NO_PROOF, budget_kind: |judg|::BUDGET_NONE, proved: false }];
     let fb_mere: |pf|::FallbackProofResult = |pf|::resolve_case_fallbacks(
         @mutable workspace.nodes[..],
         mere_goal.next_length,
@@ -1095,12 +1096,12 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
         rel_evid_term.next_length,
         |ar|::make_constant_node(61u64, 0u64)
     );
-    let sound_bindings: [|pf|::TermTypeBinding; 2] = [
-        |pf|::TermTypeBinding {
+    let sound_bindings: [|pw|::TermTypeBinding; 2] = [
+        |pw|::TermTypeBinding {
             term_handle: rel_evid_term.handle,
             type_handle: rel_ab.handle
         },
-        |pf|::TermTypeBinding {
+        |pw|::TermTypeBinding {
             term_handle: quot_evid_term.handle,
             type_handle: sound_goal.handle
         }
@@ -1272,8 +1273,8 @@ public machine test_proving_split_value_guard_motive_and_mutual_induction()
     assert_true(motive_cases.ok && motive_cases.others_count == 1u64 && motive_cases.subject_variable_index == 1u64);
 
     // Test `plan_fuel_guard` and `plan_mutual_induction`.
-    let entries: [|pf|::ExtendedEntrySpec; 3] = [
-        |pf|::ExtendedEntrySpec {
+    let entries: [|pw|::ExtendedEntrySpec; 3] = [
+        |pw|::ExtendedEntrySpec {
             strict_conditions: 0u64,
             data_case_count: 2u64,
             data_member_index: 0u64,
