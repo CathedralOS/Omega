@@ -1614,21 +1614,18 @@ public machine test_alpha_application_imports()
     |dyn|::string_map_release(move closure);
     |dyn|::string_map_release(move packages);
     |dyn|::string_list_release(move files);
-    let baseline: |dyn|::StringMap = |ratchet|::read_baseline("1 app/known.omg\n", new_map());
-    let known: |dyn|::StringList = |application|::check_file("app/known.omg", "data Item<T> { field: T; }", @baseline, new_list());
-    require_eq_u64(known.count, 0);
-    let growth: |dyn|::StringList = |application|::check_file("app/known.omg", "data Item<T> { field: T; } machine run<'a>() {}", @baseline, move known);
-    require_eq_u64(growth.count, 2);
-    let added: |dyn|::StringList = |application|::check_file("app/new.omg", "machine run<'a>() {}", @baseline, move growth);
-    require_eq_u64(added.count, 3);
-    let uses: |dyn|::StringList = |application|::check_file(
+    // Every reached application file must pass, including the first occurrence.
+    let accepted: |dyn|::StringList = |subset|::check_source_text("source/application/entry.omg", "machine run(bytes: @[u8]) {}", new_list());
+    require_eq_u64(accepted.count, 0);
+    let generic: |dyn|::StringList = |subset|::check_source_text("source/application/entry.omg", "data Item<T> { field: T; }", move accepted);
+    require_eq_u64(generic.count, 1);
+    let lifetime: |dyn|::StringList = |subset|::check_source_text("source/application/other.omg", "machine run<'a>() {}", move generic);
+    require_eq_u64(lifetime.count, 2);
+    let uses: |dyn|::StringList = |subset|::check_source_text(
         "source/application/new.omg",
         "machine f() { let store: |pages|::PageBuffer<u8> = make::<u8>(); }",
-        @baseline,
-        new_list()
+        move lifetime
     );
-    require_eq_u64(uses.count, 2);
+    require_eq_u64(uses.count, 4);
     |dyn|::string_list_release(move uses);
-    |dyn|::string_list_release(move added);
-    |dyn|::string_map_release(move baseline);
 }

@@ -1,3 +1,4 @@
+use project_build/inputs/page_slabs.omg as hosted_pages;
 use {build_entry}/host/successor/successor_libraries.omg as libraries;
 use project_build/queries/bundled_view.omg as bundled;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
@@ -6,7 +7,6 @@ use commands/packages/toolchain_snapshot.omg as toolchain;
 use project_build/inputs/build_sources.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use project_build/inputs/slab_views.omg;
 use project_build/planning/project_plan.omg as plan_core;
 
 // Installed dependencies borrow the hosted library snapshot. Request-backed
@@ -27,7 +27,7 @@ public machine bind_libraries<'library, 'plan, 'plan_bufs, 'candidates>(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |slab_views|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageSlabs
 ) -> |plan_core|::Libraries
     crashes? Trap {
     transition supply {
@@ -46,7 +46,7 @@ machine bind_installed<'library>(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |slab_views|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageSlabs
 ) -> |plan_core|::Libraries
     crashes? Trap {
     transition view.snapshot {
@@ -64,7 +64,9 @@ machine bind_installed<'library>(
                         host,
                         parsed,
                         inputs,
-                        slabs
+                        @mutable slabs.additional[..],
+                        @mutable slabs.scratch[..],
+                        @mutable slabs.product_pool[..]
                     )
             }
         },

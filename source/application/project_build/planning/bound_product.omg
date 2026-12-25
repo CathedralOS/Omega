@@ -374,7 +374,9 @@ machine binding_pages(
     roots: @|parser|::ParsedRootItems,
     primary: u64,
     pages: @|build|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
     index: u64
@@ -382,20 +384,9 @@ machine binding_pages(
     requires index <= imports.count {
     transition {
         index == imports.count -> true,
-        page_slabs.scratch.length == 0 -> false,
+        scratch.length == 0 -> false,
         _ ->
-            binding_pages_loop(
-                @mutable page_slabs.scratch[0].parsed,
-                imports,
-                roots,
-                primary,
-                pages,
-                @page_slabs.additional[..],
-                @page_slabs.additional_bindings[..],
-                parameters,
-                output,
-                index
-            )
+            binding_pages_loop(@mutable scratch[0].parsed, imports, roots, primary, pages, @additional[..], @additional_bindings[..], parameters, output, index)
     }
 }
 
@@ -458,7 +449,9 @@ public machine select_entry(
     inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     pages: @|build|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
     target: u8,
     workspace: @mutable Workspace,
     bound_pool: @[u8],
@@ -476,10 +469,10 @@ public machine select_entry(
     let used: u64 = workspace.files.used;
     transition {
         used > bound_pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
-        inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@page_slabs.additional[..]) ->
+        inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@additional[..]) ->
             Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
-        !binding_pages(@workspace.imports, roots, workspace.primary, pages, page_slabs, @mutable parameters[..], @mutable rows[..], 0) ->
+        !binding_pages(@workspace.imports, roots, workspace.primary, pages, additional, additional_bindings, scratch, @mutable parameters[..], @mutable rows[..], 0) ->
             Preparation::InvalidImport,
         _ -> {
             let source: @[u8] = @bound_pool[start..start + length];

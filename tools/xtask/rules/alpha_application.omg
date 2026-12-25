@@ -2,7 +2,6 @@
 // package qualifier start at the importing package's Build root. Qualified
 // paths use the package names declared by nested application Builds.
 use bootstrap_subset.omg as subset;
-use ratchets.omg as ratchets;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use bytes_core.omg as bytes;
 use dynamic_storage.omg as dyn;
@@ -305,52 +304,10 @@ machine packages_in(
     }
 }
 
-public machine check_file(
-    path: @[u8],
-    source: @[u8],
-    baseline: @|dyn|::StringMap,
-    errors: |dyn|::StringList
-) -> |dyn|::StringList
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |vm|::OsPageMemory {
-    let allowed: u64 = match |dyn|::string_map_lookup(baseline, path) {
-        |dyn|::MapLookupOutcome::Found { value,.. } -> value,
-        |dyn|::MapLookupOutcome::NotFound -> 0
-    };
-    let issues: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> { crash Abort; },
-        |dyn|::StringListOutcome::Ok { list } -> |subset|::check_source_text(path, source, move list)
-    };
-    let next: |dyn|::StringList = match issues.count > allowed {
-        false -> move errors,
-        true -> report(@issues, 0, move errors)
-    };
-    |dyn|::string_list_release(move issues);
-    move next
-
-    machine report(
-        issues: @|dyn|::StringList,
-        index: u64,
-        errors: |dyn|::StringList
-    ) -> |dyn|::StringList
-        terminates?
-        crashes? Trap
-        crashes? Abort
-        reaches |vm|::OsPageMemory {
-        transition index < issues.count {
-            false -> move errors,
-            true -> report(issues, index + 1, push(move errors, text(issues, index)))
-        }
-    }
-}
-
 machine scan(
     repo_root: @[u8],
     files: @|dyn|::StringList,
     packages: @|dyn|::StringMap,
-    baseline: @|dyn|::StringMap,
     queue: |dyn|::StringMap,
     position: u64,
     errors: |dyn|::StringList
@@ -374,7 +331,7 @@ machine scan(
                     let message: |bytes|::DynamicBytes = append(append(empty(), "missing Alpha application import: "), @storage[span.start..span.end_offset]);
                     let updated: |dyn|::StringList = push(move errors, view(@message));
                     |bytes|::buffer_release(move message);
-                    blocks? scan(repo_root, files, packages, baseline, move queue, position + 1, move updated)
+                    blocks? scan(repo_root, files, packages, move queue, position + 1, move updated)
                 },
                 false -> {
                     let path: @[u8] = text(files, index);
@@ -384,9 +341,9 @@ machine scan(
                     let tokens: |dyn|::StringList = |subset|::import_tokens(source);
                     let pending: |dyn|::StringMap = imports(files, packages, path, @tokens, move queue);
                     |dyn|::string_list_release(move tokens);
-                    let updated: |dyn|::StringList = check_file(@path[span.start..span.end_offset], source, baseline, move errors);
+                    let updated: |dyn|::StringList = |subset|::check_source_text(@path[span.start..span.end_offset], source, move errors);
                     |bytes|::buffer_release(move contents);
-                    blocks? scan(repo_root, files, packages, baseline, move pending, position + 1, move updated)
+                    blocks? scan(repo_root, files, packages, move pending, position + 1, move updated)
                 }
             }
         }
@@ -419,13 +376,7 @@ public machine violations(
             let queue: |dyn|::StringMap = add(new_map(), view(@entry), locate(@files, view(@entry), 0));
             |bytes|::buffer_release(move entry);
             let packages: |dyn|::StringMap = blocks? packages_in(@files, 0, new_map());
-            let path: |bytes|::DynamicBytes = join(repo_root, "tools/ratchets/bootstrap_application.txt");
-            let contents: |bytes|::DynamicBytes = blocks? read(view(@path));
-            |bytes|::buffer_release(move path);
-            let baseline: |dyn|::StringMap = |ratchets|::read_baseline(view(@contents), new_map());
-            |bytes|::buffer_release(move contents);
-            let checked: |dyn|::StringList = blocks? scan(repo_root, @files, @packages, @baseline, move queue, 0, move collected);
-            |dyn|::string_map_release(move baseline);
+            let checked: |dyn|::StringList = blocks? scan(repo_root, @files, @packages, move queue, 0, move collected);
             |dyn|::string_map_release(move packages);
             |dyn|::string_list_release(move files);
             move checked

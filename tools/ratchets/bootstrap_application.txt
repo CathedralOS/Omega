@@ -1,3 +1,0 @@
-# Temporary per-file ceilings for subset diagnostics on the Alpha application import closure.
-# Reduce counts as declarations leave the closure. Files absent here start at zero.
-1 source/application/project_build/inputs/slab_views.omg

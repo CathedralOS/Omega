@@ -1,9 +1,6 @@
-// Pure borrowed slab views and capacity constants shared by both hosted
-// page-backed builds and standalone Alpha builds (which cannot allocate OS pages).
+// Capacity constants and per-page scratch shared by hosted and standalone builds.
 use {symbol_table}/source_selection.omg as sources;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 
@@ -31,20 +28,4 @@ public data Scratch {
     facts: |preparation|::PreparedPage;
     saved_types: |typing|::TypedPage;
     saved_facts: |preparation|::PreparedPage;
-}
-
-// Stage code borrows only these tables. The owner keeps the backing
-// storage live until the final consumer returns.
-public data PageSlabs<'pages> {
-    additional: @'pages mutable [|batch|::ParsedSource];
-    additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
-    typed_pages: @'pages mutable [|typing|::TypedPage];
-    prepared_pages: @'pages mutable [|preparation|::PreparedPage];
-    // Exactly one element. An empty table makes the stages refuse.
-    scratch: @'pages mutable [Scratch];
-    product_pool: @'pages mutable [u8];
-    successor_pool: @'pages mutable [u8];
-    original_pool: @'pages mutable [u8];
-    bound_pool: @'pages mutable [u8];
-    dec_scratch: @'pages mutable [u8];
 }

@@ -764,7 +764,7 @@ machine check_product_and_analyze_with_slabs(
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
             mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
             |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-            mutable slabs: |slab_views|::PageSlabs = match page_loan {
+            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
                 |page_slabs|::Loan::Active { pages as table } -> move table,
                 |page_slabs|::Loan::Idle -> {
                     crash Trap;

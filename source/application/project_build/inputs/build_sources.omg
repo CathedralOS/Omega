@@ -42,9 +42,8 @@ public data Reservations {
 }
 
 // Active Product workspaces can span 2,200+ source files (~70+ MiB).
-// Byte pools live on `slab_views::PageSlabs` (`product_pool`, `successor_pool`,
-// `original_pool`), backed by OS demand-zero pages in hosted builds and stack
-// arrays in Alpha standalone builds.
+// The caller lends each required pool separately. Hosted builds use OS
+// pages and standalone Alpha uses stack arrays.
 
 public data Successors {
     reservations: Reservations;
@@ -296,26 +295,17 @@ public machine retain_snapshot(
     inventory: @[|member|::Entry],
     extras: @ExtraMembers,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @[u8]
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
     transition {
         !(origin in Origin::Bound) || (has_packages(origin) && !|packages|::readable(@workspace.packages)) -> |batch|::BatchResult::InvalidSource,
         _ -> {
-            transition seed(
-                    source,
-                    parsed,
-                    logical_path,
-                    origin,
-                    true,
-                    captured_files,
-                    captured_bytes,
-                    primary,
-                    extras,
-                    workspace,
-                    @mutable slabs.product_pool[..]
-                ) {
+            transition seed(source, parsed, logical_path, origin, true, captured_files, captured_bytes, primary, extras, workspace, @mutable product_pool[..]) {
                 Seed::Invalid -> |batch|::BatchResult::InvalidSource,
                 Seed::Capacity -> |batch|::BatchResult::PageCapacity,
                 Seed::Ready { private_count } -> {
@@ -323,9 +313,22 @@ public machine retain_snapshot(
                         true -> Retained::Request,
                         false -> Retained::Bundled
                     };
-                    let result: |batch|::BatchResult = discover_retained(workspace, slabs, snapshot, bytes, entries, inventory, origin, 0);
+                    let result: |batch|::BatchResult = discover_retained(
+                        workspace,
+                        additional,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        snapshot,
+                        bytes,
+                        entries,
+                        inventory,
+                        origin,
+                        0
+                    );
                     match result {
-                        |batch|::BatchResult::Complete { .. } -> prepare_product(origin, logical_path, private_count, workspace, slabs, result),
+                        |batch|::BatchResult::Complete { .. } ->
+                            prepare_product(origin, logical_path, private_count, workspace, additional, scratch, product_pool, result),
                         _ -> result
                     }
                 }
@@ -386,7 +389,9 @@ public machine next_pages(
 public machine admit_pages(
     origin: Origin,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     cursor: u64,
     limit: u64,
     first: u64,
@@ -402,7 +407,7 @@ public machine admit_pages(
             |batch|::BatchResult::InvalidSource,
         _ -> {
             let used: u64 = workspace.captured.used;
-            let parsed: |batch|::BatchResult = parse_range(workspace, slabs, first, end, used);
+            let parsed: |batch|::BatchResult = parse_range(workspace, additional, scratch, product_pool, first, end, used);
             let base: u64 = match workspace.captured.product {
                 true -> 1,
                 false -> |prelude|::LOCAL_BASE
@@ -410,7 +415,7 @@ public machine admit_pages(
             let start: u64 = base +| cursor;
             transition {
                 !(parsed in |batch|::BatchResult::Complete) -> parsed,
-                start > end || !scan_pages(origin, workspace, slabs, start, end) -> |batch|::BatchResult::InvalidSource,
+                start > end || !scan_pages(origin, workspace, @additional[..], scratch, product_pool, start, end) -> |batch|::BatchResult::InvalidSource,
                 _ -> parsed
             }
         }
@@ -529,27 +534,30 @@ public machine frozen_product(
 public machine restart_root(
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    original_pool: @[u8]
 ) -> bool8
     crashes? Trap {
     let size: u64 = workspace.original.length;
     let used: u64 = workspace.original.used;
     transition {
         workspace.successor_name.len == 0 -> true,
-        size == 0 || size > used || used > slabs.original_pool.length || used > slabs.product_pool.length -> false,
+        size == 0 || size > used || used > original_pool.length || used > product_pool.length -> false,
         _ -> {
-            let result: |syntax|::ParseResult = |syntax|::parse_text(@slabs.original_pool[..size], parsed);
+            let result: |syntax|::ParseResult = |syntax|::parse_text(@original_pool[..size], parsed);
             transition result in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
-                    copy_into(@mutable slabs.product_pool[..], @slabs.original_pool[..used], 0);
+                    copy_into(@mutable product_pool[..], @original_pool[..used], 0);
                     workspace.files = workspace.original.files;
                     workspace.requests = workspace.original.requests;
                     workspace.source_length = size;
                     workspace.captured.used = used;
                     workspace.retained = workspace.original.retained;
                     let count: u64 = workspace.original.retained;
-                    let pages: |batch|::BatchResult = parse_range(workspace, slabs, 1, count, used);
+                    let pages: |batch|::BatchResult = parse_range(workspace, additional, scratch, @product_pool[..], 1, count, used);
                     transition pages in |batch|::BatchResult::Complete {
                         false -> false,
                         true -> {
@@ -638,7 +646,11 @@ public machine prepare_successor(
     chain: @mutable |successor|::ClosedChain,
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8]
 ) -> Successor
     terminates?
     crashes? Trap {
@@ -649,14 +661,14 @@ public machine prepare_successor(
         path,
         chain,
         workspace,
-        @slabs.product_pool[..],
-        @mutable slabs.successor_pool[..],
-        @mutable slabs.original_pool[..]
+        @product_pool[..],
+        @mutable successor_pool[..],
+        @mutable original_pool[..]
     );
     transition selected {
         |successor|::Selection::Selected { source } ->
             Successor::Parsed {
-                retained: retain_successor(origin, bytes, entries, source, parsed, workspace, slabs)
+                retained: retain_successor(origin, bytes, entries, source, parsed, workspace, additional, scratch, product_pool, @successor_pool[..])
             },
         _ -> Successor::Refused { reason: selected }
     }
@@ -718,7 +730,10 @@ machine retain_successor(
     body: |custody|::TextSpan,
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @[u8]
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
@@ -726,12 +741,12 @@ machine retain_successor(
     workspace.retained = 0;
     let used: u64 = workspace.successors.captured.used;
     transition {
-        workspace.successor_name.len == 0 || used > slabs.successor_pool.length || body.start > used || body.len > used - body.start ->
+        workspace.successor_name.len == 0 || used > successor_pool.length || body.start > used || body.len > used - body.start ->
             |batch|::BatchResult::InvalidSource,
-        body.len > slabs.product_pool.length -> |batch|::BatchResult::PageCapacity,
+        body.len > product_pool.length -> |batch|::BatchResult::PageCapacity,
         _ -> {
-            copy_into(@mutable slabs.product_pool[..], @slabs.successor_pool[body.start..body.start + body.len], 0);
-            parse_retained(body.len, origin, bytes, entries, parsed, workspace, slabs)
+            copy_into(@mutable product_pool[..], @successor_pool[body.start..body.start + body.len], 0);
+            parse_retained(body.len, origin, bytes, entries, parsed, workspace, additional, scratch, product_pool, successor_pool)
         }
     }
 }
@@ -745,7 +760,10 @@ public machine retain_child(
     entries: @[|member|::Entry],
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @[u8]
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
@@ -762,10 +780,21 @@ public machine retain_child(
                 expected.directory || file.start != expected.start || file.end != expected.end || file.body != expected.body || file.limit != expected.limit || file.executable != expected.executable ->
                     |batch|::BatchResult::InvalidSource,
                 file.body >= file.limit || file.limit > bytes.length -> |batch|::BatchResult::InvalidSource,
-                file.limit - file.body > slabs.product_pool.length -> |batch|::BatchResult::PageCapacity,
+                file.limit - file.body > product_pool.length -> |batch|::BatchResult::PageCapacity,
                 _ -> {
-                    copy_into(@mutable slabs.product_pool[..], @bytes[file.body..file.limit], 0);
-                    parse_retained(file.limit - file.body, Retained::Bundled, bytes, entries, parsed, workspace, slabs)
+                    copy_into(@mutable product_pool[..], @bytes[file.body..file.limit], 0);
+                    parse_retained(
+                        file.limit - file.body,
+                        Retained::Bundled,
+                        bytes,
+                        entries,
+                        parsed,
+                        workspace,
+                        additional,
+                        scratch,
+                        product_pool,
+                        successor_pool
+                    )
                 }
             }
         },
@@ -810,7 +839,10 @@ machine parse_retained(
     entries: @[|member|::Entry],
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @[u8]
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
@@ -819,21 +851,21 @@ machine parse_retained(
     workspace.files[0] = |custody|::SourceFile { .. };
     workspace.captured.product = false;
     transition {
-        length > slabs.product_pool.length -> |batch|::BatchResult::PageCapacity,
-        |text|::validate_source_encoding(@slabs.product_pool[..length]) in |text|::SourceEncoding::Invalid -> |batch|::BatchResult::InvalidSource,
+        length > product_pool.length -> |batch|::BatchResult::PageCapacity,
+        |text|::validate_source_encoding(@product_pool[..length]) in |text|::SourceEncoding::Invalid -> |batch|::BatchResult::InvalidSource,
         _ -> {
             workspace.source_length = length;
-            let result: |syntax|::ParseResult = |syntax|::parse_text(@slabs.product_pool[..length], parsed);
+            let result: |syntax|::ParseResult = |syntax|::parse_text(@product_pool[..length], parsed);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
-                !page_imports(@slabs.product_pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports(@product_pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     workspace.captured.used = match workspace.requests.local_count == 0 {
                         true -> length,
-                        false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable slabs.product_pool[..], length)
+                        false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable product_pool[..], length)
                     };
-                    discover_retained(workspace, slabs, origin, bytes, entries, @entries[..0], Origin::Build, 0)
+                    discover_retained(workspace, additional, scratch, product_pool, successor_pool, origin, bytes, entries, @entries[..0], Origin::Build, 0)
                 }
             }
         }
@@ -842,7 +874,10 @@ machine parse_retained(
 
 machine discover_retained(
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @[u8],
     origin: Retained,
     bytes: @[u8],
     entries: @[|member|::Entry],
@@ -865,12 +900,13 @@ machine discover_retained(
         Discovery::Read { limit, first, end } -> {
             transition {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
-                !load_retained(@workspace.requests, @workspace.successors, @slabs.successor_pool[..], @workspace.packages, origin, bytes, entries, inventory, @mutable slabs.product_pool[..], @mutable workspace.captured, cursor) ->
+                !load_retained(@workspace.requests, @workspace.successors, @successor_pool[..], @workspace.packages, origin, bytes, entries, inventory, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
-                    let parsed: |batch|::BatchResult = admit_pages(stage, workspace, slabs, cursor, limit, first, end);
+                    let parsed: |batch|::BatchResult = admit_pages(stage, workspace, additional, scratch, @product_pool[..], cursor, limit, first, end);
                     transition parsed {
-                        |batch|::BatchResult::Complete { .. } -> discover_retained(workspace, slabs, origin, bytes, entries, inventory, stage, limit),
+                        |batch|::BatchResult::Complete { .. } ->
+                            discover_retained(workspace, additional, scratch, product_pool, successor_pool, origin, bytes, entries, inventory, stage, limit),
                         _ -> parsed
                     }
                 }
@@ -960,15 +996,17 @@ public machine load_retained(
 public machine scan_pages(
     origin: Origin,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     index: u64,
     end: u64
 ) -> bool8
     requires index <= end {
-    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
-    transition slabs.scratch.length == 0 {
+    let additional: @[|batch|::ParsedSource] = @page_additional[..];
+    transition scratch.length == 0 {
         true -> false,
-        false -> scan_pages_loop(origin, workspace, @slabs.product_pool[..], additional, @mutable slabs.scratch[0].parsed, index, end)
+        false -> scan_pages_loop(origin, workspace, @product_pool[..], additional, @mutable scratch[0].parsed, index, end)
     }
 }
 
@@ -1142,7 +1180,9 @@ machine select_range(
 // candidate prelude private until all pages and their imports succeed.
 public machine parse_supplied(
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    page_product_pool: @mutable [u8],
     selection: @mutable |sources|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> |batch|::BatchResult
@@ -1154,21 +1194,21 @@ public machine parse_supplied(
         workspace.captured.product || first == 0 || first > end || workspace.prepared.byte_count > used -> |batch|::BatchResult::InvalidSource,
         selection.kind != |sources|::SEL_EXPLICIT || selection.flag_len != end -> |batch|::BatchResult::InvalidSource,
         _ -> {
-            let parsed: |batch|::BatchResult = parse_range(workspace, slabs, first, end, used);
+            let parsed: |batch|::BatchResult = parse_range(workspace, page_additional, scratch, @page_product_pool[..], first, end, used);
             transition parsed {
                 |batch|::BatchResult::Complete { .. } -> {
                     mutable imports: |authored|::EntryImports;
-                    let status: u8 = match slabs.scratch.length != 0 && collect(
+                    let status: u8 = match scratch.length != 0 && collect(
                             workspace,
-                            @slabs.product_pool[..],
-                            @slabs.additional[..],
-                            @mutable slabs.scratch[0].parsed,
+                            @page_product_pool[..],
+                            @page_additional[..],
+                            @mutable scratch[0].parsed,
                             @mutable imports,
                             used,
                             first,
                             end
                         ) {
-                        true -> |prelude|::extend_supplied(@imports, first, @mutable workspace.files[..], @mutable slabs.product_pool[..], selection, prepared),
+                        true -> |prelude|::extend_supplied(@imports, first, @mutable workspace.files[..], @mutable page_product_pool[..], selection, prepared),
                         false -> |prelude|::PRELUDE_INVALID_SOURCE
                     };
                     transition {
@@ -1178,7 +1218,15 @@ public machine parse_supplied(
                                 limit < first || limit < end -> |batch|::BatchResult::InvalidSource,
                                 limit == end -> parsed,
                                 _ -> {
-                                    let installed: |batch|::BatchResult = parse_range(workspace, slabs, end, limit, prepared.byte_count);
+                                    let installed: |batch|::BatchResult = parse_range(
+                                        workspace,
+                                        page_additional,
+                                        scratch,
+                                        @page_product_pool[..],
+                                        end,
+                                        limit,
+                                        prepared.byte_count
+                                    );
                                     transition installed {
                                         |batch|::BatchResult::Complete { .. } -> |batch|::BatchResult::Complete { count: limit - first },
                                         _ -> installed
@@ -1227,26 +1275,28 @@ public machine parse_supplied(
 // Generation n + 1 belongs to source n, regardless of which pass found it.
 public machine parse_range(
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     first: u64,
     end: u64,
     used: u64
 ) -> |batch|::BatchResult
     crashes? Trap {
-    let additional: @mutable [|batch|::ParsedSource] = @mutable slabs.additional[..];
+    let additional: @mutable [|batch|::ParsedSource] = @mutable page_additional[..];
     transition {
-        first == 0 || first > end || end > workspace.files.length || used > slabs.product_pool.length || end > |sources|::SRC_MAX_FILES ->
+        first == 0 || first > end || end > workspace.files.length || used > product_pool.length || end > |sources|::SRC_MAX_FILES ->
             |batch|::BatchResult::InvalidSource,
         first == end -> |batch|::BatchResult::Complete { count: 0 },
         end > 1 && |packed|::blocks_for(end - 1) > additional.length -> |batch|::BatchResult::PageCapacity,
-        slabs.scratch.length == 0 -> |batch|::BatchResult::PageCapacity,
+        scratch.length == 0 -> |batch|::BatchResult::PageCapacity,
         _ -> {
             let result: |batch|::BatchResult = |batch|::parse_range_with_scratch(
                 @workspace.files[..end],
-                @slabs.product_pool[..used],
+                @product_pool[..used],
                 first,
                 additional,
-                @mutable slabs.scratch[0].parsed
+                @mutable scratch[0].parsed
             );
             transition result {
                 |batch|::BatchResult::Complete { count } ->
@@ -1267,7 +1317,9 @@ public machine prepare_product(
     logical_path: @[u8],
     private_count: u64,
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
     complete: |batch|::BatchResult
 ) -> |batch|::BatchResult
     crashes? Trap {
@@ -1275,11 +1327,11 @@ public machine prepare_product(
     let offset: u64 = workspace.captured.used;
     transition {
         !workspace.captured.product || count == 0 || count > workspace.files.length -> |batch|::BatchResult::InvalidSource,
-        offset > slabs.product_pool.length || offset < workspace.source_length || logical_path.length == 0 || logical_path.length > slabs.product_pool.length - offset ->
+        offset > product_pool.length || offset < workspace.source_length || logical_path.length == 0 || logical_path.length > product_pool.length - offset ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
             let used: u64 = offset + logical_path.length;
-            copy_into(@mutable slabs.product_pool[offset..used], logical_path, 0);
+            copy_into(@mutable product_pool[offset..used], logical_path, 0);
             let author: |custody|::SourceFile = owner_file(origin);
             workspace.files[0] = |custody|::SourceFile {
                 has_package_identity: author.has_package_identity,
@@ -1297,13 +1349,7 @@ public machine prepare_product(
             let graph: @|packages|::Closure = @workspace.packages;
             let assembled: bool8 = match {
                 count == 1 && origin in Origin::Bound && !has_packages(origin) ->
-                    |local_sources|::assemble_member(
-                        @workspace.requests,
-                        @mutable workspace.files[..],
-                        @mutable slabs.product_pool[..],
-                        used,
-                        @mutable prepared
-                    ),
+                    |local_sources|::assemble_member(@workspace.requests, @mutable workspace.files[..], @mutable product_pool[..], used, @mutable prepared),
                 author.has_package_identity ->
                     match has_packages(origin) {
                         true ->
@@ -1314,7 +1360,7 @@ public machine prepare_product(
                                 @workspace.requests,
                                 @mutable workspace.files[..],
                                 count,
-                                @mutable slabs.product_pool[..],
+                                @mutable product_pool[..],
                                 used,
                                 @mutable prepared
                             ),
@@ -1326,7 +1372,7 @@ public machine prepare_product(
                                 @workspace.requests,
                                 @mutable workspace.files[..],
                                 count,
-                                @mutable slabs.product_pool[..],
+                                @mutable product_pool[..],
                                 used,
                                 @mutable prepared
                             )
@@ -1337,7 +1383,7 @@ public machine prepare_product(
                         @workspace.requests,
                         @mutable workspace.files[..],
                         count,
-                        @mutable slabs.product_pool[..],
+                        @mutable product_pool[..],
                         used,
                         @mutable prepared
                     )
@@ -1345,7 +1391,15 @@ public machine prepare_product(
             transition {
                 !assembled || private_count >= count || prepared.roots.shared_count != 0 -> |batch|::BatchResult::InvalidSource,
                 _ -> {
-                    let parsed: |batch|::BatchResult = parse_range(workspace, slabs, count, prepared.file_count, prepared.byte_count);
+                    let parsed: |batch|::BatchResult = parse_range(
+                        workspace,
+                        additional,
+                        scratch,
+                        @product_pool[..],
+                        count,
+                        prepared.file_count,
+                        prepared.byte_count
+                    );
                     transition parsed in |batch|::BatchResult::Complete {
                         false -> parsed,
                         true -> {
@@ -1367,7 +1421,9 @@ public machine prepare(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     workspace: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8]
 ) -> |batch|::BatchResult
     crashes? Trap {
     workspace.prepared = |prelude|::PreparedSources { .. };
@@ -1377,12 +1433,12 @@ public machine prepare(
     transition {
         workspace.captured.product || plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 ->
             |batch|::BatchResult::InvalidSource,
-        length == 0 || length > slabs.product_pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
-        first == 0 || first > workspace.selection.flags.length || offset < length || offset > slabs.product_pool.length -> |batch|::BatchResult::InvalidSource,
-        logical_path.length > slabs.product_pool.length - offset -> |batch|::BatchResult::PageCapacity,
+        length == 0 || length > product_pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
+        first == 0 || first > workspace.selection.flags.length || offset < length || offset > product_pool.length -> |batch|::BatchResult::InvalidSource,
+        logical_path.length > product_pool.length - offset -> |batch|::BatchResult::PageCapacity,
         _ -> {
             let used: u64 = offset + logical_path.length;
-            copy_into(@mutable slabs.product_pool[offset..used], logical_path, 0);
+            copy_into(@mutable product_pool[offset..used], logical_path, 0);
             workspace.files[0] = |custody|::SourceFile {
                 path: |custody|::TextSpan { start: offset, len: logical_path.length },
                 source: |custody|::TextSpan { start: 0, len: length },
@@ -1399,7 +1455,7 @@ public machine prepare(
                 plan,
                 @mutable workspace.files[..],
                 first,
-                @mutable slabs.product_pool[..],
+                @mutable product_pool[..],
                 used,
                 @mutable workspace.selection
             );
@@ -1407,10 +1463,10 @@ public machine prepare(
             let byte_count: u64 = prepared.byte_count;
             transition {
                 prepared.units.status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
-                prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > slabs.product_pool.length ->
+                prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > product_pool.length ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
-                    let parsed: |batch|::BatchResult = parse_range(workspace, slabs, first, count, byte_count);
+                    let parsed: |batch|::BatchResult = parse_range(workspace, additional, scratch, @product_pool[..], first, count, byte_count);
                     transition parsed {
                         |batch|::BatchResult::Complete { .. } -> {
                             workspace.prepared = prepared;
@@ -1439,20 +1495,26 @@ public machine additional_count(
 public machine resolve_entry(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |resolver|::ModuleResult {
-    resolve_selected(roots, inputs, slabs, resolved, false)
+    resolve_selected(roots, inputs, additional, additional_bindings, scratch, product_pool, resolved, false)
 }
 
 public machine resolve_selected(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    page_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     declarations_only: bool8
 ) -> |resolver|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let additional: @[|batch|::ParsedSource] = @page_additional[..];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let units: |prelude|::PreludeSources = inputs.prepared.units;
@@ -1462,9 +1524,9 @@ public machine resolve_selected(
         true -> 0,
         false -> 1
     };
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable slabs.additional_bindings[..];
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
-        inputs.prepared.file_count == 0 || length > used || used > slabs.product_pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        inputs.prepared.file_count == 0 || length > used || used > product_pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || import_count > inputs.prepared.imports.length ->
             |resolver|::ModuleResult::Capacity,
         inputs.captured.product && (units.count != 0 || inputs.prepared.roots.namespace_count != 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
@@ -1477,13 +1539,13 @@ public machine resolve_selected(
             |resolver|::ModuleResult::InvalidPage { index: 1 },
         declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |sources|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
-        slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
+        scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
         _ ->
             |resolver|::resolve_imports(
-                @slabs.product_pool[..length],
+                @product_pool[..length],
                 inputs.files[0],
                 roots,
-                @slabs.product_pool[..used],
+                @product_pool[..used],
                 |packed|::prefix(additional, count),
                 inputs.prepared.roots,
                 @inputs.prepared.imports[..import_count],
@@ -1492,31 +1554,34 @@ public machine resolve_selected(
                 resolved,
                 declarations_only,
                 "",
-                @mutable slabs.scratch[0].parsed
+                @mutable scratch[0].parsed
             )
     }
 }
 
 public machine complete_deferred_bodies(
     inputs: @Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    page_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |resolver|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let additional: @[|batch|::ParsedSource] = @page_additional[..];
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = additional_count(inputs);
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable slabs.additional_bindings[..];
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
-        used > slabs.product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
+        used > product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             |resolver|::ModuleResult::Capacity,
-        slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
+        scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
         _ ->
             |resolver|::complete_deferred_bodies(
-                @slabs.product_pool[..used],
+                @product_pool[..used],
                 |packed|::prefix(additional, count),
                 additional_bindings,
                 resolved,
-                @mutable slabs.scratch[0].parsed
+                @mutable scratch[0].parsed
             )
     }
 }
@@ -1524,43 +1589,51 @@ public machine complete_deferred_bodies(
 public machine type_entry(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @mutable [|typing|::TypedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> |typing|::ModuleResult {
-    type_selected(roots, inputs, slabs, resolved, typed, false)
+    type_selected(roots, inputs, additional, additional_bindings, typed_pages, scratch, product_pool, resolved, typed, false)
 }
 
 public machine type_selected(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    page_additional_bindings: @[|resolver|::ResolvedPage],
+    page_typed_pages: @mutable [|typing|::TypedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable,
     declarations_only: bool8
 ) -> |typing|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
-    let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
+    let additional: @[|batch|::ParsedSource] = @page_additional[..];
+    let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = additional_count(inputs);
-    let typed_pages: @mutable [|typing|::TypedPage] = @mutable slabs.typed_pages[..];
+    let typed_pages: @mutable [|typing|::TypedPage] = @mutable page_typed_pages[..];
     transition {
-        inputs.prepared.file_count == 0 || length > used || used > slabs.product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
+        inputs.prepared.file_count == 0 || length > used || used > product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             |typing|::ModuleResult::Capacity,
-        slabs.scratch.length == 0 -> |typing|::ModuleResult::Capacity,
+        scratch.length == 0 -> |typing|::ModuleResult::Capacity,
         _ ->
             type_pages(
                 roots,
                 inputs,
-                @slabs.product_pool[..],
+                @product_pool[..],
                 |packed|::prefix(additional, count),
                 @additional_bindings[..count],
                 resolved,
                 typed,
                 typed_pages,
                 declarations_only,
-                @mutable slabs.scratch[0]
+                @mutable scratch[0]
             )
     }
 }

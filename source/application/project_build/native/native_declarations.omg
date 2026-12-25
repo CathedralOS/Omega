@@ -1,7 +1,7 @@
+use project_build/inputs/page_slabs.omg as hosted_pages;
 // Check one retained formation in the Product entry selected by the issuing
 // import. Only positions in that pinned member survive reuse of Stage 03.
 use project_build/queries/standalone_query.omg as query;
-use project_build/inputs/slab_views.omg as page_slabs;
 use {build_entry}/product/native/native_requirements.omg as contracts;
 use {build_entry}/host/native/native_sites.omg as sites;
 use {build_entry}/host/queries/query_subject.omg as subject;
@@ -174,7 +174,7 @@ public machine resolve(
     row: |sites|::Selection,
     names: @|symbols|::NamePool,
     scratch: @mutable |query|::Workspace,
-    scratch_slabs: @|page_slabs|::PageSlabs,
+    scratch_slabs: @|hosted_pages|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable [u8]
