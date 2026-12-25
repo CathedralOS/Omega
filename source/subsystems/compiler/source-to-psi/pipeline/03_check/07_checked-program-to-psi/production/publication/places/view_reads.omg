@@ -73,7 +73,7 @@ machine emit_element_view(
     transition {
         a == 0 || a > slot || (!subslice && inst.imm_u64 != 0) -> invalid,
         length && (b != 0 || inst.type_id != |typed_table|::TYPE_U64) -> invalid,
-        predicate && |typed_table|::boolean_width(@typed.pool, inst.type_id as u32) != 8 -> invalid,
+        predicate && inst.type_id != |typed_table|::TYPE_BOOL && |typed_table|::boolean_width(@typed.pool, inst.type_id as u32) != 8 -> invalid,
         bounded && (inst.imm_u64 > slot || slot >= |checked_verdict|::MAX_CHECKED_VALUES || (|checked_verdict|::window_end_at(verdict, slot) as u64) != inst.imm_u64) ->
             invalid,
         _ -> {
