@@ -50,7 +50,8 @@ machine establish_checked<Pool, T>(
     value: T
 ) -> ResidentOwner<Pool, T>
     reaches none
-    requires align > 0u64, embed(size_of::<T>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<T>()) == 0 {
+    requires align > 0u64, embed(size_of::<T>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<T>()) == 0
+    ensures result.base == storage.base, result.length == storage.length, result.align == align {
     let { base, length, region as whole } = move storage;
     let elem_size: u64 = size_of::<T>();
     let tail_length: u64 = length - elem_size;
@@ -82,7 +83,8 @@ public machine establish_resident<Pool, T>(
     value: T
 ) -> ResidentOutcome<Pool, T>
     reaches none
-    requires align > 0u64 {
+    requires align > 0u64
+    ensures (match result { ResidentOutcome::Ready { owner } -> owner.base == storage.base && owner.length == storage.length && owner.align == align, ResidentOutcome::Rejected { storage as out, align as _, value as _, reason as _ } -> out.base == storage.base && out.length == storage.length, }) {
     let elem_size: u64 = size_of::<T>();
     let elem_align: u64 = align_of::<T>();
     transition {
@@ -115,6 +117,7 @@ public machine borrow_resident_mut<'view, Pool, T>(
 public machine retire_resident<Pool, T>(
     owner: ResidentOwner<Pool, T>
 ) -> RetiredResident<Pool, T>
+    ensures result.storage.base == owner.base, result.storage.length == owner.length, result.align == owner.align
     reaches none {
     let {
         base,

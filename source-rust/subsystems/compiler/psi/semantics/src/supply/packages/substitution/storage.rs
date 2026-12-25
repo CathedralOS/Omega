@@ -83,6 +83,9 @@ impl Substitution<'_> {
                     || storage != representation
                     || fields.len() != supplied.len()
                     || !crate::packages::requirements::same(
+                        module,
+                        self.public,
+                        self.actual,
                         &public.requires,
                         &actual.requires,
                         fields,
@@ -92,9 +95,36 @@ impl Substitution<'_> {
                     return false;
                 }
                 for (field, supplied) in fields.iter().zip(supplied) {
-                    if field.declaration_identity.is_absent()
-                        || !Self::field(&field.field_type, &supplied.field_type, nested)
-                    {
+                    if field.declaration_identity.is_absent() {
+                        return false;
+                    }
+                    let field_matches = match (&field.field_type, &supplied.field_type) {
+                        (
+                            StructuralFieldType::Erased {
+                                type_identity: from_ty,
+                                scalar: from_scalar,
+                            },
+                            StructuralFieldType::Erased {
+                                type_identity: to_ty,
+                                scalar: to_scalar,
+                            },
+                        ) if from_ty != to_ty || from_scalar != to_scalar => {
+                            (*from_scalar == *to_scalar || from_scalar.is_none())
+                                && module
+                                    .identities
+                                    .text(*from_ty)
+                                    .zip(module.identities.text(*to_ty))
+                                    .is_some_and(|(from_text, to_text)| {
+                                        self.identity_application_matches(
+                                            from_text, to_text, &witnesses,
+                                        ) || witnesses.iter().any(|&(w_from, w_to)| {
+                                            w_from == from_text && w_to == to_text
+                                        })
+                                    })
+                        }
+                        _ => Self::field(&field.field_type, &supplied.field_type, nested),
+                    };
+                    if !field_matches {
                         return false;
                     }
                     if field != supplied {

@@ -129,6 +129,17 @@ pub trait ClauseBindings {
     }
     /// The term a value of the clause's owner stands for.
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error>;
+    /// The term a scalar application (e.g. a layout observation) stands for.
+    fn application(
+        &mut self,
+        application: semantic_vocabulary::ScalarApplicationId,
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        Ok(ScalarTerm::Application {
+            application,
+            scalar_type,
+        })
+    }
     /// Goal-only alternatives for an owner-local logical name. A join may
     /// bind a saved storage observation to the incoming actual's contents.
     fn value_alternatives(
