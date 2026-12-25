@@ -116,7 +116,7 @@ machine static_operand(
     }
 }
 
-data AppliedFrame [copy] {
+public data AppliedFrame [copy] {
     base: u64;
     level: u64;
     separator: u64;
@@ -125,13 +125,13 @@ data AppliedFrame [copy] {
     after_member: |input|::ParserCursor;
 }
 
-data BorrowFrame [copy] {
+public data BorrowFrame [copy] {
     access: u8;
     lifetime: |ids|::Identifier;
     allows_some: bool8;
 }
 
-data ColdFrame [copy] {
+public data ColdFrame [copy] {
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
     case AppliedRequirement(applied: AppliedFrame);

@@ -380,7 +380,7 @@ data WorkPushResult [copy] {
 
 // All remappings rebuild a DAG in postorder. A substitution
 // crossing a binder schedules a shift on this same stack.
-data Remapping [copy] {
+public data Remapping [copy] {
     case Shift(amount: u32);
     case Substitute;
     case Relocate(offset: u32);
